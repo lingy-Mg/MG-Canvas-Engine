@@ -2,6 +2,12 @@ import type {Connector} from "../../core/document.ts";
 import type {Point} from "../../core/geometry.ts";
 import type {ConnectorArrows} from "../../scene/connector-arrows.ts";
 
+// Leave enough space between round caps even on heavy shape and path strokes.
+export function outlineDash(width:number){
+  const scale=Math.max(1,width/2);
+  return [6*scale,5*scale];
+}
+
 // Fit complete repeats between two painted ends so an arrowhead never sits in a gap.
 export function dashLengths(points:readonly Point[],width:number,pattern:Connector["linePattern"]){
   if(!pattern||pattern==="solid")return;

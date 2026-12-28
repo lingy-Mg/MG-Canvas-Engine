@@ -16,7 +16,9 @@ export function planShapeTransform(doc:BoardDocument,item:ShapeObject,values:Sha
   const style=values.shapeStyle;
   const width=gridSize(values.width??item.width),height=gridSize(values.height??item.height);
   const at=gridPoint({x:values.x,y:values.y}),rotation=style?style.rotation:item.rotation;
-  const cornerRadius=style?.radius??item.cornerRadius;
+  const round=item.shape==="rect"&&!item.content&&item.cornerRadius===Math.min(item.width,item.height)/2;
+  const cornerRadius=round&&(style?.radius??item.cornerRadius)===item.cornerRadius?
+    Math.min(width,height)/2:style?.radius??item.cornerRadius;
   const strokeWidth=style?style.strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE;
   if(!isBox({at,width,height,rotation})||!Number.isFinite(strokeWidth)||strokeWidth<0||strokeWidth>MAX_SHAPE_STROKE||
     (style?.radius!==undefined&&(item.shape!=="rect"||!Number.isFinite(cornerRadius)||cornerRadius<0))||

@@ -1,6 +1,7 @@
 """Exercise dock shortcuts, contact areas, keyboard focus and secondary rail scrolling."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -174,7 +175,8 @@ def check(browser, preview, output, narrow=False, apple=False):
         click_tool("tool-shapes")
         expect(p.locator("#shape-palette")).to_be_visible()
         if narrow:
-            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line","shape-arrow"])
+            walk_focus(p,"shape-palette",["shape-rectangle","shape-circle","shape-triangle","shape-capsule",
+                "shape-solid","shape-dashed","shape-process","shape-decision","shape-line","shape-arrow","shape-outline"])
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
@@ -320,6 +322,60 @@ def check(browser, preview, output, narrow=False, apple=False):
         ctx.close()
 
 
+def check_basic_shapes(browser, preview, output, lite):
+    factory = browser.new_context if lite else lambda **options: professional_context(browser, **options)
+    with factory(locale="zh-CN", viewport={"width": 1440, "height": 900}, reduced_motion="reduce") as ctx:
+        page = ctx.new_page()
+        page.set_default_timeout(5000)
+        page.goto(preview.as_uri())
+        page.locator("#status[data-workspace=ready]").wait_for(state="attached")
+        doc = dict(id="shapes", format="mg-canvas.project", version=3, objects=[], assets=[])
+        page.locator("#project-picker").set_input_files(dict(name="shapes.mgcanvas", mimeType="application/json",
+                                                             buffer=json.dumps(doc).encode()))
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+        def objects():
+            return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'}))
+                .structuredContent.objects.map(item=>item.object)""")
+
+        page.locator("#tool-shapes").click()
+        for i, (kind, start, end) in enumerate([
+            ("rectangle", (320, 190), (1040, 605)), ("circle", (510, 366), (390, 300)),
+            ("triangle", (624, 267), (734, 350)), ("capsule", (789, 282), (972, 337)),
+            ("solid", (395, 443), (958, 443)), ("dashed", (395, 525), (958, 525))]):
+            if kind == "triangle":
+                page.locator("#shape-outline").click()
+            page.locator("#shape-" + kind).click()
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(*end, steps=6)
+            page.mouse.up()
+            expect(page.locator("#shape-palette")).to_be_visible()
+            items = objects()
+            assert len(items) == i + 1, items
+            item = items[-1]
+            assert (item.get("linePattern") == "dashed") == (kind in ("triangle", "capsule", "dashed"))
+            if kind == "rectangle":
+                for pattern, label in (("dashed", "虚线"), ("solid", "实线")):
+                    if lite:
+                        page.locator("button:visible:not(#shape-dashed)").filter(has_text=re.compile("^"+label+"$")).click()
+                    else:
+                        page.locator("input[name=outlinePattern][value="+pattern+"]").locator("..").click()
+                    assert objects()[-1].get("linePattern", "solid") == pattern
+            if kind == "circle":
+                assert item["width"] == item["height"] == 2 * item["cornerRadius"]
+        page.keyboard.press("Escape")
+        expect(page.locator("#shape-palette")).to_be_hidden()
+        page.mouse.click(290, 660)
+        page.screenshot(path=output/("basic-lite.png" if lite else "basic-pro.png"))
+        if lite:
+            page.set_viewport_size({"width": 360, "height": 720})
+            page.locator("#tool-shapes").click()
+            for kind in ("rectangle", "circle", "triangle", "capsule", "solid", "dashed"):
+                expect(page.locator("#shape-"+kind)).to_be_in_viewport(ratio=1)
+            page.screenshot(path=output/"basic-narrow.png")
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preview",type=Path)
@@ -334,6 +390,8 @@ if __name__=="__main__":
             browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=True,
                 args=["--force-device-scale-factor=1"])
             try:
+                for lite in (True, False):
+                    check_basic_shapes(browser, args.preview.resolve(), args.output, lite)
                 for narrow,apple in ((False,False),(True,False),(False,True)):
                     check(browser,args.preview.resolve(),args.output,narrow,apple)
             finally:

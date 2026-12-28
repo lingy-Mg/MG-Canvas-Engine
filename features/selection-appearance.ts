@@ -1,5 +1,6 @@
 import { DEFAULT_CONNECTOR_STROKE, DEFAULT_SHAPE_STROKE, MAX_CONNECTOR_STROKE, MAX_PATH_STROKE, MAX_SHAPE_STROKE, isCard, isHexPaint, isPoint } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Id } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, OutlinePattern } from "../core/document.ts";
+import {isComponentOrGantt} from "./components.ts";
 import {automaticTextColor,DEFAULT_TEXT_COLOR} from "../core/text-style.ts";
 import type { Point } from "../core/geometry.ts";
 import { MIN_INK_WIDTH, MAX_INK_WIDTH, validInkGeometry } from "./ink.ts";
@@ -18,6 +19,33 @@ const captions = {lineColor:"线条颜色", lineWidth:"线条粗细", fill:"填�
 export type AppearanceKey = keyof typeof captions;
 export type AppearanceField = Readonly<{key:AppearanceKey; label:string; numeric:boolean; value?:PaintValue; min?:number; max?:number}>;
 type Edits = ReadonlyMap<AppearanceKey, PaintValue>;
+
+export function canStyleOutline(item:BoardObject):item is Extract<BoardObject,{kind:"shape"|"path"|"connector"}>{
+  return item.kind==="path"||item.kind==="connector"||item.kind==="shape"&&!isCard(item)&&!isComponentOrGantt(item)&&!item.imageSettings?.only;
+}
+export function commonOutline(doc:BoardDocument,ids:readonly Id[]):OutlinePattern|undefined{
+  let common:OutlinePattern|undefined;
+  for(const id of ids){
+    const item=doc.objects[id];
+    if(!item||!canStyleOutline(item))return;
+    const pattern=item.linePattern??"solid";
+    if(pattern!=="solid"&&pattern!=="dashed"||common&&common!==pattern)return;
+    common=pattern;
+  }
+  return common;
+}
+export function planOutline(doc:BoardDocument,ids:readonly Id[],pattern:OutlinePattern){
+  if(pattern!=="solid"&&pattern!=="dashed")return;
+  const changed=new Map<Id,BoardObject>();
+  for(const id of ids){
+    const item=doc.objects[id];
+    if(!item||!canStyleOutline(item))return;
+    if((item.linePattern??"solid")===pattern)continue;
+    const {linePattern,...rest}=item;
+    changed.set(id,pattern==="solid"?rest:{...rest,linePattern:pattern});
+  }
+  return changed;
+}
 
 function member(item:BoardObject, field:AppearanceKey):Member|undefined {
   if(isCard(item)&&item.content.kind==="calculator")return;

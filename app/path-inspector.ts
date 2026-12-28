@@ -7,6 +7,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {fillPresets,liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import {customFields,numberPresets,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
+import {outlineProperties} from "./outline-properties.ts";
 
 export function pathInspector(editor:EditorSession,item:VectorPath,whole:()=>boolean,canStyle:()=>boolean,editVertices:()=>void,desktop=false){
   const form=document.createElement("div"),style=document.createElement("form"),actions=document.createElement("div");
@@ -21,6 +22,7 @@ export function pathInspector(editor:EditorSession,item:VectorPath,whole:()=>boo
     liveSwatches(live,grid,"stroke",tr("描边"),strokePresets,()=>path(editor.doc).stroke,paint);
     numberPresets(grid,live,editor,tr("线宽"),[1,2,3,4,6],width,resize);
   }
+  outlineProperties(grid,live,editor,[item.id]);
   const detail=desktop?customFields(grid,"stroke",tr("自定义描边")):grid;
   liveColor(live,()=>editor.doc,detail,"pathStroke",tr("描边颜色"),d=>path(d).stroke,paint);
   live.number(detail,"pathWidth",tr("描边粗细"),width,resize,.25,MAX_PATH_STROKE,false,desktop?0.25:undefined);

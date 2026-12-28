@@ -14,7 +14,7 @@ import {printLineRuns,printRows} from "../features/print-layout.ts";
 import {graphite,inkRibbons,pigment} from "./ink-material.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
-import {dashLengths} from "./canvas2d/connector.ts";
+import {dashLengths,outlineDash} from "./canvas2d/connector.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 import {drawingTheme,hatchOpacity,letteredFont,lettering,penVariant,type DrawingPen,type Frame,type PenPath} from "./drawing-theme.ts";
 import type {DrawingRole} from "../scene/board.ts";
@@ -44,10 +44,12 @@ function pathData(trace:(path:PenPath)=>void){
   });
   return commands.join(" ");
 }
+const outlineAttr=(width:number)=>` stroke-dasharray="${outlineDash(width).map(coordinate).join(" ")}"`;
 function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string,heads?:string,view?:Rect,mm=1){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
-  const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`;
+  const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`+
+    (item.arrow===undefined&&item.linePattern==="dashed"?outlineAttr(item.width):"");
   if(item.arrow!==undefined){
     const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
     const pattern=dash?.map(coordinate);
@@ -108,10 +110,11 @@ function svgBox(item:Extract<PaintedItem,{kind:"box"}>){
   const {at,width,height}=item.box,{underline}=item;
   const weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,stroke=paint(item.stroke);
   const radius=Math.min(item.radius,width/2,height/2);
+  const dash=item.dashed?outlineAttr(weight):"";
   if(item.shape!=="rect"){
     const {x,y}=at,vertices=[{x:x+width/2,y},...(item.shape==="diamond"?
       [{x:x+width,y:y+height/2},{x:x+width/2,y:y+height},{x,y:y+height/2}]:[{x:x+width,y:y+height},{x,y:y+height}])];
-    return rotate(item.box,`<polygon points="${vertices.map(point).join(" ")}" fill="${paint(item.fill)}" stroke="${stroke}" stroke-width="${weight}" stroke-linejoin="round"/>`);
+    return rotate(item.box,`<polygon points="${vertices.map(point).join(" ")}" fill="${paint(item.fill)}" stroke="${stroke}" stroke-width="${weight}"${dash} stroke-linejoin="round"/>`);
   }
   const frame=`<rect x="${coordinate(at.x)}" y="${coordinate(at.y)}" width="${coordinate(width)}" height="${coordinate(height)}" `+
     `rx="${coordinate(radius)}" fill="${item.fill==="transparent"?"none":paint(item.fill)}"`;
@@ -124,7 +127,7 @@ function svgBox(item:Extract<PaintedItem,{kind:"box"}>){
       (underline==="joined"?"":`<path d="M ${side} ${y-r} A ${r} ${r} 0 0 ${sweep} ${side} ${y+r} Z" fill="${stroke}"/>`);
   }
   const mark=item.mark?`<g transform="translate(${point(at)})">${svgMark(item.mark)}</g>`:"";
-  return rotate(item.box,frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+mark);
+  return rotate(item.box,frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"${dash}/>`+mark);
 }
 
 const anchor={left:"start",center:"middle",right:"end"};
@@ -269,7 +272,7 @@ function penFrames(pen:DrawingPen,defs:string[]){
     const ink=paint(pen.outline?.(fill,item.stroke)??item.stroke);
     const d=pathData(path=>pen.frame(path,item,penVariant(item.topicId??owner)));
     const width=item.rule?Math.min(box.width,box.height):weight;
-    const dash=item.dashed?' stroke-dasharray="6 5"':"";
+    const dash=item.dashed?outlineAttr(weight):"";
     const contour=`<path d="${d}" fill="none" stroke="${item.rule?paint(fill):ink}" stroke-width="${coordinate(width)}"${dash} stroke-linecap="round" stroke-linejoin="round"/>`;
     let paper="";
     if(!item.rule&&fill!=="transparent"){

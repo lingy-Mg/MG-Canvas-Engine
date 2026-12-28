@@ -1200,6 +1200,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   position:absolute;inset:0;width:100%;height:100%;overflow:visible;
   stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:5 4
 }
+#placement-preview[data-outline=solid] .placement-shape{stroke-dasharray:none}
+#placement-preview[data-outline=dashed] .placement-shape{stroke-dasharray:6 5}
 .placement-shape polygon,#placement-preview:is([data-kind=decision],[data-kind=triangle]) rect,
 #placement-preview:is([data-kind=connector],[data-kind=path],[data-kind=ink]) .placement-shape{display:none}
 #placement-preview[data-kind=decision] .diamond,#placement-preview[data-kind=triangle] .triangle{display:block}
@@ -3205,8 +3207,11 @@ details.font-picker>summary{
 .windows-workspace[data-compact-tools] #creation-tools #ink-main-color{inset-inline-start:14px;top:auto;bottom:6px}
 .windows-workspace .secondary-tools:not(.ink-tools) .tool{height:32px;min-height:32px;align-content:center;padding:0 8px}
 @media(max-width:530px){
-  .windows-workspace #shape-palette{width:330px;flex-wrap:wrap;justify-content:center}
-  .windows-workspace #shape-palette .tool{font-size:12px;padding-inline:5px;column-gap:3px}
+  .windows-workspace #shape-palette{width:336px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .windows-workspace #shape-palette .tool-sep{display:none}
+  .windows-workspace #shape-palette :is(#shape-process,#shape-line) .ui-icon{display:none}
+  .windows-workspace #shape-palette :is(#shape-process,#shape-line){display:flex;align-items:center}
+  .windows-workspace #shape-palette .tool{justify-content:center;font-size:12px;padding-inline:5px;column-gap:3px}
 }
 .windows-workspace #viewport[data-placing] :is(.table-controls,.mc-panel,#mind-workbench:not([data-open]),#topic-quick-add){visibility:hidden}
 .windows-workspace :is(#path-tools,#ink-tools,#text-format-bar){
@@ -4513,7 +4518,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   #project-export-markdown,#project-export-html,#project-export-editable,#project-export-png,
   #drag-snap,#toggle-layers,#layers-panel,#path-tools,#frame-meter,#document-tools,#connect-tools,
   #mind-grid-column-control,#mind-add-time,#mind-schedule,#mind-outline,#mind-import-file,#mind-format-tools:not(:has([data-menu=mind-density])),
-  #ink-custom,#shape-triangle,#shape-line,#shape-arrow,#flow-help){display:none!important}
+  #ink-custom,#shape-line,#shape-arrow,#flow-help){display:none!important}
 #workspace[data-mode=lite]:is(:not([data-android]),[data-phone]) #tool-multi{display:none!important}
 #workspace[data-mode=lite] #main-tools{display:flex;width:max-content;align-items:center;justify-content:center;
   height:60px;gap:3px;padding:5px;overflow:visible;max-width:calc(100% - 8px)}

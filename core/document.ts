@@ -50,7 +50,8 @@ export type FlowNodeStyle=Readonly<{align?:TextObject["align"];verticalAlign?:"t
 export type NodeImageSettings=Readonly<{only?:true;size?:"small"|"medium"|"large";width?:number}>;
 /** Layout can measure a topic without a board. The stored dimensions must match its asset. */
 export type TopicImage=NodeImageSettings&Readonly<{assetId:Id;pixelWidth:number;pixelHeight:number}>;
-export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; nodeStyle?:FlowNodeStyle; content?:CardStyle; assetId?:Id; imageSettings?:NodeImageSettings; imageFrame?:Readonly<{width:number;height:number}> }>;
+export type OutlinePattern="solid"|"dashed";
+export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; linePattern?:OutlinePattern; label: string; labelDirection?:FlowLabelDirection; nodeStyle?:FlowNodeStyle; content?:CardStyle; assetId?:Id; imageSettings?:NodeImageSettings; imageFrame?:Readonly<{width:number;height:number}> }>;
 export const MIN_FLOW_LABEL_SIZE=8,MAX_FLOW_LABEL_SIZE=72;
 export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,weight:560}} as const;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
@@ -137,7 +138,7 @@ export type MindMap = Readonly<{
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
 export type CubicHandles=Readonly<{out:Point;in:Point}>;
-export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
+export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;linePattern?:OutlinePattern;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
 export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | CalendarObject | TimerObject | CanvasGanttObject | SectionObject)&Readonly<{interaction?:Interaction;taskLinks?:readonly TaskMember[]}>;
@@ -349,7 +350,7 @@ function reportUnknownFields(row:RecordValue,keys:readonly string[],path:string,
 }
 
 function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unknown)=>boolean){
-  reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","label",
+  reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","linePattern","label",
     "fontFamily","labelFontSize","labelFontWeight","labelDirection","nodeStyle","content","assetId","imageSettings","imageFrame","note"],path,add);
   const field=(key:string,valid:boolean,message:string)=>{if(!valid)add(path+"."+key,message);};
   const card="content" in row;
@@ -361,6 +362,7 @@ function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unk
   field("cornerRadius",typeof row.cornerRadius==="number"&&Number.isFinite(row.cornerRadius)&&row.cornerRadius>=0,"expected a non-negative finite radius");
   for(const key of ["fill","stroke","label"])field(key,typeof row[key]==="string","expected a string");
   if("strokeWidth" in row)field("strokeWidth",inRange(row.strokeWidth,0,MAX_SHAPE_STROKE),"invalid shape stroke width");
+  if("linePattern" in row)field("linePattern",!card&&inList(row.linePattern,["solid","dashed"]),"invalid shape line pattern");
   if("assetId" in row)field("assetId",!card&&imageRef(row.assetId),"expected an image asset on a non-card shape");
   if("imageSettings" in row)field("imageSettings",!card&&imageRef(row.assetId)&&isNodeImageSettings(row.imageSettings),"invalid node image settings or missing image");
   if("imageFrame" in row)field("imageFrame",isNodeImageSettings(row.imageSettings)&&row.imageSettings.only===true&&
@@ -637,7 +639,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
       if(!isBox(obj)||!validAttachmentName(obj.name)||!isRecord(file)||file.mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
-      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"],path,add);
+      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","linePattern","fill","curves"],path,add);
+      if("linePattern" in obj&&!inList(obj.linePattern,["solid","dashed"]))add(path+".linePattern","invalid path line pattern");
       if(input.schemaVersion<3||!isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
         ("fill" in obj&&(!obj.closed||!isHexPaint(obj.fill)))||!validVertices(obj.vertices,obj.closed,obj.at)||
         ("curves" in obj&&(input.schemaVersion<4||!validCurveMap(obj.curves,obj.vertices,obj.closed,obj.at))))add(path,"路径顶点、曲线控制柄或文档版本无效");

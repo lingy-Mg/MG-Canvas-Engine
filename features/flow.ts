@@ -22,13 +22,24 @@ export const DEFAULT_FLOW_ROUTE="curve" as const;
 export const connectorOrange="#ff6000";
 export type ConnectorPaint=Pick<Connector,"arrow"|"stroke"|"strokeWidth"|"linePattern"|"arrowhead">;
 export type NewLineStyle=ConnectorPaint & Pick<Connector,"routing"|"labelFontSize"|"labelFontWeight">;
-export type Preset=DropNode|"triangle";
+export const wirePaint={fill:"transparent",stroke:"#808894",label:"",cornerRadius:0} as const;
 export const flowPresets={
+  rectangle:{shape:"rect",width:160,height:88,...wirePaint},
+  circle:{shape:"rect",width:80,height:80,...wirePaint,cornerRadius:40},
+  capsule:{shape:"rect",width:144,height:48,...wirePaint,cornerRadius:24},
   process:{shape:"rect",...gridDimensions(6,3),cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
   decision:{shape:"diamond",...gridDimensions(5,4),cornerRadius:0,fill:"#f6e7cf",stroke:"#a27842",label:"需要判断？"},
   triangle:{shape:"triangle",...gridDimensions(5,4),cornerRadius:0,fill:"#d8efe9",stroke:"#37877c",label:""},
 } as const;
-export const isFlowPreset=(tool?:string):tool is Preset=>tool==="process"||tool==="decision"||tool==="triangle";
+export type Preset=keyof typeof flowPresets;
+export const isFlowPreset=(tool?:string):tool is Preset=>!!tool&&Object.hasOwn(flowPresets,tool);
+export const isBasicShape=(tool?:string)=>tool==="rectangle"||tool==="circle"||tool==="triangle"||tool==="capsule";
+export function placementStyle(preset:Preset,styles:EditorSession["creationStyles"],size:Pick<Box,"width"|"height">=flowPresets[preset]){
+  const base=flowPresets[preset],style=styles[base.shape];
+  const cornerRadius=preset==="circle"||preset==="capsule"?Math.min(size.width,size.height)/2:
+    isBasicShape(preset)?0:style?.cornerRadius??base.cornerRadius;
+  return {...base,...(preset==="triangle"&&wirePaint),...style,cornerRadius};
+}
 export type FlowHandle = Readonly<{kind:"endpoint";id:Id;field:"from"|"to";point:Point}|{kind:"waypoint";id:Id;index:number;point:Point}>;
 export const free=(point:Point):Endpoint=>({kind:"free",point:gridPoint(point)});
 const add=(a:Point,b:Point):Point=>({x:a.x+b.x,y:a.y+b.y});
@@ -39,9 +50,12 @@ export function shapePreset(preset:Preset,center:Point,id:Id=allocateId("node"))
   const style=flowPresets[preset];
   return {id,kind:"shape",...style,at:gridPoint({x:center.x-style.width/2,y:center.y-style.height/2}),rotation:0};
 }
-export function createFlowNode(editor:EditorSession,preset:Preset,point:Point,bounds?:Box):ShapeObject|undefined{
+export function createFlowNode(editor:EditorSession,preset:Preset,point:Point,bounds?:Box,pattern?:ShapeObject["linePattern"]):ShapeObject|undefined{
   const shape=shapePreset(preset,point);
-  const item={...shape,...editor.creationStyles[shape.shape],...(bounds&&gridBox(bounds))};
+  const size=bounds&&gridBox(bounds);
+  const item={...shape,...placementStyle(preset,editor.creationStyles,size),...size};
+  if(pattern==="dashed")item.linePattern=pattern;
+  else if(pattern==="solid")delete item.linePattern;
   if(editor.commitEdit({label:"创建图形",patches:[{op:"putObject",value:item}]},editor.generation,[item.id]))return item;
 }
 function editedLabel(value:string,original:string,multiline:boolean):string{

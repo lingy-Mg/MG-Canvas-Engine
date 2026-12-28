@@ -61,6 +61,8 @@
 ]
 ```
 
+画原型可用 `create` 放置原生对象。无卡片内容的 `shape` 和矢量路径 `path` 可设 `linePattern: "dashed"`，省略或设为 `"solid"` 画实线。圆和胶囊用 `shape: "rect"`，令 `cornerRadius` 等于短边的一半，正圆另需宽高相等。自由分隔线用 `connector`，两个端点均为 `free`，设置 `routing: "straight"` 和 `arrow: "none"`。
+
 矢量路径 `path` 用相对 `at` 的 `vertices`、`closed`、`stroke`、`strokeWidth`，闭合路径可填色，曲线保留 `curves` 的手柄向量。笔迹 `ink` 的 `samples` 每点为 `[dx,dy,压力]`，偏移均相对于 `at`。压力取 0–1，中等笔压为 0.5。`brushVersion` 用 1 表示普通笔、4 表示铅笔、5 表示钢笔、6 表示画笔、7 表示马克笔、8 表示斜头荧光笔。相同大小下铅笔较细，压力影响深浅，画笔提按的粗细变化最大。含新笔型的工程需要支持它们的工作台。保留旧版 2 的圆头荧光笔、3 的模拟笔迹，以及已有的亚像素坐标、笔型和宽度。用 `inspect --id` 取真实对象再改，简单平移只改 `at`。激光笔是临时演示工具，不写入工程。
 
 ## 工作台功能和交付

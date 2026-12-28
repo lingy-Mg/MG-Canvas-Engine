@@ -17,7 +17,7 @@ import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
-import {paintConnector} from "./connector.ts";
+import {outlineDash,paintConnector} from "./connector.ts";
 import {canvasPen,paintMark,type CanvasPen} from "./drawing-pen.ts";
 import {drawingTheme,letteredFont,lettering} from "../drawing-theme.ts";
 import {paintedItem,type DrawingPalette,type PaintedItem} from "../drawing-palette.ts";
@@ -841,7 +841,7 @@ export class CanvasView {
       }
       // Most overview attachment controls have subpixel corners. Avoid a path,
       // save/restore and a transparent outline for each of their rectangles.
-      if(!pen&&!item.mark&&this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
+      if(!pen&&!item.mark&&!item.dashed&&this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
         if(fill!=="transparent"){c.fillStyle=fill;c.fillRect(b.at.x,b.at.y,w,h);}
         if(outline>0&&stroke!=="transparent"){
           c.lineWidth=outline;c.strokeStyle=stroke;c.strokeRect(b.at.x,b.at.y,w,h);
@@ -878,7 +878,7 @@ export class CanvasView {
       if(item.mark)paintMark(c,item.mark);
       if(pen&&path&&this.detailScale>=.45)pen.shade(c,path,item,role!,fill,stroke);
       if(outline>0){
-        if(item.dashed&&this.detailScale>=.25)c.setLineDash([6,5]);
+        if(item.dashed)c.setLineDash(outlineDash(outline));
         if(backdrop&&(contrastRatio(stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;
           c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;
@@ -908,6 +908,7 @@ export class CanvasView {
         if(item.closed)c.closePath();
       }
       if(item.closed&&item.fill){c.fillStyle=item.fill;if(path)c.fill(path,"evenodd");else c.fill("evenodd");}
+      if(item.linePattern==="dashed")c.setLineDash(outlineDash(item.width));
       // Solid vector artwork often uses adjoining paths of the same fill and stroke.
       // Adding a contrast halo between them turns dark gradients into bright stripes.
       if(!(item.closed&&item.fill===color)&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
@@ -915,6 +916,7 @@ export class CanvasView {
         c.strokeStyle=color;c.lineWidth=item.width;
       }
       if(path)c.stroke(path);else c.stroke();
+      if(item.linePattern==="dashed")c.setLineDash([]);
     }
   }
   private inkOverview(points:readonly InkPoint[]):OverviewInk|undefined{

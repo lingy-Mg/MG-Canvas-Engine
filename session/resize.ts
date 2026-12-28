@@ -158,6 +158,8 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
   }
   if(geometry===item)return item;
   const changed={...item,at:geometry.at,width:geometry.width,height:geometry.height};
+  if(!only&&item.kind==="shape"&&!isCard(item)&&item.shape==="rect"&&item.cornerRadius===Math.min(item.width,item.height)/2)
+    return {...changed,cornerRadius:Math.min(changed.width,changed.height)/2};
   if(only&&changed.kind==="shape")return {...changed,imageSettings:Math.max(changed.width,changed.height)<=1600?
     {only:true,width:changed.width}:{only:true}};
   return changed;

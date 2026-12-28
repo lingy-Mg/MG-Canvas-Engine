@@ -2,18 +2,20 @@ import {DEFAULT_SHAPE_STROKE,flowLabelDefaults,MAX_SHAPE_STROKE,isCard,isFlowLab
 import type {BoardDocument,FlowNodeStyle,Id,ShapeObject} from "../core/document.ts";
 import {isTextWeight} from "../core/text-style.ts";
 
-export type NodePaint=Readonly<{fill:string;stroke:string;strokeWidth:number;cornerRadius?:number;keepFill:boolean}>;
+export type NodePaint=Readonly<{fill:string;stroke:string;strokeWidth:number;cornerRadius?:number;keepFill:boolean;linePattern?:ShapeObject["linePattern"]}>;
 export type NodeChange=Partial<Omit<NodePaint,"keepFill">>&Partial<Pick<ShapeObject,"labelFontSize"|"labelDirection">>&{
-  labelFontWeight?:ShapeObject["labelFontWeight"]|null;keepFill?:boolean;align?:FlowNodeStyle["align"];
+  preserveShape?:boolean;labelFontWeight?:ShapeObject["labelFontWeight"]|null;keepFill?:boolean;align?:FlowNodeStyle["align"];
   verticalAlign?:FlowNodeStyle["verticalAlign"];textColor?:string|null;
 };
 
 export function nodePaint(item:ShapeObject):NodePaint{
   return {fill:item.fill,stroke:item.stroke,strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE,
+    ...(item.linePattern==="dashed"&&{linePattern:item.linePattern}),
     ...(item.shape==="rect"&&{cornerRadius:item.cornerRadius}),keepFill:!!item.nodeStyle?.keepFill};
 }
 export function validNodePaint(p:NodePaint){
   return !!p&&(isHexPaint(p.fill)||p.fill==="transparent")&&isHexPaint(p.stroke)&&typeof p.keepFill==="boolean"&&
+    (p.linePattern===undefined||p.linePattern==="dashed"||p.linePattern==="solid")&&
     Number.isFinite(p.strokeWidth)&&p.strokeWidth>=0&&p.strokeWidth<=MAX_SHAPE_STROKE&&
     (p.cornerRadius===undefined||Number.isFinite(p.cornerRadius)&&p.cornerRadius>=0);
 }
@@ -22,6 +24,7 @@ export function validNodePaint(p:NodePaint){
 export function planNodeChange(doc:BoardDocument,ids:readonly Id[],patch:NodeChange){
   const {fill,stroke,strokeWidth,cornerRadius,keepFill,align,verticalAlign,textColor,labelFontSize,labelFontWeight,labelDirection}=patch;
   if(fill!==undefined&&fill!=="transparent"&&!isHexPaint(fill)||stroke!==undefined&&!isHexPaint(stroke)||
+    patch.linePattern!==undefined&&patch.linePattern!=="solid"&&patch.linePattern!=="dashed"||
     strokeWidth!==undefined&&(!Number.isFinite(strokeWidth)||strokeWidth<0||strokeWidth>MAX_SHAPE_STROKE)||
     cornerRadius!==undefined&&(!Number.isFinite(cornerRadius)||cornerRadius<0)||
     labelDirection!==undefined&&!isFlowLabelDirection(labelDirection)||labelFontSize!==undefined&&!validFlowLabelSize(labelFontSize)||
@@ -32,8 +35,12 @@ export function planNodeChange(doc:BoardDocument,ids:readonly Id[],patch:NodeCha
     const next={...s},style={...s.nodeStyle};
     if(fill!==undefined)next.fill=fill;
     if(stroke!==undefined)next.stroke=stroke;
+    if(patch.linePattern==="dashed")next.linePattern="dashed";
+    else if(patch.linePattern==="solid")delete next.linePattern;
     if(strokeWidth!==undefined&&strokeWidth!==(s.strokeWidth??DEFAULT_SHAPE_STROKE))next.strokeWidth=strokeWidth;
-    if(cornerRadius!==undefined&&s.shape==="rect")next.cornerRadius=cornerRadius;
+    // Keep square wireframes and fully round shapes intact when picking a built-in color.
+    if(cornerRadius!==undefined&&s.shape==="rect"&&
+        !(patch.preserveShape&&(s.cornerRadius===0||s.cornerRadius===Math.min(s.width,s.height)/2)))next.cornerRadius=cornerRadius;
     if(labelFontSize!==undefined&&labelFontSize!==(s.labelFontSize??flowLabelDefaults.shape.size))next.labelFontSize=labelFontSize;
     if(labelFontWeight===null)delete next.labelFontWeight;
     else if(labelFontWeight!==undefined)next.labelFontWeight=labelFontWeight;
@@ -47,7 +54,7 @@ export function planNodeChange(doc:BoardDocument,ids:readonly Id[],patch:NodeCha
         style.keepFill!==s.nodeStyle?.keepFill||style.textColor!==s.nodeStyle?.textColor){
       if(Object.keys(style).length)next.nodeStyle=style;else delete next.nodeStyle;
     }
-    if(next.fill!==s.fill||next.stroke!==s.stroke||next.strokeWidth!==s.strokeWidth||next.cornerRadius!==s.cornerRadius||
+    if(next.fill!==s.fill||next.stroke!==s.stroke||next.strokeWidth!==s.strokeWidth||next.cornerRadius!==s.cornerRadius||next.linePattern!==s.linePattern||
         next.labelFontSize!==s.labelFontSize||next.labelFontWeight!==s.labelFontWeight||next.labelDirection!==s.labelDirection||
         next.nodeStyle!==s.nodeStyle)result.set(id,next);
   }

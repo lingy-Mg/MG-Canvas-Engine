@@ -50,6 +50,8 @@ python -X utf8 $tool --repo . tools --op taskLink
 
 ## 批量建图与校验
 
+画原型可用 `create` 放置原生对象。无卡片内容的 `shape` 和矢量路径 `path` 可设 `linePattern: "dashed"`，省略或设为 `"solid"` 画实线。圆和胶囊用 `shape: "rect"`，令 `cornerRadius` 等于短边的一半，正圆另需宽高相等。自由分隔线用 `connector`，两个端点均为 `free`，设置 `routing: "straight"` 和 `arrow: "none"`。
+
 下面从空板创建[冬季书市](../skills/mg-canvas-diagrams/examples/linked-plan.json)。临时目录可重复运行，交付文件应另存到工作目录。
 
 ```powershell

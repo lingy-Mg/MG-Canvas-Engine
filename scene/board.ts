@@ -65,7 +65,7 @@ export type ChartRole="grid"|"track"|"value"|"guide"|"caption"|"weekend"|"active
 export type Primitive = Readonly<{summaryId?:Id;topicAlpha?:number;editorOnly?:true;topicDepth?:number;branch?:number;calendarTone?:import("./calendar-layout.ts").CalendarTone;chartRole?:ChartRole}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; dashed?:boolean; darkStrokeWidth?:number; underline?:Underline; decoration?:true; rule?:true; topicId?:Id; topicSide?:"left"|"right"; calendarHeader?:number;eventDot?:true }>
   | Readonly<Pick<TextFace,"fontFamily">&{ kind:"text"; calendarDate?:"day"|"event"|"compact"|"compactEvent"; calendarFit?:{at:Point;size:number}; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number; foldWidth?:number; shapeFill?:string }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; sampled?:true; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
@@ -241,8 +241,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       dark?:{fill:string;stroke:string;strokeWidth?:number},topic?:{topicId:Id;topicDepth:number;branch:number;topicSide?:"left"|"right"}) => {
       items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
         ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
-        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),...topic });
-      picks.push({ box:range,shape });outlineRadii.set(range,radius);
+        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),
+        ...(object.kind==="shape"&&object.linePattern==="dashed"&&{dashed:true}),...topic });
+      const half=Math.min(range.width,range.height)/2;
+      const round=shape==="rect"&&radius>=half&&object.kind==="shape"&&!isCard(object)&&!isComponentOrGantt(raw);
+      picks.push({box:range,shape,...(round&&{radius:half})});outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
@@ -509,7 +512,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     } else if(object.kind==="path"){
       const segments=pathSegments(object),pad=object.strokeWidth/2;
       const points=[segments[0].from,...segments.slice(0,object.vertices.length-1).map(s=>s.to)];
-      items.push({kind:"path",points,segments,closed:object.closed,fill:object.fill,color:object.stroke,width:object.strokeWidth});
+      items.push({kind:"path",points,segments,closed:object.closed,fill:object.fill,color:object.stroke,width:object.strokeWidth,
+        ...(object.linePattern&&{linePattern:object.linePattern})});
       picks.push({segments,hitPad:pad,filled:Boolean(object.closed&&object.fill)});
       const b=vectorBounds(segments);bounds={min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)};
     } else if(object.kind==="ink"){
@@ -559,8 +563,12 @@ function nearSegment(p:Point,a:Point,b:Point):number {
   const q=denom?Math.max(0,Math.min(1,((p.x-a.x)*x+(p.y-a.y)*y)/denom)):0;
   return Math.hypot(p.x-a.x-q*x,p.y-a.y-q*y);
 }
-function hitShape(p:Point,range:Box,shape:ShapeKind):boolean {
+function hitShape(p:Point,range:Box,shape:ShapeKind,radius=0):boolean {
   const q=worldToLocal(p,range), x=q.x/range.width,y=q.y/range.height;
+  if(radius){
+    const dx=Math.max(radius-q.x,0,q.x+radius-range.width),dy=Math.max(radius-q.y,0,q.y+radius-range.height);
+    return dx*dx+dy*dy<=radius*radius;
+  }
   if (shape === "diamond") return Math.abs(x-.5)+Math.abs(y-.5)<=.5;
   if (shape === "triangle") return y>=0 && y<=1 && Math.abs(x-.5)<=y*.5;
   return x>=0 && x<=1 && y>=0 && y<=1;
@@ -585,7 +593,7 @@ export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):Scen
     const picks=compactSection(group,zoom)?.picks??source.picks;
     for(let j=0,n=near?.length??picks.length;j<n;j++){
       const index=near?near[n-1-j]:picks.length-1-j,target=picks[index];
-      if ("box" in target ? hitShape(point,target.box,target.shape) : "ink" in target ? hitInk(target.ink,point,tolerance) :
+      if ("box" in target ? hitShape(point,target.box,target.shape,target.radius) : "ink" in target ? hitInk(target.ink,point,tolerance) :
         "segments" in target ? closestSegment(target.segments,point,tolerance+target.hitPad)!==undefined||target.filled&&insideVector(target.segments,point) : target.points.some((b,index) => index > 0 && nearSegment(point,target.points[index-1],b)<=tolerance+(target.hitPad??0)))
         return pose?.origin.transform&&"box" in target?
           {group,target:{...target,box:pose.origin.transform.box(target.box)},topicId:source.topicIds?.[index]}:
@@ -664,7 +672,11 @@ export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>,rul
           target.filled&&corners(rectangle).some(p=>insideVector(target.segments,p));
       }
       if("points" in target)return target.points.some((p,i)=>i>0&&segmentIntersectsRect(target.points[i-1],p,rectangle));
-      const {box,shape}=target,world=shapeOutlinePoints(box,shape);
+      const {box,shape,radius:r}=target;
+      // A circle or capsule is the set of points within r of its center segment.
+      if(r)return segmentDistance({from:localToWorld(point(r,r),box),
+        to:localToWorld(point(box.width-r,box.height-r),box)},rectangle,r)<=r;
+      const world=shapeOutlinePoints(box,shape);
       return world.some(p=>contains(rectangle,p))||corners(rectangle).some(p=>hitShape(p,box,shape))||
         world.some((a,i)=>segmentIntersectsRect(a,world[(i+1)%world.length],rectangle));
     });

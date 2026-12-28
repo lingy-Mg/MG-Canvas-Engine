@@ -47,6 +47,7 @@ export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragS
   const direction={x:screen.x<dragStart.x?-1:1,y:screen.y<dragStart.y?-1:1};
   const end=gridTarget(world,grid,{fixed:start,direction,minimum:min});
   const span=(n:number,minimum:number)=>Math.min(SECTION_MAX_SIZE,Math.max(minimum,Math.abs(n)));
-  const w=span(end.x-start.x,min.width),h=span(end.y-start.y,min.height);
+  let w=span(end.x-start.x,min.width),h=span(end.y-start.y,min.height);
+  if(tool==="circle")w=h=Math.max(w,h);
   return {at:{x:end.x<start.x?start.x-w:start.x,y:end.y<start.y?start.y-h:start.y},width:w,height:h};
 }

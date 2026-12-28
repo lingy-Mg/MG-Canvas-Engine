@@ -10,6 +10,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {resizable} from "../session/resize.ts";
 import {geometryArrangeGroups} from "./desktop-menus.ts";
 import {nodePresets} from "./node-presets.ts";
+import {outlineProperties,roundEnds} from "./outline-properties.ts";
 import {customFields,describeCustom,numberPresets,propertyChoice,propertySection} from "./property-choices.ts";
 import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from "./property-color.ts";
 import {liveProperties,type LiveProperties} from "./property-draft.ts";
@@ -70,6 +71,7 @@ export function nodeAppearance(editor:EditorSession,ids:readonly Id[],enabled:()
   const live=liveProperties(editor,form,enabled),doc=()=>editor.doc;
   const header=propertySection(form,tr("样式预设"));
   nodePresets(header,live,editor,ids);
+  outlineProperties(header,live,editor,ids);
   const grid=customFields(header,"node-paint",tr("自定义样式"));
   describeCustom(grid,live,()=>common(doc(),ids,s=>{
     const thickness=s.strokeWidth??DEFAULT_SHAPE_STROKE;
@@ -88,6 +90,7 @@ export function nodeAppearance(editor:EditorSession,ids:readonly Id[],enabled:()
   if(ids.every(id=>(doc().objects[id] as ShapeObject).shape==="rect")){
     const radius=live.number(grid,"radius",tr("圆角"),d=>common(d,ids,s=>s.cornerRadius),(d,cornerRadius)=>change(d,{cornerRadius}),0,undefined,false,1);
     radius.placeholder=tr("不同值");
+    roundEnds(grid,live,ids);
   }
   const toggle=propertyWidget(grid,{kind:"switch",name:"keepNodeFill",caption:tr("深色画布保留填充")}).querySelector("input")!;
   toggle.onchange=()=>live.write(toggle,"修改深色画布填充",d=>change(d,{keepFill:toggle.checked}),false);

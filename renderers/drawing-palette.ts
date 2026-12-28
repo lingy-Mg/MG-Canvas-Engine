@@ -119,7 +119,7 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
   const flat=p.outline==="flat",tinted=p.outline==="tinted",border=tinted?p.root:flat?p.rule:p.ink;
   const [tone,primary,secondary]=role==="shape"?p.branches[shapeIndex(item.fill)%p.branches.length]:groupColor(p,item);
   let fill=p.card,stroke=p.ink,weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,radius=item.radius;
-  let mark:AccentMark|undefined,dashed=false;
+  let mark:AccentMark|undefined,dashed=!!item.dashed;
   const pill=radius>=small*.45;
   if(!pill&&radius>0)radius=p.corners==="tight"?Math.min(radius,4):p.corners==="soft"?Math.min(small*.42,radius+7):radius;
   if(role==="calendar"){
@@ -166,7 +166,7 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
     const emphasis=strong(item.fill);
     fill=emphasis?p.root:p.highlighter?p.card:primary;
     stroke=tinted?(emphasis?p.root:tone):p.ink;
-    if(flat&&!clear)weight=0;
+    if(flat&&!clear&&!dashed)weight=0;
     if(p.highlighter&&!emphasis&&!clear&&small>18){
       const inset=item.shape==="rect" ? .1 : .26;
       mark=swash(w*inset,h*.54,w*(1-2*inset),h*.2,primary);
@@ -174,7 +174,7 @@ function frame(p:DrawingPalette,role:DrawingRole,item:Frame):PaintedItem{
   }else{
     fill=primary;stroke=tone;
   }
-  if(p.corners==="square"&&item.calendarTone!=="accent")radius=0;
+  if(p.corners==="square"&&item.calendarTone!=="accent"&&!(role==="shape"&&clear&&radius>=small/2))radius=0;
   if(clear){fill="transparent";mark=undefined;}
   if(weight&&p.outline==="bold")weight=Math.max(weight,Math.min(2.35,small*.13));
   if(weight&&p.outline==="fine")weight*=.84;

@@ -10,8 +10,8 @@ import {isPlainSticky} from "./card-content.ts";
 
 type FramePaint=Pick<ShapeObject,"fill"|"stroke"|"strokeWidth"|"cornerRadius">;
 type CardPaint=FramePaint&Pick<CardObject,"content">;
-type NodeStyle=FramePaint&Pick<ShapeObject,"labelFontSize"|"labelFontWeight"|"labelDirection"|"nodeStyle">;
-type PathStyle=Pick<VectorPath,"stroke"|"strokeWidth"|"fill">;
+type NodeStyle=FramePaint&Pick<ShapeObject,"labelFontSize"|"labelFontWeight"|"labelDirection"|"nodeStyle"|"linePattern">;
+type PathStyle=Pick<VectorPath,"stroke"|"strokeWidth"|"fill"|"linePattern">;
 type Brush=Pick<InkBrush,"color"|"baseWidth">;
 export type CreationStyles=Readonly<Partial<{
   text:CardPaint; sticky:CardPaint; markdown:CardPaint;
@@ -52,7 +52,7 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
         const {media:_files,...content}=item.content;
         return {[styleKey(item)!]:{...frame,content}};
       }
-      return {[item.shape]:{...frame,labelFontSize,labelFontWeight,labelDirection,nodeStyle}};
+      return {[item.shape]:{...frame,labelFontSize,labelFontWeight,labelDirection,nodeStyle,...(item.linePattern&&{linePattern:item.linePattern})}};
     }
     case "text":{
       const {fontSize,fontFamily,fontWeight,italic,align}=item;
@@ -66,7 +66,7 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
     }
     case "section":return {section:{color:item.color}};
     case "image":return {image:{shadow:item.shadow,lockAspect:item.lockAspect}};
-    case "path":return {[styleKey(item)!]:{stroke:item.stroke,strokeWidth:item.strokeWidth,fill:item.fill}};
+    case "path":return {[styleKey(item)!]:{stroke:item.stroke,strokeWidth:item.strokeWidth,fill:item.fill,...(item.linePattern&&{linePattern:item.linePattern})}};
     case "ink":return item.brushVersion===NOTE_BRUSH_VERSION?{}:{[styleKey(item)!]:{color:item.color,baseWidth:item.baseWidth}};
     case "connector":{
       const {routing,stroke,strokeWidth,linePattern,arrow,arrowhead,labelFontSize,labelFontWeight}=item;
@@ -85,6 +85,7 @@ function validStyle(key:StyleKey,v:Fields){
   const labels=["labelFontSize","labelFontWeight"];
   const label=()=>!("labelFontSize" in v&&!validFlowLabelSize(v.labelFontSize)||"labelFontWeight" in v&&!isTextWeight(v.labelFontWeight));
   const frame=["fill","stroke","strokeWidth","cornerRadius"];
+  const pattern=()=>!("linePattern" in v)||oneOf(v.linePattern,["solid","dashed"]);
   const paint=()=>(v.fill==="transparent"||isHexPaint(v.fill))&&isHexPaint(v.stroke)&&
     (!("strokeWidth" in v)||range(v.strokeWidth,0,MAX_SHAPE_STROKE))&&range(v.cornerRadius,0,1e6);
   switch(key){
@@ -92,7 +93,7 @@ function validStyle(key:StyleKey,v:Fields){
       return only(...frame,"content")&&paint()&&validCardStyle(v.content)&&!v.content.media&&v.content.kind===(key==="markdown"?"markdown":"sticky")&&
         (key==="text"?v.fill==="transparent"&&v.strokeWidth===0:key==="markdown"||v.fill!=="transparent");
     case "rect":case "diamond":case "triangle":
-      return only(...frame,...labels,"labelDirection","nodeStyle")&&paint()&&label()&&
+      return only(...frame,...labels,"labelDirection","nodeStyle","linePattern")&&pattern()&&paint()&&label()&&
         (!("labelDirection" in v)||isFlowLabelDirection(v.labelDirection))&&(!("nodeStyle" in v)||isFlowNodeStyle(v.nodeStyle));
     case "image":return only("shadow","lockAspect")&&Object.values(v).every(value=>value===false);
     case "table":return validCellStyle(v);
@@ -102,7 +103,7 @@ function validStyle(key:StyleKey,v:Fields){
       (!("skin" in v)||oneOf(v.skin,["rounded","square","capsule"]))&&(!("spacing" in v)||range(v.spacing,4,80))&&(!("scale" in v)||range(v.scale,.5,2));
     case "pen":case "pencil":case "fountain":case "brush":case "marker":case "highlighter":
       return only("color","baseWidth")&&validInkBrush(v as Brush);
-    case "path":case "closedPath":return only("stroke","strokeWidth","fill")&&isHexPaint(v.stroke)&&range(v.strokeWidth,.25,MAX_PATH_STROKE)&&
+    case "path":case "closedPath":return only("stroke","strokeWidth","fill","linePattern")&&pattern()&&isHexPaint(v.stroke)&&range(v.strokeWidth,.25,MAX_PATH_STROKE)&&
       (!("fill" in v)||key==="closedPath"&&isHexPaint(v.fill));
     case "connector":return only("routing","stroke","strokeWidth","arrow","linePattern","arrowhead",...labels)&&label()&&
       isHexPaint(v.stroke)&&(!("strokeWidth" in v)||range(v.strokeWidth,.25,MAX_CONNECTOR_STROKE))&&

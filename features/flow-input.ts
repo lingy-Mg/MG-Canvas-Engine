@@ -8,11 +8,12 @@ import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, c
 import {hasShapePorts,pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
 import {placementBox,placementDragged} from "./placement.ts";
+import {isBasicShape,placementStyle,wirePaint} from "./flow.ts";
 import {directionalTarget,endpointTarget} from "./flow-target.ts";
 import {dependentLines,objectTarget} from "./object-snap.ts";
 import type { ConnectorPaint, DropNode, FlowHandle, NewLineStyle, Preset } from "./flow.ts";
 
-export const shapeModes=["process","decision","triangle","line","arrow"] as const;
+export const shapeModes=["rectangle","circle","triangle","capsule","solid","dashed","process","decision","line","arrow"] as const;
 export type FlowMode=typeof shapeModes[number]|"connect";
 export type ConnectionOptions=Readonly<{
   snap:boolean; routing:"auto"|Connector["routing"]; arrow:Connector["arrow"];
@@ -40,6 +41,17 @@ const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const dragMoved=(from:Point,to:Point,type:string)=>distance(from,to)>=(type==="touch"?9:3);
 function shapeOutline(box:Pick<Box,"at"|"width"|"height">,preset:Preset):Point[]{
   const {x,y}=box.at,w=box.width,h=box.height;
+  if(preset==="circle"||preset==="capsule"){
+    const r=Math.min(w,h)/2,points:Point[]=[];
+    for(let side=0;side<4;side++){
+      const cx=side===0||side===3?w-r:r,cy=side<2?h-r:r;
+      for(let i=0;i<=8;i++){
+        const angle=(side+i/8)*Math.PI/2;
+        points.push({x:x+cx+r*Math.cos(angle),y:y+cy+r*Math.sin(angle)});
+      }
+    }
+    return [...points,points[0]];
+  }
   const corners=preset==="decision"?[[x+w/2,y],[x+w,y+h/2],[x+w/2,y+h],[x,y+h/2]]:
     preset==="triangle"?[[x+w/2,y],[x+w,y+h],[x,y+h]]:
     [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
@@ -49,6 +61,17 @@ function shapeOutline(box:Pick<Box,"at"|"width"|"height">,preset:Preset):Point[]
 /** Gesture state, no DOM and no document edits before a completed gesture. */
 export class FlowInput {
   mode:Preset|"connect"|undefined;
+  private basicLine?:ShapeObject["linePattern"];
+  private lastPlacement?:readonly Id[];
+  private pattern?:ShapeObject["linePattern"];
+  get paletteTool(){return this.basicLine??this.shapeTool;}
+  get paletteOpen(){return !!this.paletteTool||this.lastPlacement===this.editor.selectedIds;}
+  get outlinePattern(){
+    return this.pattern??(this.shapeTool&&placementStyle(this.shapeTool,this.editor.creationStyles).linePattern)??"solid";
+  }
+  togglePattern(){
+    if(!this.working)this.pattern=this.outlinePattern==="solid"?"dashed":"solid";
+  }
   private settings=defaults;
   get options(){return this.settings;}
   get freeDrawing(){return this.mode==="connect"&&!this.settings.snap;}
@@ -76,6 +99,13 @@ export class FlowInput {
   }
   setMode(mode?:FlowMode){
     this.cancel();
+    this.lastPlacement=undefined;
+    this.basicLine=mode==="solid"||mode==="dashed"?mode:undefined;
+    if(mode==="solid"||mode==="dashed"){
+      this.mode="connect";
+      this.settings={...defaults,snap:false,routing:"straight",arrow:"none",linePattern:mode};
+      return;
+    }
     const shortcut=mode==="arrow"||mode==="line";
     this.mode=shortcut?"connect":mode;
     const base=this.connectionDefaults();
@@ -89,7 +119,7 @@ export class FlowInput {
   private startLine(from:Endpoint):Extract<Action,{kind:"new"}>{
     const {routing,arrow,arrowhead,linePattern}=this.mode==="connect"?this.settings:this.connectionDefaults();
     const saved=this.editor.creationStyles.connector;
-    const base:Omit<NewLineStyle,"routing"|"arrow">=saved??(arrow==="none"?{stroke:"#617797"}:{stroke:connectorOrange,strokeWidth:2.5});
+    const base:Omit<NewLineStyle,"routing"|"arrow">=saved??(arrow==="none"?{stroke:this.basicLine?wirePaint.stroke:"#617797"}:{stroke:connectorOrange,strokeWidth:2.5});
     const {linePattern:_pattern,arrowhead:_head,...paint}=base;
     const style:NewLineStyle={
       ...paint,
@@ -103,7 +133,11 @@ export class FlowInput {
   cancelPointer(){
     this.pointer=undefined;this.focusedPin=undefined;this.clearHover();
   }
-  cancel(clearMode=false){this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;this.hovered=undefined;this.touch=this.pen=this.overGrip=false;if(clearMode)this.mode=undefined;}
+  cancel(clearMode=false){
+    this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;
+    this.hovered=undefined;this.touch=this.pen=this.overGrip=false;
+    if(clearMode){this.mode=undefined;this.basicLine=undefined;this.lastPlacement=undefined;}
+  }
   clearHover(){if(!this.pointer){this.screen=undefined;this.hovered=undefined;}}
   get drop():ConnectionDrop|undefined{
     const drop=this.released;
@@ -277,6 +311,7 @@ export class FlowInput {
     let action=this.pending;
     if(!action){
       if(isFlowPreset(this.mode))action={kind:"shape",preset:this.mode,generation};
+      else if(this.basicLine)action=this.startLine(free(world));
       else{
         const port=!this.freeDrawing&&this.port(screen,touch,this.sourceIds(),true);
         const handle=this.handle(screen,touch);
@@ -322,8 +357,10 @@ export class FlowInput {
     if(action.kind==="shape"){
       const dragged=pointer.dragged||placementDragged(start,screen);
       const bounds=placementBox(action.preset,screen,this.editor.camera,dragged?start:undefined,this.editor.activeGrid);
-      createFlowNode(this.editor,action.preset,world,{...bounds,rotation:0});
-      this.setMode();return true;
+      const placed=createFlowNode(this.editor,action.preset,world,{...bounds,rotation:0},this.pattern);
+      this.setMode();
+      if(placed&&isBasicShape(action.preset))this.lastPlacement=this.editor.selectedIds;
+      return true;
     }
     if(action.kind==="waypoint"){
       if(moved&&this.selectedWaypoint&&setWaypoint(this.editor,action.id,action.index,world))this.selectWaypoint(action.id,action.index);
@@ -341,7 +378,11 @@ export class FlowInput {
       this.released={from:action.from,point:world,style:action.style,history:this.editor.history,generation:action.generation};
     }
     else{
-      connectFlow(this.editor,action.from,target.end,action.style,target.autoTarget);
+      const placed=connectFlow(this.editor,action.from,target.end,action.style,target.autoTarget);
+      if(placed&&this.basicLine){
+        this.setMode();
+        this.lastPlacement=this.editor.selectedIds;
+      }
       this.clearHover();
     }
     return true;

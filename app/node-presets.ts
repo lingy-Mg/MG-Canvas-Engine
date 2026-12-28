@@ -17,15 +17,16 @@ const palette:readonly [string,NodePaint][]=localized(()=>([
 function readPaints():NodePaint[]{
   try{
     const value=JSON.parse(localStorage.getItem(key)??"[]");
-    return Array.isArray(value)?value.filter(validNodePaint).map(({fill,stroke,strokeWidth,cornerRadius,keepFill})=>
-      ({fill,stroke,strokeWidth,cornerRadius,keepFill})):[];
+    return Array.isArray(value)?value.filter(validNodePaint).map(({fill,stroke,strokeWidth,cornerRadius,keepFill,linePattern})=>
+      ({fill,stroke,strokeWidth,cornerRadius,keepFill,linePattern})):[];
   }catch{return [];}
 }
-function matches(item:ShapeObject,p:NodePaint){
+function matches(item:ShapeObject,p:NodePaint,builtin=false){
   const current=nodePaint(item);
   return current.fill.toLowerCase()===p.fill.toLowerCase()&&current.stroke.toLowerCase()===p.stroke.toLowerCase()&&
-    current.strokeWidth===p.strokeWidth&&current.keepFill===p.keepFill&&
-    (item.shape!=="rect"||p.cornerRadius===undefined||item.cornerRadius===p.cornerRadius);
+    current.strokeWidth===p.strokeWidth&&current.keepFill===p.keepFill&&(builtin||(current.linePattern??"solid")===(p.linePattern??"solid"))&&
+    (builtin&&(item.cornerRadius===0||item.cornerRadius===Math.min(item.width,item.height)/2)||
+      item.shape!=="rect"||p.cornerRadius===undefined||item.cornerRadius===p.cornerRadius);
 }
 
 /** Saved paints are local UI preferences. Reapplying a preset copies values, never references a library entry. */
@@ -41,8 +42,8 @@ export function nodePresets(grid:HTMLElement,live:LiveProperties,editor:EditorSe
     const nodes=selected(editor.doc),first=nodePaint(nodes[0]);
     let exists=false;
     for(const [button,paint] of buttons){
-      const active=nodes.every(item=>matches(item,paint));
-      if(active)exists=true;
+      const active=nodes.every(item=>matches(item,paint,palette.some(([,p])=>p===paint)));
+      if(active&&nodes.every(item=>matches(item,paint)))exists=true;
       button.setAttribute("aria-pressed",String(active));
     }
     save.disabled=exists||!validNodePaint(first)||!nodes.every(item=>matches(item,first));
@@ -61,10 +62,12 @@ export function nodePresets(grid:HTMLElement,live:LiveProperties,editor:EditorSe
       button.setAttribute("aria-label",label);button.title=label+" · "+p.fill+" / "+p.stroke;
       const sample=document.createElement("span");sample.textContent=label;
       sample.style.backgroundColor=p.fill;sample.style.borderColor=p.stroke;
+      if(p.linePattern==="dashed")sample.style.borderStyle="dashed";
       sample.style.borderWidth=Math.min(4,p.strokeWidth)+"px";sample.style.borderRadius=Math.min(16,p.cornerRadius??5)+"px";
       if(p.fill!=="transparent")sample.style.color=diagramInk(p.fill,"light");
       button.append(sample);slot.append(button);tray.append(slot);buttons.set(button,p);
-      button.onclick=()=>live.write(button,tr("应用节点样式"),d=>planNodeChange(d,ids,p),false);
+      button.onclick=()=>live.write(button,tr("应用节点样式"),d=>
+        planNodeChange(d,ids,index===undefined?{...p,preserveShape:true}:{...p,linePattern:p.linePattern??"solid"}),false);
       if(index!==undefined){
         const remove=document.createElement("button");remove.type="button";remove.className="delete-paint";
         remove.textContent="×";remove.title=tr("删除预设 ")+label;remove.setAttribute("aria-label",remove.title);

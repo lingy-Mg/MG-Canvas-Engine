@@ -93,6 +93,7 @@ import {contentAppearance,tableStructure} from "./content-appearance.ts";
 import {mindTarget,tableTarget,type PropertyTarget} from "./property-target.ts";
 import {branchSelection} from "../features/mindmap-branches.ts";
 import { selectionProperties } from "./selection-properties.ts";
+import {canStyleOutline,commonOutline,planOutline} from "../features/selection-appearance.ts";
 import {bindTouchMenu} from "./touch-menu.ts";
 import {imageProperties} from "./image-properties.ts";
 import {imageCompanion} from "../session/image-properties.ts";
@@ -213,7 +214,7 @@ import {DownstreamAction} from "./downstream-action.ts";
 import { addDownstream } from "../features/flow-keyboard.ts";
 import { FlowInput,shapeModes } from "../features/flow-input.ts";
 import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
-import type { DropNode } from "../features/flow.ts";
+import {isBasicShape,type DropNode} from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removedEndpointPatches, removeWaypoint, setWaypoint, styleConnector, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishSchedule,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,parseTopicOutline,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
@@ -1561,6 +1562,18 @@ function updateSelectionControls(change?:ChangeSet) {
   // Lite does not need to construct the full property forms for every
   // selection. Keep the image controls, which also own aspect-ratio behavior.
   if(lite()&&item?.kind!=="image"&&!isWeb(item)){
+    const ids=editor.selectedIds;
+    if(!textOverlay.active&&!editor.selectionLocked&&ids.length&&ids.every(id=>{
+      const obj=editor.doc.objects[id];return !professionalObject(obj)&&canStyleOutline(obj);
+    })){
+      const buttonHost=node("span"),pattern=commonOutline(editor.doc,ids)==="dashed"?"solid":"dashed";
+      actionButton(buttonHost,inside,pattern==="dashed"?tr("虚线"):tr("实线"),()=>{
+        if(!enabled()||editor.busy||editor.selectedIds!==ids||editor.selectionLocked)return;
+        const changed=planOutline(editor.doc,ids,pattern);
+        if(changed?.size)editor.commitEdit({label:"修改线型",patches:Array.from(changed.values(),value=>({op:"putObject" as const,value}))},editor.generation);
+      });
+      direct.push(buttonHost);
+    }
     if(!textOverlay.active&&item&&!editor.selectionLocked&&!professionalObject(item)){
       if(item.kind==="mindmap"){
         const form=node("form",undefined,"mind-style");
@@ -2228,6 +2241,7 @@ function updateChrome() {
   else if(inkArmed&&!inkTools.eraser&&!inkTools.laser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
   else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
+  placement.setOutline(flow.shapeTool?flow.outlinePattern:undefined);
   syncEditingTarget();
   inspectorDraft?.syncMode?.();
   desktopProperties?.syncVisibility();
@@ -2264,18 +2278,19 @@ function updateChrome() {
   setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!stickers.armed&&!mind.armed&&(desktop||!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
-  setPressed("tool-connect",flow.mode==="connect");
-  ui.patch("connect-tools",{hidden:flow.mode!=="connect"||textOverlay.active});
+  setPressed("tool-connect",flow.mode==="connect"&&!flow.paletteTool);
+  ui.patch("connect-tools",{hidden:flow.mode!=="connect"||!!flow.paletteTool||textOverlay.active});
   if(flow.mode==="connect"){
     const opts=flow.options,disabled=flow.working;
     ui.patch("connect-snap",{selected:opts.snap,disabled});
     for(const [key] of connectionMenus)ui.patch("connect-"+key,{value:opts[key],disabled:disabled||key==="arrowhead"&&opts.arrow==="none"});
   }
-  const choosingShape=Boolean(flow.shapeTool);
+  const choosingShape=flow.paletteOpen&&!textOverlay.active&&!mind.armed&&!textArmed&&!inkArmed&&!paths.mode;
   ui.patch(lite()?"shape-stickers":"tool-stickers",{selected:!!stickers.armed,"aria-expanded":stickers.visible});
   ui.patch("tool-shapes",{selected:choosingShape,"aria-expanded":choosingShape});
   ui.patch("shape-palette",{hidden:!choosingShape});
-  for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
+  for(const kind of shapeModes)setPressed("shape-"+kind,flow.paletteTool===kind);
+  setPressed("shape-outline",flow.outlinePattern==="dashed");
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected,layoutRef=mind.armed?undefined:focused??gridOwner(),map=layoutRef&&getMap(editor,layoutRef.mapId);
   const topic=map&&focused?map.topics[focused.topicId]:undefined;
@@ -2351,7 +2366,7 @@ function updateChrome() {
     flow.pointer?.action.kind==="waypoint"?chromeText.waypoint+keyHint("cancel",chromeText.cancel):
     selectedPin?chromeText.selectedPoint+(selectedPin.index+1)+keyHint("delete",chromeText.remove)+keyHint("cancel",chromeText.deselect):
     flow.freeDrawing&&flow.options.arrow==="end"?chromeText.arrow+keyHint("cancel",chromeText.exit):
-    flow.freeDrawing&&flow.options.arrow==="none"&&flow.options.routing==="auto"?chromeText.line:
+    flow.freeDrawing&&flow.options.arrow==="none"&&(flow.options.routing==="auto"||flow.paletteTool)?chromeText.line:
     flow.freeDrawing?chromeText.connect+keyHint("cancel",chromeText.exit):
     flow.mode==="connect"?(flow.options.arrow==="end"?chromeText.arrowDrag:chromeText.twoEnds)+chromeText.edges+keyHint("cancel",chromeText.exit):
     flow.mode?chromeText.drawShape:
@@ -4559,7 +4574,7 @@ listen(canvas,"pointerup",event=>{
     // Pointer capture routes the release here even when a control covers the canvas.
     flow.cancel();updateChrome();invalidate();return;
   }
-  const placingShape=lite()&&linkAction==="shape"?editor.doc:undefined;
+  const placingShape=lite()&&linkAction==="shape"&&!isBasicShape(flow.shapeTool)?editor.doc:undefined;
   if(flow.up(event.pointerId,p)){
     if(placingShape&&editor.selection&&!placingShape.objects[editor.selection]){
       const placed=editor.doc.objects[editor.selection];
@@ -6298,7 +6313,8 @@ listen(document,"keydown",event=>{
     if(textArmed)armText(false);
     else if(mind.pointer){mind.cancelPointer();refreshMind();}
     else if(mind.armed||mind.active)exitMind();
-    else if(flow.mode||flow.working)setFlowMode();
+    else if(flow.paletteTool&&flow.working){flow.cancel();updateChrome();invalidate();}
+    else if(flow.mode||flow.working||flow.paletteOpen)setFlowMode();
     else if(editor.busy)editor.cancel();
     else if(onCanvas&&event.key==="Escape"&&(zen||ui.control("fullscreen").read()["aria-pressed"])){
       if(!event.repeat)leaveZenView();
@@ -6369,7 +6385,7 @@ function duplicateSelection(){
 ui.on("tool-select","click",activateSelectionTool);
 function activateHandTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("hand");}
 ui.on("tool-hand","click",activateHandTool);
-ui.on("tool-connect","click",()=>setFlowMode(flow.mode==="connect"?undefined:"connect"));
+ui.on("tool-connect","click",()=>setFlowMode(flow.mode==="connect"&&!flow.paletteTool?undefined:"connect"));
 ui.on("connect-snap","click",()=>{
   flow.configure({snap:!flow.options.snap});updateChrome();invalidate();
 });
@@ -6382,7 +6398,7 @@ for(const [key,,values] of connectionMenus)ui.on("connect-"+key,"change",event=>
   updateChrome();invalidate();
 });
 ui.on("tool-shapes","click",()=>{
-  setFlowMode(flow.shapeTool?undefined:"process");
+  setFlowMode(flow.paletteOpen?undefined:"process");
   canvas.focus({preventScroll:true});
 });
 for(const id of ["tool-stickers","shape-stickers"])ui.on(id,"click",()=>{
@@ -6393,6 +6409,9 @@ for(const id of ["tool-stickers","shape-stickers"])ui.on(id,"click",()=>{
 });
 for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
   setFlowMode(mode);canvas.focus({preventScroll:true});
+});
+ui.on("shape-outline","click",()=>{
+  flow.togglePattern();updateChrome();invalidate();canvas.focus({preventScroll:true});
 });
 function setFlowMode(mode?:FlowMode){
   if(mode)stickers.dismiss();else stickers.setArmed();

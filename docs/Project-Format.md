@@ -158,6 +158,8 @@ Web 组件沿用 `attachment` 的尺寸和附件资源，增加可选 `web` 字�
 
 连线的 `from` 和 `to` 还可以绑定到对象上的具体位置。用 `{"kind":"anchor","objectId":"note","relative":{"x":1,"y":0.25}}` 指向便签右边缘从上往下四分之一处。带宽高的对象按旋转前的局部框计算，两个比例均在 0 到 1 之间。路径和笔迹的 `relative` 则是相对其 `at` 的世界坐标偏移量。用 `{"kind":"anchor","objectId":"line","along":0.5}` 指向另一条线按实际走线长度计算的中点，`along` 范围为 0 到 1。禁止引用自身或循环引用。每个绑定端点只使用 `portId`、`relative`、`along` 中的一种。旧工程的端口和自由端保持原样，含新绑定的工程需用支持该功能的版本打开。
 
+普通图形（无卡片内容的 `shape`）和矢量路径（`path`）的可选字段 `linePattern` 取 `solid` 或 `dashed`，省略时为实线。ZIP 和易读 JSON 直接保存对象字段，兼容 JSON 在顶层 `outlinePatterns` 中按对象 ID 保存，旧版按实线显示。圆形和胶囊沿用 `rect`，圆角为短边一半，圆形宽高相等。
+
 连线的 `arrow` 可设为 `none`、`start`、`end` 或 `both`。`linePattern` 可选 `solid`（默认实线）、`dashed`（虚线）、`dotted`（点线）或 `dashDot`（点划线）。`arrowhead` 可选 `triangle`（默认实心）、`open`（开放）、`stealth`（燕尾）或 `diamond`（菱形）。ZIP 和易读 JSON 在连线对象上保存线型和箭头形状。兼容 JSON 将两项放在顶层 `connectorStyles` 中，以连线 ID 为键，旧版可按实线和实心箭头显示。
 
 普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。

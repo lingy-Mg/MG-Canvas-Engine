@@ -7,6 +7,7 @@ import type {WorkspaceTheme} from "../platform/theme.ts";
 import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
+import {outlineProperties} from "./outline-properties.ts";
 import {topicAppearanceControls} from "./topic-properties.ts";
 import {mindFontSlot} from "./mind-inspector.ts";
 
@@ -29,6 +30,7 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
   const original=model(editor.doc);
   if(!original.fields.length)return live;
   const grid=propertySection(form,tr("共同外观"));
+  outlineProperties(grid,live,editor,editor.selectedIds);
   for(const field of original.fields){
     const read=(d:BoardDocument)=>model(d).fields.find(f=>f.key===field.key)?.value;
     const change=(d:BoardDocument,value:string|number)=>model(d).plan(new Map([[field.key,value]]));

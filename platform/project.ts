@@ -289,6 +289,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const topicAlignments:TopicValues<TextObject["align"]>=Object.create(null);
   const flowNotes:Record<Id,string>=Object.create(null);
   const connectorStyles:Record<Id,Pick<Connector,"linePattern"|"arrowhead">>=Object.create(null);
+  const outlinePatterns:Record<Id,NonNullable<ShapeObject["linePattern"]>>=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
@@ -298,6 +299,10 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   const document=projectObjects(doc,object=>{
     let item=object;
     // Older readers reject unknown object fields even in v9+ documents.
+    if((item.kind==="shape"||item.kind==="path")&&item.linePattern){
+      const {linePattern,...base}=item;
+      outlinePatterns[item.id]=linePattern;item=base;
+    }
     if(item.kind==="shape"&&item.imageSettings){
       const {imageSettings,imageFrame,...base}=item;
       flowImages[item.id]={imageSettings,imageFrame};item=base;
@@ -371,6 +376,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
     ...(Object.keys(connectorStyles).length?{connectorStyles}:{}),
+    ...(Object.keys(outlinePatterns).length?{outlinePatterns}:{}),
     ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(flowNodeStyles).length?{flowNodeStyles}:{}),
@@ -432,7 +438,8 @@ export function decodeProject(json:string):ProjectPackage {
   const aligned=unpackTopicField(noted,"topicAlignments" in data?data.topicAlignments:undefined,"align",isTextAlign,"工程中的主题文字对齐无效。");
   const pictured=unpackTopicField(aligned,"topicImages" in data?data.topicImages:undefined,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
   const shapes=unpackFlowImages(pictured,"flowImages" in data?data.flowImages:undefined);
-  const lines=unpackConnectorStyles(shapes,"connectorStyles" in data?data.connectorStyles:undefined);
+  const outlines=unpackOutlinePatterns(shapes,"outlinePatterns" in data?data.outlinePatterns:undefined);
+  const lines=unpackConnectorStyles(outlines,"connectorStyles" in data?data.connectorStyles:undefined);
   const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
 }
@@ -450,6 +457,18 @@ function unpackFlowImages(doc:BoardDocument,stored:unknown):BoardDocument{
   const next={...doc,objects};
   assertDocument(next);
   return freezeData(next);
+}
+function unpackOutlinePatterns(doc:BoardDocument,patterns:unknown):BoardDocument{
+  if(patterns===undefined)return doc;
+  if(!isRecord(patterns))throw new Error("工程中的轮廓线型无效。");
+  const objects={...doc.objects};
+  for(const [id,linePattern] of Object.entries(patterns)){
+    const item=objectById(doc,id);
+    if(!item||item.kind!=="shape"&&item.kind!=="path"||isCard(item)||linePattern!=="solid"&&linePattern!=="dashed"||
+        item.linePattern&&item.linePattern!==linePattern)throw new Error("工程中的轮廓线型或对象引用无效。");
+    objects[id]={...item,linePattern};
+  }
+  return freezeData({...doc,objects});
 }
 function unpackConnectorStyles(doc:BoardDocument,styles:unknown):BoardDocument{
   if(styles===undefined)return doc;

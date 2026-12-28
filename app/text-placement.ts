@@ -6,7 +6,7 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {cardPadding,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
-import {flowPresets,isFlowPreset} from "../features/flow.ts";
+import {flowPresets,isFlowPreset,placementStyle} from "../features/flow.ts";
 import {nibScale,type InkBrush} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
 import {measureMindRoot,mindPlacement,placementBox} from "../features/placement.ts";
@@ -40,9 +40,8 @@ type PreviewTool=PlacementTool|"connector"|"path"|"ink";
 function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
   if(tool==="mind")return mindPlacement();
   if(isFlowPreset(tool)){
-    const {label,cornerRadius}=flowPresets[tool],{size,weight}=flowLabelDefaults.shape;
-    const style=styles[flowPresets[tool].shape];
-    return {label,radius:style?.cornerRadius??cornerRadius,fontSize:style?.labelFontSize??size,weight:style?.labelFontWeight??weight};
+    const style=placementStyle(tool,styles),{size,weight}=flowLabelDefaults.shape;
+    return {label:style.label,radius:style.cornerRadius,fontSize:style.labelFontSize??size,weight:style.labelFontWeight??weight};
   }
   if(tool==="sticky"||tool==="markdown"){
     const style=styles[tool==="sticky"&&plain?"text":tool];
@@ -125,7 +124,7 @@ export class PlacementPreview{
   private colors(){
     const {tool,theme}=this,style=this.frame.style;
     const palette=canvasThemes[theme];
-    const shape=isFlowPreset(tool)?{...flowPresets[tool],...this.styles[flowPresets[tool].shape]}:undefined;
+    const shape=isFlowPreset(tool)?placementStyle(tool,this.styles):undefined;
     const paint=tool==="mind"?mindPalette(this.styles.mindmap?.theme??mindPlacement().theme,theme).root:
       shape?(theme==="dark"?darkFlowPaint(shape):shape):undefined;
     style.fill=paint?.fill??"";
@@ -154,6 +153,11 @@ export class PlacementPreview{
     delete this.frame.dataset.hint;
   }
   get active(){return Boolean(this.tool);}
+  setOutline(pattern?:"solid"|"dashed"){
+    if(this.frame.dataset.outline===pattern)return;
+    if(pattern)this.frame.dataset.outline=pattern;
+    else delete this.frame.dataset.outline;
+  }
   get stickyTool(){return this.color==="transparent"?"text":"sticky";}
   arm(tool?:PreviewTool,brush?:InkBrush){
     if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth&&brush?.brushVersion===this.brush?.brushVersion)return;
@@ -178,7 +182,7 @@ export class PlacementPreview{
     style.width=px(width);style.height=px(height);
     const content=tool==="mind"&&this.mindRoot?this.mindRoot:frameContent(tool,this.styles,this.color==="transparent");
     if(content.label)this.frame.dataset.hint=content.label;
-    const radius=Math.min(width/2,height/2,content.radius);
+    const radius=tool==="circle"||tool==="capsule"?Math.min(width,height)/2:Math.min(width/2,height/2,content.radius);
     style.borderRadius=px(radius);
     this.rounded?.setAttribute("rx",String(100*radius/width));
     this.rounded?.setAttribute("ry",String(100*radius/height));

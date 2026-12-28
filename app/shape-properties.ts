@@ -7,6 +7,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {fillPresets,liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
+import {outlineProperties,roundEnds} from "./outline-properties.ts";
 
 export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()=>boolean){
   const form=document.createElement("form");form.className="transform";form.dataset.shapeProperties="true";
@@ -23,7 +24,11 @@ export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()
       (d,color)=>paint(d,{[field]:color}),field==="stroke"?tr("边框"):"");
   }
   live.number(appearance,"strokeWidth",tr("描边粗细"),d=>shape(d).strokeWidth??DEFAULT_SHAPE_STROKE,(d,n)=>paint(d,{strokeWidth:n}),0,MAX_SHAPE_STROKE);
-  if(item.shape==="rect")live.number(appearance,"radius",tr("圆角"),d=>shape(d).cornerRadius,(d,radius)=>paint(d,{radius}),0);
+  outlineProperties(appearance,live,editor,[item.id]);
+  if(item.shape==="rect"){
+    live.number(appearance,"radius",tr("圆角"),d=>shape(d).cornerRadius,(d,radius)=>paint(d,{radius}),0);
+    roundEnds(appearance,live,[item.id]);
+  }
   colorField("fill");colorField("stroke");
   return live;
 }
