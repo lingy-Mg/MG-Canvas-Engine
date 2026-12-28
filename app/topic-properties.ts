@@ -25,7 +25,7 @@ import {fillPresets,propertyColor,liveSwatches,strokePresets} from "./property-c
 import type {ObjectSection} from "./text-format-bar.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
 import {mindFontSlot,mindGroup,mindPair} from "./mind-inspector.ts";
-import {visibleDepthChoice} from "./mind-inspector-state.ts";
+import {mindDepthState} from "./mind-inspector-state.ts";
 
 // Keep typed values local until committed. A canceled or invalid draft must
 // never override a mixed selection or create an undo step.
@@ -51,25 +51,64 @@ function levelControls(editor:EditorSession,map:MindMap,live:LiveProperties,body
   if(!topic.childIds.length)return;
   const section=document.createElement("div");section.className="mind-levels";body.append(section);
   const field=document.createElement("div");field.className="transform-fields appearance-fields";section.append(field);
-  const input=propertyWidget(field,{kind:"select",name:"mindDepth",caption:tr("展开层级"),
-    values:[["",tr("自定义展开")],["0",tr("仅本主题")],["1",tr("显示一级分支")],["2",tr("显示两级分支")],
-      ["3",tr("显示三级分支")],["all",tr("全部展开")]]}).querySelector("select")!;
+  let state=mindDepthState(map,topic.id),topics=map.topics;
+  const presets=[tr("仅本主题"),tr("显示一级分支"),tr("显示两级分支"),tr("显示三级分支")];
+  const levelName=(n:number)=>presets[n]??(englishMode?`${n} levels`:`显示 ${n} 级分支`);
+  // A final cut at the last leaf is identical to "Expand all". Deep outlines
+  // use a numeric draft instead of building one DOM option per generation.
+  const limit=Math.min(state.deepest-1,12);
+  const values:[string,string][]=[["",tr("自定义展开")]];
+  for(let i=0;i<=limit;i++)values.push([String(i),levelName(i)]);
+  if(state.deepest>limit+1){
+    if(Number(state.choice)>limit)values.push([state.choice,levelName(Number(state.choice))]);
+    values.push(["custom",tr("指定层级")+"…"]);
+  }
+  values.push(["all",tr("全部展开")]);
+  const control=propertyWidget(field,{kind:"select",name:"mindDepth",caption:tr("展开层级"),values});
+  const input=control.querySelector("select")!,count=document.createElement("small");
+  count.className="mi-depth-count";control.querySelector("span")!.append(count);
   input.options[0].disabled=true;
-  live.watch(()=>{input.value=visibleDepthChoice(editor.doc.objects[map.id] as MindMap,topic.id);});
+  const sync=()=>{
+    const current=editor.doc.objects[map.id] as MindMap;
+    if(topics!==current.topics){topics=current.topics;state=mindDepthState(current,topic.id);}
+    input.options[0].hidden=state.choice!=="";
+    input.value=state.choice;
+    const ratio=state.visible+"/"+state.total;
+    count.textContent=englishMode?ratio+" visible":"可见 "+ratio;
+    count.title=tr("可见主题")+" "+ratio;
+    input.setAttribute("aria-description",count.title);
+  };
+  live.watch(sync);
   const run=(label:string,change:(m:MindMap)=>MindMap)=>{
     if(!live.current())return;
     const current=editor.doc.objects[map.id] as MindMap,next=change(current);
     if(current!==next&&editor.commitEdit({label,patches:[{op:"putObject",value:next}]},editor.generation))reveal(ref);
   };
+  function apply(depth:number|undefined){
+    run(tr("展开层级"),m=>withVisibleDepth(m,topic.id,depth));
+    if(live.current())sync();
+  }
+  if(state.deepest>limit+1){
+    const range="0–"+state.deepest;
+    const customRow=propertyWidget(field,{kind:"number",name:"mindExactDepth",caption:tr("指定层级"),min:0,max:state.deepest});
+    const custom=customRow.querySelector("input")!;
+    custom.placeholder=range;custom.inputMode="numeric";customRow.hidden=true;
+    mindDraftField(live,custom,()=>{
+      if(custom.validity.valid&&Number.isSafeInteger(custom.valueAsNumber))apply(custom.valueAsNumber);
+    },()=>{customRow.hidden=true;control.hidden=false;sync();});
+    input.addEventListener("change",()=>{
+      if(input.value!=="custom"||!live.current())return;
+      custom.value="";control.hidden=true;customRow.hidden=false;custom.focus();
+    });
+  }
   input.addEventListener("change",()=>{
-    const depth=input.value;
-    if(depth)run(tr("展开层级"),m=>withVisibleDepth(m,topic.id,depth==="all"?undefined:Number(depth)));
-    if(live.current())input.value=visibleDepthChoice(editor.doc.objects[map.id] as MindMap,topic.id);
+    if(input.value&&input.value!=="custom")apply(input.value==="all"?undefined:Number(input.value));
   });
   const layout=ref.topicId===map.rootId?map.layout:topic.branchStructure?.layout;
   if(isDirectionalMindLayout(layout)&&topic.childIds.length>=2){
-    propertyWidget(section,{kind:"action",label:tr("均衡两侧"),title:tr("按分支高度分配左右位置，保持大纲顺序"),
-      run:()=>run(tr("均衡两侧"),m=>withBalancedSides(m,topic.id))}).dataset.topicAction="balance";
+    const label=layout==="balanced"?tr("均衡两侧"):tr("切换为双向并均衡");
+    propertyWidget(section,{kind:"action",label,title:label+" · "+tr("按分支高度分配左右位置，保持大纲顺序"),
+      run:()=>run(label,m=>withBalancedSides(m,topic.id))}).dataset.topicAction="balance";
   }
 }
 
@@ -158,7 +197,7 @@ function mindLayoutAdjustments(editor:EditorSession,map:MindMap,live:LivePropert
 function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,actions:TopicActions){
   const desktop=actions.desktopScopes;
   const layout=section("layout",tr("整图布局")),themeBody=section("theme",desktop?tr("脑图配色"):tr("主题与配色"));
-  const choices=mindGroup(layout,"layout",tr("整图布局"),{count:mindLayoutLabels[map.layout]});
+  const choices=mindGroup(layout,"layout",tr("整图布局"),{count:mindLayoutLabels[map.layout],fold:"layout",open:true});
   const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
   const caption=tr("排列方式");
   const group=propertyWidget(choices,{kind:"mind-choice",name:"mindLayout",caption,values:mindLayoutLabels});
@@ -172,7 +211,11 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
         actions.revealLayout({mapId:m.id,topicId:m.rootId});
     });
   }
-  structureOptionControls(editor,live,choices,get,(d,key,value)=>withMindStructureOption(get(d),key,value),
+  // Keep current layout settings in reach even when the gallery is folded.
+  const options=document.createElement("div");
+  options.className="mi-fields mi-layout-options";
+  choices.closest(".mi-group")!.append(options);
+  structureOptionControls(editor,live,options,get,(d,key,value)=>withMindStructureOption(get(d),key,value),
     ()=>actions.revealLayout({mapId:map.id,topicId:map.rootId}));
   mindLayoutAdjustments(editor,map,live,mindGroup(layout,"spacing",tr("间距与大小")));
   if(desktop)mindFontSlot(themeBody,"map");

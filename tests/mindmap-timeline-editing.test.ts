@@ -23,6 +23,67 @@ const board=(map:MindMap):BoardDocument=>({schemaVersion:1,id:"schedule",theme:"
 const ref=(topicId:string)=>({mapId:"map",topicId});
 const flows=["off-axis","horizontal","vertical"] as const;
 
+test("undated groups share one rail slot per branch and keep scheduled children on the calendar",()=>{
+  const map=timeline({
+    root:topic("root",["phase","waiting","next"]),phase:topic("phase",[],{date:"2028-02-20"}),
+    waiting:topic("waiting",["draft","review","launch"]),draft:topic("draft",["notes"]),
+    notes:topic("notes",[],{text:"需要准备的材料和备忘"}),review:topic("review"),
+    launch:topic("launch",[],{date:"2028-03-01"}),next:topic("next",["more"]),more:topic("more"),
+  });
+  for(const timelineFlow of flows)for(const timelineScale of ["calendar","equal"] as const){
+    const view={...map,structureOptions:{timelineFlow,timelineScale}},rows=layoutMap(view),index=layoutIndex(rows);
+    const along=timelineFlow==="vertical"?"y":"x",axis=rows[0].timelineAxis!,rail=axis.undated!;
+    const position=(id:string)=>center(index.get(id)!.box)[along];
+    assert(position("launch")<rail.start);
+    assert.equal(timelineDateAt(axis,index.get("launch")!.timelineMark!),"2028-03-01");
+    assert(rail.start<position("draft")&&position("draft")<position("waiting"));
+    assert(position("waiting")<position("review")&&position("review")<position("next"));
+    assert.equal(position("draft"),position("notes"));
+    assert.equal(position("next"),position("more"));
+    const scene=buildScene(board(view));
+    for(const id of ["waiting","next"]){
+      const at=position(id),p={...view.origin,[along]:view.origin[along]+at};
+      const pick=pickTimeline(scene,p,4,hitDetail(scene,p));
+      assert.equal(pick?.target.topicId,id);
+      assert.equal(pick?.grip?.mode,"assign");
+    }
+  }
+});
+
+test("a near miss at fit zoom reaches the rail, with existing milestones taking priority",()=>{
+  const map=timeline({root:topic("root",["a","b"]),a:topic("a",[],{date:"2026-06-01"}),b:topic("b",[],{date:"2026-06-20"})});
+  for(const timelineFlow of flows){
+    const view={...map,structureOptions:{timelineFlow}},axis=layoutMap(view)[0].timelineAxis!,scene=buildScene(board(view));
+    const zoom=.77,vertical=timelineFlow==="vertical";
+    function pick(date:string,offset:number){
+      const at=timelineCoordinate(axis,calendarDay(date)!),{x,y}=view.origin;
+      const p=vertical?{x:x-offset/zoom,y:y+at}:{x:x+at,y:y-offset/zoom};
+      return pickTimeline(scene,p,5/zoom,hitDetail(scene,p));
+    }
+    assert.deepEqual(pick("2026-06-11",6.3)?.target,{kind:"add",...ref("root"),date:"2026-06-11"});
+    assert.deepEqual(pick("2026-06-01",6.3)?.target,{kind:"edit",...ref("a")});
+    assert.equal(pick("2026-06-11",11),undefined);
+  }
+});
+
+test("vertical calendar shows every day in a short sprint with separate, clickable labels",()=>{
+  const map=timeline({root:topic("root",["a","b"]),a:topic("a",[],{date:"2028-02-20"}),b:topic("b",[],{date:"2028-03-01"})});
+  for(const scale of [.5,1,2]){
+    const view={...map,scale,structureOptions:{timelineFlow:"vertical" as const}},axis=layoutMap(view)[0].timelineAxis!;
+    const scene=buildScene(board(view));
+    assert(axis.ticks.some(t=>t.label==="2028-02-29"));
+    for(const [i,tick] of axis.ticks.entries()){
+      if(i)assert(tick.x-axis.ticks[i-1].x>=30*scale);
+      assert.equal(timelineDateAt(axis,tick.x),tick.label);
+      const p={x:view.origin.x+35*scale,y:view.origin.y+tick.x};
+      const pick=pickTimeline(scene,p,3,hitDetail(scene,p));
+      assert(pick,tick.label);
+      if(pick.target.kind==="add")assert.equal(pick.target.date,tick.label);
+      else assert.equal(view.topics[pick.target.topicId].date,tick.label);
+    }
+  }
+});
+
 test("alternation follows dated primary branches, while all descendants retain the branch side and palette slot",()=>{
   const map=timeline({
     root:topic("root",["later","leftover","early","waiting"]),

@@ -37,7 +37,7 @@
 | `org` 组织结构图 | 汇报、职责或上下级。检查纵向层级和横向同级顺序。 | `orgDirection` 为 `down` 或 `up` |
 | `bracket` 括号图 | 用括号呈现归纳、包含关系和并列例项。 | `bracketDirection` 为 `left` 或 `right` |
 | `grid` 网格 | 大量并列小类或条目。检查网格顺序和列宽留白。 | `gridColumns` 为 1–12，省略为自动；`gridAlignment` 为 `left`、`center` 或 `right` |
-| `fishbone` 鱼骨图 | 一个结果及多类原因。主轴两侧的枝条表达原因类别。 | `fishboneDirection` 为 `left` 或 `right` |
+| `fishbone` 鱼骨图 | 一个结果及多类原因。可将原因放在主轴两侧或集中到一侧。 | `fishboneDirection` 为 `left` 或 `right`，`fishboneFlow` 为 `paired`（默认上下交替）、`above` 或 `below` |
 | `timeline` 时间轴 | 里程碑用 `date`，跨天任务再加 `endDate`。同日保留原顺序，未排期事项检查跟随关系。 | `timelineFlow` 为 `off-axis`（横向交替）、`horizontal`（横向单侧）或 `vertical`。`timelineScale` 选 `calendar`（真实间隔）或 `equal`（日期等距）。日历刻度 `timelineTicks` 选 `auto/day/week/month/quarter/year` |
 
 同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、时间轴日期及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)

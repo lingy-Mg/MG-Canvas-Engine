@@ -80,8 +80,9 @@ function rulerTick(day:number,[unit,step]:Cadence,advance=0):number{
   return dayFromCalendarDate(date);
 }
 
-function calendarRuler(first:number,last:number,start:number,width:number,scale:number,setting:MindStructureOptions["timelineTicks"]){
-  const divisions=Math.max(3,Math.min(256,Math.floor(width/(96*scale)))),range=last-first;
+function calendarRuler(first:number,last:number,start:number,width:number,scale:number,setting:MindStructureOptions["timelineTicks"],vertical:boolean){
+  // Vertical labels stay horizontal. Reserve their line height, not the width of an ISO date.
+  const divisions=Math.max(3,Math.min(256,Math.floor(width/((vertical?38:96)*scale)))),range=last-first;
   let cadence:Cadence=cadences.find(([, ,days])=>days>=Math.max(1,range/divisions))??cadences.at(-1)!;
   if(setting&&setting!=="auto"){
     const unit=setting==="quarter"?"month":setting,step=setting==="quarter"?3:1;
@@ -99,7 +100,7 @@ function calendarRuler(first:number,last:number,start:number,width:number,scale:
     const x=xAt(day);
     const date=calendarDate(day),iso=date.toISOString();
     const label=setting==="quarter"?iso.slice(0,4)+" Q"+(Math.floor(date.getUTCMonth()/3)+1):iso.slice(0,end);
-    if(!ticks.length||x-ticks.at(-1)!.x>=86*scale)ticks.push({x,label});
+    if(!ticks.length||x-ticks.at(-1)!.x>=(vertical?30:86)*scale)ticks.push({x,label});
   }
   return {xAt,ticks,start,end:start+width,firstDay:from,lastDay:to};
 }
@@ -231,6 +232,39 @@ function markerTracks(rows:readonly MeasuredTopic[],scale:number){
   return {markerOffsets,markerHeight:offsets.at(-1)!+radii.at(-1)!-11*scale};
 }
 
+/** A branch without dates needs one slot on the unscheduled rail. Pack its
+ * children beneath the parent. Dated descendants stay in their calendar slots. */
+function packUnscheduled(rows:MeasuredTopic[],start:number,gap:number){
+  const spans=new Map<MeasuredTopic,number>();
+  for(let i=rows.length-1;i>=0;i--){
+    const row=rows[i];
+    let width=0;
+    for(const child of row.children){
+      const span=spans.get(child);
+      if(span!==undefined)width+=(width?gap:0)+span;
+    }
+    spans.set(row,Math.max(row.size.width,width));
+    let left=-width/2;
+    for(const child of row.children){
+      const span=spans.get(child);
+      if(span===undefined)continue;
+      child.x=left+span/2;
+      left+=span+gap;
+    }
+  }
+  let next=start;
+  for(const row of rows){
+    if(row.depth===1){
+      const slot=spans.get(row)!;
+      row.x=next+slot/2;
+      next+=slot+gap;
+    }
+    for(const child of row.children)if(spans.has(child))child.x+=row.x;
+    row.x-=row.size.width/2;
+  }
+  return next;
+}
+
 export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,options:MindStructureOptions={}){
   const {timelineFlow:flow,timelineScale,timelineTicks}=options;
   const root=rows[0],dated=timelineDates(rows),gap=halfGridGap((14+spacing)*scale),cardGap=halfGridGap((24+spacing)*scale);
@@ -262,7 +296,7 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
       if(hasDate)row.timelineMark=day;
     }
     const {xAt,...ruler}=timelineScale==="equal"&&stops.size>1?equalRuler(stops,start,width,(flow==="vertical"?48:112)*scale):
-      calendarRuler(first,last,start,width,scale,timelineScale==="equal"?undefined:timelineTicks);
+      calendarRuler(first,last,start,width,scale,timelineScale==="equal"?undefined:timelineTicks,flow==="vertical");
     if(rootDay!==undefined)root.timelineMark=xAt(rootDay);
     const min=start-24*scale,max=ruler.end+24*scale;
     for(const lane of lanes.values()){
@@ -274,14 +308,14 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
     }
     for(const [depth,band] of bands)if(lanes.has(depth)&&lanes.has(-depth))keepDateOrder(band,min,max,cardGap);
     const tracks=rangeTracks(rows,xAt,scale);
-    const undatedStart=ruler.end+94*scale;
-    let left=undatedStart;
+    const undatedStart=ruler.end+94*scale,unscheduled:MeasuredTopic[]=[];
     rows.length=1;
     for(const {row,day} of entries){
-      if(day===undefined){row.x=left;left+=row.size.width+cardGap;}
+      if(day===undefined)unscheduled.push(row);
       rows.push(row);
     }
-    root.timelineAxis={...ruler,...tracks,...markerTracks(rows,scale),...(left>undatedStart?{undated:{start:undatedStart,end:left}}:{})};
+    const undated=unscheduled.length?{start:undatedStart,end:packUnscheduled(unscheduled,undatedStart,cardGap)}:undefined;
+    root.timelineAxis={...ruler,...tracks,...markerTracks(rows,scale),...(undated?{undated}:{})};
   }
   // Each side has independent depth bands. A tall card or nested structure
   // on one side must not open a matching hole in the other side.

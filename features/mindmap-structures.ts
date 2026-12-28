@@ -32,6 +32,8 @@ export const treeIndent=(scale:number,spacing:number)=>halfGridGap((27+spacing/3
 export const gridLevelGap=(scale:number,spacing:number)=>halfGridGap((30+spacing)*scale);
 export const orgLevelGap=(scale:number,spacing:number)=>halfGridGap((26+spacing)*scale);
 export const fishboneRun=(rise:number)=>rise/2;
+export const fishboneLane=(flow:MindStructureOptions["fishboneFlow"],branch:number): -1|1 =>
+  flow==="above"?-1:flow==="below"?1:branchLane(branch);
 export const logicLevelGap=(scale:number,spacing:number)=>halfGridGap((36+spacing)*scale);
 
 type StructureAxes="normal"|"reverse-x"|"reverse-y"|"vertical";
@@ -57,13 +59,20 @@ export function structureBox(box:Box,axes:StructureAxes):Box{
   return {...box,at:axes==="reverse-x"?{x:-x-width,y}:{x,y:-y-height}};
 }
 
-function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
+function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number,scale:number){
   const root=rows[0],left=-root.size.width/2;
-  let top=-root.size.height/2;
+  let top=-root.size.height/2,previous:MeasuredTopic|undefined;
+  const childGap=Math.min(gap,halfGridGap(gap*.7)),groupGap=gap+Math.min(gap,halfGridGap(gap/2));
   for(const row of rows){
+    if(previous){
+      // Keep a heading close to its first item. Leave a break when the outline returns to a parent level.
+      const clearance=((previous.topic.appearance?.strokeWidth??0)+(row.topic.appearance?.strokeWidth??0))/2+scale;
+      const step=row.depth>previous.depth?childGap:row.depth===previous.depth?gap:groupGap;
+      top+=previous.size.height+Math.max(clearance,step);
+    }
     row.x=left+row.depth*indent;
     row.y=top;
-    top+=row.size.height+(row.children.length?halfGridGap(gap):gap);
+    previous=row;
   }
 }
 
@@ -95,8 +104,68 @@ function subtreeSpans(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,med
   return spans;
 }
 
-function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,median=false){
-  subtreeSpans(rows,cross,gap,median);
+// A contour runs along aligned levels, or along the actual widths of a bracket diagram.
+// Store cross-axis positions as differences so moving an entire subtree costs one adjustment.
+type Step={end:number;delta:number;next?:Step};
+type Edge={head:Step;tail:Step;last:number};
+type Profile={low:Edge;high:Edge};
+
+function prepend(edge:Edge|undefined,end:number,value:number):Edge{
+  const head={end,delta:value,next:edge?.head};
+  if(!edge)return {head,tail:head,last:value};
+  edge.head.delta-=value;
+  edge.head=head;
+  return edge;
+}
+function offset(edge:Edge,by:number){
+  edge.head.delta+=by;
+  edge.last+=by;
+}
+function extend(edge:Edge,rest:Step,start:number,source:Edge){
+  rest.delta=start-edge.last;
+  edge.tail.next=rest;
+  edge.tail=source.tail;
+  edge.last=source.last;
+}
+
+// Only the facing edges constrain the next sibling. Each scan discards at least one
+// interior step. Reuse the exposed tail of the longer edge, keeping total work linear.
+function joinProfiles(group:Profile,next:Profile,gap:number){
+  let a:Step|undefined=group.high.head,b:Step|undefined=next.low.head;
+  let high=a.delta,low=b.delta,move=high-low;
+  while(a&&b){
+    move=Math.max(move,high-low);
+    const end=Math.min(a.end,b.end);
+    if(a.end===end){a=a.next;high+=a?.delta??0;}
+    if(b.end===end){b=b.next;low+=b?.delta??0;}
+  }
+  move+=gap;
+  offset(next.low,move);offset(next.high,move);
+  if(a)extend(next.high,a,high,group.high);
+  if(b)extend(group.low,b,low+move,next.low);
+  group.high=next.high;
+  return move;
+}
+
+function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,median=false,bracket=false){
+  const contours=new Map<MeasuredTopic,Profile>();
+  for(let i=rows.length-1;i>=0;i--){
+    const row=rows[i],children=row.children;
+    let group:Profile|undefined;
+    for(const child of children){
+      const profile=contours.get(child)!;
+      child[cross]=group?joinProfiles(group,profile,gap):0;
+      group??=profile;
+    }
+    if(group){
+      const inset=median?Math.floor((children.length-1)/2):0;
+      const middle=(children[inset][cross]+children[children.length-1-inset][cross])/2;
+      for(const child of children)child[cross]-=middle;
+      offset(group.low,-middle);offset(group.high,-middle);
+    }
+    const end=bracket?row.x+row.size.width:row.depth,here=anchor(row,cross);
+    contours.set(row,{low:prepend(group?.low,end,-here),high:prepend(group?.high,end,row.size[cross==="x"?"width":"height"]-here)});
+  }
   for(const row of rows){
     const mid=row[cross];
     row[cross]=mid-anchor(row,cross);
@@ -115,10 +184,10 @@ function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:num
 }
 
 function placeBrackets(rows:readonly MeasuredTopic[],gap:number,siblingGap:number){
-  placeSubtrees(rows,"y",siblingGap);
   const root=rows[0];
   root.x=-root.size.width/2;
   for(const row of rows)for(const child of row.children)child.x=row.x+row.size.width+gap;
+  placeSubtrees(rows,"y",siblingGap,false,true);
 }
 
 type GridCell={x:number;y:number;row:number};
@@ -129,27 +198,39 @@ function cellStarts(sizes:readonly number[],gap:number){
   return starts;
 }
 
-function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,settings:MindStructureOptions|undefined){
-  const blocks=new Map<MeasuredTopic,GridBlock>(),verticalGap=gridLevelGap(scale,spacing),horizontalGap=(14+spacing)*scale;
+function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,gap:number,settings:MindStructureOptions|undefined){
+  const blocks=new Map<MeasuredTopic,GridBlock>(),verticalGap=gridLevelGap(scale,spacing),horizontalGap=Math.max((14+spacing)*scale,gap+6*scale);
   const align=settings?.gridAlignment==="left"?0:settings?.gridAlignment==="right"?1:.5;
   for(let i=rows.length-1;i>=0;i--){
     const parent=rows[i],children=parent.children;
     const edge=anchor(parent,"x")+(parent.size.branchWidth??parent.size.width)*(align-.5);
     if(!children.length){blocks.set(parent,{width:parent.size.width,height:parent.size.height,anchor:edge,cells:[]});continue;}
-    const columns=Math.min(children.length,settings?.gridColumns??Math.min(4,Math.ceil(Math.sqrt(children.length))));
-    // Align the cards, even when descendants make their reserved blocks wider.
-    const leading:number[]=[],trailing:number[]=[],heights:number[]=[];
+    // Use the measured subtree footprint, including asymmetrical card alignment. On automatic
+    // grids prefer a compact landscape frame. An explicit number of columns always wins.
     const childBlocks=children.map(child=>blocks.get(child)!);
-    childBlocks.forEach((child,j)=>{
-      const col=j%columns,row=Math.floor(j/columns);
-      leading[col]=Math.max(leading[col]??0,child.anchor);
-      trailing[col]=Math.max(trailing[col]??0,child.width-child.anchor);
-      heights[row]=Math.max(heights[row]??0,child.height);
-    });
-    const widths=leading.map((left,i)=>left+trailing[i]);
-    const xs=cellStarts(widths,horizontalGap),ys=cellStarts(heights,verticalGap);
-    const gridWidth=xs.at(-1)!-horizontalGap,railSize=heights.length>1?horizontalGap:0;
-    const width=Math.max(parent.size.width,gridWidth+railSize),height=parent.size.height+ys.at(-1)!;
+    function measureGrid(columns:number){
+      const leading:number[]=[],trailing:number[]=[],heights:number[]=[];
+      childBlocks.forEach((child,j)=>{
+        const col=j%columns,row=Math.floor(j/columns);
+        leading[col]=Math.max(leading[col]??0,child.anchor);
+        trailing[col]=Math.max(trailing[col]??0,child.width-child.anchor);
+        heights[row]=Math.max(heights[row]??0,child.height);
+      });
+      const widths=leading.map((left,i)=>left+trailing[i]);
+      const xs=cellStarts(widths,horizontalGap),ys=cellStarts(heights,verticalGap);
+      const gridWidth=xs.at(-1)!-horizontalGap,railSize=heights.length>1?horizontalGap:0;
+      const width=Math.max(parent.size.width,gridWidth+railSize),height=parent.size.height+ys.at(-1)!;
+      return {columns,leading,xs,ys,gridWidth,railSize,width,height,span:Math.max(width,height*1.5)};
+    }
+    let best=measureGrid(Math.min(children.length,settings?.gridColumns??Math.min(4,Math.ceil(Math.sqrt(children.length)))));
+    if(settings?.gridColumns===undefined&&children.length>=4){
+      for(let count=2;count<=4;count++){
+        if(count===best.columns)continue;
+        const option=measureGrid(count);
+        if(option.span<best.span)best=option;
+      }
+    }
+    const {columns,leading,xs,ys,gridWidth,railSize,width,height}=best;
     const start=(width-gridWidth-railSize)/2+railSize;
     const rail=railSize?start-railSize/2-width/2:undefined;
     const cells=childBlocks.map((child,j)=>{
@@ -172,7 +253,7 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,set
 }
 
 /** A category caps each diagonal. Its causes tap the rib, with their own subtrees growing towards the tail. */
-function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number,gap:number){
+function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number,gap:number,flow:MindStructureOptions["fishboneFlow"]){
   const root=rows[0],pairGap=logicLevelGap(scale,spacing),step=gridLevelGap(scale,spacing);
   const clearance=halfGridGap((20+spacing/2)*scale),lift=halfGridGap((70+spacing)*scale);
   const spans=subtreeSpans(rows,"y",gap,false,2);
@@ -181,12 +262,12 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
   for(let i=1;i<rows.length;i++){
     const row=rows[i],{width,height}=row.size,here=anchor(row,"y");
     if(row.depth===1){
-      const lane=branchLane(row.branch);
-      if(lane<0){
+      const lane=fishboneLane(flow,row.branch),paired=!flow||flow==="paired";
+      if(!paired||lane<0){
         // A tall cap protrudes past its diagonal on the side facing the head.
         // Either its projection or the previous pair's left edge is enough.
-        const below=root.children[row.branch+1];
-        const overhang=Math.max(here,below?below.size.height-anchor(below,"y"):0);
+        const below=paired?root.children[row.branch+1]:undefined;
+        const overhang=lane>0?height-here:Math.max(here,below?below.size.height-anchor(below,"y"):0);
         join=Math.max(left,limit-fishboneRun(overhang))-pairGap;
       }
       let out=clearance;
@@ -225,12 +306,12 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
   const gap=spacing*scale>=MAX_TOPIC_STROKE+scale?spacing*scale:
     rows.reduce((n,row)=>Math.max(n,(row.topic.appearance?.strokeWidth??0)+scale),spacing*scale);
   switch(layout){
-    case "tree":placeRows(rows,treeIndent(scale,spacing),gap);break;
+    case "tree":placeRows(rows,treeIndent(scale,spacing),gap,scale);break;
     case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),gap);break;
     case "org":placeLevels(rows,true,orgLevelGap(scale,spacing),gap);break;
     case "bracket":placeBrackets(rows,gridLevelGap(scale,spacing),gap);break;
-    case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
-    case "fishbone":placeFishbone(rows,scale,spacing,gap);break;
+    case "grid":placeGrid(rows,scale,spacing,gap,map.structureOptions);break;
+    case "fishbone":placeFishbone(rows,scale,spacing,gap,map.structureOptions?.fishboneFlow);break;
     case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";

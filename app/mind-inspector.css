@@ -16,7 +16,7 @@
   padding-block-start:var(--mi-section);border-block-start:1px solid var(--line)
 }
 .mind-inspector .mi-group:not([hidden])~.mi-group:has(>.mi-fold){padding-block-start:6px}
-.mind-inspector .mi-group:has(>.mi-fold:not([open]))+.mi-group{margin-block-start:calc(6px - var(--mi-section))}
+.mind-inspector .mi-group:not([data-mi=layout]):has(>.mi-fold:not([open]))+.mi-group{margin-block-start:calc(6px - var(--mi-section))}
 .mind-inspector .mi-heading,
 #mind-panel-fields .mind-inspector .mi-group .mi-heading{
   display:flex;align-items:center;gap:8px;min-width:0;margin:0;
@@ -131,7 +131,16 @@
   grid-area:1/2;padding-inline:6px;border:0;color:var(--accent-ink)
 }
 
-/* Eleven layouts: three columns of related structures and two equal final choices. */
+/* The first two rows group directions and hierarchy. Current settings stay
+   within reach even when the gallery is folded. */
+.mind-inspector .mi-layout-options:has(>:not([hidden])){margin-block-start:var(--mi-gap)}
+.mind-inspector .mi-layout-options:not(:has(>:not([hidden]))){display:none}
+.mind-inspector .mi-depth-count{
+  display:block;font-size:11px;font-variant-numeric:tabular-nums;line-height:1.35;
+  color:var(--muted);overflow-wrap:anywhere;white-space:normal
+}
+.mind-inspector .mind-levels input[name=mindExactDepth]{width:100%;min-width:0}
+
 .mind-inspector .mind-choice-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .mind-inspector .mind-choice-grid label{grid-column:span 2}
 .mind-inspector .mind-choice-grid label:nth-last-child(-n+4){grid-column:span 3}

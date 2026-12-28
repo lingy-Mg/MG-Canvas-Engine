@@ -51,7 +51,7 @@ def select_scope(board, data, title, nested=False):
     return panel
 
 
-def check(board, nested):
+def check(board, nested, shots=None):
     page = board.p
     panel = select_scope(board, fixture(nested), "测试分组", nested)
     prefix = "branch-" if nested else ""
@@ -154,6 +154,12 @@ def check(board, nested):
             after = positions()
             axis = int(layout == "org")
             assert (before[2][axis]-before[0][axis])*(after[2][axis]-after[0][axis]) < 0, (layout, before, after)
+            if layout == "fishbone":
+                for flow, side in (("above", -1), ("below", 1)):
+                    set_value("fishboneFlow", flow)
+                    head, *causes = positions()
+                    assert all(side * (p[1] - head[1]) > 0 for p in causes), (flow, head, causes)
+                    assert all(a[0] < b[0] for a, b in zip(causes, causes[1:])), (flow, causes)
         elif layout == "grid":
             set_value("gridColumns", 1)
             points = positions()
@@ -180,6 +186,9 @@ def check(board, nested):
             group, a, b, *_ = positions()
             assert (a[0] < group[0]) == (layout == "left")
             assert (b[0] < group[0]) == (layout != "right")
+        if shots:
+            shots.mkdir(exist_ok=True, parents=True)
+            page.screenshot(path=shots / (prefix + layout + ".png"))
 
     saved = read()
     page.evaluate("testFiles.exports.length = 0")
@@ -192,6 +201,11 @@ def check(board, nested):
         expect(panel.locator(f'input[name="{prefix}{name}"][value="{value}"]')).to_be_checked()
         fallback = "down" if layout == "org" else "left" if layout == "fishbone" else "right"
         set_value(name, fallback, reset=True)
+        if layout == "fishbone":
+            expect(panel.locator(f'input[name="{prefix}fishboneFlow"][value=below]')).to_be_checked()
+            set_value("fishboneFlow", "paired", reset=True)
+            head, *causes = positions()
+            assert all((point[1] < head[1]) == (i % 2 == 0) for i, point in enumerate(causes))
     choose("timeline")
     expect(panel.locator(f'[name="{prefix}timelineScale"][value="equal"]')).to_be_checked()
     set_value("timelineScale", "calendar", reset=True)
@@ -324,9 +338,47 @@ def mixed_dates(board):
     print("Verified date ownership, clearing and undo at mixed timeline boundaries.", flush=True)
 
 
+def calendar_reading(board, shots):
+    page = board.p
+    chart = H["mind"]("timeline")
+    chart["topics"] = {
+        key: dict(id=key, text=text, childIds=children, collapsed=False, **({"date": date} if date else {}))
+        for key, text, children, date in (
+            ("root", "春季排期", ["start", "end", "waiting"], ""),
+            ("start", "招募", [], "2028-02-20"), ("end", "开幕", [], "2028-03-01"),
+            ("waiting", "回访", ["call", "survey"], ""), ("call", "电话", ["notes"], ""),
+            ("notes", "访谈记录", [], ""), ("survey", "问卷", [], ""),
+        )
+    }
+    panel = select_scope(board, H["project"](chart), "春季排期")
+    page.set_viewport_size({"width": 1610, "height": 1320})
+    panel.locator('[name="timelineFlow"][value="vertical"]').check()
+    page.evaluate("window.paintedLabels={}")
+    page.locator("#fit").click()
+    board.frame()
+    page.wait_for_function("() => paintedLabels['2028-02-29'] && paintedLabels['访谈记录']")
+    points = page.evaluate("paintedLabels")
+    assert points["电话"][1] < points["回访"][1] < points["问卷"][1]
+    assert abs(points["电话"][1] - points["访谈记录"][1]) < 4
+    if shots:
+        page.screenshot(path=shots / "vertical-leap-day.png")
+    board.label("2028-02-29")
+    dialog = page.get_by_role("dialog", name="新增时间点")
+    expect(dialog.get_by_label("日期", exact=True)).to_have_value("2028-02-29")
+    dialog.get_by_label("主题", exact=True).fill("闰日彩排")
+    dialog.get_by_role("button", name="确定").click()
+    expect(dialog).to_be_hidden()
+    assert any(t["text"] == "闰日彩排" and t["date"] == "2028-02-29"
+               for t in board.objects()["map"]["topics"].values())
+    board.key("Control+z")
+    assert board.objects()["map"]["topics"] == chart["topics"]
+    print("Verified vertical tick editing on leap day, undo and grouped unscheduled topics.", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", type=Path, default=ROOT / "dist/desktop")
+    parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as chrome, \
             H["desktop_context"](chrome, args.assets) as context:
@@ -335,7 +387,8 @@ if __name__ == "__main__":
         editor = H["desktop_page"](context)
         editor.p.set_default_timeout(4000)
         for mixed in (True, False):
-            check(editor, mixed)
+            check(editor, mixed, args.shots)
         conversion(editor)
         mixed_dates(editor)
+        calendar_reading(editor, args.shots)
         assert not errors, errors

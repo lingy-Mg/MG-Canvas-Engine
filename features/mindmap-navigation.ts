@@ -1,5 +1,6 @@
 import type {Id,MindMap} from "../core/document.ts";
 import {layoutGroups,layoutIndex,parentIndex,topicStructureView,type LocalTopic} from "./mindmap-layout.ts";
+import {fishboneLane} from "./mindmap-structures.ts";
 import type {MindLayoutGroup} from "./mindmap-mixed.ts";
 import type {TopicDrop} from "./mindmap.ts";
 
@@ -14,7 +15,8 @@ const verticalBranches=({layout,structureOptions}:MindMap)=>layout==="org"||layo
 /** Structural ordering shared by arrows, insert buttons and drop indicators. */
 export function siblingOrder(scope:MindMap,depth:number,branch:number){
   const horizontal=verticalBranches(scope);
-  return {axis:horizontal?"x" as const:"y" as const,reverse:scope.layout==="fishbone"&&depth===2&&branch%2===1};
+  return {axis:horizontal?"x" as const:"y" as const,
+    reverse:scope.layout==="fishbone"&&depth===2&&fishboneLane(scope.structureOptions?.fishboneFlow,branch)===1};
 }
 
 /** A nested root is ordered by its parent layout, even if selected through a folded outline. */
@@ -73,11 +75,24 @@ function closestPeer(from:LocalTopic,rows:readonly LocalTopic[],direction:number
   return nearest;
 }
 
+/** The measured row numbers account for auto columns, wrapped final rows and
+ * independent grids at each depth. Stick to the column even with wide cards. */
+function gridPeer(index:ReadonlyMap<Id,LocalTopic>,from:LocalTopic,direction:number){
+  if(!from.parent||from.gridRow===undefined||from.gridRow===0&&direction<0)return;
+  const siblings=index.get(from.parent)!.topic.childIds;
+  const columns=siblings.findIndex(id=>index.get(id)?.gridRow===1);
+  if(columns<=0||(from.gridRow+direction)*columns>=siblings.length)return;
+  const slot=siblings.indexOf(from.topic.id)+direction*columns;
+  return index.get(siblings[Math.min(slot,siblings.length-1)]);
+}
+
+type NavigationPath={coordinate:number;lastChild:Record<Side,Map<Id,Id>>;gridAbove?:Map<Id,Id>};
+
 /** In a mixed map the same topic is both a child in one layout and the root
  * in another. Unrelated groups never participate in the nearest-neighbor search. */
 export class MindNavigation{
-  private path?:{root:Id;coordinate:number;lastChild:Record<Side,Map<Id,Id>>};
-  reset(){this.path=undefined;}
+  private paths=new Map<Id,NavigationPath>();
+  reset(){this.paths.clear();}
   next(map:MindMap,rows:readonly LocalTopic[],id:Id,key:string):Id|undefined{
     const index=layoutIndex(rows),from=index.get(id);
     const vertical=key==="arrowup"||key==="arrowdown";
@@ -140,33 +155,57 @@ export class MindNavigation{
       return root?center({...row,box:root}):center(row);
     }:center;
     if(vertical===alongY){
-      if(this.path?.root!==rootId)this.path={root:rootId,coordinate:coordinate(from),lastChild:{left:new Map(),right:new Map()}};
+      // Crossing a nested root changes coordinate systems. Remember the
+      // route in each system so reversing the same arrows returns to the leaf.
+      let path=this.paths.get(rootId);
+      if(!path){
+        path={coordinate:coordinate(from),lastChild:{left:new Map(),right:new Map()}};
+        this.paths.set(rootId,path);
+      }
+      if(layout==="grid"&&from.parent&&!attachments?.has(id)){
+        if(direction<0){
+          const above=path.gridAbove?.get(id);
+          const peer=above?index.get(above):gridPeer(index,from,-1);
+          if(peer)return peer;
+        }else if(from.topic.collapsed||!from.topic.childIds.length){
+          // Enter expanded children first. At the bottom of their column,
+          // continue to the next row of the enclosing grid.
+          for(let cursor:LocalTopic|undefined=from;cursor?.parent;cursor=index.get(cursor.parent)){
+            const peer=gridPeer(index,cursor,1);
+            if(!peer)continue;
+            (path.gridAbove??=new Map()).set(peer.topic.id,id);
+            return peer;
+          }
+        }
+      }
       const side=direction<0?"left":"right";
       if(from.parent&&from.side!==side){
-        this.path.lastChild[from.side].set(from.parent,id);
+        path.lastChild[from.side].set(from.parent,id);
         return index.get(from.parent);
       }
       // Remember the initial coordinate across the center and retrace the
       // selected child when the user reverses direction.
-      const previous=this.path.lastChild[side].get(id);
+      const previous=path.lastChild[side].get(id);
       let nearest:LocalTopic|undefined,best=Infinity;
       for(const child of from.topic.childIds){
         const candidate=index.get(child);
         if(!candidate||candidate.side!==side)continue;
         if(child===previous)return candidate;
-        const gap=Math.abs(coordinate(candidate)-this.path.coordinate);
+        if(layout==="grid"&&candidate.gridRow)continue;
+        const gap=Math.abs(coordinate(candidate)-path.coordinate);
         if(gap<best){best=gap;nearest=candidate;}
       }
       return nearest;
     }
-    this.reset();
-    if(layout==="tree"||layout==="timeline")return rows[rows.indexOf(from)+direction];
-    if(layout==="grid"||layout==="bracket"||layout==="fishbone"&&from.parent){
+    let peer:LocalTopic|undefined;
+    if(layout==="tree"||layout==="timeline")peer=rows[rows.indexOf(from)+direction];
+    else if(layout==="grid"||layout==="bracket"||layout==="fishbone"&&from.parent){
       if(!from.parent)return;
       const siblings=view.topics[from.parent].childIds;
       const {reverse}=siblingOrder(view,from.depth,from.branch);
-      return index.get(siblings[siblings.indexOf(id)+(reverse?-direction:direction)]);
-    }
-    return closestPeer(from,rows,direction,coordinate,!alongY);
+      peer=index.get(siblings[siblings.indexOf(id)+(reverse?-direction:direction)]);
+    }else peer=closestPeer(from,rows,direction,coordinate,!alongY);
+    if(peer)this.reset();
+    return peer;
   }
 }

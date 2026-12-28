@@ -4,7 +4,7 @@ import {withBranchOption,withMindStructureOption} from "../features/mindmap.ts";
 
 const layoutOptions:Partial<Record<MindMap["layout"],readonly (keyof MindStructureOptions)[]>>={
   tree:["treeDirection"],logic:["logicDirection"],org:["orgDirection"],bracket:["bracketDirection"],
-  grid:["gridAlignment","gridColumns"],fishbone:["fishboneDirection"],
+  grid:["gridAlignment","gridColumns"],fishbone:["fishboneDirection","fishboneFlow"],
   timeline:["timelineFlow","timelineScale","timelineTicks"],
 };
 
@@ -31,22 +31,25 @@ export function resetLayoutOptions(map:MindMap,root:Id):MindMap{
   return next;
 }
 
-/** Collapse controls affect only reachable rows. Different cuts, or an open
- * branch at the same level as a cut, are a custom expansion. */
-export function visibleDepthChoice(map:MindMap,root:Id):""|"0"|"1"|"2"|"3"|"all"{
-  const pending=[{id:root,depth:0}];
-  let cut:number|undefined,deepest=-1;
+/** A preset describes the visible cut. Folded descendants still contribute
+ * to the number of available levels, but cannot change the current preset. */
+export function mindDepthState(map:MindMap,root:Id){
+  const pending=[{id:root,depth:0,shown:true}];
+  let cut:number|undefined,open=-1,mixed=false,visible=0,total=0,deepest=0;
   while(pending.length){
-    const {id,depth}=pending.pop()!,topic=map.topics[id];
+    const {id,depth,shown}=pending.pop()!,topic=map.topics[id];
+    total++;
+    if(shown)visible++;
+    deepest=Math.max(deepest,depth);
     if(!topic.childIds.length)continue;
-    if(topic.collapsed){
-      if(depth>3||cut!==undefined&&cut!==depth)return "";
-      cut=depth;
-    }else{
-      deepest=Math.max(depth,deepest);
-      for(const child of topic.childIds)pending.push({id:child,depth:depth+1});
+    if(shown){
+      if(topic.collapsed){
+        if(cut!==undefined&&cut!==depth)mixed=true;
+        cut=depth;
+      }else open=Math.max(open,depth);
     }
-    if(cut!==undefined&&cut<=deepest)return "";
+    for(const child of topic.childIds)pending.push({id:child,depth:depth+1,shown:shown&&!topic.collapsed});
   }
-  return cut===undefined?"all":(["0","1","2","3"] as const)[cut];
+  const choice=cut===undefined?"all":mixed||open>=cut?"":String(cut);
+  return {choice,visible,total,deepest};
 }

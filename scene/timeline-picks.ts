@@ -34,12 +34,15 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
     return {target:{kind:"edit",mapId,topicId},grip:{axis,along,offset,cross:middle,bar:true,resizable,mode}};
   }
   const lateral=point[along==="x"?"y":"x"],across=Math.abs(lateral-cross);
+  // The rail is a thin line. Give it a forgiving screen-space target at fit
+  // zoom, and let a milestone win throughout the same band.
+  const reach=Math.max(1.5*tolerance,tolerance+1.2*scale);
   // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
   const tick=timelineTickAt(track.ticks,along,point),at=tick??position;
   let chosen:TimelineTrack["marks"][number]|undefined,best=Infinity;
   for(const mark of track.marks){
     const x=mark.at-at,y=tick===undefined?(mark.cross??cross)-lateral:0,distance=x*x+y*y;
-    const limit=tick===undefined?Math.max(tolerance+2*scale,mark.radius??0):0;
+    const limit=tick===undefined?Math.max(reach,tolerance+2*scale,mark.radius??0):0;
     if(distance>limit*limit)continue;
     if(distance<best||distance===best&&mark.topicId===preferred){
       chosen=mark;best=distance;
@@ -58,7 +61,7 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
     }
     return {target,grip:{axis,along,offset,cross:chosen.cross??cross,mode:"move"}};
   }
-  if(tick===undefined&&across>tolerance+1.2*scale)return;
+  if(tick===undefined&&across>reach)return;
   const rail=track.rails.findIndex(({start,end})=>at>=start&&at<=end);
   if(rail>=0)return {target:{kind:"add",mapId,topicId:track.rootId,
     date:rail===0&&axis?timelineDateAt(axis,at-offset):undefined},

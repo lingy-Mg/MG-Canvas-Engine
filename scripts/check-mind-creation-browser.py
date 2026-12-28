@@ -265,7 +265,9 @@ def check(browser, assets, shots):
             root_only = show_levels("0")
             assert root_only["topics"][root_id]["collapsed"]
             assert all(root_only["topics"][i] == folded["topics"][i] for i in order)
-            assert show_levels("2") == promoted
+            # Two levels are the entire example. The last cut is offered only once.
+            assert depth.locator("option").evaluate_all("els=>els.filter(e=>!e.disabled).map(e=>e.value)") == ["0", "1", "all"]
+            assert show_levels("all") == promoted
             assert show_levels("1") == folded
             assert show_levels("all") == promoted
             panel.locator('[data-topic-action="balance"]').click()

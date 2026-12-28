@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import type {MindMap,Topic} from "../core/document.ts";
+import {isMindStructureOptions} from "../core/mind-structure.ts";
 import {boxBounds,boxIntersectsRect,type Box,type Point} from "../core/geometry.ts";
 import {mapSegment,segmentDistance,type PathSegment} from "../core/path-geometry.ts";
 import {layoutGroups,layoutIndex,layoutMap} from "../features/mindmap-layout.ts";
@@ -62,6 +63,27 @@ test("fishbone reserves both sides of diagonal ribs for tall categories, long ca
     assert(!compact.has("cause-0"));
     assert(Math.abs(cy(compact.get("people")!.box))<Math.abs(cy(first.box)));
     clearGeometry(folded);
+  }
+});
+
+test("single-sided fishbones give each category a separate tap and keep the opposite side clear",()=>{
+  assert(!isMindStructureOptions({matrixBorders:"all"}));
+  assert(!isMindStructureOptions({fishboneFlow:"left"}));
+  const map=diagram("fishbone",["a","b","c","d"],topic("a",["a1","a2"]),topic("a1"),topic("a2"),
+    topic("b",[],{text:"采购\n人员\n变更\n".repeat(5)}),topic("c",["c1"]),topic("c1"),topic("d"));
+  assert.deepEqual(layoutMap(map),layoutMap({...map,structureOptions:{fishboneFlow:"paired"}}));
+  for(const fishboneFlow of ["above","below"] as const)for(const fishboneDirection of ["left","right"] as const){
+    const single={...map,fishboneDirection,structureOptions:{fishboneFlow}};
+    assert(isMindStructureOptions(single.structureOptions));
+    const rows=layoutMap(single),side=fishboneFlow==="above"?-1:1;
+    clearGeometry(single);
+    for(const {box} of rows.slice(1))assert(side*cy(box)>box.height/2);
+    const ribs=Array.from(mindBranches(single,rows)).filter(l=>l.target&&map.topics.root.childIds.includes(l.target));
+    assert.equal(ribs.length,4);
+    for(const [i,rib] of ribs.entries()){
+      if(i)assert(Math.abs(rib.points[0].x)>Math.abs(ribs[i-1].points[0].x));
+      near(rib.points[0].y,0);
+    }
   }
 });
 

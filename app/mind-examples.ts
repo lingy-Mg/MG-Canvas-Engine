@@ -71,8 +71,8 @@ export function mindExample(blank:MindMap&{layout:SelectableMindLayout},english:
   }
   const topics:Record<string,Topic>=Object.create(null);
   function build({text,children,...extra}:Entry,id=allocateId("topic"),side?:Topic["side"]):string{
-    const childIds=children.map((entry,i)=>build(entry,undefined,id!==blank.rootId?undefined:
-      blank.layout==="balanced"?(i%2?"left":"right"):blank.layout==="left"||blank.layout==="right"?blank.layout:undefined));
+    const childIds=children.map((entry,i)=>build(entry,undefined,
+      id===blank.rootId&&blank.layout==="balanced"?(i%2?"left":"right"):undefined));
     topics[id]={id,text,childIds,collapsed:false,...(side?{side}:{}),...extra};
     return id;
   }

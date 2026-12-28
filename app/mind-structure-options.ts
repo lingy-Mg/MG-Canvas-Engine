@@ -34,7 +34,8 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
         reveal();
         if(reset.hidden){
           const group=heading.closest(".mi-group");
-          group?.querySelector<HTMLElement>('[name=branchStructure],[name=mindLayout]:checked,select[name=mindLayout]')?.focus({preventScroll:true});
+          const target=group?.querySelector<HTMLElement>('details:not([open])>summary,[name=branchStructure],[name=mindLayout]:checked,select[name=mindLayout]');
+          target?.focus({preventScroll:true});
         }
       }});
     live.watch(()=>{reset.hidden=!layoutOverrides(get(editor.doc),rootId).length;});
@@ -51,6 +52,7 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
     });
   }
   setting("fishbone","fishboneDirection",tr("分支方向"),[tr("向左展开"),tr("向右展开")]);
+  setting("fishbone","fishboneFlow",tr("鱼骨排布"),[tr("上下交替"),tr("仅上方"),tr("仅下方")]);
   setting("tree","treeDirection",tr("树干方向"),[tr("向右展开"),tr("向左展开")]);
   setting("logic","logicDirection",tr("逻辑方向"),[tr("从左到右"),tr("从右到左")]);
   setting("bracket","bracketDirection",tr("括号方向"),[tr("向右归组"),tr("向左归组")]);
@@ -67,7 +69,7 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
     tickField.hidden=current?.layout!=="timeline"||current.structureOptions?.timelineScale==="equal";
     ticks.value=current?.structureOptions?.timelineTicks??"auto";
   });
-  setting("grid","gridAlignment",tr("网格对齐"),[tr("居中"),tr("左对齐"),tr("右对齐")]);
+  setting("grid","gridAlignment",tr("卡片对齐"),[tr("居中"),tr("左对齐"),tr("右对齐")]);
   const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";parent.append(gridSection);
   const columns=propertyWidget(gridSection,{kind:"select",name:prefix+"gridColumns",caption:tr("网格列数"),
     values:gridColumnChoices}).querySelector("select")!;

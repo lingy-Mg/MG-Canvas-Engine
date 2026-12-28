@@ -272,6 +272,105 @@ def topic_and_map(ui):
     print("Checked date fields, side ownership, multi-selection, spacing, undo and lock.", flush=True)
 
 
+def layout_and_levels(ui):
+    page, board, field = ui.page, ui.board, ui.field
+    page.set_viewport_size(dict(width=1240, height=680))
+    diagram = mixed_map("fishbone")
+    ui.open(diagram, "项目计划")
+    ui.panel.locator("#property-parent").click()
+    gallery = ui.scope("layout").locator("summary")
+    gallery.press("Enter")
+    expect(field("mindLayout", "fishbone")).to_be_hidden()
+    levels = ui.scope("levels")
+    expect(levels.locator(".mi-depth-count")).to_have_text("可见 5/6")
+    flow = field("fishboneFlow", "below")
+    flow.check()
+    expect(flow).to_be_checked()
+    expect(field("mindLayout", "fishbone")).to_be_hidden()
+    assert ui.read()["structureOptions"]["fishboneFlow"] == "below"
+    ui.snapshot("fishbone-folded", "layout", "levels")
+    reset = ui.scope("layout").locator(".mi-reset")
+    reset.click()
+    expect(gallery).to_be_focused()
+    expect(field("mindLayout", "fishbone")).to_be_hidden()
+    expect(field("fishboneFlow", "paired")).to_be_checked()
+    assert ui.read() == diagram
+    field("mindDepth").select_option("1")
+    board.frame()
+    expect(levels.locator(".mi-depth-count")).to_have_text("可见 3/6")
+    ui.undo(diagram)
+    expect(levels.locator(".mi-depth-count")).to_have_text("可见 5/6")
+    gallery.click()
+    expect(field("mindLayout", "fishbone")).to_be_checked()
+
+    diagram = H["mind"]("logic")
+    diagram["topics"] = {str(i): dict(id=str(i), text="层级" + str(i), collapsed=i == 1,
+                                     childIds=[str(i + 1)] if i < 20 else []) for i in range(21)}
+    diagram["rootId"] = "0"
+    ui.open(diagram, "层级0")
+    ui.panel.locator("#property-parent").click()
+    depth, exact = field("mindDepth"), field("mindExactDepth")
+    expect(depth).to_have_value("1")
+    assert depth.locator("option").count() < 20
+    depth.select_option("custom")
+    expect(exact).to_be_focused()
+    exact.fill("15")
+    exact.press("Escape")
+    expect(depth).to_have_value("1")
+    assert ui.read() == diagram
+    depth.select_option("custom")
+    exact.fill("15")
+    exact.press("Enter")
+    board.frame()
+    expect(depth).to_have_value("15")
+    expect(levels.locator(".mi-depth-count")).to_have_text("可见 16/21")
+    assert ui.read()["topics"]["15"]["collapsed"]
+    depth.scroll_into_view_if_needed()
+    ui.snapshot("deep-level", "levels")
+    ui.undo(diagram)
+    expect(depth).to_have_value("1")
+    print("Checked folded layout gallery, fishbone placement, visibility counts and precise depth.", flush=True)
+
+
+def touch_layouts(ui):
+    page, board, field = ui.page, ui.board, ui.field
+    page.set_viewport_size(dict(width=740, height=490))
+    ui.open(mixed_map("balanced"), "项目计划")
+    ui.panel.locator("#property-parent").tap()
+    settings = {
+        "left": ("mindDensity", "compact"), "right": ("mindDensity", "loose"),
+        "balanced": ("mindDensity", "compact"), "tree": ("treeDirection", "left"),
+        "org": ("orgDirection", "up"), "logic": ("logicDirection", "left"),
+        "bracket": ("bracketDirection", "left"), "grid": ("gridAlignment", "left"),
+        "timeline": ("timelineFlow", "vertical"), "fishbone": ("fishboneFlow", "above"),
+    }
+    header = ui.scope("layout").locator("summary")
+    count = ui.scope("levels").locator(".mi-depth-count")
+    for layout, (name, value) in settings.items():
+        field("mindLayout", layout).tap()
+        board.frame()
+        assert ui.read()["layout"] == layout
+        header.tap()
+        option = field(name, value)
+        option.tap()
+        board.frame()
+        expect(option).to_be_checked()
+        expect(field("mindLayout", layout)).to_be_hidden()
+        header.scroll_into_view_if_needed()
+        ui.snapshot(f"touch-{layout}-en", "layout")
+        if name != "mindDensity":
+            ui.scope("layout").locator(".mi-reset").tap()
+            expect(option).not_to_be_checked()
+        field("mindDepth").select_option("1")
+        board.frame()
+        expect(count).to_have_text("3/6 visible")
+        field("mindDepth").select_option("all")
+        board.frame()
+        expect(count).to_have_text("6/6 visible")
+        header.tap()
+    print("Checked all ten folded layout panels, per-layout controls, resets and depth changes by touch.", flush=True)
+
+
 def short_touch(ui):
     page, board = ui.page, ui.board
     page.set_viewport_size(dict(width=1024, height=490))
@@ -316,9 +415,12 @@ if __name__ == "__main__":
                 if touch:
                     context.add_init_script("""if (top === window && location.protocol === 'http:')
                         localStorage.setItem('mg-canvas:workspace-language','en')""")
-                    short_touch(Inspector(context, args.shots))
+                    inspector = Inspector(context, args.shots)
+                    short_touch(inspector)
+                    touch_layouts(inspector)
                 else:
                     inspector = Inspector(context, args.shots)
                     branch_controls(inspector)
                     topic_and_map(inspector)
+                    layout_and_levels(inspector)
                 assert not errors, errors

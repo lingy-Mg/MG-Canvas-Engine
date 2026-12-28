@@ -8,8 +8,8 @@ export const STRUCTURE_CHOICES={
   timelineScale:["calendar","equal"],
   timelineTicks:["auto","day","week","month","quarter","year"],
   fishboneDirection:["left","right"],
+  fishboneFlow:["paired","above","below"],
   gridAlignment:["center","left","right"],
-  matrixBorders:["all","headers"],
 } as const;
 type Choice=keyof typeof STRUCTURE_CHOICES;
 export type MindStructureOptions=Readonly<Partial<{[Key in Choice]:typeof STRUCTURE_CHOICES[Key][number]}&{gridColumns:number}>>;

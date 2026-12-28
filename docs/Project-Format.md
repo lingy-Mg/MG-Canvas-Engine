@@ -204,7 +204,7 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 向左、向右和双向脑图可在整图上保存 `density`，例如 `{"mode":"compact","compact":12,"loose":30}`。可选的 `mode` 为 `compact` 或 `loose`，省略代表默认档。两档的同名数值只记录手调间距（4～80），省略时分别使用 10 和 26。原有 `spacing` 仍供默认档和其他结构使用，省略时为 17。旧图不按数值推断档位。ZIP 和易读 JSON 直接保存，兼容 JSON 按脑图 ID 存在顶层 `mindDensities`。旧版读取兼容 JSON 时沿用原有间距，另存可能丢失新档位。
 
-脑图的 `structureOptions` 保存展开方向、网格列数与对齐、时间轴方向和刻度等设置，整图鱼骨方向沿用 `fishboneDirection`。分支根的 `branchStructure` 可指定独立布局及其 `options`。整图根或独立分支根的直属子项可用 `side` 记录左右偏好。兼容 JSON 保留整图一级分支的原有字段，按脑图 ID、主题 ID 分别把独立结构存入 `topicBranchStructures`，把嵌套结构下的侧别存入 `topicBranchSides`。读取时先还原结构再校验侧别。
+脑图的 `structureOptions` 保存展开方向、网格列数与对齐、时间轴方向和刻度等设置，整图鱼骨方向沿用 `fishboneDirection`。分支根的 `branchStructure` 可指定独立布局及其 `options`。鱼骨图的整图和分支选项均支持 `fishboneFlow`，可取 `paired`（默认上下交替）、`above`（仅上方）或 `below`（仅下方）。整图根或独立分支根的直属子项可用 `side` 记录左右偏好。兼容 JSON 保留整图一级分支的原有字段，按脑图 ID、主题 ID 分别把独立结构存入 `topicBranchStructures`，把嵌套结构下的侧别存入 `topicBranchSides`。读取时先还原结构再校验侧别。
 
 整图和分支共用[十种脑图布局](../skills/mg-canvas-diagrams/references/mindmap.md#选用结构布局)，新建脑图默认向右（`right`）。含已移除布局、主题行列数据或相关单元格绑定的旧工程无法打开。需要行列数据时，使用独立的 `table` 对象。
 
