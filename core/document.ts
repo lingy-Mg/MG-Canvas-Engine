@@ -590,7 +590,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
         const asset=has(assets,m.assetId)?assets[m.assetId]:undefined;
         if(!validAttachmentName(m.name)||!isRecord(asset)||(asset.mime===FILE_ASSET_MIME?
           m.width!==undefined:asset.pixelWidth!==m.width||asset.pixelHeight!==m.height))
-          add(path+".content.media","missing or inconsistent Markdown resource");
+          add(path+".content.media",obj.content.kind==="tier"?"missing or inconsistent tier image":"missing or inconsistent Markdown resource");
       }
       if(errors.length===count)validShapes.set(id,obj as unknown as ShapeObject);
     } else if (obj.kind === "text") {

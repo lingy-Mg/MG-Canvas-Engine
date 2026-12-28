@@ -32,6 +32,46 @@
 .mi-panel .mi-row>select,.mi-panel .mi-row>input:not([type=checkbox],[type=radio]){flex:1;min-width:95px}
 .mi-panel .mi-side{margin-right:auto;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mi-panel.mi-small{width:min(440px,96vw)}
+.mi-panel.tier-editor{width:min(460px,96vw)}
+.tier-editor .mi-body>*{flex-shrink:0}
+.tier-editor .mi-body label{flex:none}
+.tier-editor .mi-body label>span{color:var(--secondary);font-weight:550}
+.tier-editor .mi-body textarea{min-height:128px;font-family:inherit}
+.tier-editor button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tier-editor .tier-presets,.tier-editor .tier-row,.tier-editor .tier-images{display:flex;align-items:center;gap:6px}
+.tier-editor .tier-scale{display:flex;align-items:center;gap:10px}
+.tier-editor .mi-body .tier-scale label{flex:1;grid-template-columns:auto 1fr 44px;align-items:center;gap:8px}
+.tier-editor .tier-scale input{accent-color:var(--brand);height:30px;padding:0;margin:0;border:none;cursor:pointer}
+.tier-editor .tier-scale strong{text-align:right;font-variant-numeric:tabular-nums}
+.tier-editor .tier-scale button{font-size:12px;padding:4px 8px}
+.tier-editor .tier-single{min-height:148px;justify-content:center}
+.tier-editor .tier-single img{width:var(--picture-side);height:var(--picture-side)}
+.tier-editor .tier-presets strong{margin-right:auto;font-weight:600}
+.tier-editor .tier-presets button{font-size:12px;padding:5px 10px}
+.tier-editor .tier-rows{display:grid;gap:8px}
+.tier-editor .tier-row input[type=text]{flex:1}
+.tier-editor .tier-row input[type=color]{width:36px;height:34px;padding:0;border:none;overflow:hidden;cursor:pointer}
+.tier-editor input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.tier-editor input[type=color]::-webkit-color-swatch{border:1px solid #0001;border-radius:8px}
+.tier-editor .tier-icon{height:32px;width:32px;padding:0;display:grid;place-items:center;color:var(--secondary);border:0}
+.tier-editor .tier-row button:last-child:enabled:hover,.tier-editor .tier-delete{color:var(--danger)}
+.tier-editor .tier-delete{margin-right:auto}
+.tier-editor :is(.tier-append,.tier-choose){display:flex;align-items:center;justify-content:center;gap:6px;border-style:dashed;font-weight:550}
+.tier-editor .tier-choose{height:52px;background:var(--well)}
+.tier-editor .tier-images{flex-wrap:wrap;gap:10px}
+.tier-editor .tier-images:empty{display:none}
+.tier-images>div{position:relative}
+.tier-images img{display:block;width:72px;height:72px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--well)}
+.tier-images .tier-icon{position:absolute;top:-6px;right:-5px;width:24px;height:24px;border-radius:50%;border:1px solid var(--line)}
+@media (pointer:coarse){
+  .tier-editor :is(.tier-row input[type=color],.tier-row .tier-icon,.tier-row input[type=text]){height:44px}
+  .tier-editor .tier-row button{width:44px}
+}
+@media (max-width:400px){
+  .tier-editor .mi-body{padding:14px}
+  .tier-editor .tier-row{gap:3px}
+  .tier-editor .tier-row button{width:32px}
+}
 .mi-panel.mi-wide{width:min(1370px,97vw);max-width:97vw}
 .mi-wide .mi-body{padding:12px 16px;gap:10px}
 @media(pointer:coarse){.mi-panel :is(button,select,input:not([type=checkbox],[type=radio])),.mi-panel label{min-height:44px}}

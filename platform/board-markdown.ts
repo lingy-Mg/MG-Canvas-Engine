@@ -192,6 +192,19 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
   section("文字、便签与文档",positioned.flatMap(item=>{
     if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];
     if(item.kind!=="shape"||!item.content||item.content.kind==="todo")return [];
+    if(item.content.ranking){
+      const {tiers,pool}=item.content.ranking,images=new Map(item.content.media?.map(m=>[m.path,m]));
+      const rows=[...tiers,{name:"待排",items:pool}].map(({name,items})=>{
+        const values=items.map(entry=>{
+          const image=entry.image&&images.get(entry.image);
+          if(!image)return inline(entry.text);
+          const label=inline(entry.text||image.name);
+          return media?"!["+label+"]["+imageReference(image.assetId,"tier-"+(imageRefs.size+1))+"]":label;
+        });
+        return "- "+inline(name)+"　"+(values.join("、")||"—");
+      });
+      return ["### "+inline(item.label||"分档榜单")+"\n\n"+rows.join("\n")];
+    }
     if(item.content.kind==="calculator")return ["### "+inline(item.content.title||"计算卡片")+"\n\n"+(plainMarkdown(item.label)||"（空白）")];
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(documentSource(item)):"（空白）")];

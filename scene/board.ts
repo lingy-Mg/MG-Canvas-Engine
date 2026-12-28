@@ -46,7 +46,10 @@ import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
 import {hitSummaryLayouts,layoutMindSummaries,type SummaryHit,type SummaryLayout} from "./mindmap-summary.ts";
-import {summaryLanguage,summaryPrimitives} from "./mindmap-summary-paint.ts";
+import {isTierCard} from "../features/tier-list.ts";
+import {tierPrimitives} from "./tier-list.ts";
+import {sceneLanguage} from "./language.ts";
+import {summaryPrimitives} from "./mindmap-summary-paint.ts";
 import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
@@ -232,7 +235,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const source:BoardObject=isGantt(raw)?projectBoardChart(doc,hidden??new Set(),raw,raw.interaction,raw.at,preview?lookup:undefined):visualObject;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
-    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||source.kind==="gantt")&&source.rotation!==0;
+    const oriented=(isTierCard(source)||source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||source.kind==="gantt")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: ScenePick[] = [];
     let bounds: Bounds|undefined;
@@ -264,7 +267,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       groups.push(projectSection(object));continue;
     }
     if (object.kind === "shape") {
-      if(object.content?.kind==="todo"){
+      if(isTierCard(object)){
+        box(object,"rect",object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,{fill:"#27282d",stroke:"#474a53"});
+        items.push(...tierPrimitives(object));
+      }else if(object.content?.kind==="todo"){
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
         todoLayout({...object,label:object.content.title||"待办清单",fontFamily:object.content.fontFamily},object.label,items);
       }else if(isCard(object)){
@@ -320,7 +326,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
-      const language=object.summaries&&summaryLanguage();
+      const language=object.summaries&&sceneLanguage;
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors&&
         cached.summaries===object.summaries&&cached.language===language){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
@@ -528,7 +534,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds=mergeBounds(bounds,boxBounds(range));
     }
     if(bounds){
-      const drawing=object.kind==="shape"&&!isComponentOrGantt(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
+      const drawing=object.kind==="shape"&&!isTierCard(object)&&!isComponentOrGantt(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
         object.kind==="connector"||object.kind==="path"||object.kind==="text"?object.kind:undefined;
       const group:DrawGroup={id,drawing,items,picks,bounds};
       if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")

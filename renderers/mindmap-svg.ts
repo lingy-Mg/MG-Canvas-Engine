@@ -346,7 +346,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
-    if(sheet&&source.editorOnly)continue;
+    if(source.editorOnly)continue;
     const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
     const role=sheet&&(source.chartRole??(source.kind==="box"&&source.rule?"grid":
       source.kind==="ink"?inkRole(source,group,hatchMm):undefined));

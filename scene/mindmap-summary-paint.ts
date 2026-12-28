@@ -1,3 +1,4 @@
+import {sceneLanguage as language} from "./language.ts";
 import type {Box} from "../core/geometry.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import type {Primitive} from "./board.ts";
@@ -6,9 +7,7 @@ import type {SummaryLayout} from "./mindmap-summary.ts";
 const light={text:"#34304f",fill:"#f6f5ff",wire:"#635e8f"};
 const dark={text:"#f0edff",fill:"#302d44",wire:"#bcb5ef"};
 export const summaryColors=(theme:WorkspaceTheme)=>theme==="dark"?dark:light;
-let language:"zh-CN"|"en"="zh-CN";
-export const summaryLanguage=()=>language;
-export function setSummaryLanguage(next:typeof language){language=next;}
+
 
 /** All consumers, including exported artwork, share the same local paths and measured rows. */
 export function summaryPrimitives(layout:SummaryLayout,scale:number):Primitive[]{

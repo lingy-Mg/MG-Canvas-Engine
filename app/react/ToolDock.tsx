@@ -126,7 +126,7 @@ function CustomizeDock({compact=false}:{compact?:boolean}){
 
 const shortEnglishLabels:Partial<Record<typeof allCreationTools[number]["id"],string>>={
   sticky:"Note",shapes:"Shape",mind:"Mind",connect:"Link",
-  gantt:"Gantt",calendar:"Dates",todo:"To-do",calculator:"Calc",stickers:"Art",
+  gantt:"Gantt",calendar:"Dates",todo:"To-do",calculator:"Calc",tier:"Tiers",stickers:"Art",
 };
 function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omitted:boolean}){
   const {id,label,icon,title}=tool;

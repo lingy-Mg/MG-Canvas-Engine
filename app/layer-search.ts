@@ -41,7 +41,9 @@ export class LayerSearch {
         .map(([day,value])=>"\n"+day+"\n"+value).join(""):"";
       const rows=item.kind==="gantt"?item.tasks:item.kind==="calendar"?item.taskLinks:undefined;
       const tasks=rows?.map(t=>[t.text,t.owner,t.date,t.endDate].join("\n")).join("\n");
-      name=layerQuery(layerName(item)+notes+(tasks?"\n"+tasks:""));
+      const list=isCard(item)&&item.content.ranking;
+      const ranking=list?[...list.tiers,{name:"",items:list.pool}].flatMap(t=>[t.name,...t.items.map(e=>e.text)]).join("\n"):"";
+      name=layerQuery(layerName(item)+notes+(ranking?"\n"+ranking:"")+(tasks?"\n"+tasks:""));
       this.names.set(item,name);
     }
     return name.includes(query);

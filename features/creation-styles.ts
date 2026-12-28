@@ -31,7 +31,7 @@ export const styleNames:Record<StyleKey,string>={
 export const styleKeys=Object.keys(styleNames) as StyleKey[];
 
 export function styleKey(item:BoardObject):StyleKey|undefined{
-  if(isCard(item))return item.content.kind==="calculator"||item.content.kind==="todo"?undefined:isPlainSticky(item)?"text":item.content.kind;
+  if(isCard(item))return item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo"?undefined:isPlainSticky(item)?"text":item.content.kind;
   switch(item.kind){
     case "shape":return item.shape;
     case "path":return item.closed?"closedPath":"path";
@@ -48,7 +48,7 @@ export function captureStyle(item:BoardObject,cell?:{row:number;col:number}):Cre
       const {fill,stroke,strokeWidth,cornerRadius,labelFontSize,labelFontWeight,labelDirection,nodeStyle}=item;
       const frame={fill,stroke,strokeWidth,cornerRadius};
       if(isCard(item)){
-        if(item.content.kind==="calculator"||item.content.kind==="todo")return {};
+        if(item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo")return {};
         const {media:_files,...content}=item.content;
         return {[styleKey(item)!]:{...frame,content}};
       }

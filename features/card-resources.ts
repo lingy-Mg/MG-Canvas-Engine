@@ -1,9 +1,10 @@
 import {allocateId} from "../core/id.ts";
 import {MAX_CARD_MEDIA,type CardMedia} from "../core/card.ts";
-import {FILE_ASSET_MIME,isImageAsset,type CardObject,type BoardAsset} from "../core/document.ts";
+import {FILE_ASSET_MIME,isImageAsset,validAttachmentName,type CardObject,type BoardAsset} from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {cardBlocks,fittedCard} from "./card-content.ts";
+import {tierImages,type TierCard} from "./tier-list.ts";
 import {mediaRefs} from "./markdown-media.ts";
 import {inspectImage,releaseObjectAssets,type AssetVault} from "./image-assets.ts";
 
@@ -35,7 +36,7 @@ export function cardPatches(editor:EditorSession,card:CardObject,vault:AssetVaul
   const patches:Patch[]=[];
   const before=editor.doc.objects[card.id];
   if(!card.content.media&&!(before?.kind==="shape"&&before.content?.media))return [{op:"putObject",value:card}] as Patch[];
-  const needed=cardTargets(card.label),used=new Set<string>(),media:CardMedia[]=[];
+  const needed=card.content.ranking?tierImages(card.content.ranking):cardTargets(card.label),used=new Set<string>(),media:CardMedia[]=[];
   for(const m of card.content.media??[]){
     if(!needed.has(m.path))continue;
     if(!used.has(m.assetId)&&!Object.hasOwn(editor.doc.assets,m.assetId)){
@@ -59,4 +60,22 @@ export function commitResources(editor:EditorSession,vault:AssetVault,card:CardO
     return editor.commitEdit({label:before.objects[next.id]?"插入文档附件":"导入 Markdown 文档",
       patches:cardPatches(editor,next,vault)},generation,[next.id]);
   }finally{if(before===editor.doc)vault.retain(initial);}
+}
+
+export function commitTierList(editor:EditorSession,vault:AssetVault,original:TierCard,card:TierCard,files:readonly Resource[],label:string){
+  const before=editor.doc;
+  if(editor.busy||editor.readOnly||before.objects[card.id]!==original||editor.isLocked(card.id)||
+    editor.isHidden(card.id)||!editor.isInEditingScope(card.id)||editor.groupAt(card.id))return false;
+  const initial=files.length?new Set(vault.assetIds()):undefined;
+  try{
+    const media=[...card.content.media??[]];
+    for(const {path,name,bytes} of files){
+      const {width,height,mime}=inspectImage(bytes);
+      const meta={id:allocateId("asset"),mime,pixelWidth:width,pixelHeight:height};
+      const asset=vault.add({meta,bytes},true);
+      media.push({path,assetId:asset.id,name:validAttachmentName(name)?name:"image",width,height});
+    }
+    const next=files.length?{...card,content:{...card.content,media}}:card;
+    return editor.commitEdit({label,patches:cardPatches(editor,next,vault)},editor.generation,[card.id]);
+  }finally{if(initial&&before===editor.doc)vault.retain(initial);}
 }

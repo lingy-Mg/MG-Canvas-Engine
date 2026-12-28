@@ -156,7 +156,7 @@ def calendar_page(item, month, offset, limit):
 
 def card_media(item):
     if item["kind"] != "shape":
-        return []
+        return
     content = item.get("content")
     # Older v1 writers encoded card styles in the stroke for pre-v9 documents.
     prefix = "mgcanvas:card-style/1:"
@@ -165,10 +165,14 @@ def card_media(item):
         try:
             pair = json.loads(stroke[len(prefix):])
         except ValueError:
-            return []
+            return
         if isinstance(pair, list) and len(pair) == 2:
             content = pair[1]
-    return content.get("media", []) if isinstance(content, dict) and content.get("kind") == "markdown" else []
+    if not isinstance(content, dict) or content.get("kind") not in ("markdown", "tier"):
+        return
+    tag = "榜单" if content["kind"] == "tier" else "Markdown"
+    for media in content.get("media", []):
+        yield media["assetId"], tag + " " + short(media["path"])
 
 
 def asset_lines(document, objects):
@@ -183,8 +187,8 @@ def asset_lines(document, objects):
         elif item.get("assetId"):
             name = item.get("name") or item.get("label")
             owners[item["assetId"]].append(item["id"] + (" " + short(name) if name else ""))
-        for media in card_media(item):
-            owners[media["assetId"]].append(item["id"] + " · Markdown " + short(media["path"]))
+        for asset_id, ref in card_media(item):
+            owners[asset_id].append(item["id"] + " · " + ref)
     for name, definition in document.get("componentDefinitions", {}).items():
         for key in definition["members"].get("assets", {}):
             owners[key].append("组件 " + short(name))

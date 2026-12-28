@@ -16,6 +16,7 @@ const shapeStyles={
   triangle:{width:100,height:82,cornerRadius:0,fill:"#d8efe9",stroke:"#37877c"},
 };
 const cardStyles={
+  tier:{width:660,height:484,cornerRadius:14,fill:"#ffffff",stroke:"#d9dce2"},
   todo:{width:320,height:220,cornerRadius:10,fill:"#ffffff",stroke:"#b7c5d9"},
   calculator:{width:660,height:352,cornerRadius:7,fill:"#ffffff",stroke:"#b7c5d9"},
   markdown:{width:470,height:240,cornerRadius:5,fill:"#fcfdff",stroke:"#b7c5d9"},
@@ -26,7 +27,7 @@ function objectDefaults(item:Row):Row{
   switch(item.kind){
     case "shape":{
       const card=isRecord(item.content)?item.content.kind:undefined;
-      const style=card==="todo"||card==="calculator"||card==="markdown"||card==="sticky"?cardStyles[card]:
+      const style=card==="tier"||card==="todo"||card==="calculator"||card==="markdown"||card==="sticky"?cardStyles[card]:
         item.shape==="diamond"||item.shape==="triangle"?shapeStyles[item.shape]:shapeStyles.rect;
       return {shape:"rect",rotation:0,label:"",...style};
     }

@@ -4,6 +4,8 @@ import {
 } from "./document.ts";
 import type {BoardDocument,BoardObject,GroupMembers,ValidationIssue} from "./document.ts";
 import {readHistoryInput} from "./history.ts";
+import {validCardStyle} from "./card.ts";
+import type {TierEntry} from "./tier-list.ts";
 import {numberScriptObjects,scriptMembers,validScriptIdentities,validScriptName} from "./script-identities.ts";
 import {validScriptLibrary} from "./script-library.ts";
 import {validAutomation} from "./automation.ts";
@@ -24,6 +26,7 @@ const explanations=new Map([
   ["invalid web source or missing project resource","网页配置或引用资源不完整，已停用网页"],
   ["invalid topic image or inconsistent image asset","脑图主题图片缺失或信息不符"],
   ["missing or inconsistent Markdown resource","图文引用的资源缺失或信息不符"],
+  ["missing or inconsistent tier image","榜单图片缺失或信息不符，已保留原有排名"],
   ["expected an image asset on a non-card shape","节点引用的图片不可用"],
   ["invalid node image settings or missing image","节点图片缺失或显示设置无效"],
   ["invalid text object","文字内容或格式无效"],["invalid shape stroke width","形状描边宽度无效"],
@@ -219,6 +222,12 @@ function repairField(row:Row,key:string,error:ValidationIssue,assets:BoardDocume
       const asset=assets[item.assetId];
       return asset&&("byteLength" in asset?item.width===undefined:asset.pixelWidth===item.width&&asset.pixelHeight===item.height);
     });
+    const list=validCardStyle(row.content)?row.content.ranking:undefined;
+    if(list){
+      const paths=new Set(media.map(m=>m.path));
+      const repair=(entry:TierEntry)=>entry.image&&!paths.has(entry.image)?{text:entry.text||"（图片缺失）"}:entry;
+      row.content.ranking={tiers:list.tiers.map(t=>({...t,items:t.items.map(repair)})),pool:list.pool.map(repair)};
+    }
     if(media.length)row.content.media=media;else delete row.content.media;
     return true;
   }

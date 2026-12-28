@@ -1,23 +1,35 @@
 import {tr} from "./i18n.ts";
-import {objectAssetId,type BoardDocument,type Id} from "../core/document.ts";
+import {objectAssetIds,type BoardDocument,type Id} from "../core/document.ts";
 import {boxBounds,boxIntersectsRect,localToWorld,screenToWorld,worldToScreen,type Box,type Camera,type Point,type Rect} from "../core/geometry.ts";
-import type {Scene} from "../scene/board.ts";
+import {mergeBounds,type Scene} from "../scene/board.ts";
 import {MAX_TOTAL_ASSET_BYTES,type AssetVault} from "../features/image-assets.ts";
 import {AnimatedImage} from "./animated-image.ts";
 import {MAX_CACHE_PIXELS,type ImageCache} from "./image-cache.ts";
 import {propertySection} from "./property-choices.ts";
 
 type Entry={
-  asset:Id;player:AnimatedImage;bounds?:Rect;button?:HTMLButtonElement;
+  player:AnimatedImage;bounds?:Rect;button?:HTMLButtonElement;
   bytes:number;
 };
 // Tiny repeated stickers can otherwise create thousands of independent native decoders.
 const MAX_ACTIVE_DECODERS=32;
 const MAX_STARTS_PER_FRAME=2;
 
+function* animatedPictures(scene:Scene,vault:AssetVault){
+  for(const group of scene){
+    if(group.topicCount||group.table)continue;
+    for(const item of group.items){
+      if(item.kind==="image"&&vault.isAnimated(item.assetId))yield {id:group.id,item};
+    }
+  }
+}
+
 /** Playback is local to a board object, even when copies share the same original file. */
 export class CanvasAnimations {
-  private entries=new Map<Id,Entry>();
+  private entries=new Map<Id,Map<Id,Entry>>();
+  private *players(){
+    for(const group of this.entries.values())yield* group.values();
+  }
   private panel?:{entry:Entry;toggle:HTMLButtonElement;restart:HTMLButtonElement};
   private layer=document.createElement("div");
   private redraw:(bounds?:Rect)=>void;
@@ -28,22 +40,21 @@ export class CanvasAnimations {
   }
   status(id:Id,asset:Id){
     if(typeof ImageDecoder==="undefined")return {state:"unsupported"};
-    const entry=this.entries.get(id);
-    return entry?.asset===asset?entry.player.status:{state:"inactive"};
+    return this.entries.get(id)?.get(asset)?.player.status??{state:"inactive"};
   }
   frame(id:Id,asset:Id){
-    const entry=this.entries.get(id);
-    return entry?.asset===asset?entry.player.present():undefined;
+    return this.entries.get(id)?.get(asset)?.player.present();
   }
   private entry(id:Id,asset:Id){
-    const current=this.entries.get(id);
-    if(current?.asset===asset)return current;
-    current?.player.release();current?.button?.remove();
+    let group=this.entries.get(id);
+    if(!group)this.entries.set(id,group=new Map());
+    const current=group.get(asset);
+    if(current)return current;
     const player=new AnimatedImage(()=>{
       if(entry.bounds)this.redraw(entry.bounds);
     },()=>{this.sync(entry);this.redraw();});
-    const entry:Entry={asset,player,bytes:0};
-    this.entries.set(id,entry);
+    const entry:Entry={player,bytes:0};
+    group.set(asset,entry);
     return entry;
   }
   private sync(entry:Entry){
@@ -101,19 +112,19 @@ export class CanvasAnimations {
   place(scene:Scene,camera:Camera,width:number,height:number,vault:AssetVault,cache:ImageCache,
     foreground:boolean,hit?:(point:Point)=>Id|undefined){
     if(typeof ImageDecoder==="undefined")return;
-    for(const entry of this.entries.values())entry.bounds=undefined;
+    for(const entry of this.players())entry.bounds=undefined;
     const view={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
     let pixels=0,bytes=0,active=0,starts=0,waiting=false;
-    for(const group of scene){
-      if(group.topicCount||group.table)continue;
-      const item=group.items.find(item=>item.kind==="image");
-      if(!item||!vault.isAnimated(item.assetId))continue;
+    for(const {id,item} of animatedPictures(scene,vault)){
       if(!boxIntersectsRect(item.box,view))continue;
       const poster=cache.get(item.assetId);
       if(!poster)continue;
-      const entry=this.entry(group.id,item.assetId),{player}=entry;
-      entry.bounds=boxBounds(item.box);
-      this.placeControl(entry,group.id,item.box,camera,width,height,hit);
+      const entry=this.entry(id,item.assetId),{player}=entry;
+      // Repeated references inside one card share a decoder. Repaint every visible copy.
+      const repeated=!!entry.bounds;
+      entry.bounds=mergeBounds(entry.bounds,boxBounds(item.box));
+      if(repeated)continue;
+      this.placeControl(entry,id,item.box,camera,width,height,hit);
       if(!foreground||player.failed)continue;
       const area=poster.width*poster.height;
       if(pixels+area>MAX_CACHE_PIXELS){player.release();continue;}
@@ -133,18 +144,22 @@ export class CanvasAnimations {
       }
       active++;bytes+=entry.bytes;
     }
-    for(const entry of this.entries.values()){
+    for(const entry of this.players()){
       if(!entry.bounds){
         entry.player.release();entry.button?.remove();entry.button=undefined;
       }else if(!foreground)entry.player.suspend();
     }
     if(waiting)this.redraw();
   }
-  suspend(){for(const entry of this.entries.values())entry.player.suspend();}
+  suspend(){for(const entry of this.players())entry.player.suspend();}
   retain(doc?:BoardDocument){
-    for(const [id,entry] of this.entries){
-      if(doc&&objectAssetId(doc.objects[id])===entry.asset)continue;
-      entry.player.release();entry.button?.remove();this.entries.delete(id);
+    for(const [id,group] of this.entries){
+      const assets=objectAssetIds(doc?.objects[id]);
+      for(const [asset,entry] of group){
+        if(assets.includes(asset))continue;
+        entry.player.release();entry.button?.remove();group.delete(asset);
+      }
+      if(!group.size)this.entries.delete(id);
     }
   }
   dispose(){this.retain();this.layer.remove();}

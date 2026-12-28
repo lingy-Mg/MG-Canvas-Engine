@@ -7,6 +7,7 @@ import {test} from "node:test";
 import {fileURLToPath} from "node:url";
 import {marked} from "marked";
 import {AssetVault} from "../features/image-assets.ts";
+import {newCard} from "../features/card-content.ts";
 import {shapePreset} from "../features/flow.ts";
 import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
 import {decodeProject, encodeProject} from "../platform/project.ts";
@@ -641,6 +642,25 @@ test("the linked plan keeps ordinary notes, labels and stable calendar keys sepa
   assert.deepEqual(days[0], {date:"2026-12-10", entries:"✓ 🔵 核对名单", holiday:"筹备会", tasks:[]});
   assert.deepEqual(days[1].tasks, [{...task, endDate:"2026-12-16"}]);
   assert.equal(days[3].entries, "复盘书市");
+});
+
+test("raw create and asset lookup preserve pure pictures in a tier list",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-skill-tier-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const seed=readFileSync(join(examples,"field-note.mgcanvas"));
+  const card=newCard("tier",{x:500,y:0});
+  const media=[{path:"photo",name:"动线.svg",assetId:"route",width:288,height:68}];
+  const ranking={tiers:[{name:"夯",color:"#ff8177",items:[{text:"",image:"photo",size:120}]}],pool:[]};
+  const value={...card,id:"ranking",content:{...card.content,media,ranking}};
+  const {output}=await runDiskTool("apply",{arguments:{operationId:"tier",baseRevision:"rev",operations:[{op:"create",value}]}},seed);
+  const file=join(folder,"榜单.mgcanvas"),bytes=await output!.bytes();
+  writeFileSync(file,bytes);
+  const listing=run("mgcanvas.py","read",file,"--assets");
+  assert.equal(listing.status,0,listing.stderr);
+  assert.match(listing.stdout,/route .*ranking · 榜单 photo/);
+  const saved=(await readProjectInput(bytes)).document.objects.ranking;
+  assert(saved.kind==="shape");
+  assert.deepEqual(saved.content?.ranking,ranking);
 });
 
 test("asset lookup finds Markdown media in all formats and in unplaced project components", async t => {

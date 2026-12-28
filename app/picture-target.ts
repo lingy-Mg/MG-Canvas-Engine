@@ -1,10 +1,11 @@
-import {isCard,objectById,type BoardObject,type Id} from "../core/document.ts";
+import {IMAGE_MIMES,isCard,objectById,type BoardObject,type Id} from "../core/document.ts";
 import type {Point} from "../core/geometry.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
 import {isComponentOrGantt} from "../features/components.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import type {EditorSession} from "../session/editor.ts";
 
+export const imageFileTypes=[...IMAGE_MIMES,".png",".jpg",".jpeg",".webp",".avif",".avifs",".gif",".bmp",".svg"].join(",");
 export type PictureTarget={kind:"node";id:Id}|{kind:"topic";id:Id;topicId:Id};
 
 // Recognize a locked destination too. It must not silently turn into a canvas paste.

@@ -2,6 +2,7 @@ import {language,subscribeLanguage,tr} from "../i18n.ts";
 import {useCallback,useState,useSyncExternalStore} from "react";
 import {CanvasViewport} from "./CanvasViewport.tsx";
 import type {BindCanvasViewport} from "./CanvasViewport.tsx";
+import {imageFileTypes} from "../picture-target.ts";
 import {startEditor} from "../editor-runtime.ts";
 import type {WorkspaceSource} from "../workspace-source.ts";
 import {WorkspaceUI} from "./workspace-ui.ts";
@@ -145,7 +146,8 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
     </div>
-    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.avifs,.gif,.bmp,.svg" hidden/>
+    <Control as="input" id="image-picker" type="file" accept={imageFileTypes} hidden/>
+    <Control as="input" id="tier-image-picker" type="file" accept={imageFileTypes} multiple hidden/>
     <Control as="input" id="project-picker" type="file" accept={android?undefined:mode==="lite"?".mgcanvas,application/json":".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>

@@ -31,7 +31,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import {CalculatorSelection} from "./calculator-editor.ts";
 import {calculatorMetrics} from "../features/calculator-layout.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardPatches,commitResources} from "../features/card-resources.ts";
+import {cardPatches,commitResources,commitTierList} from "../features/card-resources.ts";
 import {fileInsertion,markdownFile,readMarkdownDrop,suppliedFiles,type ReadMarkdownFiles} from "./markdown-files.ts";
 import type {CardMedia} from "../core/card.ts";
 import {cardLayout,cardName,cardInk,cardOffsetAt,changeJsonView,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
@@ -52,7 +52,7 @@ import {prepareWriting,refreshWriting,writingState} from "./handwriting.ts";
 import {downloadsWriting} from "../platform/windows-writing.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
-import {worldToLocal} from "../core/geometry.ts";
+import {localToWorld,worldToLocal} from "../core/geometry.ts";
 import {PathInput} from "../features/path-input.ts";
 import {MAX_PATH_VERTICES} from "../core/document.ts";
 import type {VectorPath} from "../core/document.ts";
@@ -107,7 +107,10 @@ import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
 import {boardTimers,timerProperties} from "./workspace-timer.ts";
 import {MindSummaryEditor} from "./mind-summary-editor.ts";
-import {setSummaryLanguage} from "../scene/mindmap-summary-paint.ts";
+import {setSceneLanguage} from "../scene/language.ts";
+import {tierPreview,type TierDrag} from "../scene/tier-list.ts";
+import {copiedTierImages,readTierImages,tierImageIssue,type TierImage} from "./tier-images.ts";
+import {changeTierItems,isTierCard,tierHit,tierDrop,tierRows,tierLayout,moveTierItem,withRanking,type TierAction,type TierCard,type TierSlot} from "../features/tier-list.ts";
 import {timerHeading} from "../scene/timer-layout.ts";
 import {timerDefaults} from "../core/timer.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
@@ -511,14 +514,14 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
   updateStatus();
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
-type TableTool="todo"|"table"|"task-gantt"|"gantt"|"calendar"|"timer";
+type TableTool="tier"|"todo"|"table"|"task-gantt"|"gantt"|"calendar"|"timer";
 let tableTool:TableTool|undefined;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 type NoteDrag={item:CalendarObject;day:string;index:number;key?:string;dragging:boolean;target?:string};
 type CellDrag={id:Id;anchor:CellAddress;dragging:boolean};
-let nodeTap:{id:number;start:Point;note?:NoteDrag;cells?:CellDrag;fixed?:boolean;beginDrag?:()=>void;finish:(release:PointerEvent)=>void}|undefined;
+let nodeTap:{id:number;start:Point;note?:NoteDrag;tier?:TierDrag;cells?:CellDrag;fixed?:boolean;beginDrag?:()=>void;finish:(release:PointerEvent)=>void}|undefined;
 let expandedBadge:{at:Point;time:number}|undefined;
 function repeatBadgeTap(p:Point,time:number){
   return expandedBadge&&time-expandedBadge.time<500&&Math.hypot(p.x-expandedBadge.at.x,p.y-expandedBadge.at.y)<5;
@@ -703,7 +706,7 @@ const creation=bindCreationPreferences(ui,editor,lifetime.signal,()=>tables.rang
 formatBar.register(()=>{
   const editing=textOverlay.card,id=editor.selection;
   const item=editing?.item??(id&&editor.selectedIds.length===1?(editor.preview?.objects.get(id)??editor.doc.objects[id]):undefined);
-  if(!isCard(item)||item.content.kind==="calculator"||item.content.kind==="todo"||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
+  if(!isCard(item)||item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo"||reopening||editor.isHidden(item.id)||editor.isLocked(item.id)||!editing&&(!wholePathMode()||editor.draggingCopies))return;
   const box=boxBounds(item),a=worldToScreen(box.min,editor.camera),b=worldToScreen(box.max,editor.camera);
   const style=item.content,generation=editor.generation;
   const top=editing?a.y:Math.min(a.y,rotationHandle(item,editor.camera).knob.y-5);
@@ -1017,7 +1020,7 @@ let rightContextPointer:number|undefined;
 let penCanvasPress=false;
 let multiSelect=false;
 let touchMenuPress:{id:number;point:Point;time:number}|undefined;
-setSummaryLanguage(language());
+setSceneLanguage(language());
 const summaries:MindSummaryEditor=new MindSummaryEditor(editor,ui,canvas,textOverlay,{
   ready:()=>!lockControlsBusy()&&!flow.working&&!closingDesktop&&!outlineEditor.active,
   prepare:()=>{multiSelect=false;mind.reset();formatBar.close();resetInspectorForCanvas();},
@@ -1418,7 +1421,7 @@ if(panelUI){
 function onlySelfEditingCards(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>{
     const item=editor.doc.objects[id];
-    return isCard(item)&&(item.content.kind==="calculator"||item.content.kind==="todo");
+    return isCard(item)&&(item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo");
   });
 }
 function syncMindPanel(){
@@ -1602,7 +1605,7 @@ function propertyTarget():PropertyTarget{
   }
   if(isWeb(item))return {title:tr("Web 组件"),caption:item.name,icon:"file"};
   if(isChart(item))return {title:tr("甘特图"),caption:item.kind==="gantt"?item.title:item.label,icon:"gantt"};
-  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="todo"?tr("待办清单"):item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
+  const kind=editor.selectedGroup?tr("分组"):!item||batch?tr("选区"):isComponent(item)?tr("组件"):isCard(item)?item.content.kind==="tier"?tr("分档榜单"):item.content.kind==="todo"?tr("待办清单"):item.content.kind==="calculator"?tr("计算卡片"):item.content.kind==="sticky"?tr("便签"):tr("文档"):names[item.kind];
   const caption=batch?editor.selectedElementCount+tr(" 个元素"):
     item?.kind==="path"?(item.closed?tr("闭合"):tr("开放"))+tr("路径 · ")+item.vertices.length+tr(" 个顶点"):
     item?.kind==="image"?item.width+" × "+item.height:item?title(item):"";
@@ -1798,7 +1801,7 @@ function updateSelectionControls(change?:ChangeSet) {
           else add("structure",tables.axis==="row"?tr("行操作"):tables.axis==="col"?tr("列操作"):tr("行列"),...commands);
           shortcut("edit",tr("编辑单元格"),()=>tables.startEdit());
           if(tables.range)shortcut("table",tr("选择整表"),()=>{tables.select();canvas.focus({preventScroll:true});});
-        }else if(item.kind!=="table"&&!textOverlay.active)shortcut("edit",item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
+        }else if(item.kind!=="table"&&!textOverlay.active)shortcut("edit",isTierCard(item)?tr("分档设置"):item.content.kind==="sticky"?tr("编辑便签"):tr("编辑文档"),()=>{
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
       }
@@ -2509,6 +2512,7 @@ function updateChrome() {
     sectionArmed?chromeText.placeFrame+keyHint("cancel",chromeText.cancel):
     cardArmed==="sticky"?chromeText.placeSticky+keyHint("cancel",chromeText.cancel):
     cardArmed?chromeText.place+(cardArmed==="calculator"?tr("计算卡片"):cardName(cardArmed)):
+    tableTool==="tier"?tr("放置分档榜单")+keyHint("cancel",chromeText.cancel):
     tableTool==="todo"?tr("放置待办清单")+keyHint("cancel",chromeText.cancel):
     tableTool==="timer"?tr("放置计时器")+keyHint("cancel",chromeText.cancel):
     tableTool==="calendar"?chromeText.placeCalendar+keyHint("cancel",chromeText.cancel):
@@ -2523,6 +2527,7 @@ function updateChrome() {
     box?.kind==="text"?chromeText.editText:
     box?.kind==="path"?chromeText.transformPath:
     isComponent(box)?(android?chromeText.touchWidget:chromeText.moveWidget+(shortcuts().apple?"⌘":"Ctrl")+chromeText.dragWidget):
+    isTierCard(box)?tr("点档名修改分档 · 拖动项目排序 · 拖空白处移动榜单"):
     isCard(box)?chromeText.card:box?.kind==="shape"?chromeText.rename+keyHint("downstream",chromeText.downstream)+chromeText.sizeShape:
     box?.kind==="image"?chromeText.image:
     selectedObject?.kind==="ink"?chromeText.ink:selectedObject?.kind==="connector"?chromeText.properties:box?chromeText.rotateHint:"");
@@ -2541,6 +2546,7 @@ function updateChrome() {
   setPressed("place-table",tableTool==="table");
   setPressed("tool-gantt",tableTool==="gantt");
   setPressed("tool-calendar",tableTool==="calendar");
+  setPressed("tool-tier",tableTool==="tier");
   setPressed("tool-todo",tableTool==="todo");
   setPressed("tool-timer",tableTool==="timer");
   setPressed("tool-section",sectionArmed);
@@ -3215,7 +3221,10 @@ function displayFrame(timestamp:number,firstFrame=false){
     const calendar=dayEditor.active&&editor.selection&&!editor.busy?editor.doc.objects[editor.selection]:undefined;
     const selectedDay=calendar?.kind==="calendar"?dayEditor.selectedDay(calendar):undefined;
     // The editor uses real form elements. Keep the original geometry for selection, exports and snapshots.
-    const painted=nativeFaces.size||todoFaces.size?displayed.map(group=>nativeFaces.has(group.id)||todoFaces.has(group.id)?{...group,items:[]}:group):displayed;
+    const drag=nodeTap?.tier;
+    const painted=nativeFaces.size||todoFaces.size||drag?.point?displayed.map((group:DrawGroup)=>
+      drag?.point&&drag.card.id===group.id&&editor.doc.objects[group.id]===drag.card?tierPreview(group,drag):
+      nativeFaces.has(group.id)||todoFaces.has(group.id)?{...group,items:[]}:group):displayed;
     const scope=editor.editingGroup,fade=scope?groupPreferences.value.outsideOpacity/100:1;
     const isolation=scope?{
       bounds:projector.selectedBounds(groupUnit(editor.doc,scope),scenePatch),
@@ -3807,8 +3816,8 @@ for(const {id,label,pen} of drawingThemes)ui.on("drawing-theme-"+id,downloadsWri
 syncDrawingTheme();
 updateTheme();
 cleanups.push(subscribeLanguage(()=>{
-  setSummaryLanguage(language());
-  if(editor.doc.schemaVersion>=15){
+  setSceneLanguage(language());
+  if(editor.doc.schemaVersion>=15||editor.doc.order.some((id:Id)=>isTierCard(editor.doc.objects[id]))){
     projector.refreshFonts();lastPick=undefined;scenePatchDirty=true;assetPaintChanged();
   }
   setWorkbenchLanguage?.(language());
@@ -3943,7 +3952,7 @@ function noteDestination(note:NoteDrag,p:Point,event:PointerEvent){
 }
 function noteLinkAt(screen:Point,id=targetAt(screen)){
   const item=id?(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]):undefined;
-  if(isCard(item)&&!editor.groupAt(item.id))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
+  if(isCard(item)&&!isTierCard(item)&&!editor.groupAt(item.id))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
 }
 function overAttachmentDownload(item:Extract<BoardObject,{kind:"attachment"}>,screen:Point){
   const box=attachmentDownloadBox(item),{x,y}=worldToLocal(screenToWorld(screen,editor.camera),box);
@@ -3953,7 +3962,7 @@ function attachmentActionAt(screen:Point){
   const {hit,point}=pickArea(screen,false);
   if(!hit)return;
   const {id,filePreview:box}=hit.group,item=editor.doc.objects[id];
-  if(isCard(item)&&item.content.media&&!editor.groupAt(id)){
+  if(isCard(item)&&item.content.kind==="markdown"&&item.content.media&&!editor.groupAt(id)){
     const {x,y}=worldToLocal(point,item);
     const file=cardLayout(item).media?.find(m=>!m.image&&x>=m.x&&x<=m.x+m.width&&y>=m.y&&y<=m.y+m.height);
     if(file)return {id,run:()=>void downloadResource(file.media)};
@@ -4496,7 +4505,12 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       }};
     }
     const link=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit&&noteLinkAt(p,hit);
-    if(plainTap&&!mind.armed&&!flow.mode&&isCard(item)&&item.content.kind==="calculator"&&!editor.groupAt(item.id)&&
+    if(renameOnTap&&!mind.armed&&!flow.mode&&isTierCard(item)&&tierEditable(item)&&
+      (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
+      const action=tierHit(item,screenToWorld(p,editor.camera));
+      if(action)nodeTap={id:event.pointerId,start:p,tier:action.kind==="edit"?{card:item,from:action.slot}:undefined,
+        finish:()=>{if(editor.selection===item.id)openTierEditor(item,action);}};
+    }else if(plainTap&&!mind.armed&&!flow.mode&&isCard(item)&&item.content.kind==="calculator"&&!editor.groupAt(item.id)&&
        (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
       const point=worldToLocal(screenToWorld(p,editor.camera),item);
       const result=cardLayout(item).glyphs.find(g=>g.result&&point.x>=g.x-12&&point.x<=g.x+g.width+12&&
@@ -4597,6 +4611,16 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   }
   if(nodeTap?.id===event.pointerId){
     const moved=Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3);
+    if(nodeTap.tier){
+      const drag=nodeTap.tier;
+      if(moved||drag.point){
+        drag.point=screenToWorld(p,editor.camera);
+        drag.to=tierDestination(drag.card,p,event);
+        canvas.style.cursor=drag.to?"grabbing":"not-allowed";
+        invalidate();
+      }
+      return;
+    }
     if(nodeTap.note){
       const note=nodeTap.note;
       if(moved||note.dragging){
@@ -4653,7 +4677,8 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const link=canPoint&&noteLinkAt(p);
       const summaryHit=canEdit&&editor.doc.schemaVersion>=15?pickArea(p,false).hit:undefined;
       summaries.point(summaryHit?.group.id,summaryHit?.summary);
-      const chart=canEdit&&(editor.doc.schemaVersion>=9||editor.doc.flowGroups)?editor.doc.objects[targetAt(p)??""]:undefined;
+      const chart=canEdit?editor.doc.objects[targetAt(p)??""]:undefined;
+      const tier=isTierCard(chart)&&tierEditable(chart)?tierHit(chart,screenToWorld(p,editor.camera)):undefined;
       const header=chart?.kind==="text"&&wireframeText(editor.doc,chart.id);
       const timerAction=chart?.kind==="timer"&&!editor.isLocked(chart.id)&&!editor.groupAt(chart.id)?
         timers?.hit(chart,screenToWorld(p,editor.camera)):undefined;
@@ -4668,7 +4693,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const hint=link?tr("单击复制链接 · Ctrl + 单击打开链接\n")+link:preview??(action&&"hint" in action?action.hint:action?(project?tr("只读预览"):tr("下载附件")):"");
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode||flow.overButton?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
-        timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
+        tier?tier.kind==="edit"?"grab":"pointer":timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
         summaryHit?.summary?(summaryHit.summary.part==="title"?"grab":"pointer"):
         header&&!editor.anyLocked(header.ids)?"text":preview||action||timerAction!==undefined?"pointer":chartPointer??"default";
     }
@@ -4735,6 +4760,7 @@ listen(canvas,"pointerup",event=>{
         const box=placementBox(dragTool,p,editor.camera,dragged?pending.start:undefined,editor.activeGrid);
         if(dragTool==="gantt"||dragTool==="task-gantt")placeGantt(box,dragged,dragTool==="task-gantt");
         else if(dragTool==="calendar")placeCalendar(box);
+        else if(dragTool==="tier")placeTier(box);
         else if(dragTool==="todo")placeTodo(box);
         else if(dragTool==="timer")placeTimer(box);
         else if(sectionArmed)placeSection(box);
@@ -4774,6 +4800,16 @@ listen(canvas,"pointerup",event=>{
   }
   if(tap?.fixed&&!tap.note&&!finishTap){
     editor.pointerCancelled(event.pointerId);updateChrome();invalidate();return;
+  }
+  if(tap?.tier&&(!finishTap||tap.tier.point)){
+    const {card,from}=tap.tier,to=tierDestination(card,p,event);
+    const held=editor.pointers.has(event.pointerId);
+    editor.pointerCancelled(event.pointerId);
+    if(held&&to&&!editor.busy){
+      const next=withRanking(card,moveTierItem(card.content.ranking,from,to));
+      if(next!==card)editor.commitEdit({label:tr("移动排行项目"),patches:[{op:"putObject",value:next}]},editor.generation,[card.id]);
+    }
+    updateChrome();invalidate();return;
   }
   if(tap?.note&&(!finishTap||tap.note.dragging)){
     const {item,day,index}=tap.note,to=noteDestination(tap.note,p,event);
@@ -4836,7 +4872,7 @@ const cancelPointer=(event:PointerEvent)=>{
   if(paths.pointer?.id===event.pointerId){paths.cancelPointer();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
   if(textPointer?.id===event.pointerId){textPointer=undefined;invalidate();}
-  if(nodeTap?.id===event.pointerId)nodeTap=undefined;
+  if(nodeTap?.id===event.pointerId){if(nodeTap.tier?.point)invalidate();nodeTap=undefined;}
   if(mind.pointer?.id===event.pointerId){mind.cancelPointer();refreshMind();}
   if(flow.pointer?.id===event.pointerId){flow.cancelPointer();updateChrome();invalidate();}
   editor.pointerCancelled(event.pointerId);
@@ -5381,6 +5417,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("gantt",tr("添加甘特图"),()=>placeGantt(placementBox("gantt",worldToScreen(point,editor.camera),editor.camera,undefined,editor.activeGrid))),
       item("calendar",tr("添加日历"),()=>placeCalendar({at:gridTarget(point,editor.activeGrid)})),
       item("todo",tr("添加待办清单"),()=>placeTodo({at:gridTarget(point,editor.activeGrid)})),
+      item("tier",tr("添加分档榜单"),()=>placeTier({at:gridTarget(point,editor.activeGrid)}),"tool-tier"),
       item("timer",tr("添加计时器"),()=>placeTimer({at:gridTarget(point,editor.activeGrid)})),
       item("calculator",tr("添加计算卡片"),()=>{activateSelectionTool();placeCard("calculator",point);}),
       item("text",tr("添加文字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
@@ -5461,6 +5498,7 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
 function objectDeleteLabel(item:BoardObject):string{
   if(isGantt(item))return tr("删除甘特图");
   if(isComponent(item))return tr("删除组件");
+  if(isTierCard(item))return tr("删除分档榜单");
   if(isCard(item))return item.content.kind==="todo"?tr("删除待办清单"):item.content.kind==="calculator"?tr("删除计算卡片"):item.content.kind==="markdown"?tr("删除文档"):tr("删除便签");
   switch(item.kind){
     case "shape":return tr("删除节点");
@@ -6822,8 +6860,43 @@ function placeProcess(point:Point){
 }
 function resizablePlacement(){
   if(sectionArmed)return "section";
-  if(tableTool==="todo"||tableTool==="calendar"||tableTool==="timer"||tableTool==="gantt"||tableTool==="task-gantt")return tableTool;
+  if(tableTool==="tier"||tableTool==="todo"||tableTool==="calendar"||tableTool==="timer"||tableTool==="gantt"||tableTool==="task-gantt")return tableTool;
   if(cardArmed==="sticky")return placement.stickyTool;
+}
+function placeTier(box:{at:Point;width?:number;height?:number}){
+  if(reopening||lite())return;
+  const value={...newCard("tier",box.at,tr("从夯到拉")),...box};
+  activateSelectionTool();
+  if(editor.commitEdit({label:tr("添加分档榜单"),patches:[{op:"putObject",value}]},editor.generation,[value.id])){
+    revealCanvasBox(value);
+    canvas.focus({preventScroll:true});
+  }
+}
+function tierEditable(card:TierCard){
+  return !reopening&&!editor.readOnly&&editor.doc.objects[card.id]===card&&!editor.groupAt(card.id)&&
+    !editor.isLocked(card.id)&&!editor.isHidden(card.id)&&editor.isInEditingScope(card.id);
+}
+function tierDestination(card:TierCard,p:Point,event:PointerEvent){
+  if(tierEditable(card)&&document.elementFromPoint(event.clientX,event.clientY)===canvas&&targetAt(p)===card.id)
+    return tierDrop(card,screenToWorld(p,editor.camera));
+}
+function revealTierItem(card:TierCard,target:TierSlot){
+  const {x,y,w,h}=tierLayout(card).rows[target.row].slot(target.index);
+  const center=localToWorld({x:x+w/2,y:y+h/2},card);
+  revealCanvasBox({at:{x:center.x-w/2,y:center.y-h/2},width:w,height:h,rotation:card.rotation});
+}
+function openTierEditor(card:TierCard,action:TierAction,initial?:string){
+  if(!tierEditable(card)||editor.busy)return;
+  if(action.kind==="images"){
+    tierPictureTarget=card;tierImagePicker.click();return;
+  }
+  const generation=editor.generation;
+  void import("./interaction-workbench.ts").then(({openTierList,applyLanguage})=>{
+    if(lifetime.signal.aborted||generation!==editor.generation||!tierEditable(card)||editor.selection!==card.id||
+      !readyForWidgets()||document.querySelector("dialog[open]"))return;
+    setWorkbenchLanguage=applyLanguage;applyLanguage(language());
+    openTierList({editor,canvas,signal:lifetime.signal,vault,reveal:revealTierItem},card,action,initial);
+  }).catch(()=>showCanvasNotice(tr("无法打开分档榜单")));
 }
 function placeTodo(box:{at:Point;width?:number;height?:number}){
   if(reopening||lite())return;
@@ -6910,7 +6983,7 @@ listen(tableOptions,"keydown",event=>{
   const next=event.key==="Home"?0:event.key==="End"?choices.length-1:(i+step+choices.length)%choices.length;
   choices[next].focus();
 });
-for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-todo","todo"],["tool-calculator","calculator"],["tool-timer","timer"]] as const)ui.on(id,"click",()=>{
+for(const [id,tool] of [["place-table","table"],["tool-gantt","gantt"],["tool-calendar","calendar"],["tool-todo","todo"],["tool-calculator","calculator"],["tool-timer","timer"],["tool-tier","tier"]] as const)ui.on(id,"click",()=>{
   hidePopup(tableOptions);armText(true,tool);canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",event=>{
@@ -6930,7 +7003,7 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
-  tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar"||kind==="todo"||kind==="timer")?kind:undefined;
+  tableTool=active&&(kind==="table"||kind==="task-gantt"||kind==="gantt"||kind==="calendar"||kind==="tier"||kind==="todo"||kind==="timer")?kind:undefined;
   sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown"||kind==="calculator")?kind:undefined;
   textArmed=active;textPointer=undefined;
@@ -6938,7 +7011,7 @@ function armText(active:boolean,kind?:TableTool|"section"|CardKind){
 }
 function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
-  const style=kind==="calculator"||kind==="todo"?undefined:editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
+  const style=kind==="tier"||kind==="calculator"||kind==="todo"?undefined:editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
   const card=newCard(kind,size?at:gridTarget(at,editor.activeGrid),"",fill??style?.fill);
   const draft=fittedCard({...card,...style,fill:card.fill,width:size?.width??card.width,height:size?.height??card.height});
   if(kind==="sticky"&&!creation.keepEmpty){
@@ -7042,6 +7115,7 @@ function revealCanvasBox(item:Box){
 function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=false){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();activateSelectionTool();dismissCanvasPanel();
+  if(isTierCard(item)){openTierEditor(item,{kind:"settings"});return;}
   if(item.content.kind==="todo"){
     void loadTodos().then(surface=>{if(editor.doc.objects[item.id]===item)surface?.edit(item.id);});
     return;
@@ -9018,6 +9092,33 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   else fitOrRestore(restoredView(viewMode,projectNames.view,localView));
 }
 const imagePicker=required<HTMLInputElement>("image-picker");
+const tierImagePicker=required<HTMLInputElement>("tier-image-picker");
+let tierPictureTarget:TierCard|undefined;
+listen(tierImagePicker,"cancel",()=>{tierPictureTarget=undefined;});
+ui.on("tier-image-picker","change",()=>{
+  const card=tierPictureTarget,files=Array.from(tierImagePicker.files??[]);
+  tierImagePicker.value="";tierPictureTarget=undefined;
+  if(card&&tierEditable(card)&&files.length)void addTierImages(card,files);
+});
+async function addTierImages(card:TierCard,files:readonly TierImage[],to?:TierSlot){
+  const generation=editor.generation,list=card.content.ranking;
+  const issue=tierImageIssue(files,tierRows(list).reduce((n,row)=>n+row.length,0));
+  if(issue){showCanvasNotice(issue);return;}
+  try{
+    const resources=await readTierImages(files);
+    if(lifetime.signal.aborted||generation!==editor.generation||reopening||closingDesktop)return;
+    const target=to??{row:list.tiers.length,index:list.pool.length};
+    const ranking=changeTierItems(list,target,resources.map(file=>({image:file.path,text:""})));
+    const next=withRanking(card,ranking);
+    if(!tierEditable(card)||!commitTierList(editor,vault,card,next,resources,tr("添加排行图片"))){
+      showCanvasNotice(tr("画板未更新，请检查输入、锁定或隐藏状态"));return;
+    }
+    revealTierItem(next,target);
+    canvas.focus({preventScroll:true});
+  }catch(error){
+    if(!lifetime.signal.aborted&&generation===editor.generation)clipboardFailure(tr("无法添加排行图片"),error,true);
+  }
+}
 const projectPicker=required<HTMLInputElement>("project-picker");
 const markdownPicker=required<HTMLInputElement>("markdown-picker");
 const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
@@ -9406,6 +9507,18 @@ listen(viewport,"drop",e=>{
     }).catch(error=>clipboardFailure(tr("无法导入网页"),error,true));
     return;
   }
+  if(e.target===canvas&&readyForWidgets()&&files.every(pictureFile)){
+    const card=editor.doc.objects[targetAt(screen)??""];
+    if(isTierCard(card)&&tierEditable(card)){
+      const slot=tierDrop(card,at);
+      if(slot){
+        editor.select(card.id);
+        if(file)void addTierImages(card,files,slot);
+        else openTierEditor(card,{kind:"add",row:slot.row},e.dataTransfer.getData("text/plain"));
+        return;
+      }
+    }
+  }
   if(!file){dropCanvasText(e.dataTransfer.getData("text/plain"),at);return;}
   if(files.some(markdownFile)){
     textOverlay.finishOutside(null);
@@ -9769,6 +9882,11 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
   const target=!pasteAt&&(fragment?.topic||rows)?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
   if(!rows&&!tables.range&&!outlineEditor.active&&!activeNote()){
+    const card=!pasteAt&&editor.selectedIds.length===1?editor.doc.objects[editor.selectedIds[0]]:undefined;
+    if(isTierCard(card)&&tierEditable(card)){
+      const photos=fragment?copiedTierImages(fragment):files.every(pictureFile)?files:undefined;
+      if(photos?.length){void addTierImages(card,photos);return;}
+    }
     const picture=picturePaste(editor,singleTopicSelection(),files,fragment,pasteAt,pictureFile);
     if(picture){importPicture(picture.source,picture.target);return;}
   }

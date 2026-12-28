@@ -76,8 +76,8 @@ test("old hidden arrays migrate without changing the default phone shortcuts",()
   assert.deepEqual(parseDockPreferences('{"hidden":["ink"]}'),{...defaults,hidden:["ink"]});
 });
 
-test("old toolbox snapshots drop both board Gantt buttons and keep the seven tools in order",()=>{
-  const tools=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-stickers"];
+test("old toolbox snapshots drop both board Gantt buttons and keep the eight tools in order",()=>{
+  const tools=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-tier","tool-stickers"];
   const layout=parseDockLayout({toolbox:[...tools,"place-task-gantt","board-gantt"],order:[],hidden:[]});
   assert.deepEqual(dockRows(layout).box,tools);
   assert.deepEqual(layout.order,[]);
@@ -86,7 +86,9 @@ test("old toolbox snapshots drop both board Gantt buttons and keep the seven too
 test("old toolboxes gain a list beside calendar without moving an explicit pin",()=>{
   const toolbox=["tool-calendar","tool-timer"];
   const layout=parseDockLayout({toolbox,hidden:[],order:[]});
-  assert.deepEqual(dockRows(layout).box,["tool-calendar","tool-todo","tool-timer"]);
+  assert.deepEqual(dockRows(layout).box,["tool-calendar","tool-todo","tool-timer","tool-tier"]);
+  const ranked=placeDockCommand(layout,"tool-tier",{tray:"rail"});
+  assert(!dockRows(parseDockLayout(ranked)).box.includes("tool-tier"));
   const pinned=placeDockCommand(layout,"tool-todo",{tray:"rail"});
   assert(!dockRows(parseDockLayout(pinned)).box.includes("tool-todo"));
   const hidden=placeDockCommand(layout,"tool-todo",{tray:"hidden"});

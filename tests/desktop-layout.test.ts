@@ -155,9 +155,9 @@ test("classic visibility migrates and round-trips without rewriting the icon pre
   assert.deepEqual(readLayout(),{layout,revision:2,custom:false});
 });
 
-test("older desktop toolboxes get a visible to-do list after calendar",t=>{
+test("older desktop toolboxes gain visible to-do and tier list commands",t=>{
   const {records}=profile(t),stock=defaultLayout();
-  const layout={...stock,toolbox:[...stock.toolbox.filter(id=>id!=="tool-todo"),"place-task-gantt","board-gantt"]};
+  const layout={...stock,toolbox:[...stock.toolbox.filter(id=>id!=="tool-todo"&&id!=="tool-tier"),"place-task-gantt","board-gantt"]};
   records.set(layoutKey,JSON.stringify({version:1,revision:3,layout}));
   assert.deepEqual(readLayout().layout,stock);
 });

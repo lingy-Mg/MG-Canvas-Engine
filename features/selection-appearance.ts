@@ -59,7 +59,7 @@ export function planOutline(doc:BoardDocument,ids:readonly Id[],pattern:OutlineP
 }
 
 function member(item:BoardObject, field:AppearanceKey):Member|undefined {
-  if(isCard(item)&&(item.content.kind==="calculator"||item.content.kind==="todo"))return;
+  if(isCard(item)&&(item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo"))return;
   switch(field){
     case "lineColor":
       if(item.kind==="shape"||item.kind==="connector"||item.kind==="path")return {key:"stroke",value:item.stroke};

@@ -1,12 +1,12 @@
 // Stable command IDs are shared by both layout editors. A launcher can never
 // be placed inside itself. The desktop editor accepts individual menu commands
 // as well as canvas tools, but not the filename, status or nested application menus.
-export const defaultToolbox=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-stickers"] as const;
-// Older layouts predate this tool. Keep existing pins and hidden entries.
-export function includeTodo(box:string[]){
-  if(box.includes("tool-todo"))return;
-  const calendar=box.indexOf("tool-calendar");
-  box.splice(calendar<0?box.length:calendar+1,0,"tool-todo");
+export const defaultToolbox=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-tier","tool-stickers"] as const;
+// Older layouts predate these tools. Keep existing pins and hidden entries.
+export function includeTool(box:string[],id:"tool-todo"|"tool-tier"){
+  if(box.includes(id))return;
+  const after=box.indexOf(id==="tool-todo"?"tool-calendar":"tool-timer");
+  box.splice(after<0?box.length:after+1,0,id);
 }
 export function canBox(id:string){
   return id!=="tool-table"&&(id.startsWith("tool-")||id.startsWith("cmd:")||

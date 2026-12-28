@@ -9,7 +9,7 @@ from workspace_browser_controls import open_menu_group, professional_context, se
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/toolbox"
 serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
-TOOLS = ["place-table", "tool-gantt", "tool-calendar", "tool-todo", "tool-calculator", "tool-timer", "tool-stickers"]
+TOOLS = ["place-table", "tool-gantt", "tool-calendar", "tool-todo", "tool-calculator", "tool-timer", "tool-tier", "tool-stickers"]
 
 
 def check(browser, url, locale):
@@ -29,7 +29,7 @@ def check(browser, url, locale):
     if locale == "zh-CN":
         set_workspace_theme(page, "light")
     page.locator("#tool-table").click()
-    expect(picker.locator("button")).to_have_count(7)
+    expect(picker.locator("button")).to_have_count(len(TOOLS))
     assert picker.locator("button").evaluate_all("nodes => nodes.map(n => n.id)") == TOOLS
     for width in (1280, 820, 488, 420, 390, 360, 320, 280, 480, 1024):
         page.set_viewport_size({"width": width, "height": 390 if width==820 else 740})
@@ -46,7 +46,7 @@ def check(browser, url, locale):
         w, h, overflow, items = dims
         assert w <= width-15 and h < 78 and overflow <= 1, (width, dims)
         assert len({y for y, *_ in items}) == 1, (width, dims)
-        assert all(bw >= min(39, (width-23)/7) and bh >= 44 and clip <= 1 for _, bw, bh, clip in items), (width, dims)
+        assert all(bw >= min(39, (width-27)/len(TOOLS)) and bh >= 44 and clip <= 1 for _, bw, bh, clip in items), (width, dims)
     page.locator("#place-table").press("End")
     expect(page.locator("#tool-stickers")).to_be_focused()
     page.keyboard.press("ArrowRight")

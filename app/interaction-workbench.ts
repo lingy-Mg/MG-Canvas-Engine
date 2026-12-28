@@ -38,6 +38,12 @@ import type {Apply,Host,Request} from "./interaction-ui.ts";
 // Keep every command available in the browser as well as the disk CLI.
 export * from "../features/interaction-commands.ts";
 import {todoSurface} from "./todo-surface.ts";
+import {tierEditor} from "./tier-editor.ts";
+
+export function openTierList(...args:Parameters<typeof tierEditor>){
+  installStyles();
+  tierEditor(...args);
+}
 
 export function mountTodos(host:Parameters<typeof todoSurface>[0]){
   installStyles();

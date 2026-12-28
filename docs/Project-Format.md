@@ -55,6 +55,8 @@ Windows 和 macOS 桌面版的加密画板沿用 `.mgcanvas`。读取时先检�
 
 工具箱的待办清单使用矩形卡片，`content.kind` 为 `todo`，`content.title` 是标题，`content.readOnly` 为可选只读设置。`label` 保存 Markdown 任务列表，每行以 `- [ ] ` 或 `- [x] ` 开头。普通文本行按未完成处理，允许同名，忽略空行，保留原顺序。编辑时最多 12000 个 UTF-16 代码单元，包含标记和换行。完成数由内容计算。旧版 `textarea` 控件的 `settings.variant:"todo"` 和 `value` 仍可读取。
 
+[夯和拉](Editing.md#夯和拉)榜单是矩形 `shape` 卡片，`content.kind` 为 `tier`，`label` 保存标题。`content.ranking.tiers` 按显示顺序保存 1 至 12 个分档，每档含 `name`、`color`（六位十六进制色值，带 `#`）和 `items`。`content.ranking.pool` 保存待排项目。两处项目合计最多 256 个，每项的 `text` 是名称或图片说明，`image` 可选，引用本卡 `content.media` 中图片的 `path`。纯图片项目的 `text` 为空字符串，不自动写入文件名。可选的 `content.ranking.imageSize` 是榜单默认图片大小，省略为 100。图片项目的可选 `size` 覆盖它，两者都是 50 到 200 的整数百分比。档名和项目文字分别限 24 和 80 个 UTF-16 代码单元，均为单行。原图随工程保存，动图播放状态和拖动预览不写入工程。
+
 ## ZIP、缩略图与资源
 
 Windows 安装版和 macOS 版在「设置 → 工程与启动」中提供「显示画板缩略图」开关，默认关闭。开启后，保存和导出的 ZIP 工程可以在 ZIP 注释中携带 `MGCANVAS-PNG/1:` 和 Base64 编码的 PNG，最长边 256 像素。该注释可省略，不改变工程版本、清单和资源条目。空画板、预览失败或容量不足时仍可正常保存。易读 JSON 不携带预览。

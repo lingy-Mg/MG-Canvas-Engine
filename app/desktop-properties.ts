@@ -11,7 +11,7 @@ const icons:Record<BoardObject["kind"],string>={
 export function propertyIcon(item?:BoardObject){
   if(!item)return "select-all";
   if(isGantt(item))return "gantt";
-  if(item.kind==="shape")return item.content?(item.content.kind==="todo"?"todo":item.content.kind==="calculator"?"calculator":item.content.kind==="sticky"?"sticky":"document"):item.shape;
+  if(item.kind==="shape")return item.content?(item.content.kind==="tier"?"tier":item.content.kind==="todo"?"todo":item.content.kind==="calculator"?"calculator":item.content.kind==="sticky"?"sticky":"document"):item.shape;
   return icons[item.kind];
 }
 

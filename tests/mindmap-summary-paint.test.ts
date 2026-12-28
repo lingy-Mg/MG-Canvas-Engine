@@ -3,7 +3,8 @@ import {test} from "node:test";
 import type {BoardDocument,MindMap,Topic} from "../core/document.ts";
 import {buildScene} from "../scene/board.ts";
 import {layoutMindSummaries} from "../scene/mindmap-summary.ts";
-import {setSummaryLanguage,summaryColors} from "../scene/mindmap-summary-paint.ts";
+import {setSceneLanguage} from "../scene/language.ts";
+import {summaryColors} from "../scene/mindmap-summary-paint.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import type {SummaryDecor} from "../renderers/canvas2d/mindmap-summary.ts";
 import {TopicViewport} from "../renderers/canvas2d/topic-viewport.ts";
@@ -60,7 +61,7 @@ test("world and local summary labels survive SVG, print and read-only HTML, incl
   const ctx={save(){},restore(){},measureText};
   Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({getContext:()=>ctx})}});
   Object.defineProperty(globalThis,"__BOARD_HTML_TEMPLATE__",{configurable:true,value:"<!-- mgcanvas-viewer-data -->"});
-  t.after(()=>{Reflect.deleteProperty(globalThis,"document");Reflect.deleteProperty(globalThis,"__BOARD_HTML_TEMPLATE__");setSummaryLanguage("zh-CN");});
+  t.after(()=>{Reflect.deleteProperty(globalThis,"document");Reflect.deleteProperty(globalThis,"__BOARD_HTML_TEMPLATE__");setSceneLanguage("zh-CN");});
   const diagram={...folded,summaries:[{...summary,text:"<复习>&\n要点"},{id:"old",text:"保留原文",topicIds:[],anchor:{x:340,y:196}}]};
   const scene=buildScene(doc(diagram)),[group]=scene;
   for(const {id} of drawingThemes){
@@ -74,7 +75,7 @@ test("world and local summary labels survive SVG, print and read-only HTML, incl
   assert(!html.includes("<复习>"));
   const rows=JSON.parse(html).scene[0].items.filter((i:{summaryId?:string})=>i.summaryId==="s");
   assert(rows.some((r:{text?:string})=>r.text==="折叠 1 项"));
-  setSummaryLanguage("en");
+  setSceneLanguage("en");
   const english=buildScene(doc(diagram))[0].items;
   assert(english.some(item=>item.kind==="nodeLabel"&&item.text==="1 folded"));
   assert(english.some(item=>item.kind==="nodeLabel"&&item.rows?.at(-1)==="Add 2 more"));

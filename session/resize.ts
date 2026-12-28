@@ -2,6 +2,7 @@ import {gridPoint,gridSize,localToWorld,worldToScreen} from "../core/geometry.ts
 import type {Box,Camera,Point} from "../core/geometry.ts";
 import {gridTarget,type CanvasGrid} from "../scene/canvas-grid.ts";
 import {isCard,isGantt,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
+import {isTierCard,minimumTierHeight,minimumTierBox} from "../features/tier-list.ts";
 import {minimumTimerBox} from "../features/placement.ts";
 import {minimumCalendarBox} from "../features/calendar.ts";
 import {ganttMinimum} from "../features/gantt-chart.ts";
@@ -117,6 +118,7 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
 }
 
 function minimumSize(item:Resizable){
+  if(isTierCard(item))return {width:minimumTierBox.width,height:minimumTierHeight(item.width,item.content.ranking)};
   if(isGantt(item))return ganttMinimum;
   return item.kind==="gantt"?ganttMinimum:item.kind==="calendar"?minimumCalendarBox:item.kind==="timer"?minimumTimerBox:item.kind==="attachment"?PREVIEW_MIN:item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
     isCard(item)&&item.content.kind==="todo"?minimumTodoBox:isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
@@ -140,7 +142,8 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
   const only=item.kind==="shape"&&item.imageSettings?.only;
   let geometry=resizeAroundOpposite(item,corner,delta,!!only||lockRatio,minimum,!!only);
   if(isCard(item)&&item.content.kind!=="todo"&&geometry!==item){
-    const height=cardLayout({...item,width:geometry.width}).height;
+    const requiredHeight=(width:number)=>isTierCard(item)?minimumTierHeight(width,item.content.ranking):cardLayout({...item,width}).height;
+    const height=requiredHeight(geometry.width);
     if(height>geometry.height){
       if(corner==="e"||corner==="w"){
         // Find the nearest fitting width without clipping lines or moving the other axis.
@@ -148,7 +151,7 @@ export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeH
         while(Math.abs(good-bad)>1){
           const width=Math.round(good/2+bad/2);
           if(width===good||width===bad)break;
-          if(cardLayout({...item,width}).height<=item.height)good=width;else bad=width;
+          if(requiredHeight(width)<=item.height)good=width;else bad=width;
         }
         if(good===item.width)return item;
         const travel=(good-item.width)*(corner==="e"?1:-1);

@@ -33,6 +33,8 @@ const styleIcon:Record<string,string>={
 };
 
 const marks={
+  up:"m6 15 6-6 6 6",down:"m6 9 6 6 6-6",
+  picture:"M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.1",
   browser:"M2 4h20v16H2zM2 10h20M5 7h.1M8 7h.1M12 7h7",
   phone:"M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2M11 5h2M10 19h4",
   windows:"M2 4h20v16H2zM2 10h20M10 7h1M14 7h1M18 7h.1",
