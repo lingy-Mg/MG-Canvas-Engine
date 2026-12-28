@@ -274,6 +274,7 @@ def verify_calendar(context, url):
 
 def verify_element_notes(context, url):
     page = context.new_page()
+    page.set_viewport_size({"width": 1920, "height": 1080})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
@@ -480,7 +481,9 @@ def verify_element_notes(context, url):
 
     page.set_viewport_size({"width": 1200, "height": 800})
     expect(canvas_notes.locator("[data-anchor-selected]")).to_have_accessible_name("复核，查看备注 · 材料记录 71")
-    open_object_menu(page).get_by_role("menuitem", name="查看备注…").click()
+    menu = open_object_menu(page)
+    menu.locator('[data-menu-key="object-actions"]').click()
+    page.locator("#arrange-submenu").get_by_role("menuitem", name="查看备注…").click()
     expect(field).to_have_value("材料记录 71")
     close.click()
     page.get_by_role("button", name="大纲", exact=True).click()
@@ -506,9 +509,15 @@ def verify_element_notes(context, url):
     assert reopened["send"]["note"] == "补充凭据\n三天内回传"
     assert reopened["wire"]["note"] == wire_note
 
-    page.set_viewport_size({"width": 360, "height": 640})
     expect(tool).to_be_disabled()
-    open_object_menu(page).get_by_role("menuitem", name="画板备注…").click()
+    menu = open_object_menu(page)
+    expect(menu.get_by_role("menuitem", name="复制整张画布为 Markdown")).to_be_visible()
+    expect(menu.get_by_role("menuitem", name="画板备注…")).to_have_count(0)
+    page.keyboard.press("Escape")
+    short_bubble.click()
+    page.set_viewport_size({"width": 360, "height": 640})
+    more.click()
+    inline.get_by_role("button", name="全部备注").click()
     expect(search).to_be_focused()
     search.fill("材料记录")
     expect(notes.get_by_role("listitem")).to_have_count(60)

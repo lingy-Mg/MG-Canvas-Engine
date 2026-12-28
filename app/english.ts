@@ -2183,7 +2183,6 @@ export const english={
   "添加区域框":"Add frame",
   "粘贴到此处":"Paste here",
   "复制整张画布为 Markdown":"Copy board as Markdown",
-  "画板备注…":"Board notes…",
   "开发工作台…":"Developer tools…",
   "查看整板":"View board",
   "应用排列":"Apply layout",

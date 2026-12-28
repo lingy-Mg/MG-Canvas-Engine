@@ -5109,14 +5109,13 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     const visible=editor.doc.order.some(key=>!editor.isHidden(key));
     const board=menuGroups([
       editor.doc.order.length?item("copy-board-markdown",tr("复制整张画布为 Markdown"),copyBoardMarkdown):undefined,
-      item("board-notes",tr("画板备注…"),openBoardNotes),
       editor.programmingEnabled?item("board-program",tr("开发工作台…"),()=>openInteractions(false,"automation")):undefined,
     ]);
     const separate=visible&&avoidance?.hasOverlap()?item("separate",tr("分开已有重叠…"),separateObjects):undefined;
     showArrange(source,menuGroups([
       item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),insert,
       visible?item("all",tr("全选可见对象"),selectBoardObjects,"select-all"):undefined,
-    ],separate&&editor.lockCount&&board.length===3?[menuBranch("board",tr("画板操作"),board)]:board,[
+    ],separate&&editor.lockCount&&board.length>1?[menuBranch("board",tr("画板操作"),board)]:board,[
       separate,
       editor.lockCount?item("unlock-all",tr("解锁全部对象"),()=>changeObjectLocks(false,true)):undefined,
       item("fit",tr("查看整板"),fit),
