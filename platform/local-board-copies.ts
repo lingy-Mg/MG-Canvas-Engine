@@ -1,6 +1,7 @@
 import type {BoardDocument} from "../core/document.ts";
 import type {AssetVault} from "../features/image-assets.ts";
-import {LocalDocumentStore,SaveCoordinator,openIndexedStore} from "./store.ts";
+import {LocalDocumentStore,SaveCoordinator,openIndexedStore,previousKey} from "./store.ts";
+import {decodeProject} from "./project.ts";
 import type {SaveSnapshot} from "./store.ts";
 
 const legacyKey="mg-canvas-engine:m1:board";
@@ -71,18 +72,30 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
     if(!store)return {kind:"unavailable"};
     try{
       const bytes=await store.readEncoded(keys[slot]);
-      return bytes===undefined?{kind:"empty"}:{kind:"present",bytes};
+      if(bytes!==undefined)return {kind:"present",bytes};
+      return {kind:await store.readEncoded(previousKey(keys[slot]))===undefined?"empty":"failed"};
     }catch{return {kind:"failed"};}
   }
   async function list(slot:CopySlot):Promise<CopyProbe>{
     if(slot==="fallback"){
       if(!fallbackStore)return {kind:"unavailable"};
-      try{return {kind:fallbackStore.has(keys[slot])?"listed":"empty"};}
+      try{return {kind:fallbackStore.has(keys[slot])||fallbackStore.has(previousKey(keys[slot]))?"listed":"empty"};}
       catch{return {kind:"failed"};}
     }
     if(!indexedStore)return {kind:"unavailable"};
-    try{return {kind:await indexedStore.has(keys[slot])?"listed":"empty"};}
+    try{return {kind:await indexedStore.has(keys[slot])||await indexedStore.has(previousKey(keys[slot]))?"listed":"empty"};}
     catch{return {kind:"failed"};}
+  }
+  async function readCopy(slot:CopySlot,copy:CopyProbe){
+    if(copy.kind==="present"){
+      try{return {project:decodeProject(copy.bytes),bytes:copy.bytes,recovered:false};}
+      catch{/* Try the previous committed bytes, without adopting a write baseline. */}
+    }else if(copy.kind==="empty")return;
+    const store=slot==="fallback"?fallback:indexed;
+    const bytes=await store?.readEncoded(previousKey(keys[slot]));
+    signal.throwIfAborted();
+    if(bytes===undefined)throw new Error("无法读取本地画板。");
+    return {project:decodeProject(bytes),bytes,recovered:true};
   }
   async function startupProbes(){
     const protectedCopies=await Promise.all(protectedSlots.map(list));
@@ -142,7 +155,7 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
     try{return await write;}finally{writes.delete(write);}
   }
   return {
-    inspect,target,save,
+    inspect,target,save,readCopy,
     hasIndexed:()=>Boolean(indexedStore),
     fallbackReadOnly:()=>!indexedStore&&Boolean(fallbackStore)&&!locks,
     vacant:(slot:ProtectedSlot)=>probes[slot]==="empty",

@@ -171,9 +171,18 @@ pub async fn macos_export(
     let Some(path) = rx.await.map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("保存位置无效。")?)
-        .map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut temp, bytes).map_err(|e| e.to_string())?;
-    temp.persist(&path).map_err(|e| e.to_string())?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
+    {
+        mg_canvas_desktop::project_history::export_board(&path, bytes)
+            .map_err(|error| error.to_string())?;
+    } else {
+        let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("保存位置无效。")?)
+            .map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut temp, bytes).map_err(|e| e.to_string())?;
+        temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        temp.persist(&path).map_err(|e| e.to_string())?;
+    }
     Ok(path.file_name().map(|s| s.to_string_lossy().into_owned()))
 }

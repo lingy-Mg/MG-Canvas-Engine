@@ -423,6 +423,13 @@ async function checkBoards(page) {
     .some(leaf=>leaf.view.file?.path==="Plan 2.mgcanvas"));
   assert.equal(await count("Plan 2.mgcanvas"),4);
   console.log("Close shortcut blocked failed write, then saved the latest edit on retry");
+  await page.locator('.nav-file-title[data-path="Plan 2.mgcanvas"]').click({button:"right"});
+  await page.locator(".menu-item").filter({hasText:"将写入前的备份另存为画板副本"}).click();
+  await waitFor(async () => await count("Plan 2 - 恢复副本.mgcanvas") === 3);
+  await page.waitForFunction(()=>window.app.workspace.getActiveFile()?.path==="Plan 2 - 恢复副本.mgcanvas");
+  await loaded();
+  assert.equal(await count("Plan 2.mgcanvas"),4);
+  console.log("Recovery menu reopened the pre-write version as a separate board");
   const originalBoard=await readFile(join(vault,"Plan.mgcanvas"));
   // Keep the normal route broken throughout recovery. Repeating the same
   // navigation or accepting a port without waiting for ready must not pass.

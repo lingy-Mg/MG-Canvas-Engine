@@ -6,7 +6,7 @@ import {mixed} from "./fixtures/mixed.ts";
 import {openLocalBoardCopies} from "../platform/local-board-copies.ts";
 import {SaveConflictError} from "../platform/store.ts";
 import {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
-import {checkedHead} from "../platform/workspace-store.ts";
+import {checkedHead,localWorkspace} from "../platform/workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "../platform/workspace-store.ts";
 
 function memoryStorage(){
@@ -17,10 +17,10 @@ function memoryStorage(){
 }
 
 const manualKey="mg-canvas-engine:m1:board";
-function memoryLocks():LockManager{
+function memoryLocks(key=manualKey):LockManager{
   let tail:Promise<unknown>=Promise.resolve();
   return {request(name:string,action:()=>unknown){
-    assert.equal(name,manualKey);
+    assert.equal(name,key);
     const run=tail.then(action);
     tail=run.catch(()=>{});
     return run;
@@ -104,6 +104,75 @@ test("a browser without Web Locks can read the legacy copy without writing it",a
   copies.adoptBaseline("fallback",legacy);
   await assert.rejects(copies.save("fallback",{document:f.doc,generation:Symbol(),revision:1},f.vault),/无法锁定/);
   assert.equal(storage.getItem(manualKey),legacy);
+});
+
+test("damaged manual copy reopens its previous committed project without granting overwrite access",async()=>{
+  const storage=memoryStorage(),f=frame();
+  const host={localStorage:storage,indexedDB:{open(){throw new Error("denied");}} as unknown as IDBFactory,
+    navigator:{locks:memoryLocks()}};
+  const writer=openLocalBoardCopies(host,new AbortController().signal);
+  await writer.inspect();
+  const snapshot={document:f.doc,generation:Symbol(),revision:1};
+  await writer.save("fallback",{...snapshot,names:{title:"first"}},f.vault);
+  await writer.save("fallback",{...snapshot,names:{title:"second"}},f.vault);
+  await writer.save("fallback",{...snapshot,names:{title:"second"}},f.vault);
+  storage.setItem(manualKey,"{");
+  const reader=openLocalBoardCopies(host,new AbortController().signal);
+  const copy=await reader.readCopy("fallback",(await reader.inspect()).copies.fallback);
+  assert(copy?.recovered);
+  assert.equal(copy.project.title,"first");
+  await assert.rejects(reader.save("fallback",snapshot,f.vault),SaveConflictError);
+  assert.equal(storage.getItem(manualKey),"{");
+});
+
+for(const lost of ["document","assets","pointer","metadata","document with journal"])test("recover a local checkpoint with damaged "+lost,async()=>{
+  const entry="/rescue",key="mg-canvas:workspace-local:"+entry,storage=memoryStorage();
+  const store=localWorkspace(storage,memoryLocks(key),entry),f=frame();
+  const head=(token:string):WorkspaceHead=>({version:1,token,camera:f.camera,androidBoardId:"original"});
+  const full={document:true,assets:true},docOnly={document:true,assets:false};
+  const edited=(id:string)=>({...f,doc:{...f.doc,id}});
+  await store.write(null,head("first"),f,full);
+  await store.write("first",head("second"),edited("second"),docOnly);
+  await store.write("second",head("third"),edited("third"),lost==="assets"?full:docOnly);
+  await assert.rejects(store.write("third",head("bad"),edited(""),docOnly));
+  assert.equal((await store.read())?.head.token,"third");
+  if(lost==="document with journal"){
+    const closing=new WorkspaceRecovery(entry,storage,()=>edited("last"),()=>{},()=>false);
+    await closing.prepare(Promise.resolve({...store,write:()=>new Promise<boolean>(()=>{})}));
+    closing.activate(true);closing.changed();assert(closing.protectExit());
+  }
+  const pointer=JSON.parse(storage.getItem(key)!);
+  if(lost==="assets")storage.setItem(key+":"+pointer.slot,"{");
+  else if(lost==="pointer")storage.setItem(key,"{");
+  else if(lost==="metadata")storage.setItem(key,JSON.stringify({...pointer,head:{...pointer.head,camera:null}}));
+  else storage.setItem(key+":doc:"+pointer.docSlot,"{");
+  const values=()=>Array.from({length:storage.length},(_,i)=>storage.getItem(storage.key(i)!));
+  const original=values();
+  const recovery=new WorkspaceRecovery(entry,storage,()=>f,()=>{},()=>false);
+  const copy=await recovery.prepare(Promise.resolve(store));
+  assert.equal(copy?.project.document.id,lost==="document with journal"?"last":lost==="metadata"?"third":"second");
+  assert.equal(copy?.head.androidBoardId,undefined);
+  assert(recovery.rescued);
+  recovery.activate(true,true);recovery.changed();recovery.flush(true);await turn();
+  assert.equal(recovery.state,"unavailable");
+  assert.deepEqual(values(),original);
+  recovery.dispose();
+});
+
+test("an invalid final edit cannot displace a recoverable exit journal",async()=>{
+  const storage=memoryStorage(),{store}=memoryBackend();
+  let current=frame();
+  const writer=new WorkspaceRecovery("/journal",storage,()=>current,()=>{},()=>false);
+  await writer.prepare(Promise.resolve({...store,write:()=>new Promise<boolean>(()=>{})}));
+  writer.activate(false,true);assert(writer.protectExit());
+  const record=storage.getItem(storage.key(0)!);
+  current={...current,doc:{...current.doc,scriptObjects:{ids:{missing:"便签01"},last:{"便签":1}}}};
+  writer.changed();assert.equal(writer.protectExit(),false);
+  assert.equal(storage.getItem(storage.key(0)!),record);
+  const restart=new WorkspaceRecovery("/journal",storage,()=>current,()=>{},()=>false);
+  const restored=await restart.prepare(Promise.resolve(store));
+  assert.deepEqual(restored?.project.document,frame().doc);
+  restart.dispose();
 });
 
 function memoryBackend(){

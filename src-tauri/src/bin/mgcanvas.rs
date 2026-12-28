@@ -591,16 +591,23 @@ mod cli {
             report["revision"] = json!(disk_revision(&bytes));
         } else if tool == "apply" {
             let _lock = lock_project(&path)?;
-            if Some(disk_revision(&read_project_bytes(&path)?)) != revision {
+            let original = read_project_bytes(&path)?;
+            if Some(disk_revision(&original)) != revision {
                 return Err(Failure::new("STALE", "Project changed before saving"));
             }
             if report["changed"] == true {
                 if bytes.is_empty() {
                     return Err(invalid("Missing edited project"));
                 }
-                stage_output(&path, &bytes)?
-                    .publish(true)
+                let stage = stage_output(&path, &bytes)?;
+                let hash = Sha256::digest(&original).into();
+                drop(original);
+                mg_canvas_desktop::project_history::preserve(&path, &mut open_input(&path)?, hash)
                     .map_err(Failure::io)?;
+                if Some(disk_revision(&read_project_bytes(&path)?)) != revision {
+                    return Err(Failure::new("STALE", "Project changed before saving"));
+                }
+                stage.publish(true).map_err(Failure::io)?;
                 report["revision"] = json!(disk_revision(&bytes));
             } else {
                 report["revision"] = json!(revision);

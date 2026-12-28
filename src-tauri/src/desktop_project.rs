@@ -10,6 +10,7 @@ use mg_canvas_desktop::desktop_control::{
 };
 #[cfg(test)]
 use mg_canvas_desktop::desktop_control::{project_disk_bytes, project_wire};
+use mg_canvas_desktop::project_history;
 use mg_canvas_desktop::project_tail::{self, Layout};
 use serde::Serialize;
 use serde_json::Value;
@@ -359,6 +360,8 @@ impl ProjectFile {
         let mut recovery = stored_recovery
             .as_ref()
             .and_then(|(bytes, _)| decode_recovery(bytes));
+        let unreadable_recovery =
+            unreadable_recovery || (stored_recovery.is_some() && recovery.is_none());
         let original = repaired.and_then(|()| read_file(&path, PROJECT_LIMIT));
         let (revision, contents) = match original {
             Ok(Some((bytes, version))) => {
@@ -392,7 +395,9 @@ impl ProjectFile {
             automatic_name: None,
             revision,
             observed: None,
-            recovery: stored_recovery.map(|(_, version)| version),
+            recovery: stored_recovery
+                .filter(|_| !unreadable_recovery)
+                .map(|(_, version)| version),
             unreadable_recovery,
             journal: None,
             journal_uses_tail: false,
@@ -807,6 +812,7 @@ impl ProjectFile {
         let hash = project_tail::publish(
             &self.path,
             &mut original,
+            version.hash,
             offset,
             base.prefix.as_ref().unwrap(),
             tail,
@@ -901,13 +907,18 @@ impl ProjectFile {
         if self.encrypted() {
             return Err(desktop_encryption::invalid());
         }
+        if self.revision.is_some() && bytes.starts_with(ENCRYPTED_MAGIC) {
+            return Err(Failure::new("CONFLICT", "请为加密副本选择新的文件名。"));
+        }
         let _lock = lock_project(&self.path)?;
         let temp = stage_output(&self.path, bytes)?;
-        verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
+        require_no_recovery(&self.path)?;
+        let hash = digest(bytes);
+        backup_before_replace(&self.path, self.revision, PROJECT_LIMIT, hash)?;
         // A recovery created at the destination during staging still belongs to its project.
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        let version = FileVersion::new(&file, digest(bytes));
+        let version = FileVersion::new(&file, hash);
         self.revision = Some(version);
         self.tail = Self::tail_base(version, bytes);
         self.observed = None;
@@ -1117,6 +1128,20 @@ fn require_no_recovery(path: &Path) -> Result<(), Failure> {
     }
 }
 
+fn backup_before_replace(
+    path: &Path,
+    expected: Option<FileVersion>,
+    limit: usize,
+    next: Revision,
+) -> Result<(), Failure> {
+    if let Some(previous) = expected.filter(|old| old.hash != next) {
+        let mut file = verified_file(path, expected, limit)?.ok_or_else(project_changed)?;
+        project_history::preserve(path, &mut file, previous.hash).map_err(Failure::io)?;
+    }
+    // An external process can rename the file during backup.
+    verify_path(path, expected, limit)
+}
+
 fn replace(
     path: &Path,
     parts: &[&[u8]],
@@ -1125,7 +1150,11 @@ fn replace(
     hash: Revision,
 ) -> Result<FileVersion, Failure> {
     let temp = stage_output_parts(path, parts)?;
-    verify_path(path, expected, limit)?;
+    if limit == PROJECT_LIMIT || limit == DISK_LIMIT {
+        backup_before_replace(path, expected, limit, hash)?;
+    } else {
+        verify_path(path, expected, limit)?;
+    }
     let file = publish_replacement(temp, expected.is_some())?;
     Ok(FileVersion::new(&file, hash))
 }
@@ -1752,6 +1781,52 @@ mod tests {
         let saved = ProjectLocation::resolve(path).unwrap();
         assert!(original.same_file(&saved));
         assert!(!saved.same_file(&hard_link));
+    }
+
+    #[test]
+    fn completed_saves_keep_history_and_backup_failure_leaves_the_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("历史.mgcanvas");
+        let history = path.with_extension("mgcanvas-history");
+        let mut file = ProjectFile::new("test".into(), path.clone());
+        file.save_as("original").unwrap();
+        assert!(!history.exists());
+        file.checkpoint("checkpoint", None).unwrap();
+        file.save_checkpoint(&file.checkpoint_revision().unwrap())
+            .unwrap();
+        file.save("manual").unwrap();
+        super::super::desktop_documents::save_document_export(&path, b"export").unwrap();
+        let mut entries: Vec<_> = fs::read_dir(&history)
+            .unwrap()
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, [b"checkpoint".as_slice(), b"manual"]);
+        let (mut file, ..) = ProjectFile::open_bytes("retry".into(), path.clone()).unwrap();
+        fs::rename(&history, root.path().join("kept")).unwrap();
+        fs::write(&history, b"other file").unwrap();
+        assert!(file.save("new edit").is_err());
+        assert_eq!(fs::read(&history).unwrap(), b"other file");
+        assert_eq!(fs::read(&path).unwrap(), b"export");
+        let (_, _, recovery) = ProjectFile::open_bytes("reopen".into(), path).unwrap();
+        assert_eq!(recovery.unwrap().contents, b"new edit");
+    }
+
+    #[test]
+    fn malformed_recovery_is_not_overwritten_and_sealed_export_requires_a_new_path() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("board.mgcanvas");
+        fs::write(&path, b"original").unwrap();
+        assert!(
+            super::super::desktop_documents::save_document_export(&path, ENCRYPTED_MAGIC).is_err()
+        );
+        assert!(!path.with_extension("mgcanvas-history").exists());
+        let recovery = path.with_extension(RECOVERY_EXT);
+        fs::write(&recovery, b"broken").unwrap();
+        let (mut file, ..) = ProjectFile::open_bytes("user".into(), path.clone()).unwrap();
+        assert_eq!(file.save("next").unwrap_err().code, "CONFLICT");
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read(&recovery).unwrap(), b"broken");
     }
 
     #[test]

@@ -5,7 +5,7 @@ import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
 import {Workbench} from "./workbench.ts";
-import {createBoard} from "./storage.ts";
+import {createBoard, recoverBoard} from "./storage.ts";
 import {isPreference,readPreferences} from "../../platform/obsidian/board-preferences.ts";
 import type {PreferenceChange} from "../../platform/obsidian/protocol.ts";
 
@@ -48,6 +48,14 @@ export default class MapItOut extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file instanceof TFile && file.extension === "canvas") menu.addItem(item =>
         item.setTitle("导入为图个明白画板副本").setIcon("file-input").onClick(() => importCopy(this,file)));
+      if (file instanceof TFile && file.extension === "mgcanvas") menu.addItem(item =>
+        item.setTitle("将写入前的备份另存为画板副本").setIcon("history").onClick(async () => {
+          try {
+            const copy = await recoverBoard(this.app.vault,file);
+            new Notice("已将备份保存到 " + copy.path);
+            await this.app.workspace.getLeaf("tab").openFile(copy);
+          } catch (error) { new Notice("恢复备份失败 · " + String(error)); }
+        }));
       if (file instanceof TFolder) menu.addItem(item => item.setTitle("新建图个明白画板")
         .setIcon("layout-dashboard").onClick(() => this.create(file)));
     }));

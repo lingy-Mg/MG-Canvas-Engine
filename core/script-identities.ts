@@ -1,4 +1,5 @@
 import type {BoardDocument,BoardObject} from "./document.ts";
+import type {CardKind} from "./card.ts";
 import type {ControlKind,Reference} from "./interactions.ts";
 import {walkTopics} from "./topic-tree.ts";
 
@@ -15,12 +16,14 @@ const controls={button:"按钮",checkbox:"复选框",switch:"开关",select:"下
   text:"输入框",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",dates:"日期范围",
   task:"任务",progress:"进度条",display:"动态文本",variable:"共享变量",form:"表单"
 } satisfies Record<Exclude<ControlKind,"hotspot">,string>;
-const types=new Set([...Object.values(kinds),...Object.values(controls),"甘特图","便签","文档","主题","Web"]);
+// Allocation and validation must use the same prefixes, even after all cards of a kind are deleted.
+const cards={sticky:"便签",markdown:"文档",calculator:"计算卡片"} satisfies Record<CardKind,string>;
+const types=new Set([...Object.values(kinds),...Object.values(controls),...Object.values(cards),"主题","Web"]);
 
 export function scriptType(item:BoardObject){
   if(item.kind==="attachment"&&item.web)return "Web";
   if(item.kind==="shape"){
-    if(item.content)return item.content.kind==="calculator"?"计算卡片":item.content.kind==="sticky"?"便签":"文档";
+    if(item.content)return cards[item.content.kind];
     if(item.assetId)return "图片";
     const c=item.interaction;
     if(c&&c.kind!=="hotspot"&&!c.sourceTopic)return c.kind==="gantt"?"甘特图":controls[c.kind];
@@ -61,8 +64,8 @@ export function validScriptIdentities(doc:BoardDocument){
   const book=doc.scriptObjects;
   if(!record(book)||!record(book.last)||!record(book.ids)||Object.keys(book).some(k=>!["ids","last","names"].includes(k)))return false;
   for(const [type,n] of Object.entries(book.last))if(!types.has(type)||!validNumber(n))return false;
-  // Web01 was a legal custom name before the Web number range was reserved.
-  const legacyName=(name:unknown)=>typeof name==="string"&&/^Web\d{2,117}$/.test(name);
+  // Both ranges were once legal as custom names. Preserve old names without assigning them as new IDs.
+  const legacyName=(name:unknown)=>typeof name==="string"&&name.length<=120&&/^(Web|计算卡片)\d{2,}$/.test(name);
   if("names" in book&&(!record(book.names)||Object.entries(book.names).some(([key,name])=>
     !Object.hasOwn(book.ids,key)||!validScriptName(name)&&!legacyName(name))))return false;
   const seen=new Set<string>();
@@ -89,11 +92,12 @@ export function numberScriptObjects(doc:BoardDocument,previous?:ScriptIdentities
     if(old&&(old.replace(/\d+$/,"")===type||type==="Web"&&old.startsWith("附件")))ids[key]=old;
     else{
       same=false;
-      if(type==="Web")reserved??=new Set(Object.values(previous?.names??{}));
+      const avoidNames=type==="Web"||type===cards.calculator;
+      if(avoidNames)reserved??=new Set(Object.values(previous?.names??{}));
       do{
         last[type]=(last[type]??0)+1;
         if(!Number.isSafeInteger(last[type]))throw new Error("对象编号已超出上限");
-      }while(type==="Web"&&reserved!.has(format(type,last[type])));
+      }while(avoidNames&&reserved!.has(format(type,last[type])));
       ids[key]=format(type,last[type]);
     }
     const name=previous?.names?.[key];
@@ -122,5 +126,9 @@ export function maintainScriptObjects(before:BoardDocument,after:BoardDocument,r
     }
     book=Object.freeze({last:book.last,ids:book.ids,...(Object.keys(names).length?{names:Object.freeze(names)}:{})});
   }
-  return {...after,scriptObjects:book};
+  const next={...after,scriptObjects:book};
+  // The transaction validated the tree before numbering. Check the derived data
+  // as well, before history publishes it to undo, autosave or collaboration.
+  if(book!==before.scriptObjects&&!validScriptIdentities(next))throw new Error("编程对象编号或名称无效");
+  return next;
 }

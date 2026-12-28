@@ -159,7 +159,7 @@ impl ProjectFile {
         if key.open(Purpose::Project, &staged)? != archive {
             return Err(desktop_encryption::invalid());
         }
-        verify_path(&self.path, self.revision, DISK_LIMIT)?;
+        backup_before_replace(&self.path, self.revision, DISK_LIMIT, digest(&sealed))?;
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
         self.revision = Some(FileVersion::new(&file, digest(&sealed)));
@@ -306,6 +306,15 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
         file.save_with_password(TWO, &changed(), Some(&password()))
             .unwrap();
+        let history: Vec<_> = fs::read_dir(path.with_extension("mgcanvas-history"))
+            .unwrap()
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(history.len(), 2);
+        assert!(history.contains(&original));
+        assert!(history
+            .iter()
+            .all(|bytes| bytes.starts_with(ENCRYPTED_MAGIC)));
         let mut other = pending(&path);
         assert!(other.unlock(&password()).is_err());
         assert_eq!(other.unlock(&changed()).unwrap().0.unwrap(), TWO);

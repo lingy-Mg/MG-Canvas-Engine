@@ -6,6 +6,8 @@ mod collaboration;
 pub mod desktop_control;
 #[cfg(windows)]
 pub mod handwriting;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod project_history;
 #[cfg(windows)]
 pub mod project_tail;
 #[cfg(windows)]

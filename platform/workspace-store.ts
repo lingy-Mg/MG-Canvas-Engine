@@ -1,4 +1,5 @@
-import {DOCUMENT_SCHEMA_VERSIONS,isId,isMindLayout,isPoint,isRecord,readDocument} from "../core/document.ts";
+import {assertDocument,DOCUMENT_SCHEMA_VERSIONS,isId,isMindLayout,isPoint,isRecord,readDocument} from "../core/document.ts";
+import {previousKey,replaceLocalSnapshot} from "./store.ts";
 import {validOrigin,type AndroidOrigin} from "./android-document.ts";
 import type {BoardDocument,MindLayout} from "../core/document.ts";
 import {validCellStyle} from "../core/table.ts";
@@ -80,9 +81,32 @@ export function checkedProject(data:unknown,images:unknown):ProjectPackage {
 }
 export function imageRows(frame:WorkspaceFrame):AssetPayload[] {
   return Object.keys(frame.doc.assets).map(id=>{
-    const row=frame.vault.get(id);if(!row)throw new Error("缺少图片原始数据。");return row;
+    const row=frame.vault.get(id);if(!row)throw new Error("缺少图片原始数据。");
+    if(!sameAssetMetadata(frame.doc.assets[id],row.meta))throw new Error("现场的资源不匹配。");
+    return row;
   });
 }
+
+// A damaged primary must never grant a write token, including when a usable
+// document survives. The caller may still replay an exit record for this token.
+export class DamagedCheckpoint extends Error {
+  token?:string;
+  assets?:unknown;
+  fallback?:WorkspaceData;
+  constructor(head:unknown,assets?:unknown){
+    super("自动保存的现场读取失败。");
+    if(isRecord(head)&&isId(head.token))this.token=head.token;
+    this.assets=assets;
+  }
+  retain(head:unknown,project:ProjectPackage){
+    try{this.fallback={head:checkedHead(head),project};}
+    catch{
+      // A malformed draft or camera must not hide a complete, verified board.
+      this.fallback={head:{version:1,token:"rescue",camera:{offset:{x:0,y:0},zoom:1}},project};
+    }
+  }
+}
+
 export type BackgroundWrite=(entry:string,base:string|null,head:WorkspaceHead,doc:BoardDocument)=>Promise<boolean|undefined>;
 export function indexedWorkspace(factory:IDBFactory,entry:string,background?:BackgroundWrite):Promise<WorkspaceStore> {
   return new Promise((resolve,reject)=>{
@@ -92,30 +116,80 @@ export function indexedWorkspace(factory:IDBFactory,entry:string,background?:Bac
     open.onsuccess=()=>{
       const db=open.result;db.onversionchange=()=>db.close();
       const key=(part:string)=>[entry,part];
+      const read=(keys:string[],probe?:string)=>new Promise<unknown[]>((done,fail)=>{
+        const tx=db.transaction("sessions","readonly"),s=tx.objectStore("sessions");
+        const requests=keys.map(part=>s.get(key(part)));
+        if(probe)requests.push(s.getKey(key(probe)));
+        tx.onabort=()=>fail(tx.error);
+        tx.oncomplete=()=>done(requests.map(request=>request.result));
+      });
       resolve({
         close:()=>db.close(),
-        read:()=>new Promise((done,fail)=>{
-          const tx=db.transaction("sessions","readonly"),s=tx.objectStore("sessions");
-          const head=s.get(key("head")),doc=s.get(key("document")),assets=s.get(key("assets"));
-          tx.onabort=()=>fail(tx.error);
-          tx.oncomplete=()=>{try{
-            if(head.result===undefined&&doc.result===undefined&&assets.result===undefined){done(undefined);return;}
-            done({head:checkedHead(head.result),project:checkedProject(doc.result,assets.result)});
-          }catch(error){fail(error);}};
-        }),
+        async read(){
+          const values=await read(["head","document","assets"],"previous");
+          if(values.every(row=>row===undefined))return;
+          const [head,doc,assets]=values;
+          let project:ProjectPackage;
+          try{project=checkedProject(doc,assets);}
+          catch{
+            // Only a failed primary read pays for loading the backup. Match
+            // mirrors by token so an older app or concurrent tab cannot mix
+            // unrelated bytes with a document having the same asset ids.
+            const [previous,mirror]=await read(["previous","mirror"]).catch(()=>[]);
+            const damaged=new DamagedCheckpoint(head,assets);
+            const validMirror=isRecord(mirror)&&isId(mirror.token);
+            if(validMirror&&isRecord(head)&&mirror.token===head.mirror){
+              damaged.assets=mirror.assets;
+              try{damaged.retain(head,checkedProject(doc,mirror.assets));}catch{}
+            }
+            if(!damaged.fallback&&isRecord(previous)){
+              const token=isRecord(previous.head)?previous.head.mirror:undefined;
+              const rows=previous.assets??(validMirror&&mirror.token===token?mirror.assets:
+                isId(token)&&isRecord(head)&&head.mirror===token?assets:undefined);
+              try{damaged.retain(previous.head,checkedProject(previous.doc,rows));}catch{}
+            }
+            throw damaged;
+          }
+          try{return {head:checkedHead(head),project};}
+          catch{
+            const error=new DamagedCheckpoint(head,assets);
+            error.retain(head,project);throw error;
+          }
+        },
         async write(base,head,frame,changes){
           if(background&&changes.document&&!changes.assets&&frame.doc.order.length>=10000){
             const saved=await background(entry,base,head,frame.doc);
             if(saved!==undefined)return saved;
           }
+          checkedHead(head);
+          if(changes.document||changes.assets)assertDocument(frame.doc);
+          const rows=changes.assets?imageRows(frame):undefined;
           return new Promise<boolean>((done,fail)=>{
             const tx=db.transaction("sessions","readwrite",{durability:"strict"}),s=tx.objectStore("sessions"),prior=s.get(key("head"));
             let matched=false;
+            // Rotate only on a board change. Typing drafts updates the head
+            // without displacing the last distinct board or copying images.
+            const publish=(previous?:IDBRequest,assets?:IDBRequest)=>{try{
+              // Migrate a pre-mirror session on its first board change. After
+              // that, document-only edits never read or write resource bytes.
+              const copied=rows??assets?.result;
+              const mirror=copied?head.token:prior.result?.mirror;
+              if(previous){
+                if(previous.result===undefined||assets&&assets.result===undefined)throw new Error("缺少自动保存的工程。");
+                s.put({head:changes.assets?prior.result:{...prior.result,mirror},doc:previous.result,
+                  assets:changes.assets?assets?.result:undefined},key("previous"));
+              }
+              if(copied)s.put({token:mirror,assets:copied},key("mirror"));
+              if(changes.document)s.put(frame.doc,key("document"));
+              if(rows)s.put(rows,key("assets"));
+              s.put({...head,mirror},key("head"));matched=true;
+            }catch(error){tx.abort();fail(error);}};
             prior.onsuccess=()=>{try{
               if((prior.result===undefined?null:checkedHead(prior.result).token)!==base)return;
-              if(changes.document)s.put(frame.doc,key("document"));
-              if(changes.assets)s.put(imageRows(frame),key("assets"));
-              s.put(head,key("head"));matched=true;
+              if(base===null||!changes.document&&!changes.assets){publish();return;}
+              const previous=s.get(key("document"));
+              const assets=changes.assets||!prior.result.mirror?s.get(key("assets")):undefined;
+              (assets??previous).onsuccess=()=>publish(previous,assets);
             }catch(error){tx.abort();fail(error);}};
             tx.onabort=()=>fail(tx.error??new Error("现场写入中止。"));tx.oncomplete=()=>done(matched);
           });
@@ -133,7 +207,7 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
   const key="mg-canvas:workspace-local:"+entry;
   const load=():LocalCheckpoint|undefined=>{
     const raw=storage.getItem(key),pointer=raw===null?undefined:JSON.parse(raw);
-    const head=raw===null?undefined:checkedHead(pointer.head);
+    const head=pointer?.head;
     if(pointer&&(pointer.slot!==0&&pointer.slot!==1||pointer.docSlot!==undefined&&pointer.docSlot!==0&&pointer.docSlot!==1))
       throw new Error("本地现场指针无效。");
     const slot:0|1=pointer?.slot??0;
@@ -141,43 +215,76 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
     if(project?.startsWith(LOCAL_SNAPSHOT)){
       const line=project.indexOf("\n",LOCAL_SNAPSHOT.length);
       if(line<0)throw new Error("缺少自动保存的工程。");
-      const assetHead=checkedHead(JSON.parse(project.slice(LOCAL_SNAPSHOT.length,line)));
-      const current=Boolean(head&&pointer.assetToken===assetHead.token);
+      const assetHead=JSON.parse(project.slice(LOCAL_SNAPSHOT.length,line));
+      const current=Boolean(pointer&&pointer.assetToken===assetHead.token);
       return {head:current?head!:assetHead,slot,docSlot:current?pointer.docSlot:undefined,assetToken:assetHead.token,project:project.slice(line+1)};
     }
     if(!head)return;
     if(project===null)throw new Error("缺少自动保存的工程。");
     return {head,slot,docSlot:pointer.docSlot,project};
   };
+  function documentOf(record:LocalCheckpoint){
+    if(record.docSlot===undefined)return;
+    const doc=storage.getItem(key+":doc:"+record.docSlot);
+    if(doc===null)throw new Error("缺少自动保存的画板。");
+    return doc;
+  }
+  function restore(){
+    let record:LocalCheckpoint|undefined,project:ProjectPackage|undefined;
+    try{
+      record=load();
+      if(!record){
+        if(storage.getItem(previousKey(key))===null)return;
+        throw new Error("缺少自动保存的工程。");
+      }
+      project=decodeProject(record.project);
+      const doc=documentOf(record);
+      if(doc!==undefined)project=checkedProject(JSON.parse(doc),project.assets);
+      try{return {head:checkedHead(record.head),project};}
+      catch{
+        const error=new DamagedCheckpoint(record.head,project.assets);
+        error.retain(record.head,project);throw error;
+      }
+    }catch(cause){
+      if(cause instanceof DamagedCheckpoint)throw cause;
+      const error=new DamagedCheckpoint(record?.head,project?.assets);
+      try{
+        const previous=JSON.parse(storage.getItem(previousKey(key))??"null");
+        if(previous){
+          const base=decodeProject(previous.project);
+          error.retain(previous.head,previous.doc===undefined?base:checkedProject(JSON.parse(previous.doc),base.assets));
+        }
+      }catch{/* The asset slot itself can still contain a complete board. */}
+      if(!error.fallback&&project)error.retain(record?.docSlot===undefined?record?.head:undefined,project);
+      throw error;
+    }
+  }
   const discard=(suffix:string)=>{try{storage.removeItem(key+suffix);}catch{/* Neither slot is needed after publication. */}};
   return {
-    read:()=>locks.request(key,()=>{
-      const record=load();if(!record)return;
-      let project=decodeProject(record.project);
-      if(record.docSlot!==undefined){
-        const doc=storage.getItem(key+":doc:"+record.docSlot);if(doc===null)throw new Error("缺少自动保存的画板。");
-        project=checkedProject(JSON.parse(doc),project.assets);
-      }
-      return {head:record.head,project};
-    }),
+    read:()=>locks.request(key,restore),
     write:(base,head,frame,changes)=>locks.request(key,()=>{
-      const prior=load();if((prior?.head.token??null)!==base)return false;
+      const prior=load();if((prior?checkedHead(prior.head).token:null)!==base)return false;
+      checkedHead(head);
       const slot=prior?.slot??0;
       let docSlot=prior?.docSlot;
+      const previous=prior&&(changes.document||changes.assets)?JSON.stringify({head:prior.head,
+        doc:documentOf(prior),project:prior.project}):undefined;
       if(!prior||changes.assets){
         const project=encodeProject(frame.doc,frame.vault);
         discard(":"+(1-slot));
         if(docSlot!==0)discard(":doc:0");
         if(docSlot!==1)discard(":doc:1");
         // The old pointer and its document stay usable until this single write succeeds.
-        storage.setItem(key+":"+slot,LOCAL_SNAPSHOT+JSON.stringify(head)+"\n"+project);
+        replaceLocalSnapshot(storage,key,previous,()=>storage.setItem(key+":"+slot,LOCAL_SNAPSHOT+JSON.stringify(head)+"\n"+project));
         if(docSlot!==undefined)discard(":doc:"+docSlot);
       }else{
         if(changes.document){
           docSlot=docSlot===0?1:0;
-          storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
+          const doc=JSON.stringify(frame.doc);
+          assertDocument(JSON.parse(doc));
+          storage.setItem(key+":doc:"+docSlot,doc);
         }
-        storage.setItem(key,JSON.stringify({head,slot,docSlot,assetToken:prior.assetToken}));
+        replaceLocalSnapshot(storage,key,previous,()=>storage.setItem(key,JSON.stringify({head,slot,docSlot,assetToken:prior.assetToken})));
         if(docSlot!==undefined)discard(":doc:"+(1-docSlot));
       }
       return true;

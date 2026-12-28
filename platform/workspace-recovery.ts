@@ -1,6 +1,7 @@
+import {assertDocument} from "../core/document.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "./project.ts";
-import {checkedHead,checkedProject} from "./workspace-store.ts";
+import {checkedHead,checkedProject,DamagedCheckpoint} from "./workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "./workspace-store.ts";
 
 const delay=280,maxDelay=1400;
@@ -21,6 +22,7 @@ function sameFrame(a:WorkspaceFrame,b:WorkspaceFrame|undefined):boolean {
 /** One writer per page. The IndexedDB head is the authority across page and process lifetimes. */
 export class WorkspaceRecovery {
   state:State="starting";
+  rescued=false;
   private store?:WorkspaceStore;
   private base:string|null=null;
   private last?:WorkspaceFrame;
@@ -50,16 +52,18 @@ export class WorkspaceRecovery {
   private status(value:State){if(value!==this.state){this.state=value;if(!this.disposed)this.notify();}}
   get pending(){return this.serial!==this.durable;}
   /** A closing page leaves a synchronous, parent-tagged record until the browser finishes its transaction. */
-  private newestJournal(saved:WorkspaceData|undefined){
+  private newestJournal(saved:WorkspaceData|undefined,damaged?:DamagedCheckpoint){
     const candidates:{key:string;time:number;head:WorkspaceHead;project?:unknown;document?:unknown}[]=[],s=this.storage;
-    if(!s)return;
+    if(!s||damaged&&!damaged.token)return;
+    const parent=damaged?.token??saved?.head.token??null;
+    const images=damaged?.assets??saved?.project.assets;
     let keys:string[];
     try{keys=Array.from({length:s.length},(_,i)=>s.key(i)).filter((k):k is string=>!!k&&k.startsWith(this.prefix));}catch{return;}
     for(const key of keys){try{
       const row=JSON.parse(s.getItem(key)??"null"),head=checkedHead(row.head);
       if(head.token===saved?.head.token){s.removeItem(key);continue;}
-      if(!Array.isArray(row.parents)||!row.parents.includes(saved?.head.token??null)){
-        if(Date.now()-row.time>7*86400000)s.removeItem(key);
+      if(!Array.isArray(row.parents)||!row.parents.includes(parent)){
+        if(!damaged&&Date.now()-row.time>7*86400000)s.removeItem(key);
         continue;
       }
       if(Number.isFinite(row.time))candidates.push({key,time:row.time,head,project:row.project,document:row.document});
@@ -67,8 +71,8 @@ export class WorkspaceRecovery {
     candidates.sort((a,b)=>b.time-a.time||b.key.localeCompare(a.key));
     for(const row of candidates){try{
       const assets=typeof row.project==="string";
-      const project=typeof row.project==="string"?decodeProject(row.project):row.document&&saved?
-        checkedProject(row.document,saved.project.assets):saved?.project;
+      const project=typeof row.project==="string"?decodeProject(row.project):row.document&&images?
+        checkedProject(row.document,images):saved?.project;
       if(project)return {key:row.key,data:{head:row.head,project},changes:{document:assets||row.document!==undefined,assets}};
     }catch{/* Try the preceding compatible checkpoint. */}}
   }
@@ -78,7 +82,19 @@ export class WorkspaceRecovery {
       if(this.disposed){store.close?.();return;}
       this.store=store;
       while(!this.disposed){
-        const saved=await store.read();
+        let saved:WorkspaceData|undefined;
+        try{saved=await store.read();}
+        catch(error){
+          if(this.disposed)return;
+          if(!(error instanceof DamagedCheckpoint))throw error;
+          const copy=this.newestJournal(undefined,error)?.data??error.fallback;
+          if(!copy)throw error;
+          // Keep the primary and any exit journals intact. Never let a recovered
+          // older frame overwrite an Android original or a newer library entry.
+          this.rescued=true;this.status("unavailable");
+          const {androidBoardId,androidOrigin,...head}=copy.head;
+          return {head,project:copy.project};
+        }
         if(this.disposed)return;
         this.base=saved?.head.token??null;
         const journal=this.newestJournal(saved);if(!journal)return saved;
@@ -190,6 +206,8 @@ export class WorkspaceRecovery {
           if(!active||flight?.assets){this.flush(true);return false;}
           parents.shift();includeAssets=false;
         }
+        checkedHead(head);
+        if(!includeAssets&&(base.document||flight?.document))assertDocument(frame.doc);
         const data=includeAssets?{project:encodeProject(frame.doc,frame.vault)}:
           base.document||flight?.document?{document:frame.doc}:{};
         this.storage.setItem(this.ownKey,JSON.stringify({parents,head,time:Date.now(),...data}));

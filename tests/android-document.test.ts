@@ -32,6 +32,32 @@ test("a fresh Android open, local checkpoint and focus do not rewrite the origin
   doc.dispose();
 });
 
+test("a previous Android version remains recoverable without blocking normal writes",async()=>{
+  let receipt=hash;
+  const doc=new AndroidDocument(origin,{
+    probe:async()=>({...access,hash:receipt,previous:true}),write:async()=>receipt,notify(){},
+  },access);
+  doc.changed();await doc.flush();
+  assert.equal(doc.previous,false);
+  receipt=next;
+  doc.changed();await doc.flush();
+  assert.equal(doc.previous,true);
+  assert.equal(doc.state,"saved");
+  await doc.check();
+  assert.equal(doc.previous,true);
+  assert.equal(doc.blocked,false);
+  doc.dispose();
+  const reopened=new AndroidDocument({...origin,hash:next},{
+    probe:async()=>({...access,hash:next,previous:true}),write:async()=>latest,notify(){},
+  });
+  await reopened.check();
+  assert.equal(reopened.previous,true);
+  assert.equal(reopened.state,"linked");
+  reopened.changed();await reopened.flush();
+  assert.equal(reopened.origin.hash,latest);
+  reopened.dispose();
+});
+
 test("idle Android checks use metadata only and never authorize writes or clear a conflict",async()=>{
   let hints=0,reads=0,writes=0,modified=false;
   const doc=new AndroidDocument(origin,{

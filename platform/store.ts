@@ -1,6 +1,5 @@
-import { parseDocument } from "../core/document.ts";
-import { isValidatedHistoryDocument } from "../core/history.ts";
-import { decodeProject, encodeProject, encodeValidatedProject } from "./project.ts";
+import { assertDocument, parseDocument } from "../core/document.ts";
+import { decodeProject, encodeProject } from "./project.ts";
 import type { ProjectNames, ProjectPackage } from "./project.ts";
 import type { AssetVault } from "../features/image-assets.ts";
 import type { BoardDocument } from "../core/document.ts";
@@ -24,6 +23,24 @@ export class MemoryDocumentStore implements DocumentStore {
   async read(key: string): Promise<string | undefined> { return this.items.get(key); }
 }
 
+export const previousKey=(key:string)=>key+":previous";
+
+/** Under a Web Lock, keep one duplicate if quota permits. The primary commit
+ * must itself be atomic: localStorage may have room for just one large board. */
+export function replaceLocalSnapshot(storage:Storage,key:string,previous:string|undefined,commit:()=>void){
+  if(previous===undefined){commit();return;}
+  const backup=previousKey(key);
+  let copied=false;
+  try{storage.setItem(backup,previous);copied=true;}
+  catch(error){if(!(error instanceof DOMException&&error.name==="QuotaExceededError"))throw error;}
+  try{commit();}
+  catch(error){
+    if(!copied||!(error instanceof DOMException&&error.name==="QuotaExceededError"))throw error;
+    // Only release our duplicate of the still-current primary.
+    storage.removeItem(backup);commit();
+  }
+}
+
 export class LocalDocumentStore implements AtomicDocumentStore {
   private storage: Storage;
   private locks?: LockManager;
@@ -38,7 +55,7 @@ export class LocalDocumentStore implements AtomicDocumentStore {
     if (!this.locks) throw new Error("浏览器无法锁定本地副本。");
     return this.locks.request(key, () => {
       if ((this.storage.getItem(key) ?? undefined) !== expected) return false;
-      this.storage.setItem(key, encoded);
+      if(expected!==encoded)replaceLocalSnapshot(this.storage,key,expected,()=>this.storage.setItem(key,encoded));
       return true;
     });
   }
@@ -53,7 +70,9 @@ export class SaveCoordinator {
   private queues = new Map<string,Promise<unknown>>();
   constructor(store: DocumentStore) { this.store = store; }
   save(key: string, snapshot: SaveSnapshot): Promise<SaveCommit> {
-    return this.queue(key,snapshot,JSON.stringify(snapshot.document));
+    const bytes=JSON.stringify(snapshot.document);
+    assertDocument(JSON.parse(bytes));
+    return this.queue(key,snapshot,bytes);
   }
   saveProject(key:string,snapshot:SaveSnapshot,vault:AssetVault):Promise<SaveCommit> {
     // Encode immediately: queued writes retain their own exact bytes even if undo prunes live assets.
@@ -62,8 +81,7 @@ export class SaveCoordinator {
   saveProtectedProject(key:string,snapshot:SaveSnapshot,vault:AssetVault,expected:()=>string|undefined,
     advanced:(encoded:string)=>void,store:AtomicDocumentStore):Promise<SaveCommit> {
     const {document,names}=snapshot;
-    const encoded=isValidatedHistoryDocument(document)?
-      encodeValidatedProject(document,vault.capture(document),names??{},"legacy"):encodeProject(document,vault,names);
+    const encoded=encodeProject(document,vault,names,"legacy");
     return this.queue(key,snapshot,encoded,async()=>{
       if(!await store.compareAndSet(key,expected(),encoded))throw new SaveConflictError();
       // Advance to our own committed bytes only, before the next same-tab
@@ -136,14 +154,17 @@ export async function openIndexedStore(factory:IDBFactory):Promise<AtomicDocumen
       t.oncomplete=()=>resolve();t.onabort=()=>reject(t.error);t.onerror=()=>reject(t.error);
     });},
     compareAndSet(key,expected,encoded){return new Promise((resolve,reject)=>{
-      const t=db.transaction("boards","readwrite"),store=t.objectStore("boards"),request=store.get(key);
+      const t=db.transaction("boards","readwrite",{durability:"strict"}),store=t.objectStore("boards"),request=store.get(key);
       let matched=false;
       // Read and conditional write must share this transaction. Issuing put
       // synchronously from success also avoids an inactive transaction.
       request.onsuccess=()=>{
         if(request.result!==expected)return;
         matched=true;
-        try{store.put(encoded,key);}catch(error){t.abort();reject(error);}
+        try{
+          if(expected!==undefined&&expected!==encoded)store.put(expected,previousKey(key));
+          store.put(encoded,key);
+        }catch(error){t.abort();reject(error);}
       };
       t.oncomplete=()=>resolve(matched);
       t.onabort=()=>reject(t.error??new Error("保存事务已取消。"));

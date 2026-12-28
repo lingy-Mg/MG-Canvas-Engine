@@ -1,6 +1,6 @@
 // Kept only in device recovery metadata. Never serialize an Android grant into a project.
 export type AndroidOrigin=Readonly<{key:string;hash:string;dirty:boolean}>;
-export type DocumentAccess=Readonly<{key:string;hash:string;writable:boolean;persisted:boolean;backup?:boolean}>;
+export type DocumentAccess=Readonly<{key:string;hash:string;writable:boolean;persisted:boolean;backup?:boolean;previous?:boolean}>;
 export type DocumentProblem="conflict"|"readonly"|"unavailable"|"backup"|"failed"|"copy";
 export type DocumentState=DocumentProblem|"checking"|"linked"|"pending"|"writing"|"saved";
 export const validDigest=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
@@ -23,6 +23,7 @@ export class AndroidDocument {
   origin:AndroidOrigin;
   state:DocumentState="checking";
   persisted=false;
+  previous=false;
   private revision=0;
   private firstEdit=0;
   private timer?:ReturnType<typeof setTimeout>;
@@ -43,6 +44,7 @@ export class AndroidDocument {
   dispose(){clearTimeout(this.timer);this.controller.abort();}
   private accept(data:DocumentAccess){
     this.persisted=data.persisted;
+    this.previous=!!data.previous;
     this.state=data.backup?"backup":data.key!==this.origin.key||data.hash!==this.origin.hash?"conflict":
       !data.writable?"readonly":this.origin.dirty?"pending":this.state==="saved"?"saved":"linked";
   }
@@ -101,6 +103,7 @@ export class AndroidDocument {
         if(this.disposed)return;
         if(validDigest(receipt)){
           const dirty=this.revision!==revision;
+          if(receipt!==this.origin.hash)this.previous=true;
           this.origin={...this.origin,hash:receipt,dirty};
           this.state=dirty?"pending":"saved";
           this.ops.notify(true);

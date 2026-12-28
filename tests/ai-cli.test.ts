@@ -152,11 +152,36 @@ test("disk commands build a mixed board from Markdown and Mermaid and keep a fai
   assert.deepEqual(readFileSync(file),before);
   assert.equal(run([...outline,"--rev",start.revision],3).code,"STALE");
 });
+function removeTestFiles(dir:string){
+  for(const item of readdirSync(dir,{withFileTypes:true})){
+    const path=join(dir,item.name);
+    if(item.isDirectory()&&item.name.endsWith(".mgcanvas-history")){
+      for(const name of readdirSync(path))unlinkSync(join(path,name));
+      rmdirSync(path);
+    }else unlinkSync(path);
+  }
+  rmdirSync(dir);
+}
 function temp(t:{after:(cb:()=>void)=>void}){
   const dir=mkdtempSync(join(tmpdir(),"mgcanvas-cli-test-"));
-  t.after(()=>{for(const name of readdirSync(dir))unlinkSync(join(dir,name));rmdirSync(dir);});
+  t.after(()=>removeTestFiles(dir));
   return dir;
 }
+test("disk CLI preserves two verified originals and refuses to write without history",async t=>{
+  const {openProject,saveProject}=await import("../scripts/ai/files.mjs");
+  const dir=temp(t),file=join(dir,"example.mgcanvas"),history=join(dir,"example.mgcanvas-history");
+  writeFileSync(file,initial);
+  writeFileSync(history,"unrelated");
+  let revision=(await openProject(file)).revision;
+  const version=(title:string)=>JSON.stringify({...JSON.parse(initial),title});
+  await assert.rejects(saveProject(file,revision,version("one")));
+  assert.equal(readFileSync(file,"utf8"),initial);
+  assert.equal(readFileSync(history,"utf8"),"unrelated");
+  unlinkSync(history);
+  for(const name of ["one","two","three"])revision=await saveProject(file,revision,version(name));
+  assert.deepEqual(readdirSync(history).sort().map(name=>readFileSync(join(history,name),"utf8")),[version("one"),version("two")]);
+  assert.equal(readFileSync(file,"utf8"),version("three"));
+});
 test("disk operations reject removed layouts without creating or changing files",t=>{
   const dir=temp(t),file=join(dir,"layouts.mgcanvas");
   const root={id:"r",text:"主题",collapsed:false,childIds:["a"]},a={id:"a",text:"内容",collapsed:false,childIds:[]};
@@ -240,7 +265,7 @@ test("disk CLI bypasses a proven crashed same-project lock while preserving live
     if(child.exitCode===null&&child.signalCode===null){child.kill();await stopped;}
     try{for(const name of readdirSync(lock))unlinkSync(join(lock,name));rmdirSync(lock);}
     catch{try{unlinkSync(lock);}catch{}}
-    unlinkSync(file);rmdirSync(dir);
+    removeTestFiles(dir);
   });
   const token=await Promise.race([
     once(child.stdout,"data").then(([data])=>String(data).trim()),
@@ -258,7 +283,7 @@ test("disk CLI bypasses a proven crashed same-project lock while preserving live
     unlinkSync(join(lock,"user-notes.txt"));
   }
   assert.ok(run(apply,0,edit).ok);
-  assert.deepEqual(readdirSync(dir),["locked.mgcanvas"]);
+  assert.deepEqual(readdirSync(dir).sort(),["locked.mgcanvas","locked.mgcanvas-history"]);
   const after=run(["inspect","--file",file]).revision;
   const legacy=JSON.stringify({pid:child.pid,time:"2001-01-01T00:00:00Z"});
   writeFileSync(lock,legacy);

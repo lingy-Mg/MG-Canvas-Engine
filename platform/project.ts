@@ -1,6 +1,6 @@
 import {ZOOM} from "../core/geometry.ts";
 import {isMindDensitySettings,isPoint,type MindDensitySettings} from "../core/document.ts";
-import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
+import {readHistoryInput} from "../core/history.ts";
 import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, validElementNote, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
 import {validTask,type TopicTask} from "../core/topic-task.ts";
@@ -189,6 +189,16 @@ function objectIds(doc:BoardDocument,input:unknown,kind:"image"|"connector",erro
   return seen;
 }
 function readProjectDocument(input:unknown,uneditedIds:unknown=[],shadowlessIds:unknown=[],portCurveIds:unknown=[],autoFromIds:unknown=[],autoToIds:unknown=[],labelSizes?:unknown):BoardDocument{
+  // Some v1 writers hid card styles in the stroke token even on numbered boards.
+  // Validate the tree first, then validate the original IDs against the restored card kinds.
+  if(isRecord(input)&&"scriptObjects" in input&&isRecord(input.objects)&&Object.values(input.objects).some(item=>
+      isRecord(item)&&item.kind==="shape"&&typeof item.stroke==="string"&&item.stroke.startsWith(cardPrefix))){
+    const {scriptObjects,...base}=input;
+    const restored=readProjectDocument(base,uneditedIds,shadowlessIds,portCurveIds,autoFromIds,autoToIds,labelSizes);
+    const numbered={...restored,scriptObjects};
+    assertDocument(numbered);
+    return freezeData(numbered);
+  }
   const doc=freezeData(projectObjects(readHistoryInput(input),withoutLegacyAttachmentFont));
   const unedited=objectIds(doc,uneditedIds,"connector","工程中的连线编辑记录无效。");
   const shadowless=objectIds(doc,shadowlessIds,"image","工程中的图片阴影设置无效。");
@@ -246,17 +256,28 @@ function fitsProjectBytes(text:string):boolean{
 }
 export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames&{encoding?:ProjectEncoding},
     encoding:ProjectEncoding=names?.encoding??"legacy"):string {
-  if(!isValidatedHistoryDocument(doc))assertDocument(doc);
+  assertDocument(doc);
   return encodeSnapshot(doc,vault.capture(doc),names,encoding);
 }
 
 /** Serialize a validated history snapshot and its captured original image bytes. */
 export function encodeValidatedProject(doc:ValidatedDocument,captured:ReadonlyMap<Id,Uint8Array>,
     names:ProjectNames,encoding:ProjectEncoding):string{
+  assertDocument(doc);
   return encodeSnapshot(doc,captured,names,encoding);
 }
 
 function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,names:ProjectNames|undefined,
+    encoding:ProjectEncoding):string{
+  // A published history marker is not a guarantee that the wire representation
+  // will reopen. Check the actual compatibility fields and captured originals too.
+  const encoded=serializeSnapshot(source,captured,names,encoding);
+  const reopened=decodeProject(encoded);
+  if(reopened.encoding!=="editable")assertDocument(reopened.document);
+  return encoded;
+}
+
+function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,names:ProjectNames|undefined,
     encoding:ProjectEncoding):string{
   const doc=projectObjects(source,withoutLegacyAttachmentFont);
   const assets=Object.create(null) as Record<Id,string>;
@@ -354,7 +375,7 @@ function encodeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>
         flowLabelDirections[item.id]=labelDirection;
         return stored;
       }
-      return packCard(item);
+      return doc.scriptObjects?item:packCard(item);
     }
     if(item.kind==="connector"&&(item.linePattern||item.arrowhead)){
       const {linePattern,arrowhead,...rest}=item;

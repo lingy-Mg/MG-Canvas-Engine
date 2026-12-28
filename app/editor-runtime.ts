@@ -2101,7 +2101,7 @@ function updateStatus() {
   const originState=original?.blocked?"conflict":original?.origin.dirty?"pending":undefined;
   ui.patch("status",{caption,title:caption,"data-workspace":originState??recovery?.state,"data-save-label":android?caption:desktop?label:undefined});
   if(android)ui.patch("android-original",{hidden:!original,caption:projectNames.fileName,title:original?.state,
-    selected:original?.persisted,disabled:!!(choosingDesktopFile||reopening||saving||importBusy||original?.state==="writing"||storageRead==="checking")});
+    selected:original?.persisted,checked:original?.previous,disabled:!!(choosingDesktopFile||reopening||saving||importBusy||original?.state==="writing"||storageRead==="checking")});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?chromeText.autosaveFailed+journal.error:journal?.fallback?chromeText.recoverySaved+journal.fallback:
     savedHint?.includes(chromeText.failed)?savedHint:undefined);
@@ -8144,6 +8144,9 @@ async function save(){
     saving--;if(!lifetime.signal.aborted)updateStatus();
   }
 }
+function recoveredCopyNotice(){
+  showCanvasNotice(tr("本地记录异常，已打开可恢复的副本。请核对内容并导出工程。"));
+}
 async function reopen(slot=activeCopy??defaultCopy){
   if(reopening||windows&&saving||storageRead==="checking"||!slot||!canReplace(tr("放弃当前未保存的修改，打开本地画板？")))return;
   const startRevision=editor.history.revision, startGeneration=editor.generation;
@@ -8155,16 +8158,16 @@ async function reopen(slot=activeCopy??defaultCopy){
     // If a retry found a new divergence while neither copy is chosen, do
     // not infer a choice from the previously generic "reopen" click.
     if(requireChoice&&!priorChoice&&!activeCopy){storageRead="ready";return;}
-    const copy=copies[slot];
-    if(copy.kind==="failed"||copy.kind==="unavailable"){storageRead="failed";return;}
-    const stored=copy.kind==="present"?decodeProject(copy.bytes):undefined;
-    storageRead="ready";
+    const copy=await localCopies!.readCopy(slot,copies[slot]);
+    if(lifetime.signal.aborted)return;
+    const stored=copy?.project;
+    storageRead=copy?.recovered?"failed":"ready";
     // A successful retry may find a backup that startup couldn't read.
     // If it cannot be adopted without discarding new edits, protect it.
     if(editor.history.revision!==startRevision || editor.generation!==startGeneration){
       if(!activeCopy&&!requireChoice&&!saveConflict){
         activeCopy=slot;
-        if(isSaveSlot(slot)&&copy.kind==="present")localCopies!.adoptBaseline(slot,copy.bytes);
+        if(isSaveSlot(slot)&&copy&&!copy.recovered)localCopies!.adoptBaseline(slot,copy.bytes);
       }
       if(activeCopy===slot)unopenedLocalBoard=Boolean(stored);
       savedHint=tr("已有新修改，未切换画板");return;
@@ -8182,7 +8185,8 @@ async function reopen(slot=activeCopy??defaultCopy){
     if(android&&!await keepAndroidBoard())return;
     adopt(stored,true);
     activeCopy=slot;
-    if(isSaveSlot(slot)&&copy.kind==="present"){localCopies!.adoptBaseline(slot,copy.bytes);saveConflict=false;}
+    if(copy?.recovered)recoveredCopyNotice();
+    else if(isSaveSlot(slot)&&copy){localCopies!.adoptBaseline(slot,copy.bytes);saveConflict=false;}
     unopenedLocalBoard=false;
   }catch{
     storageRead="failed";
@@ -8303,25 +8307,41 @@ async function openAndroidDocument(kind:AndroidOpen,stale?:()=>boolean){
   if(kind!=="next")updateStatus();
   let received=false;
   let data:Awaited<ReturnType<typeof readAndroidDocument>>;
+  async function openBackup(key:string,previous:boolean){
+    if(kind!=="backup"&&!window.confirm(previous?
+      tr("无法打开原文件。将上次写入前的备份作为应用内副本打开？原文件会保持不变。"):
+      tr("上次写回未确认。将写入前的备份作为应用内副本打开？原文件会保持不变。")))return;
+    if(data?.access?.token)await releaseAndroidDocument(data.access.token);
+    data=await readAndroidDocument("backup",lifetime.signal,key);
+    if(!data?.access||lifetime.signal.aborted)return;
+    if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return;}
+    const {file,access}=data;
+    const result=await importProject(file.name,()=>file);
+    if(!result.ok){showCanvasNotice(result.message);return;}
+    if(await keepAndroidBoard(true)){
+      if(!access.previous)await recoveredAndroidBackup(key,access.hash);
+      showCanvasNotice(tr("已将写入前的备份保存到应用内。"));
+    }
+  }
   try{
+    if(kind==="backup"){
+      if(current)await openBackup(current.origin.key,current.previous);
+      return received;
+    }
     if(kind!=="next")await current?.flush();
-    let backupKey=kind==="backup"?current?.origin.key:undefined;
     data=await readAndroidDocument(kind,lifetime.signal,current?.origin.key,()=>{received=true;});
     if(!data||lifetime.signal.aborted)return false;
     if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
     if(data.unconfirmed){
-      if(current&&current.origin.key===data.unconfirmed){
+      if(!data.previous&&current&&current.origin.key===data.unconfirmed){
         await current.check(true);
         return received;
       }
       if(kind==="authorize"){
         showCanvasNotice(tr("所选文件与打开时不一致，未写入。请另存副本。"));return received;
       }
-      if(!window.confirm(tr("上次写回未确认。将写入前的备份作为应用内副本打开？原文件会保持不变。")))return received;
-      backupKey=data.unconfirmed;
-      data=await readAndroidDocument("backup",lifetime.signal,backupKey);
-      if(!data||lifetime.signal.aborted)return received;
-      if(changed()){showCanvasNotice(tr("已有新修改，未切换画板"));return received;}
+      await openBackup(data.unconfirmed,!!data.previous);
+      return received;
     }
     const {file,access}=data;
     if(!file||!access)return received;
@@ -8343,17 +8363,17 @@ async function openAndroidDocument(kind:AndroidOpen,stale?:()=>boolean){
       await current.check(true);
       await current.flush();
     }else{
-      const link=!backupKey&&!access.shared;
+      const link=!access.shared;
       const result=await importProject(file.name,()=>file,undefined,link?access:undefined);
-      if(!result.ok){showCanvasNotice(result.message);return received;}
+      if(!result.ok){
+        showCanvasNotice(result.message);
+        if(link&&access.previous&&result.code==="INVALID"&&!changed())await openBackup(access.key,true);
+        return received;
+      }
       if(link&&kind!=="reopen"&&original?.origin.key===access.key){
         const opened=original;
         try{opened.persisted=(await acceptAndroidDocument(access)).persisted;}
         catch{await opened.check(true);}
-      }
-      if(backupKey&&await keepAndroidBoard(true)){
-        await recoveredAndroidBackup(backupKey,access.hash);
-        showCanvasNotice(tr("已将写入前的备份保存到应用内。"));
       }
     }
     return received;
@@ -8450,9 +8470,13 @@ if(android){
     try{
       const board=await library.read(id);
       if(!await keepAndroidBoard()||lifetime.signal.aborted)return;
-      adopt(board.project,true,board.head.names,board.head.draft);
-      androidBoardId=id;editor.setCamera(board.head.camera);
-      if(board.head.androidOrigin)bindAndroidDocument(board.head.androidOrigin);
+      adopt(board.project,!board.recovered,board.head.names,board.head.draft);
+      editor.setCamera(board.head.camera);
+      if(board.recovered)recoveredCopyNotice();
+      else{
+        androidBoardId=id;
+        if(board.head.androidOrigin)bindAndroidDocument(board.head.androidOrigin);
+      }
       recovery?.changed();recovery?.flush(true);savedHint=undefined;
     }catch{showCanvasNotice(tr("无法打开应用内画板。"));}
     finally{reopening=false;updateStatus();}
@@ -8490,21 +8514,23 @@ async function startBrowserWorkspace(){
   const separate=savedId&&stored&&(!boards||await boards.separate(savedId,stored).catch(()=>true));
   if(lifetime.signal.aborted)return;
   if(android&&!stored)void listAndroidBoards().catch(()=>{});
-  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(localDraft());
-  const canRestore=!edited&&!textOverlay.active&&!dayEditor.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
-  storageRead=copies?"ready":"failed";
-  let manual:ProjectPackage|undefined;
+  let manual:ProjectPackage|undefined,manualFailed=!copies;
   if(copies&&defaultCopy&&!requireChoice){
-    const copy=copies[defaultCopy];
-    if(copy.kind==="failed")storageRead="failed";
-    else try{
-      if(copy.kind==="present"){
-        manual=decodeProject(copy.bytes);
-        if(isSaveSlot(defaultCopy))localCopies!.adoptBaseline(defaultCopy,copy.bytes);
+    try{
+      const copy=await localCopies!.readCopy(defaultCopy,copies[defaultCopy]);
+      if(lifetime.signal.aborted)return;
+      if(copy){
+        manual=copy.project;
+        if(copy.recovered)manualFailed=true;
+        else if(isSaveSlot(defaultCopy))localCopies!.adoptBaseline(defaultCopy,copy.bytes);
       }
       activeCopy=defaultCopy;
-    }catch{storageRead="failed";}
+    }catch{manualFailed=true;}
   }
+  if(lifetime.signal.aborted)return;
+  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(localDraft());
+  const canRestore=!edited&&!textOverlay.active&&!dayEditor.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
+  storageRead=manualFailed?"failed":"ready";
   unopenedLocalBoard=Boolean(manual);
   if(stored){
     if(!canRestore){recovery!.conflict("startup-edited");return;}
@@ -8515,12 +8541,16 @@ async function startBrowserWorkspace(){
     if(android&&origin&&!(separate&&origin.dirty))bindAndroidDocument(origin);
     importedVersion=stored.head.lineage??stored.project.document.schemaVersion;
     recovery!.activate(!separate,Boolean(separate),android);
-    if(separate){
+    if(recovery!.rescued)recoveredCopyNotice();
+    else if(separate){
       showCanvasNotice(tr("恢复记录不一致，请在「最近画板」检查保留的副本。"));
     }
     return;
   }
-  if(manual&&!embeddedProject&&!newNativeWindow&&canRestore){adopt(manual,true);unopenedLocalBoard=false;}
+  if(manual&&!embeddedProject&&!newNativeWindow&&canRestore){
+    adopt(manual,true);unopenedLocalBoard=false;
+    if(manualFailed)recoveredCopyNotice();
+  }
   // Manual copies have their own keys and explicit overwrite checks. New edits can be
   // recovered even while the user decides between old copies or retries a manual read.
   recovery?.activate(false,edited,android);
@@ -9885,7 +9915,9 @@ async function openLegacyDesktop(){
   const readCopies=new AbortController();
   const copies=openLocalBoardCopies(window,abortOnEither(lifetime.signal,readCopies.signal));
   try{
-    const workspace=await legacy.ready;
+    // A damaged automatic checkpoint must not hide a separate manual copy.
+    let readError:unknown;
+    const workspace=await legacy.ready.catch(error=>{readError=error;return undefined;});
     if(!current())return;
     if(workspace){
       const names=workspace.head.names??workspace.project;
@@ -9896,12 +9928,14 @@ async function openLegacyDesktop(){
     }
     const result=await copies.inspect(),slot=result.defaultCopy??result.choices[0];
     if(!current())return;
-    const stored=slot&&result.copies[slot];
-    if(stored&&stored.kind==="present"){
-      const project=decodeProject(stored.bytes);
-      await importProject(project.fileName??"旧版画板.mgcanvas",()=>stored.bytes);
+    const stored=slot&&await copies.readCopy(slot,result.copies[slot]);
+    if(!current())return;
+    if(stored){
+      await importProject(stored.project.fileName??"旧版画板.mgcanvas",()=>stored.bytes);
+      if(stored.recovered)recoveredCopyNotice();
       return;
     }
+    if(readError)throw readError;
     savedHint=tr("没有可打开的旧版现场");
   }catch(error){if(current())savedHint=tr("旧版现场读取失败 · ")+String(error);}
   finally{legacy.recovery.dispose();readCopies.abort();updateStatus();}
@@ -10074,7 +10108,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }catch(error){
     if(error===superseded)return changed();
     if(native)lifetime.signal.throwIfAborted();
-    const message=error instanceof Error?error.message:tr("无法打开工程。");
+    const reason=error instanceof Error?error.message:tr("无法打开工程。");
+    const message=native?.fileId?reason+"\n"+tr("请保留原文件。若旁边有同名的 .mgcanvas-history 文件夹，请将其中最近的画板复制到其他位置再打开。"):reason;
     if(!native?.restoreLast)savedHint=tr("打开失败 · ")+message;
     return {ok:false,code:"INVALID",message};
   }

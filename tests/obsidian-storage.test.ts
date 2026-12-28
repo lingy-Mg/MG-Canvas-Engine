@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile, TFolder} from "obsidian";
-import {boardModified, BoardStorage, createBoard, readBoard} from "../obsidian-plugin/src/storage.ts";
+import {boardModified, BoardStorage, createBoard, readBoard, recoverBoard} from "../obsidian-plugin/src/storage.ts";
 import {BoardSnapshots} from "../obsidian-plugin/src/host-snapshots.ts";
 import {blankBoard,MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {readValidatedProjectInput} from "../platform/project-archive.ts";
@@ -43,6 +43,8 @@ function fixture() {
   const folder = {path: "图"} as TFolder;
   const paths = new Map<string, TFile | TFolder>([[folder.path, folder]]);
   const files = new Map<TFile, ArrayBuffer>();
+  const backups = new Map<string, ArrayBuffer>();
+  const dirs = new Set<string>();
   function add(path: string, data: ArrayBuffer) {
     if (paths.has(path)) throw new Error("already exists");
     const basename = path.split("/").at(-1)!.replace(/\.mgcanvas$/, "");
@@ -52,6 +54,20 @@ function fixture() {
     return file;
   }
   const vault = {
+    adapter: {
+      async exists(path: string) { return dirs.has(path) || backups.has(path); },
+      async mkdir(path: string) { dirs.add(path); },
+      async list(path: string) {
+        return {files:Array.from(backups.keys()).filter(p=>p.startsWith(path+"/")),folders:[]};
+      },
+      async stat(path: string) {
+        const data = backups.get(path);
+        return data ? {type:"file" as const,ctime:1,mtime:1,size:data.byteLength}:null;
+      },
+      async readBinary(path: string) { return backups.get(path)!.slice(0); },
+      async writeBinary(path: string,data:ArrayBuffer) { backups.set(path,data.slice(0)); },
+      async remove(path: string) { backups.delete(path); },
+    },
     getAbstractFileByPath(path: string) { return paths.get(path) ?? null; },
     async readBinary(file: TFile) { return files.get(file)!.slice(0); },
     async modifyBinary(file: TFile, data: ArrayBuffer) {
@@ -63,7 +79,7 @@ function fixture() {
   };
   const file = add("图/计划.mgcanvas", bytes("first"));
   const open = () => new BoardStorage(vault, file, files.get(file)!);
-  return {paths, files, vault, file, open, read: (file: TFile) => decode(files.get(file)!)};
+  return {paths, files, backups, vault, file, open, read: (file: TFile) => decode(files.get(file)!)};
 }
 
 test("Obsidian new boards keep both files if two panes pick the same name", async () => {
@@ -115,7 +131,7 @@ test("Obsidian 2 MiB save shares the preflight and readback across panes and a t
   assert(source && source !== data.buffer);
   assert.equal(new Uint8Array(structuredClone(source, {transfer:[source]}))[size - 1], 7);
   assert.equal(data.byteLength, size);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   // A later external edit can reuse both timestamp and size. Its notification
   // must retire the saved bytes and force a fresh content comparison.
   const other = data.slice();
@@ -124,11 +140,88 @@ test("Obsidian 2 MiB save shares the preflight and readback across panes and a t
   assert.equal(boardModified(file), undefined);
   assert.equal(transfer?.(), undefined);
   assert.equal(await writer.changed(), true);
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
   const copy = await writer.write(data.buffer);
   assert.notEqual(copy, file);
   assert.equal(files.get(file), other.buffer);
-  assert.equal(reads, 5);
+  assert.equal(reads, 6);
+});
+
+test("Obsidian keeps two pre-save generations and recovers a checked sibling without changing the live session", async()=>{
+  const {vault,open,read,file,backups}=fixture(), storage=open();
+  await assert.rejects(recoverBoard(vault,file),/没有写入前的备份/);
+  for(const text of ["second","third","fourth"])await storage.write(bytes(text));
+  assert.equal(backups.size,2);
+  const last=Array.from(backups.keys()).sort().at(-1)!;
+  const other=last.slice(0,last.lastIndexOf("/"))+"/user.mgcanvas";
+  backups.set(other,bytes("unrelated"));
+  const first=await recoverBoard(vault,file);
+  assert.equal(read(first),"third");
+  assert.equal(read(file),"fourth");
+  assert.equal(storage.target,file);
+  backups.set(last,bytes("THIRD"));
+  const second=await recoverBoard(vault,file);
+  assert.notEqual(first,second);
+  assert.equal(read(second),"second");
+  await storage.write(bytes("fifth"));
+  assert.equal(decode(backups.get(other)!),"unrelated");
+  assert.equal(decode(backups.get(last)!),"THIRD");
+  assert.equal(read(file),"fifth");
+});
+
+test("Obsidian repeated retries retain the preceding different version and never prune a modified backup",async()=>{
+  const {vault,file,open,backups,read}=fixture(),storage=open();
+  await storage.write(bytes("second"));
+  const write = vault.modifyBinary;
+  vault.modifyBinary=async()=>{throw new Error("full");};
+  for (let n=0;n<3;n++)await assert.rejects(storage.write(bytes("third")),/full/);
+  assert.deepEqual(Array.from(backups.values(),decode),["first","second"]);
+  const oldest=Array.from(backups.keys()).sort()[0];
+  backups.set(oldest,bytes("edited"));
+  vault.modifyBinary=write;
+  await storage.write(bytes("third"));
+  await storage.write(bytes("fourth"));
+  assert.equal(decode(backups.get(oldest)!),"edited");
+  assert.equal(read(await recoverBoard(vault,file)),"third");
+});
+
+test("Obsidian aborts before modify on backup failures or changed bytes during the backup", async()=>{
+  for(const mode of ["full","partial","peer"]){
+    const {vault,file,open,read,backups,files}=fixture(),store=open();
+    await store.write(bytes("saved"));
+    const write=vault.adapter.writeBinary;
+    vault.adapter.writeBinary=async (path,data)=>{
+      if(mode==="full")throw new Error("full");
+      await write(path,mode==="partial"?bytes("half"):data);
+      if(mode==="peer")files.set(file,bytes("other"));
+    };
+    let writes=0;
+    vault.modifyBinary=async()=>{writes++;};
+    if(mode==="peer"){
+      const fork=await store.write(bytes("local"));
+      assert.equal(read(fork),"local");
+      assert.equal(read(file),"other");
+    }else{
+      await assert.rejects(store.write(bytes("local")),/full|备份完整/);
+      assert.equal(read(file),"saved");
+      assert.equal(backups.size,1);
+      assert.equal(read(await recoverBoard(vault,file)),"first");
+    }
+    assert.equal(writes,0);
+  }
+});
+
+test("Obsidian can recover the pre-write file even if modify truncated it and then threw",async()=>{
+  const {vault,file,open,read,files}=fixture(),storage=open();
+  vault.modifyBinary=async()=>{
+    files.set(file,bytes(""));
+    throw new Error("interrupted");
+  };
+  await assert.rejects(storage.write(bytes("local")),/interrupted/);
+  const recovered=await recoverBoard(vault,file);
+  assert.equal(read(recovered),"first");
+  assert.equal(read(file),"");
+  assert.equal(storage.target,file);
 });
 
 test("Obsidian verifies a same-size peer replacement, partial success and the recovery copy itself", async () => {

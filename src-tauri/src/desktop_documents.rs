@@ -203,6 +203,15 @@ pub fn read_mindmap_file(path: &Path) -> Result<Vec<u8>, Failure> {
 }
 
 pub fn save_document_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
+    {
+        // Exporting over a closed board needs the same lock, recovery-file
+        // checks, revision checks and durable history as Save As.
+        return super::desktop_project::ProjectFile::selected(String::new(), path.to_owned())?
+            .save_archive_as(bytes);
+    }
     let stamp = || match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(Some((
             metadata.creation_time(),

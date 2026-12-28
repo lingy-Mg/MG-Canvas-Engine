@@ -794,7 +794,8 @@ def install_document_provider(context):
       window.queue=[];
       window.nextCalls=0;
       window.documentTest=(request,stage)=>{
-        const meta={key,name:"Vault.mgcanvas",hash:source.hash,writable:source.writable,persisted:source.writable,backup:source.backup};
+        const meta={key,name:"Vault.mgcanvas",hash:source.hash,writable:source.writable,persisted:source.writable,
+          backup:source.backup,previous:!!source.previous};
         switch(request.kind){
           case "next":
             window.nextCalls++;
@@ -817,13 +818,15 @@ def install_document_provider(context):
             return {...meta,token:"opened",size:atob(source.data).length};
           case "backup":
             if(request.key!==key)throw Error("Wrong backup key");
+            if(!source.backup&&source.previous)return {name:"Recovery.mgcanvas",hash:"b".repeat(64),
+              previous:true,token:"previous",size:atob(source.previous).length};
             return {name:"Recovery.mgcanvas",hash:source.hash,token:"backup",size:atob(source.data).length};
           case "recovered":
             if(request.key!==key||request.token!==source.hash)throw Error("Incorrect recovery receipt");
             source.backup=false;
             source.recovered=true;
             return {};
-          case "chunk":return {data:request.token==="bad"?btoa("{"):source.data};
+          case "chunk":return {data:request.token==="bad"?btoa("{"):request.token==="previous"?source.previous:source.data};
           case "release":released.push(request.token);return {};
           case "accept":
             if(released.includes(request.token))throw Error("Expired snapshot");
@@ -834,6 +837,7 @@ def install_document_provider(context):
           case "commit":
             window.commits++;
             if(!source.writable||request.key!==key||request.expected!==source.hash)return "conflict";
+            source.previous=source.data;
             source.data=btoa(stage.chunks.map(c=>atob(c)).join(""));
             source.hash="c".repeat(64);
             localStorage.setItem("source",JSON.stringify(source));
@@ -902,6 +906,7 @@ def check_documents(context, width):
     # Re-selecting the active original must keep the session and not archive another full copy.
     session = canvas_tool(page)
     menu()
+    expect(page.locator('[data-command="android-backup"]:visible')).to_be_visible()
     before = page.locator(".android-boards button[data-remove]").count()
     page.evaluate("window.released=[]")
     pick.tap()
@@ -1007,6 +1012,58 @@ def check_documents(context, width):
     page.wait_for_function("() => nextCalls>0")
     page.wait_for_timeout(120)
     assert page.evaluate("nextCalls") == 1
+    # Malformed bytes after a successful write offer the retained predecessor.
+    # Never acknowledge or consume it as a pending failed-write backup.
+    for broken in ("{", ""):
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.evaluate("""bad => {
+            window.released=[];source.recovered=false;source.data=btoa(bad);
+            window.incoming=true;window.dispatchEvent(new Event("mgcanvas-document"));
+        }""", broken)
+        page.wait_for_function('() => released.includes("previous")')
+        assert page.evaluate("atob(source.data)") == broken
+        assert not page.evaluate("source.recovered")
+        assert not canvas_tool(page)["objects"]
+        expect(status).not_to_contain_text("原文件已连接")
+    if phone:
+        # The backup was imported as an independent local board. Switching
+        # away from its edited revision rotates the first version in one IDB
+        # transaction. Damage the current version and select it from Recents.
+        add_input_node(page, "damagedLocal")
+        menu()
+        page.locator("[data-command=project-new]:visible").tap()
+        page.wait_for_function("""async()=>!(await mgCanvasTools.callTool("canvas_read",{})).structuredContent.objects.length""")
+        damaged = page.evaluate("""()=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open("mg-canvas-android-boards");
+            open.onsuccess=()=>{
+                const tx=open.result.transaction("projects","readwrite");
+                const store=tx.objectStore("projects"),rows=store.getAll();
+                let id;
+                rows.onsuccess=()=>{
+                    const row=rows.result.find(b=>b.doc?.objects?.damagedLocal);
+                    id=row.head.token;
+                    row.doc.order.push("absent");
+                    delete row.assets;
+                    store.put(row,id);
+                    const old=store.get([id,"previous"]);
+                    old.onsuccess=()=>{
+                        if(old.result?.doc?.order?.length!==0||!Array.isArray(old.result.assets))tx.abort();
+                    };
+                };
+                tx.oncomplete=()=>{open.result.close();resolve(id)};
+                tx.onabort=()=>reject(Error("Missing previous local board"));
+            };
+        })""")
+        add_input_node(page, "beforeRestore")
+        menu()
+        if not page.locator(".android-boards[open]:visible").count():
+            page.locator(".android-boards summary:visible").tap()
+        page.locator(f'button[data-android-board="{damaged}"]:not([data-remove]):visible').tap()
+        page.wait_for_function("""async()=>!(await mgCanvasTools.callTool("canvas_read",{})).structuredContent.objects.length""")
+        expect(status).not_to_contain_text("原文件已连接")
+        menu()
+        # Opening the fallback must not adopt or overwrite the damaged slot.
+        expect(page.locator(f'.android-boards:visible button[data-android-board="{damaged}"]:not([data-remove])')).to_have_count(1)
     assert not errors, errors
 
 

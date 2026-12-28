@@ -1,5 +1,7 @@
 **简体中文** · [English](README.en.md)
 
+画板打不开或保存失败时，请保留原件。参阅[找回画板与保护原件](docs/Board-Recovery.md)查找各平台的历史副本。
+
 [Obsidian 桌面插件](obsidian-plugin/README.md)支持在库中直接编辑和自动保存 `.mgcanvas`，在笔记中用 `![[项目计划.mgcanvas]]` 嵌入预览。可拖入笔记、图片和附件，也可在命令面板搜索插入，从笔记跳回引用它的画板，或把脑图分支导出为 Markdown。
 
 Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-自定义界面)调整按钮、菜单和面板。把常用命令拖到画布四角，或把工具栏移到顶部。应用后，本机打开的工作台窗口一起切换。

@@ -82,9 +82,17 @@ internal class BoardDocuments(private val context: Context) {
 
   private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
   private fun id(uri: Uri) = hex(MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()))
-  private fun backup(key: String): File {
+  // The pending file blocks further writes after an interrupted commit. A
+  // confirmed commit retains its predecessor separately without blocking edits.
+  private fun backup(key: String, confirmed: Boolean = false): File {
     require(key.matches(Regex("[a-f0-9]{64}")))
-    return File(context.noBackupFilesDir, "previous-$key.mgcanvas")
+    val prefix = if (confirmed) "history" else "previous"
+    return File(context.noBackupFilesDir, "$prefix-$key.mgcanvas")
+  }
+
+  private fun syncBackups() {
+    val directory = Os.open(context.noBackupFilesDir.path, OsConstants.O_RDONLY, 0)
+    try { Os.fsync(directory) } finally { Os.close(directory) }
   }
 
   private fun digest(input: InputStream, copy: OutputStream? = null, limit: Long = LIMIT): String = input.use {
@@ -150,6 +158,7 @@ internal class BoardDocuments(private val context: Context) {
     put("writable", grant.writable && writable(grant.uri))
     put("persisted", grant.persisted)
     put("backup", backup(key).isFile)
+    put("previous", backup(key, confirmed = true).isFile)
   }
 
   private fun snapshot(input: InputStream, result: JSObject, candidate: Candidate? = null): JSObject {
@@ -167,6 +176,15 @@ internal class BoardDocuments(private val context: Context) {
     } catch (error: Exception) {
       file.delete()
       throw error
+    }
+  }
+
+  private fun readOriginal(key: String, uri: Uri, result: JSObject, candidate: Candidate? = null): JSObject {
+    return try {
+      snapshot(open(uri), result, candidate)
+    } catch (error: Exception) {
+      if (!backup(key, confirmed = true).isFile) throw error
+      JSObject().put("key", key).put("previous", true)
     }
   }
 
@@ -188,7 +206,7 @@ internal class BoardDocuments(private val context: Context) {
     // Let the editor offer the independent backup before opening those bytes.
     if (backup(key).isFile) return result
     val candidate = Candidate(grant, flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0, stamp(uri))
-    return snapshot(open(uri), result, candidate)
+    return readOriginal(key, uri, result, candidate)
   }
 
   private fun accept(handle: Snapshot, key: String): JSObject {
@@ -243,12 +261,16 @@ internal class BoardDocuments(private val context: Context) {
         val grant = grant(args.key)
         val result = describe(args.key, grant)
         val before = stamp(grant.uri)
-        if (args.kind == "reopen") snapshot(open(grant.uri), result)
-        else result.put("hash", digest(open(grant.uri)))
+        val access = if (args.kind == "reopen") readOriginal(args.key, grant.uri, result)
+          else result.put("hash", digest(open(grant.uri)))
         stamps[args.key] = before
-        result
+        access
       }
-      "backup" -> snapshot(backup(args.key).inputStream(), JSObject().put("name", "Recovery.mgcanvas"))
+      "backup" -> {
+        val confirmed = !backup(args.key).isFile
+        snapshot(backup(args.key, confirmed).inputStream(), JSObject()
+          .put("name", "Recovery.mgcanvas").put("previous", confirmed))
+      }
       "recovered" -> {
         // The validated backup has its own durable entry in the local library.
         // Do not remove a newer backup on a late acknowledgement.
@@ -351,6 +373,7 @@ internal class BoardDocuments(private val context: Context) {
         digest(open(uri), out).also { out.fd.sync() }
       }
       if (baseline != expected) return "conflict"
+      if (digest(temp.inputStream()) != baseline) throw IOException()
       val patch = GuardedBoardWrite.plan(temp, staged) ?: return "copy"
       val nextHash = hex(patch.digest)
       if (baseline == nextHash) return nextHash
@@ -377,8 +400,7 @@ internal class BoardDocuments(private val context: Context) {
             }
             if (hex(hash.digest()) != expected) return "conflict"
             if (!temp.renameTo(previous)) throw IOException()
-            val directory = Os.open(context.noBackupFilesDir.path, OsConstants.O_RDONLY, 0)
-            try { Os.fsync(directory) } finally { Os.close(directory) }
+            syncBackups()
             val applied = patch.apply(object : GuardedBoardWrite.Target {
               override fun size(): Long {
                 val current = Os.fstat(fd)
@@ -398,7 +420,8 @@ internal class BoardDocuments(private val context: Context) {
       val before = stamp(uri)
       if (digest(open(uri)) != nextHash) return "backup"
       stamps[key] = before
-      if (!previous.delete()) return "backup"
+      if (!previous.renameTo(backup(key, confirmed = true))) return "backup"
+      syncBackups()
       return nextHash
     } catch (e: Exception) {
       // Never roll back over another writer. Offer the pre-write bytes as a separate board.

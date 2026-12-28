@@ -48,8 +48,13 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   signal?.throwIfAborted();
   const ids=assets?Object.keys(doc.assets):[];
   if(assets&&(ids.length>=MAX_ARCHIVE_ENTRIES||ids.length!==assets.size))throw invalid();
-  const manifest=new Blob([JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc})]);
+  const text=JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc});
+  const manifest=new Blob([text]);
   if(manifest.size>MAX_PROJECT_CHARS)throw new Error("项目内容过大。");
+  // Revalidate the actual serialized tree, including derived metadata. Both
+  // worker transfers and incremental saves may bypass the editor's validator.
+  const stored:unknown=JSON.parse(text).document;
+  assertDocument(stored);
   // Assemble the final Blob directly from ZIP chunks instead of flattening the stream first.
   const chunks:Uint8Array<ArrayBuffer>[]=[];
   let size=0;
@@ -60,9 +65,12 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   }}),{useWebWorkers:false});
   const options={lastModDate:date,extendedTimestamp:false,signal};
   // Stored assets keep their bytes and CRC stable across text edits. The manifest is compressed separately.
+  let total=0;
   for(const id of ids){
     const bytes=assets?.get(id);
-    if(!bytes)throw invalid();
+    const meta=stored.assets[id];
+    if(!bytes||!meta||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+    assertAsset(meta,bytes);
     await zip.add(entryName(id),new ProjectBytesReader(bytes),{...options,level:0});
   }
   await zip.add(MANIFEST,new BlobReader(manifest),{...options,level:6});

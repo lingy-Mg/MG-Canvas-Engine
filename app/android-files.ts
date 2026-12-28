@@ -49,7 +49,7 @@ type Response=DocumentAccess&{error?:string;token?:string;size:number;name:strin
 async function documentRequest(request:Record<string,unknown>,dequeued?:()=>void){
   const result=await invoke<Response>("android_document",{request});
   // A native error consumes one intent. A failed IPC call consumes none that we can confirm.
-  if(result.error||result.token||result.backup)dequeued?.();
+  if(result.error||result.token||result.backup||result.previous)dequeued?.();
   if(result.error==="NOT_BOARD")throw new Error(tr("请选择 .mgcanvas 画板文件。"));
   if(result.error==="TOO_LARGE")throw new Error(tr("项目文件过大。"));
   if(result.error)throw new Error(tr("无法读取原文件，请检查授权或重新选择文件。"));
@@ -67,7 +67,13 @@ export async function acceptAndroidDocument(info:Response){
 export async function readAndroidDocument(kind:AndroidOpen,signal:AbortSignal,key?:string,dequeued?:()=>void){
   const info=await documentRequest({kind:kind==="authorize"?"pick":kind,key},dequeued);
   const {token,size,name}=info;
-  if(!token&&kind!=="backup"&&info.backup&&validDigest(info.key))return {unconfirmed:info.key};
+  if(kind!=="backup"&&validDigest(info.key)){
+    if(!token&&info.backup)return {unconfirmed:info.key};
+    if(info.previous&&(!token||size===0)){
+      if(token)await releaseAndroidDocument(token);
+      return {unconfirmed:info.key,previous:true};
+    }
+  }
   if(!token)return;
   try{
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_PROJECT_CHARS||!validDigest(info.hash)||

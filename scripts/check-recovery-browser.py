@@ -490,7 +490,7 @@ def test_browser(chromium, root, channel, entry):
     redone = p.evaluate("checkpoint()")
     assert redone["doc"]["objects"]["flow-submit"]["label"] == "first committed"
     assert redone["head"]["camera"]["offset"] != undone["head"]["camera"]["offset"]
-    assert p.evaluate("recoveryWrites")[writes:] == ["document", "head"]
+    assert p.evaluate("recoveryWrites")[writes:] == ["previous", "document", "head"]
     assert p.locator("#status").get_attribute("data-workspace") == "saved"
     p.mouse.up(button="middle")
     p.clock.resume()
@@ -661,6 +661,39 @@ def test_browser(chromium, root, channel, entry):
     assert navigating.evaluate("recoveryWrites.length") == 0
     ctx.close()
     print("IndexedDB recovery passed edit-only scheduling, zero navigation writes, uninterrupted save during a pan, startup fit, legacy geometry, images, drag, ink, undo/redo, reload, IME, restart, quota, slow startup and stale tabs.")
+
+
+def test_damaged_checkpoint(chromium, root, channel, entry):
+    ctx, page = boot(chromium, root / "damaged-checkpoint", channel, entry, wait=False)
+    try:
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "ready")
+        page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/M5S-Cubic-Paths.mgcanvas")
+        expect(page.locator('#layers [data-id="flow-submit"]')).to_be_attached()
+        latest(page, "s.images.length > 0")
+        for label in ("prior", "most recent"):
+            edit_label(page, label)
+            latest(page, label_is(label))
+        assert page.evaluate("recoveryWrites.filter(k => k === 'mirror').length") == 1
+        for part, expected in [("assets", "most recent"), ("document", "prior")]:
+            page.evaluate("""part => new Promise((resolve, reject) => {
+              const open = indexedDB.open('mg-canvas-workspaces');
+              open.onsuccess = () => {
+                const db = open.result, tx = db.transaction('sessions', 'readwrite');
+                tx.objectStore('sessions').put(part === 'assets' ? [] : {}, [location.pathname, part]);
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onabort = () => reject(tx.error);
+              };
+            })""", part)
+            page.reload()
+            expect(page.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", expected)
+            expect(page.locator("#status")).to_have_attribute("data-workspace", "unavailable")
+            edit_label(page, "keep the damaged record")
+            page.wait_for_timeout(450)
+            assert page.evaluate("recoveryWrites") == []
+            assert not page.evaluate("async () => (await checkpoint()).images.length")
+        print("Recovered the latest board from an asset mirror and the previous board after both primary rows failed.")
+    finally:
+        ctx.close()
 
 
 def test_fallback(chromium, root, channel, entry):
@@ -963,6 +996,7 @@ if __name__ == "__main__":
             test_project_names(pw.chromium, Path(tmp), opts.channel, entry, opts.heading_shot)
         if not opts.heading_only and not opts.find_content_only:
             test_browser(pw.chromium, Path(tmp), opts.channel, entry)
+            test_damaged_checkpoint(pw.chromium, Path(tmp), opts.channel, entry)
             test_fallback(pw.chromium, Path(tmp), opts.channel, entry)
             test_fallback_asset_quota(pw.chromium, Path(tmp), opts.channel, entry)
             test_manual_copy_conflicts(pw.chromium, Path(tmp), opts.channel, entry)

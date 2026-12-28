@@ -259,7 +259,11 @@ fn write_end(file: &mut File, offset: usize, bytes: &[u8]) -> io::Result<()> {
     file.seek(SeekFrom::Start(offset as u64))?;
     file.write_all(bytes)?;
     file.set_len((offset + bytes.len()) as u64)?;
-    file.sync_all()
+    file.sync_all()?;
+    if read_end(file, offset)? != bytes {
+        return Err(io::Error::other("增量保存回读校验失败。"));
+    }
+    Ok(())
 }
 
 fn write_marker(
@@ -292,6 +296,7 @@ fn write_marker(
 pub fn publish(
     path: &Path,
     file: &mut File,
+    previous: [u8; 32],
     offset: usize,
     prefix: &Sha256,
     new: &[u8],
@@ -303,6 +308,7 @@ pub fn publish(
     if old == new {
         return Ok(revision);
     }
+    crate::project_history::preserve(path, file, previous).map_err(Failure::io)?;
     let marker = write_marker(path, file, offset, prefix, &old, new)?;
     if let Err(error) = write_end(file, offset, new) {
         if write_end(file, offset, &old).is_ok() {
@@ -422,8 +428,7 @@ mod tests {
         zip
     }
 
-    #[test]
-    fn only_verified_stored_originals_may_skip_the_second_crc_pass() {
+    fn archive_with_asset() -> Vec<u8> {
         let board = manifest_zip();
         // A stored three-byte asset precedes the compressed manifest.
         let mut local = [0u8; 45];
@@ -450,7 +455,14 @@ mod tests {
         zip[end + 10] = 2;
         zip[end + 12] = 114;
         zip[end + 16] = central as u8;
-        assert_eq!(Layout::inspect_for_open(&zip).unwrap().offset, local.len());
+        zip
+    }
+
+    #[test]
+    fn only_verified_stored_originals_may_skip_the_second_crc_pass() {
+        let mut zip = archive_with_asset();
+        let central = 45 + 42;
+        assert_eq!(Layout::inspect_for_open(&zip).unwrap().offset, 45);
         zip[43] ^= 1;
         assert!(Layout::inspect(&zip).is_some());
         assert!(Layout::inspect_for_open(&zip).is_none());
@@ -477,6 +489,37 @@ mod tests {
         );
         preview.pop();
         assert!(old.replace_manifest(&preview).is_none());
+    }
+
+    #[test]
+    fn tail_publication_keeps_an_independent_complete_archive_and_requires_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tail.mgcanvas");
+        let history = path.with_extension("mgcanvas-history");
+        let original = archive_with_asset();
+        let previous = Sha256::digest(&original).into();
+        let layout = Layout::inspect_for_open(&original).unwrap();
+        let offset = layout.offset;
+        let mut manifest = manifest_zip();
+        let comment = b"MGCANVAS-PNG/1:YWJj";
+        manifest[118..].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+        manifest.extend(comment);
+        let tail = layout.replace_manifest(&manifest).unwrap();
+        fs::write(&path, &original).unwrap();
+        let mut file = open_exclusive(&path).unwrap();
+        let prefix = prefix_hash(&mut file, offset).unwrap();
+        fs::write(&history, b"occupied").unwrap();
+        assert!(publish(&path, &mut file, previous, offset, &prefix, &tail).is_err());
+        assert_eq!(read_end(&mut file, 0).unwrap(), original);
+        assert!(!marker(&path).exists());
+        fs::remove_file(&history).unwrap();
+        publish(&path, &mut file, previous, offset, &prefix, &tail).unwrap();
+        drop(file);
+        let saved = fs::read(&path).unwrap();
+        assert!(Layout::inspect_for_open(&saved).is_some());
+        assert_eq!(saved, [&original[..offset], &tail].concat());
+        let backup = fs::read_dir(history).unwrap().next().unwrap().unwrap();
+        assert_eq!(fs::read(backup.path()).unwrap(), original);
     }
 
     #[test]

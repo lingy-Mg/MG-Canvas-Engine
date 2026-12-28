@@ -2,16 +2,19 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BlobReader,BlobWriter,TextReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
+import {projectDownload,projectManifestDownload} from "../app/project-transfer.ts";
+import {createValidatedHistory} from "../core/history.ts";
+import type {ValidatedDocument} from "../core/document.ts";
 import {attachBoardThumbnail} from "../app/board-thumbnail.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {decodeBase64,encodeProject} from "../platform/project.ts";
+import {decodeBase64,encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {isEncryptedProject} from "../platform/project-format.ts";
-import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive} from "../platform/project-archive.ts";
+import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
@@ -36,6 +39,31 @@ test("legacy JSON cannot save more UTF-8 bytes than the binary reader accepts",(
   // A single repeated value reaches the limit without constructing a large scene.
   const title="中".repeat(Math.ceil(MAX_PROJECT_ARCHIVE_BYTES/3));
   assert.throws(()=>encodeProject(demo,new AssetVault(),{title},"legacy"),/项目过大/);
+});
+
+test("no encoder trusts a history marker when final numbering cannot reopen",async()=>{
+  // Simulate a derived field added after transaction validation, including worker and ZIP tail paths.
+  const bad={...demo,scriptObjects:{last:{unknown:1},ids:{}}} as unknown as ValidatedDocument;
+  const {doc}=createValidatedHistory(bad),vault=new AssetVault(),signal=new AbortController().signal;
+  for(const encoding of ["legacy","editable"] as const){
+    assert.throws(()=>encodeProject(doc,vault,{},encoding),/编程对象/);
+    assert.throws(()=>encodeValidatedProject(bad,new Map(),{},encoding),/编程对象/);
+    await assert.rejects(projectDownload(doc,vault,{},encoding,signal),/编程对象/);
+  }
+  await assert.rejects(writeProjectArchive(doc,new Map()),/编程对象/);
+  await assert.rejects(writeProjectManifest(doc),/编程对象/);
+  await assert.rejects(projectDownload(doc,vault,{},"archive",signal),/编程对象/);
+  await assert.rejects(projectManifestDownload(doc,{},signal),/编程对象/);
+});
+
+test("mismatched originals are rejected before a ZIP or JSON is handed to storage",async()=>{
+  const {editor,vault}=fixture();
+  const doc=editor.doc as ValidatedDocument,captured=new Map(vault.capture(doc));
+  const file=Object.values(doc.assets).find(item=>"byteLength" in item&&item.byteLength===raw.length)!;
+  captured.set(file.id,raw.slice(1));
+  await assert.rejects(writeProjectArchive(doc,captured),/附件数据/);
+  for(const encoding of ["legacy","editable"] as const)
+    assert.throws(()=>encodeValidatedProject(doc,captured,{},encoding),/附件数据/);
 });
 
 test("ZIP keeps the manifest separate from original files, and older JSON remains readable",async()=>{

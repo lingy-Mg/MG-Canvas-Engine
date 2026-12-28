@@ -124,3 +124,40 @@ test("invalid script metadata cannot be loaded, legacy artwork is unaffected",()
     assert.throws(()=>assertDocument({...doc,scriptObjects:bad}),/编程对象/);
   }
 });
+
+test("numbered cards survive deletion of the last calculator, reopen and further edits",async()=>{
+  const memo=note("memo","保留的便签");
+  const calculator={...shape,id:"calc",label:"2 + 3",content:{kind:"calculator" as const,fontSize:16}};
+  const start=createHistory({...base,order:[memo.id],objects:{memo}});
+  const numbered=edit(start,{op:"setScriptName",key:"memo",name:"说明"});
+  const added=edit(numbered,{op:"putObject",value:calculator});
+  assert.equal(added.doc.scriptObjects!.ids.calc,"计算卡片01");
+  const removed=edit(added,{op:"removeObject",id:"calc"});
+  assert.equal(removed.doc.scriptObjects!.last["计算卡片"],1);
+  assert.equal(undo(removed).state.doc,added.doc);
+  assert.equal(redo(undo(removed).state).state.doc,removed.doc);
+  const vault=new AssetVault();
+  for(const {doc} of [added,removed]){
+    for(const bytes of [await encodeProjectArchive(doc,vault),encodeProject(doc,vault),encodeProject(doc,vault,{},"editable")]){
+      const reopened=(await readProjectInput(bytes)).document;
+      assert.deepEqual(structuredClone(reopened),structuredClone(doc));
+      const next=edit(createHistory(reopened),{op:"putObject",value:{...calculator,id:"calc2"}});
+      assert.equal(next.doc.scriptObjects!.ids.calc2,"计算卡片02");
+    }
+  }
+});
+
+test("v1 packed cards are identified after unpacking, retaining legacy names and rejecting wrong IDs",()=>{
+  const memo=note("memo","旧版");
+  const wire=JSON.parse(encodeProject({...base,order:["memo"],objects:{memo}},new AssetVault()));
+  assert.match(wire.document.objects.memo.stroke,/^mgcanvas:card-style/);
+  wire.document.scriptObjects={last:{便签:1},ids:{memo:"便签01"},names:{memo:"计算卡片01"}};
+  const doc=decodeProject(JSON.stringify(wire)).document;
+  assert.deepEqual(doc.objects.memo,memo);
+  assert.throws(()=>renameScriptObject(doc,{id:"memo"},"计算卡片02"),/保留/);
+  const next=edit(createHistory(doc),{op:"putObject",value:{...shape,id:"calc",content:{kind:"calculator",fontSize:16}}});
+  assert.deepEqual(scriptObjects(next.doc).resolve("计算卡片01"),{id:"memo"});
+  assert.equal(next.doc.scriptObjects!.ids.calc,"计算卡片02");
+  wire.document.scriptObjects={last:{流程图:1},ids:{memo:"流程图01"}};
+  assert.throws(()=>decodeProject(JSON.stringify(wire)),/编程对象/);
+});

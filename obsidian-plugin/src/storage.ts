@@ -1,4 +1,4 @@
-import type {TFile, Vault} from "obsidian";
+import type {DataAdapter, TFile, Vault} from "obsidian";
 import {isEncryptedProject,MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
 
 function requirePlainBoard(data:ArrayBuffer) {
@@ -13,6 +13,9 @@ export async function readBoard(vault:Pick<Vault,"readBinary">,file:TFile) {
 }
 
 type BoardVault = Pick<Vault, "readBinary" | "modifyBinary" | "createBinary" | "getAbstractFileByPath">;
+type RecoveryVault = BoardVault & {
+  adapter: Pick<DataAdapter,"exists"|"mkdir"|"list"|"stat"|"readBinary"|"writeBinary"|"remove">;
+};
 
 // Every pane has its own baseline, but the compare + write step is shared by all
 // panes for one TFile. A rename preserves that identity, a replacement does not.
@@ -34,6 +37,82 @@ function equal(a: ArrayBuffer, b: ArrayBuffer) {
   const left = new Uint8Array(a), right = new Uint8Array(b);
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
   return true;
+}
+
+// Keep binary predecessors outside the vault's indexed board list. Keys come
+// from the actual vault path, never from a board's title, ID or attachments.
+const recoveryRoot = ".mgcanvas-recovery";
+async function digest(data: ArrayBuffer) {
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,"0")).join("");
+}
+
+async function predecessors({adapter}: RecoveryVault, path: string, create: boolean) {
+  const key = await digest(new TextEncoder().encode(path).buffer);
+  const folder = recoveryRoot + "/" + key.slice(0,32);
+  for (const dir of [recoveryRoot, folder]) {
+    if (await adapter.exists(dir)) continue;
+    if (!create) return {folder, files: []};
+    try { await adapter.mkdir(dir); }
+    catch (error) { if (!await adapter.exists(dir)) throw error; }
+  }
+  const entries = await adapter.list(folder);
+  const files = entries.files.filter(file => file.startsWith(folder+"/") &&
+    /^\d{13}-[a-f0-9]{8}-[a-f0-9]{64}\.mgcanvas$/.test(file.slice(folder.length+1))).sort().reverse();
+  return {folder, files};
+}
+
+async function verifiedBackup({adapter}: RecoveryVault, backup: string) {
+  const stat = await adapter.stat(backup).catch(()=>undefined);
+  if (!stat || stat.type!=="file" || !stat.size || stat.size>MAX_PROJECT_ARCHIVE_BYTES) return;
+  const bytes = await adapter.readBinary(backup).catch(()=>undefined);
+  if (bytes && bytes.byteLength===stat.size && backup.endsWith("-"+(await digest(bytes))+".mgcanvas")) return bytes;
+}
+
+async function preserve(vault: RecoveryVault, path: string, current: ArrayBuffer) {
+  const {adapter} = vault;
+  const {folder,files} = await predecessors(vault,path,true);
+  const hash = await digest(current);
+  // A failed modify can leave a complete backup. A retry should not evict
+  // another useful version to make a second copy of the very same bytes.
+  if (files[0]?.endsWith("-"+hash+".mgcanvas") && await verifiedBackup(vault,files[0])) return;
+  const last = files.length ? Number.parseInt(files[0].slice(folder.length+1),10) : 0;
+  const stamp = Math.max(Date.now(),last+1);
+  const backup = folder + "/" + stamp + "-" + crypto.randomUUID().slice(0,8) + "-" + hash + ".mgcanvas";
+  if (await adapter.exists(backup)) throw new Error("备份文件已存在，请重试。");
+  try {
+    await adapter.writeBinary(backup,current);
+    if (!equal(await adapter.readBinary(backup),current)) throw new Error("无法确认写入前的备份完整。");
+  } catch (error) {
+    await adapter.remove(backup).catch(()=>{});
+    throw error;
+  }
+  // Retain the newest different, verified generation too. Do not remove
+  // user-edited files, incomplete copies or files created by a concurrent save.
+  if (files.length<2) return;
+  let retained = false;
+  for (const old of files) {
+    if (!await verifiedBackup(vault,old)) continue;
+    if (!retained && !old.endsWith("-"+hash+".mgcanvas")) { retained=true; continue; }
+    await adapter.remove(old).catch(()=>{});
+  }
+}
+
+export async function recoverBoard(vault: RecoveryVault, file: TFile) {
+  return ordered(file,async()=>{
+    const path=file.path;
+    const {files}=await predecessors(vault,path,false);
+    if (!files.length) throw new Error("此路径没有写入前的备份。");
+    for (const backup of files) {
+      const bytes = await verifiedBackup(vault,backup);
+      if (!bytes) continue;
+      if (file.path!==path) throw new Error("画板路径已更改，请重试。");
+      // A fresh instance prevents the recovery action from redirecting a live
+      // editor. Its copy path verifies the new sibling's exact bytes too.
+      return new BoardStorage(vault,file,requirePlainBoard(bytes)).copy(bytes,"恢复副本");
+    }
+    throw new Error("无法确认备份完整，原文件未改动。");
+  });
 }
 
 // Vault sends a modify notification from inside modifyBinary. Only that single
@@ -89,12 +168,12 @@ export async function createBoard(vault: BoardVault, folder: string, stem: strin
 }
 
 export class BoardStorage {
-  private readonly vault: BoardVault;
+  private readonly vault: RecoveryVault;
   private baseline: ArrayBuffer;
   readonly original: TFile;
   target: TFile;
 
-  constructor(vault: BoardVault, file: TFile, baseline: ArrayBuffer) {
+  constructor(vault: RecoveryVault, file: TFile, baseline: ArrayBuffer) {
     this.vault = vault;
     this.original = this.target = file;
     this.baseline = baseline;
@@ -140,6 +219,13 @@ export class BoardStorage {
       if (!this.exists(file)) return this.copy(data, "冲突副本");
       if (!equal(current, data)) {
         if (!equal(current, this.baseline)) return this.copy(data, "冲突副本");
+        const path = file.path;
+        await preserve(this.vault, path, current);
+        // Taking the backup can be slow on a synced drive. Recheck the live
+        // bytes and identity after all other I/O and immediately before modify.
+        if (!this.exists(file) || file.path!==path) return this.copy(data, "冲突副本");
+        const checked = await readBoard(this.vault,file);
+        if (!this.exists(file) || file.path!==path || !equal(checked,current)) return this.copy(data, "冲突副本");
         const write: LocalWrite = {path: file.path, bytes: new WeakRef(data), confirmed: false};
         localWrites.set(file, write);
         try {

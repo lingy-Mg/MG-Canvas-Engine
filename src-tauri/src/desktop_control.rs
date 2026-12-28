@@ -461,6 +461,13 @@ pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, 
         temp.write_all(part).map_err(Failure::io)?;
     }
     temp.as_file().sync_all().map_err(Failure::io)?;
+    if destination.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("mgcanvas")
+            || ext.eq_ignore_ascii_case("mgcanvas-recovery")
+            || ext.eq_ignore_ascii_case("mgcanvas-tail")
+    }) {
+        crate::project_history::verify_written(temp.as_file_mut(), parts).map_err(Failure::io)?;
+    }
     Ok(StagedOutput {
         file: temp,
         destination,
