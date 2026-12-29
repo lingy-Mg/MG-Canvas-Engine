@@ -108,6 +108,46 @@ def check_picker(browser):
         jobs = page.evaluate('pinJobs.filter(j=>j.action==="create")')
         assert len(jobs) == 1 and jobs[0]["fileId"] == "saved-pin", jobs
 
+        # The owner can still locate a transparent, click-through window.
+        # Give the second region the same dimensions to distinguish by position.
+        open_panel(page).locator("#desktop-pin-draw").click()
+        drag(page, (365, 290), (185, 145))
+        area.locator(".primary").click()
+        expect(panel).to_be_hidden()
+        panel = open_panel(page)
+        rows = panel.locator(".pin-row")
+        expect(rows).to_have_count(2)
+        assert panel.evaluate("node=>node.scrollWidth<=node.clientWidth")
+        target = rows.last
+        for flag in ("transparent", "pass"):
+            box = target.locator(f'[data-action="{flag}"]')
+            box.press("Space")
+            expect(box).to_be_checked()
+            expect(box).to_be_focused()
+        mode = target.locator("select")
+        mode.focus()
+        mode.select_option("desk")
+        expect(mode).to_be_focused()
+        expect(target.locator("input:checked")).to_have_count(2)
+        saved = page.evaluate('pinJobs.filter(j=>j.action==="update").at(-1).pin')
+        assert saved["mode"] == "desk" and saved["passThrough"] and saved["transparent"]
+        assert saved["id"] != jobs[0]["pin"]["id"]
+        offsets = []
+        for row in (rows.last, rows.first):
+            if offsets:
+                open_panel(page)
+            row.locator('[data-action="locate"]').press("Enter")
+            expect(panel).to_be_hidden()
+            expect(page.locator("#canvas")).to_be_focused()
+            offsets.append(invoke(page, "call", name="canvas_read")["viewport"]["offset"]["x"])
+        assert offsets[0] < offsets[1], offsets
+        assert page.evaluate('pinJobs.filter(j=>j.action==="update").length') == 3
+        open_panel(page)
+        expect(target.locator("input:checked")).to_have_count(2)
+        target.locator('[data-action="remove"]').press("Enter")
+        expect(rows).to_have_count(1)
+        expect(panel.locator("#desktop-pin-draw")).to_be_focused()
+
 
 def drag(page, start, end):
     page.mouse.move(*start)
@@ -235,6 +275,38 @@ def check_sync(browser):
         def undo():
             repaint(lambda: child.keyboard.press("Control+z"))
 
+        # Delay two acknowledgements. The first board image must retire just
+        # the first local preview, even after the next pen gesture starts.
+        page.evaluate("""() => {
+          const proto=BroadcastChannel.prototype, post=proto.postMessage;
+          window.held=[];
+          proto.postMessage=function(message) {
+            if(message.kind==="frame") held.push(()=>post.call(this,message));
+            else post.call(this,message);
+          };
+          window.resumeFrames=()=>{proto.postMessage=post;};
+        }""")
+        child.keyboard.press("p")
+        for n, row_y in enumerate((.15, .85), start=1):
+            drag(child, point(.15, row_y), point(.65, row_y))
+            page.wait_for_function("n=>held.length===n", arg=n)
+
+        def local_ink(top, bottom):
+            child.wait_for_function("""([top,bottom])=>{
+              const c=document.querySelector("#sheet canvas"),ctx=c.getContext("2d");
+              const ink=y=>ctx.getImageData(c.width*.35,c.height*y-4,8,9).data.some((v,i)=>i%4===3&&v>0);
+              return ink(.15)===top&&ink(.85)===bottom;
+            }""", arg=[top, bottom])
+
+        local_ink(True, True)
+        repaint(lambda: page.evaluate("held.shift()()"))
+        local_ink(False, True)
+        repaint(lambda: page.evaluate("held.shift()()"))
+        local_ink(False, False)
+        page.evaluate("resumeFrames()")
+        assert [item["kind"] for item in objects()[1:]] == ["ink", "ink"]
+        undo()
+        undo()
         stroke("p")
         assert objects()[-1]["kind"] == "ink"
         stroke("e")
@@ -269,6 +341,8 @@ def check_sync(browser):
         sheet.click(button="right")
         child.locator("#mode").select_option("edge")
         expect(child.locator("#tab")).to_be_visible()
+        expect(child.locator("#tab")).to_have_accessible_name("展开 · 换书日")
+        assert child.locator("#tab img").evaluate("img=>img.naturalWidth>0")
         expect(image).to_be_hidden()
         child.locator("#tab").click()
         expect(image).to_be_visible()

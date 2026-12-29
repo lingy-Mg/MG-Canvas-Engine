@@ -165,7 +165,7 @@ assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
     "pin.css","pin.js",...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
-  ["pin.html", ["./app/pin.css", "./app/pin.js"]],
+  ["pin.html", ["./app/pin.css", "./app/pin.js", "./brand-icon.png"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = path === "png-render.html" ? page.toString("utf8") : await read(resolve(staged, path));

@@ -731,7 +731,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
 
                     wait_for(lambda: len(loaded()) == boards + 1)
                     assert len(context.pages) == 2 * boards + 1, [p.url for p in context.pages]
-                    wait_for(lambda: sum(p.evaluate("!!document.querySelector('img')?.naturalWidth")
+                    wait_for(lambda: sum(p.evaluate("!!document.querySelector('#sheet img')?.naturalWidth")
                                          for p in loaded()) == boards)
                     return {p.locator("#mode").input_value(): p for p in loaded()}
 
@@ -774,7 +774,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     # Send input only to this test WebView. No global input,
                     # desktop rearrangement or Show Desktop shortcut.
                     before = ink_count(owner)
-                    image = child.locator("img")
+                    image = child.locator("#sheet img")
                     old = image.get_attribute("src")
                     sheet = child.locator("#sheet").bounding_box()
                     x, y = sheet["x"] + sheet["width"] * .25, sheet["y"] + sheet["height"] * .25
@@ -821,10 +821,10 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 assert not visible_workbenches(running.pid)
                 edge = children["edge"]
                 edge.locator("#tab").click()
-                wait_for(lambda: edge.evaluate("document.querySelector('img')?.naturalWidth > 0"))
+                wait_for(lambda: edge.evaluate("document.querySelector('#sheet img')?.naturalWidth > 0"))
                 edge.keyboard.press("Escape")
                 expect(edge.locator("#tab")).to_be_visible()
-                assert not edge.locator("img").get_attribute("src")
+                assert not edge.locator("#sheet img").get_attribute("src")
                 draw_from_pin(children["top"], main)
                 assert launch("--desktop-pins").wait(timeout=15) == 0
                 assert not visible_workbenches(running.pid)

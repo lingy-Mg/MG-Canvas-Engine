@@ -21,7 +21,7 @@ type Host={
 };
 type Pin={
   spec:PinSpec;channel:BroadcastChannel;timeout?:number;size?:Extract<PinRequest,{action:"ready"|"resize"}>;
-  frame:number;scene?:Scene;zoom:number;draft?:PinDraft;dirty:boolean;assets:Set<string>;
+  frame:number;drawn:number;scene?:Scene;zoom:number;draft?:PinDraft;dirty:boolean;assets:Set<string>;
 };
 function randomToken(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -85,12 +85,14 @@ function pinRenderer(host:Host,pins:Map<string,Pin>){
           layer.sizePixels(size.width,size.height,size.scale/size.zoom);
           layer.draw(scene,{zoom:size.zoom,offset:{x:-region.x*size.zoom,y:-region.y*size.zoom}},[],undefined,
             id=>{assets.add(id);return images.get(id);});
+          // A newer stroke can commit during async PNG encoding.
+          const drawn=p.drawn;
           const image=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
           if(disposed)return;
           if(pins.get(p.spec.id)!==p||p.spec.collapsed)continue;
           if(!image)throw new Error(tr("固定窗口未能加载，请重新打开画板。"));
           p.scene=scene;p.assets=assets;p.zoom=size.zoom;
-          send(p,{kind:"frame",image,frame:++p.frame});
+          send(p,{kind:"frame",image,frame:++p.frame,drawn});
         }
         for(const id of p.assets)visible.add(id);
       }
@@ -141,11 +143,11 @@ export function desktopPins(host:Host){
   }
   async function spawn(spec:PinSpec,restore:boolean){
     const channel=new BroadcastChannel(randomToken());
-    const p:Pin={spec,channel,frame:0,zoom:1,dirty:true,assets:new Set()};
+    const p:Pin={spec,channel,frame:0,drawn:0,zoom:1,dirty:true,assets:new Set()};
     pins.set(spec.id,p);
     channel.onmessage=({data}:{data:PinRequest})=>{
       if(!active(p))return;
-      void receive(p,data).catch(error=>{if(active(p))send(p,{kind:"error",message:message(error)});});
+      void receive(p,data).catch(error=>{if(active(p))send(p,{kind:"error",message:message(error),rejected:data.action==="draw"?data.sequence:undefined});});
     };
     try{
       const result=await command<PinSpec>(restore?"restore":"create",{pin:spec,channel:channel.name});
@@ -208,7 +210,7 @@ export function desktopPins(host:Host){
       case "ready":case "resize":
         if(!(m.width>0&&m.height>0&&m.ratio>0))return;
         clearTimeout(p.timeout);p.size=m;p.dirty=true;
-        if(m.action==="ready"){p.draft=undefined;config(p);}
+        if(m.action==="ready"){p.draft=undefined;p.drawn=0;config(p);}
         (renderer??=pinRenderer(host,pins)).request();return;
       case "geometry":return update(p.spec,true);
       case "focus":await command("focus");if(active(p))host.focus(pinBounds(region));return;
@@ -224,12 +226,13 @@ export function desktopPins(host:Host){
       p.draft.save(m.text);p.draft=undefined;send(p,{kind:"saved"});return;
     }
     if(m.action==="undo"||m.action==="redo"){editor[m.action]();return;}
-    const current=host.query(pinBounds(region));
     if(m.action==="draw"){
-      pinDraw(editor,current,region,p.zoom,host.brush(),m);
+      pinDraw(editor,m.tool==="erase"?host.query(pinBounds(region)):[],region,p.zoom,host.brush(),m);
+      p.drawn=m.sequence;
       p.dirty=true;renderer?.request();return;
     }
     if(!("point" in m))return;
+    const current=host.query(pinBounds(region));
     if(m.frame!==p.frame||!samePinScene(p.scene,current))throw changed();
     const at=(pt:Point)=>pinPoint(region,pt);
     if(m.action==="locate"){
@@ -262,6 +265,10 @@ export function desktopPins(host:Host){
   signal.addEventListener("abort",()=>{unsubscribe();bind(undefined,false,true);},{once:true});
   return {
     bind,refresh,changed:()=>renderer?.request(),create,remove,update,
+    locate(id:string){
+      const p=pins.get(id);
+      if(p&&active(p))host.focus(pinBounds(p.spec.region));
+    },
     list:()=>Array.from(pins.values(),p=>p.spec),
     hide:()=>pins.size?command<boolean>("hide"):false,
     login:async(value?:boolean)=>{

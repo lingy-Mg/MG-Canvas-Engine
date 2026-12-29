@@ -23,7 +23,7 @@ const session=(doc=blank())=>new EditorSession(doc,camera);
 const draft=(editor:EditorSession,at:Point)=>pinDraft(editor,new AssetVault(),buildScene(editor.doc),region,at,.75);
 const sample=(x:number,y:number,pressure=.5,time=10):PinSample=>({x,y,pressure,time});
 const draw=(editor:EditorSession,tool:Extract<PinRequest,{action:"draw"}>["tool"],samples:PinSample[])=>
-  pinDraw(editor,buildScene(editor.doc),region,.75,{color:"#aa3344",baseWidth:4},{action:"draw",tool,samples,device:"pen"});
+  pinDraw(editor,buildScene(editor.doc),region,.75,{color:"#aa3344",baseWidth:4},{action:"draw",sequence:1,tool,samples,device:"pen"});
 
 test("pin coordinates stay in the selected world rectangle and cap both device dimensions and total pixels",()=>{
   const r={x:-99.5,y:-200,width:20,height:400};

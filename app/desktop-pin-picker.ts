@@ -8,6 +8,7 @@ type Options={
   camera:()=>Camera;generation:()=>symbol;selection:()=>Rect|undefined;
   needsSave?:()=>boolean;
   list:()=>readonly PinSpec[];
+  locate:(id:string)=>void;
   create:(region:PinRegion,mode:PinMode)=>Promise<void>;
   update:(pin:PinSpec)=>Promise<void>;
   remove:(id:string)=>Promise<void>;
@@ -179,7 +180,7 @@ export function desktopPinPicker(options:Options){
       if(current())status.textContent=error instanceof Error?error.message:String(error||tr("无法更新桌面固定设置。"));
     }
     let rendered="";
-    function render(){
+    function render(active:Element|null=document.activeElement){
       if(!current()){if(panel===dialog)close();return;}
       if(!dialog.open||fields.disabled)return;
       const pins=options.list();
@@ -188,7 +189,7 @@ export function desktopPinPicker(options:Options){
       const key=JSON.stringify(pins.map(({id,mode,region,transparent,passThrough})=>[id,mode,region,transparent,passThrough]));
       if(rendered===key)return;
       rendered=key;section.hidden=!pins.length;
-      const active=document.activeElement,previous=active instanceof HTMLElement?active.closest<HTMLElement>(".pin-row"):undefined;
+      const previous=active instanceof HTMLElement?active.closest<HTMLElement>(".pin-row"):undefined;
       const control=previous&&active instanceof HTMLElement?active.dataset.action:undefined;
       list.replaceChildren(...pins.map((pin,i)=>{
         const row=document.createElement("div"),{region}=pin;
@@ -196,6 +197,7 @@ export function desktopPinPicker(options:Options){
         const label=tr("固定区域")+" "+(i+1);
         row.setAttribute("aria-label",label);
         row.innerHTML=`<div class="pin-summary"><strong>${label}</strong><small></small></div>
+          <button class="button" type="button" data-action="locate"><svg class="ui-icon" aria-hidden="true"><use href="#glyph-locate"/></svg>${tr("定位")}</button>
           <select data-action="mode" aria-label="${tr("固定方式")}">${pinModes().map(({mode,label})=>`<option value="${mode}">${label}</option>`).join("")}</select>
           <div class="pin-options">
             <label><input type="checkbox" data-action="transparent">${tr("透明背景")}</label>
@@ -209,23 +211,34 @@ export function desktopPinPicker(options:Options){
           const latest=options.list().find(p=>p.id===pin.id);
           if(latest)await options.update({...latest,...change});
         });
-        select.onchange=()=>void update({mode:select.value as PinMode,collapsed:select.value==="edge",passThrough:false});
+        const locate=row.querySelector<HTMLButtonElement>('[data-action="locate"]')!;
+        locate.title=tr("在画板中定位 ")+label;
+        locate.onclick=()=>{if(current()){finish();options.locate(pin.id);}};
+        select.onchange=()=>void update({mode:select.value as PinMode,collapsed:select.value==="edge"});
         transparent.onchange=()=>void update({transparent:transparent.checked});
         pass.onchange=()=>void update({passThrough:pass.checked});
-        row.querySelector("button")!.onclick=()=>void run(()=>options.remove(pin.id));
+        row.querySelector<HTMLButtonElement>('[data-action="remove"]')!.onclick=()=>void run(()=>options.remove(pin.id));
         return row;
       }));
-      if(control)for(const row of list.querySelectorAll<HTMLElement>(".pin-row")){
-        if(row.dataset.pinId===previous?.dataset.pinId)row.querySelector<HTMLElement>(`[data-action="${control}"]`)?.focus({preventScroll:true});
+      if(control){
+        const row=Array.from(list.querySelectorAll<HTMLElement>(".pin-row")).find(r=>r.dataset.pinId===previous?.dataset.pinId);
+        // Removing a row must not put another remove button under the Enter key.
+        (row?.querySelector<HTMLElement>(`[data-action="${control}"]`)??draw).focus();
       }
     }
     async function run(action:()=>Promise<void>,done=false){
       if(!current()){finish();return;}
       if(fields.disabled)return;
+      // Disabling the fieldset can blur the control before the native update returns.
+      const active=document.activeElement;
       status.textContent="";fields.disabled=true;
       try{await action();if(done)finish();}
       catch(error){rendered="";fail(error);}
-      finally{fields.disabled=false;render();}
+      finally{
+        fields.disabled=false;
+        const focused=document.activeElement;
+        render(focused===document.body||focused===dialog?active:focused);
+      }
     }
     async function changeLogin(value?:boolean){
       login.disabled=true;

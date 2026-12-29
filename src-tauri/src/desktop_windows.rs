@@ -64,6 +64,7 @@ pub struct OpeningProject {
     pub new_window: bool,
     pub restore_last: bool,
     pub pins: bool,
+    foreground_joined: AtomicBool,
     result: watch::Sender<Option<Value>>,
 }
 
@@ -251,6 +252,16 @@ impl Workbenches {
             .iter()
             .find(|opening| opening.location.same_file(&location))
         {
+            if opening.pins
+                && matches!(
+                    origin,
+                    OpenOrigin::External
+                        | OpenOrigin::Picker(_)
+                        | OpenOrigin::Startup { restore_last: false }
+                )
+            {
+                opening.foreground_joined.store(true, Ordering::Release);
+            }
             return Ok(OpenRoute::Join(opening.clone()));
         }
         if let Some(window) = windows.workbenches.iter().find(|window| {
@@ -301,6 +312,7 @@ impl Workbenches {
             new_window,
             restore_last,
             pins,
+            foreground_joined: AtomicBool::new(false),
             result: watch::channel(None).0,
         });
         windows.openings.push(opening.clone());
@@ -308,18 +320,20 @@ impl Workbenches {
     }
 
     pub fn finish_open(&self, opening: &Arc<OpeningProject>, result: Value) {
+        self.windows.lock().unwrap().finish_open(opening, result);
+    }
+
+    // A recovery choice cannot be answered by unattended login. Either a
+    // manual open already joined this load, or release the reservation before
+    // another caller can join a load we have decided to skip.
+    pub fn skip_unattended_pin(&self, opening: &Arc<OpeningProject>) -> Option<Value> {
         let mut windows = self.windows.lock().unwrap();
-        if let Some(index) = windows
-            .openings
-            .iter()
-            .position(|entry| Arc::ptr_eq(entry, opening))
-        {
-            windows.openings.remove(index);
-            if opening.new_window && result["ok"] != true {
-                windows.remove(&opening.label);
-            }
-            opening.result.send_replace(Some(result));
+        if opening.foreground_joined.load(Ordering::Acquire) {
+            return None;
         }
+        let result = Failure::new("CANCELLED", "请手动打开画板后恢复桌面固定区域。").result();
+        windows.finish_open(opening, result.clone());
+        Some(result)
     }
 
     pub fn check_save(
@@ -425,6 +439,20 @@ impl Workbenches {
 }
 
 impl Windows {
+    fn finish_open(&mut self, opening: &Arc<OpeningProject>, result: Value) {
+        if let Some(index) = self
+            .openings
+            .iter()
+            .position(|entry| Arc::ptr_eq(entry, opening))
+        {
+            self.openings.remove(index);
+            if opening.new_window && result["ok"] != true {
+                self.remove(&opening.label);
+            }
+            opening.result.send_replace(Some(result));
+        }
+    }
+
     // The standby workbench can reuse "main" while a slow save from the
     // previous window is still finishing. Only the original instance owns it.
     fn owner(&self, state: &Arc<ProjectWindow>) -> Result<usize, Failure> {
@@ -692,6 +720,68 @@ mod tests {
             .unwrap()
             .hidden_for_pins
             .load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn foreground_join_preserves_a_pin_load_that_needs_user_input() {
+        let root = tempfile::tempdir().unwrap();
+        let board = file(root.path(), "recovery.mgcanvas");
+        for origin in [OpenOrigin::External, OpenOrigin::Picker("main".into())] {
+            let windows = Workbenches::default();
+            windows.register("main".into());
+            let pin = loading(
+                windows
+                    .route(board.clone(), OpenOrigin::Pins { main: false })
+                    .unwrap(),
+            );
+            windows.register(pin.label.clone());
+            let OpenRoute::Join(manual) = windows.route(board.clone(), origin).unwrap() else {
+                panic!("The user should join the pending owner");
+            };
+            assert!(windows.skip_unattended_pin(&pin).is_none());
+            assert!(windows.get(&pin.label).is_some());
+            windows.bind(&pin.label, Some(board.clone())).unwrap();
+            windows.finish_open(&pin, json!({"ok":true}));
+            assert_eq!(
+                pipe::runtime().unwrap().block_on(manual.result())["ok"],
+                true
+            );
+            assert!(
+                matches!(windows.route(board.clone(), OpenOrigin::External).unwrap(),
+                OpenRoute::Focus(label) if label == pin.label)
+            );
+        }
+    }
+
+    #[test]
+    fn a_second_background_restore_never_prompts_or_swallows_a_later_open() {
+        let root = tempfile::tempdir().unwrap();
+        let board = file(root.path(), "locked.mgcanvas");
+        let windows = Workbenches::default();
+        windows.register("main".into());
+        let background = || {
+            windows
+                .route(board.clone(), OpenOrigin::Pins { main: false })
+                .unwrap()
+        };
+        let pin = loading(background());
+        windows.register(pin.label.clone());
+        assert!(matches!(background(), OpenRoute::Join(_)));
+        assert!(matches!(
+            windows.route(board.clone(), OpenOrigin::Startup { restore_last: true }).unwrap(),
+            OpenRoute::Join(_)
+        ));
+        let skipped = windows.skip_unattended_pin(&pin).unwrap();
+        assert_eq!(skipped["code"], "CANCELLED");
+        assert!(windows.get(&pin.label).is_none());
+        let manual = loading(windows.route(board.clone(), OpenOrigin::External).unwrap());
+        assert!(!manual.pins);
+        // Completion from the old worker cannot drop the new reservation.
+        windows.finish_open(&pin, skipped);
+        assert!(
+            matches!(windows.route(board, OpenOrigin::External).unwrap(),
+            OpenRoute::Join(other) if Arc::ptr_eq(&manual, &other))
+        );
     }
 
     #[test]

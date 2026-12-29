@@ -21,6 +21,8 @@ use windows_sys::{
 };
 
 const REFLOW: u32 = WM_APP + 0x4D2;
+const TAB_WIDTH: i32 = 38;
+const TAB_HEIGHT: i32 = 88;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -73,12 +75,12 @@ fn px(value: i32, dpi: u32) -> i32 {
 fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
     let small = mode == Mode::Edge { collapsed: true };
     let width = if small {
-        px(42, dpi)
+        px(TAB_WIDTH, dpi)
     } else {
         normal.right - normal.left
     };
     let height = if small {
-        px(116, dpi)
+        px(TAB_HEIGHT, dpi)
     } else {
         normal.bottom - normal.top
     };
@@ -96,6 +98,83 @@ fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
         right: left + width,
         bottom: top + height,
     }
+}
+
+// A desktop may have pins from several workbenches. Prefer the nearest
+// available vertical gap, moving one column inward only when necessary.
+fn edge_slot(preferred: RECT, area: RECT, occupied: &mut [RECT], gap: i32) -> RECT {
+    let width = preferred.right - preferred.left;
+    let height = preferred.bottom - preferred.top;
+    occupied.sort_unstable_by_key(|r| r.top);
+    let mut left = preferred.left;
+    while left >= area.left {
+        let right = left + width;
+        let mut nearest = None;
+        let mut consider = |start: i32, end: i32| {
+            if start + height <= end {
+                let y = preferred.top.clamp(start, end - height);
+                if nearest.is_none_or(|old| preferred.top.abs_diff(y) < preferred.top.abs_diff(old))
+                {
+                    nearest = Some(y);
+                }
+            }
+        };
+        let mut start = area.top;
+        for r in occupied.iter() {
+            if r.right <= left || r.left >= right || r.bottom <= area.top || r.top >= area.bottom {
+                continue;
+            }
+            consider(start, r.top - gap);
+            start = start.max(r.bottom + gap);
+        }
+        consider(start, area.bottom);
+        if let Some(top) = nearest {
+            return RECT {
+                left,
+                right,
+                top,
+                bottom: top + height,
+            };
+        }
+        left -= width + gap;
+    }
+    preferred
+}
+
+// Inspect only this UI thread's other collapsed pins on placement, so closed
+// and expanded windows stop taking space without a registry or polling.
+fn other_tabs(hwnd: HWND) -> Vec<RECT> {
+    struct Tabs {
+        skip: HWND,
+        rects: Vec<RECT>,
+    }
+    unsafe extern "system" fn collect(other: HWND, lp: LPARAM) -> i32 {
+        let tabs = unsafe { &mut *(lp as *mut Tabs) };
+        let mut data = 0;
+        if other != tabs.skip
+            && unsafe { GetWindowSubclass(other, Some(message), 0, &mut data) } != 0
+        {
+            let pin = unsafe { retain(data) };
+            if matches!(pin.mode.get(), Mode::Edge { collapsed: true }) && !pin.changing.get() {
+                if let Some(rect) = rectangle(other) {
+                    tabs.rects.push(rect);
+                }
+            }
+        }
+        1
+    }
+    let mut tabs = Tabs {
+        skip: hwnd,
+        rects: Vec::new(),
+    };
+    unsafe {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(collect),
+            &mut tabs as *mut Tabs as LPARAM,
+        )
+    };
+    tabs.rects
 }
 
 // Explorer can host the desktop view under Progman or under one of several
@@ -258,6 +337,11 @@ impl Pin {
         let info = monitor(normal)?;
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         let rect = fit(normal, info.rcWork, mode, dpi);
+        let rect = if matches!(mode, Mode::Edge { collapsed: true }) {
+            edge_slot(rect, info.rcWork, &mut other_tabs(self.hwnd), px(4, dpi))
+        } else {
+            rect
+        };
         let mut origin = POINT {
             x: rect.left,
             y: rect.top,
@@ -423,7 +507,8 @@ pub fn apply(
         None => Pin::attach(hwnd)?,
     };
     pin.change(mode)?;
-    pin.set_click_through(pass_through);
+    // Keep the handle reachable even if the expanded panel ignores clicks.
+    pin.set_click_through(pass_through && mode != Mode::Edge { collapsed: true });
     Ok(())
 }
 
@@ -461,7 +546,7 @@ mod tests {
     #[test]
     fn collapse_on_second_screen_restores_expanded_width_and_free_position() {
         let edge = |collapsed| bounds(fit(NORMAL, MONITOR, Mode::Edge { collapsed }, 144));
-        assert_eq!(edge(true), (-63, 320, 63, 174));
+        assert_eq!(edge(true), (-57, 320, 57, 132));
         assert_eq!(edge(false), (-420, 320, 420, 250));
         assert_eq!(bounds(fit(NORMAL, MONITOR, Mode::Top, 144)), bounds(NORMAL));
         assert_eq!(
@@ -484,7 +569,50 @@ mod tests {
         );
         assert_eq!(
             bounds(fit(NORMAL, area, Mode::Edge { collapsed: true }, 192)),
-            (186, 20, 84, 150)
+            (194, 20, 76, 150)
+        );
+    }
+
+    #[test]
+    fn edge_tabs_fill_the_nearest_gap_then_start_a_new_column_on_the_same_screen() {
+        let area = RECT {
+            left: -220,
+            top: -100,
+            right: -20,
+            bottom: 172,
+        };
+        let tab = RECT {
+            left: -58,
+            top: -8,
+            right: -20,
+            bottom: 80,
+        };
+        let next = RECT {
+            top: 84,
+            bottom: 172,
+            ..tab
+        };
+        let prev = RECT {
+            top: -100,
+            bottom: -12,
+            ..tab
+        };
+        let other_monitor = RECT {
+            left: -20,
+            right: 18,
+            ..tab
+        };
+        assert_eq!(
+            bounds(edge_slot(tab, area, &mut [other_monitor], 4)),
+            bounds(tab)
+        );
+        assert_eq!(
+            bounds(edge_slot(tab, area, &mut [next, tab], 4)),
+            bounds(prev)
+        );
+        assert_eq!(
+            bounds(edge_slot(tab, area, &mut [next, tab, prev], 4)),
+            (-100, -8, 38, 88)
         );
     }
 
@@ -510,6 +638,31 @@ mod tests {
     }
 
     #[test]
+    fn hidden_pins_do_not_cover_each_others_tabs_or_change_saved_bounds() {
+        let a = Pin::attach(hidden_window()).unwrap();
+        let b = Pin::attach(hidden_window()).unwrap();
+        let free = bounds(b.normal.get());
+        let collapsed = Mode::Edge { collapsed: true };
+        a.change(collapsed).unwrap();
+        b.change(collapsed).unwrap();
+        let first = rectangle(a.hwnd).unwrap();
+        let second = rectangle(b.hwnd).unwrap();
+        assert!(
+            second.right <= first.left || second.top >= first.bottom || second.bottom <= first.top
+        );
+        b.change(collapsed).unwrap();
+        assert_eq!(bounds(rectangle(b.hwnd).unwrap()), bounds(second));
+        a.change(Mode::Edge { collapsed: false }).unwrap();
+        b.change(collapsed).unwrap();
+        assert_eq!(bounds(rectangle(b.hwnd).unwrap()), bounds(first));
+        assert_eq!(bounds(b.normal.get()), free);
+        unsafe {
+            DestroyWindow(a.hwnd);
+            DestroyWindow(b.hwnd);
+        }
+    }
+
+    #[test]
     fn hidden_hwnd_switches_hit_testing_and_collapses_without_losing_normal_bounds() {
         let hwnd = hidden_window();
         let pin = Pin::attach(hwnd).unwrap();
@@ -531,7 +684,7 @@ mod tests {
             pin.change(Mode::Edge { collapsed }).unwrap();
             let width = bounds(rectangle(hwnd).unwrap()).2;
             let expected = if collapsed {
-                px(42, unsafe { GetDpiForWindow(hwnd) }) as u32
+                px(TAB_WIDTH, unsafe { GetDpiForWindow(hwnd) }) as u32
             } else {
                 saved.2
             };

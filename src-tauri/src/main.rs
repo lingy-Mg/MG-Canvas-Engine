@@ -2020,7 +2020,7 @@ mod workbench {
 
     async fn load_open(
         app: &AppHandle,
-        opening: &OpeningProject,
+        opening: &Arc<OpeningProject>,
         preloaded: Option<ProjectRead>,
     ) -> Value {
         let workbenches = app.state::<Workbenches>();
@@ -2066,13 +2066,22 @@ mod workbench {
             Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
         };
         let encrypted = file.encrypted();
-        if opening.pins
+        let mut unattended = opening.pins;
+        if unattended
             && (encrypted
                 || recovery.is_some()
                 || bytes.is_none()
                 || app.state::<PinStore>().list(&file.path).is_empty())
         {
-            return Failure::new("CANCELLED", "请手动打开画板后恢复桌面固定区域。").result();
+            if let Some(skipped) = workbenches.skip_unattended_pin(opening) {
+                return skipped;
+            }
+            // The user explicitly opened this file while login was reading
+            // it. Present its normal password or recovery UI on this owner.
+            if let Err(error) = reveal(&window) {
+                return Failure::new("IO", error.to_string()).result();
+            }
+            unattended = false;
         }
         let first_frame = match window.is_visible() {
             Ok(visible) => !visible,
@@ -2115,10 +2124,15 @@ mod workbench {
             )
             .await;
         state.files.lock().await.pending = None;
-        if opening.pins && result["ok"] == true && workbenches.bound_path(&state).is_none() {
-            return Failure::new("CANCELLED", "恢复副本不能替代原画板的固定区域。").result();
+        if unattended && result["ok"] == true && workbenches.bound_path(&state).is_none() {
+            // A rescued copy has no pin binding, but a concurrent manual
+            // request should still get the ordinary visible recovery copy.
+            if let Some(skipped) = workbenches.skip_unattended_pin(opening) {
+                return skipped;
+            }
+            unattended = false;
         }
-        if first_frame && !opening.pins && result["ok"] == true {
+        if first_frame && !unattended && result["ok"] == true {
             if let Err(error) = reveal(&window) {
                 return Failure::new("IO", error.to_string()).result();
             }

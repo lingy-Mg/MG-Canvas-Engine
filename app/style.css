@@ -691,17 +691,17 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .pin-row,.pin-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
 .pin-row{border-radius:10px;background:var(--well);padding:10px 12px}
 .pin-options{width:100%}
-.pin-summary{flex:1 1 52%;display:grid;overflow-wrap:anywhere}
+.pin-summary{flex:1 1 130px;display:grid;overflow-wrap:anywhere}
 .pin-summary small{font-variant-numeric:tabular-nums}
 .pin-row select{min-height:32px;padding:4px 8px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .pin-row .button{margin-inline-start:auto;min-height:32px}
-.pin-row .button:enabled:hover{color:var(--danger)}
+.pin-row [data-action=locate]{display:inline-flex;align-items:center;gap:5px;color:var(--accent-ink)}
+.pin-options .button:enabled:hover{color:var(--danger)}
 #desktop-pins [role=alert]:not(:empty){color:var(--danger);margin-top:10px;overflow-wrap:anywhere}
 @media(max-width:480px){
   .pin-modes{grid-template-columns:1fr}
   .pin-modes button{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:8px 10px}
   .pin-icon{grid-row:span 2;align-self:center;margin-bottom:0}
-  .pin-summary{flex-basis:100%}
   .pin-row select{width:100%}
 }
 #desktop-pin-crop{

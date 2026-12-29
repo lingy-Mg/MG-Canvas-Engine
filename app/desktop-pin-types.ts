@@ -12,13 +12,13 @@ export type PinRequest=
   |{action:"mode";mode:PinMode}
   |{action:"edit"|"tap"|"note";point:Point;frame:number}
   |{action:"locate";point:Point;frame:number;request:number}
-  |{action:"draw";tool:"ink"|"erase"|"rect"|"line";samples:PinSample[];device:"mouse"|"pen"|"touch"}
+  |{action:"draw";sequence:number;tool:"ink"|"erase"|"rect"|"line";samples:PinSample[];device:"mouse"|"pen"|"touch"}
   |{action:"move";point:Point;to:Point;frame:number}
   |{action:"save";text:string};
 export type PinResponse=
   |{kind:"config";pin:PinSpec;title:string;dark:boolean;english:boolean;color:string;baseWidth:number}
-  |{kind:"frame";image:Blob;frame:number}
+  |{kind:"frame";image:Blob;frame:number;drawn:number}
   |{kind:"edit";text:string}
   |{kind:"outline";rect:PinRegion;request:number}
   |{kind:"saved"}
-  |{kind:"error";message:string};
+  |{kind:"error";message:string;rejected?:number};

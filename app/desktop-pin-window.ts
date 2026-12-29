@@ -7,7 +7,7 @@ if(token&&/^[a-f0-9]{32}$/.test(token))mount(new BroadcastChannel(token));
 
 function mount(channel:BroadcastChannel){
   const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
-  const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=document.querySelector("img")!,canvas=document.querySelector("canvas")!;
+  const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=sheet.querySelector("img")!,canvas=document.querySelector("canvas")!;
   const tab=$("tab"),menu=$<HTMLDialogElement>("menu"),keys=$<HTMLDialogElement>("keys"),edit=$<HTMLDialogElement>("edit");
   const field=document.querySelector("textarea")!,alert=edit.querySelector("output")!,save=$<HTMLButtonElement>("save");
   const status=$("status"),mode=$<HTMLSelectElement>("mode"),context=canvas.getContext("2d")!;
@@ -15,6 +15,9 @@ function mount(channel:BroadcastChannel){
   const tools={v:["选择","Select"],p:["手写","Pen"],e:["擦笔迹","Erase ink"],t:["便签","Note"],r:["矩形","Rectangle"],l:["直线","Line"]};
   type Tool=keyof typeof tools;
   type Gesture={id:number;tool:Tool;frame:number;box:DOMRect;samples:PinSample[];device:"pen"|"mouse"|"touch";request?:number};
+  // Keep local strokes until a decoded board frame includes them. An older
+  // PNG arriving midway through the next stroke must not clear that stroke.
+  const pending=new Map<number,Gesture>();
   let serial=0;
   let config:Extract<PinResponse,{kind:"config"}>|undefined,gesture:Gesture|undefined;
   let tool:Tool="v",frame=0,url="",notice=0,geometry=0,resize=0;
@@ -31,7 +34,16 @@ function mount(channel:BroadcastChannel){
     sheet.style.width=r.width*z+"px";sheet.style.height=r.height*z+"px";
   }
   function previewClear(){context.clearRect(0,0,canvas.width,canvas.height);}
-  function cancel(){gesture=undefined;outline.hidden=true;previewClear();}
+  function replay(){
+    previewClear();
+    function draw(g:Gesture){
+      if(g.tool==="v")return;
+      g.samples.forEach((p,i)=>paint(g,p,g.samples[i-1]??p));
+    }
+    pending.forEach(draw);
+    if(gesture)draw(gesture);
+  }
+  function cancel(){gesture=undefined;outline.hidden=true;replay();}
   function select(value:Tool){
     cancel();tool=value;
     area.style.cursor=value==="v"?"default":value==="t"?"text":"crosshair";
@@ -44,13 +56,14 @@ function mount(channel:BroadcastChannel){
     document.documentElement.classList.toggle("dark",dark);
     for(const [el,zh] of words)el.textContent=english?el.dataset.en!:zh;
     document.title=title;img.alt=title;
-    tab.querySelector("span")!.textContent=title;
+    tab.title=label("展开 · ","Expand · ")+title;
+    tab.setAttribute("aria-label",tab.title);
     tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
     area.classList.toggle("clear",pin.transparent);
     mode.value=pin.mode;mode.setAttribute("aria-label",label("固定方式","Pin mode"));
     field.setAttribute("aria-label",label("编辑文字","Edit text"));
     $("fold").hidden=pin.mode!=="edge";
-    if(pin.collapsed){menu.close();keys.close();cancel();img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;}
+    if(pin.collapsed){menu.close();keys.close();pending.clear();cancel();canvas.width=canvas.height=0;img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;}
     else layout();
   }
   channel.onmessage=({data}:{data:PinResponse})=>{
@@ -66,16 +79,25 @@ function mount(channel:BroadcastChannel){
       case "frame":{
         if(config?.pin.collapsed||data.frame<frame)break;
         const next=URL.createObjectURL(data.image),old=url;
-        url=next;img.src=next;frame=data.frame;
+        url=next;
+        img.onload=()=>{
+          if(url!==next||img.currentSrc!==next)return;
+          frame=data.frame;
+          const count=pending.size;
+          for(const sequence of pending.keys())if(sequence<=data.drawn)pending.delete(sequence);
+          if(pending.size!==count)replay();
+        };
+        img.src=next;
         URL.revokeObjectURL(old);
-        if(!gesture)previewClear();
         break;
       }
       case "edit":
         field.value=data.text;alert.textContent="";save.disabled=false;
         if(!edit.open)edit.showModal();field.focus();field.setSelectionRange(field.value.length,field.value.length);break;
       case "saved":edit.close();break;
-      case "error":if(edit.open){alert.textContent=data.message;save.disabled=false;}else{cancel();flash(data.message);}break;
+      case "error":
+        if(data.rejected!==undefined){pending.delete(data.rejected);replay();flash(data.message);break;}
+        if(edit.open){alert.textContent=data.message;save.disabled=false;}else{cancel();flash(data.message);}break;
     }
   };
   const command=(action:"focus"|"fold"|"remove")=>{menu.close();send({action});};
@@ -135,11 +157,13 @@ function mount(channel:BroadcastChannel){
     sheet.focus({preventScroll:true});
     const box=sheet.getBoundingClientRect(),device=e.pointerType==="pen"?"pen":e.pointerType==="touch"?"touch":"mouse";
     if(tool==="t"){send({action:"note",point:sample(e,box),frame});select("v");return;}
+    if(tool!=="v"&&pending.size>=64){flash(label("正在同步，请稍候。","Syncing, please wait."));return;}
     gesture={id:e.pointerId,tool,frame,box,device,samples:[]};
     sheet.setPointerCapture(e.pointerId);
     if(tool!=="v"){
       const ratio=Math.min(2,devicePixelRatio,1500/Math.max(box.width,box.height));
-      canvas.width=Math.max(1,Math.ceil(box.width*ratio));canvas.height=Math.max(1,Math.ceil(box.height*ratio));
+      const w=Math.max(1,Math.ceil(box.width*ratio)),h=Math.max(1,Math.ceil(box.height*ratio));
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;replay();}
     }
     record(e,gesture);
   }
@@ -157,14 +181,18 @@ function mount(channel:BroadcastChannel){
       if(g.request)outline.style.transform="translate("+dx+"px,"+dy+"px)";
       return;
     }
-    const w=canvas.width,h=canvas.height,first=samples[0],pen=g.tool==="p",eraser=g.tool==="e";
+    if(g.tool==="l"||g.tool==="r")replay();
+    else paint(g,p,prev);
+  }
+  function paint(g:Gesture,p:PinSample,prev:PinSample){
+    const w=canvas.width,h=canvas.height,first=g.samples[0],pen=g.tool==="p",eraser=g.tool==="e";
     context.lineCap="round";
     context.strokeStyle=eraser?"#ff713d88":pen?config!.color:"#6a889f";
     context.lineWidth=eraser?14*w/g.box.width:pen?Math.max(.7,config!.baseWidth*w/config!.pin.region.width*(.2+1.6*(p.pressure||.5))):1.5;
     context.beginPath();
     if(pen||eraser){context.moveTo(prev.x*w,prev.y*h);context.lineTo(p.x*w+.001,p.y*h);}
     else{
-      previewClear();
+      if(p===first)return;
       if(g.tool==="r")context.rect(first.x*w,first.y*h,(p.x-first.x)*w,(p.y-first.y)*h);
       else{context.moveTo(first.x*w,first.y*h);context.lineTo(p.x*w,p.y*h);}
     }
@@ -186,7 +214,8 @@ function mount(channel:BroadcastChannel){
       if(Math.hypot((point.x-to.x)*box.width,(point.y-to.y)*box.height)>3)send({action:"move",point,to,frame:g.frame});
       else send({action:"tap",point,frame:g.frame});
     }else{
-      send({action:"draw",tool:g.tool==="p"?"ink":g.tool==="e"?"erase":g.tool==="r"?"rect":"line",samples,device});
+      pending.set(++serial,g);
+      send({action:"draw",sequence:serial,tool:g.tool==="p"?"ink":g.tool==="e"?"erase":g.tool==="r"?"rect":"line",samples,device});
     }
   };
   area.ondblclick=e=>{if(frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
