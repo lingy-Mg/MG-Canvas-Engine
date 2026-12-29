@@ -12,6 +12,11 @@ use tauri::{
     ipc::{InvokeBody, Request, Response},
     Manager, Webview,
 };
+#[cfg(windows)]
+use {
+    crate::desktop_windows::{ProjectWindow, Workbenches},
+    std::sync::Arc,
+};
 
 const INVALID: &str = "附件位置无效或操作已取消。";
 const DENIED: &str = "请重新选择附件或授权附件文件夹。";
@@ -24,6 +29,8 @@ fn error(e: impl ToString) -> String {
 #[derive(Default)]
 struct WindowFiles {
     allowed: HashSet<PathBuf>,
+    #[cfg(windows)]
+    probe: Option<Arc<()>>,
     #[cfg(windows)]
     watching: HashMap<PathBuf, (Vec<Vec<u16>>, crate::desktop_project_watch::CancelWatch)>,
     save: Option<(String, PathBuf)>,
@@ -42,6 +49,68 @@ fn with<T>(label: &str, f: impl FnOnce(&mut WindowFiles) -> T) -> T {
 }
 pub fn clear(label: &str) {
     WINDOWS.lock().unwrap().remove(label);
+}
+
+struct Probe {
+    label: String,
+    #[cfg(windows)]
+    token: Arc<()>,
+}
+
+impl Probe {
+    #[cfg(any(windows, test))]
+    fn start(label: &str, _files: &mut WindowFiles) -> Self {
+        Self {
+            label: label.to_owned(),
+            #[cfg(windows)]
+            token: _files.probe.insert(Arc::new(())).clone(),
+        }
+    }
+
+    // Reserve the probe before waiting for the project file lock. A standby
+    // window can reuse "main", so a label alone is not an instance identity.
+    #[cfg(windows)]
+    fn begin(
+        label: &str,
+        windows: &Workbenches,
+        owner: &Arc<ProjectWindow>,
+        action: &Action,
+    ) -> Result<Option<Self>, String> {
+        let mut files = WINDOWS.lock().unwrap();
+        if !windows.get(label).is_some_and(|w| Arc::ptr_eq(&w, owner)) {
+            return Err(INVALID.into());
+        }
+        match action {
+            Action::Reset => {
+                files.remove(label);
+            }
+            Action::Suspend => {
+                if let Some(w) = files.get_mut(label) {
+                    w.probe = None;
+                    w.watching.clear();
+                }
+            }
+            Action::Probe { .. } => {
+                return Ok(Some(Self::start(
+                    label,
+                    files.entry(label.to_owned()).or_default(),
+                )))
+            }
+            _ => unreachable!(),
+        }
+        Ok(None)
+    }
+
+    fn current<T>(&self, f: impl FnOnce(&mut WindowFiles) -> T) -> Option<T> {
+        #[cfg(windows)]
+        {
+            let mut files = WINDOWS.lock().unwrap();
+            let w = files.get_mut(&self.label)?;
+            Arc::ptr_eq(w.probe.as_ref()?, &self.token).then(|| f(w))
+        }
+        #[cfg(target_os = "macos")]
+        Some(with(&self.label, f))
+    }
 }
 fn clean(path: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -138,16 +207,20 @@ fn marker(dir: &Path, board: &Path, path: &Path) -> PathBuf {
             .collect::<String>(),
     )
 }
-fn permitted(label: &str, dir: &Path, board: Option<&Path>, path: &Path) -> bool {
+fn permitted(probe: &Probe, dir: &Path, board: Option<&Path>, path: &Path) -> bool {
     if !local(path) {
         return false;
     }
-    if with(label, |w| w.allowed.contains(path)) {
+    let Some(allowed) = probe.current(|w| w.allowed.contains(path)) else {
+        return false;
+    };
+    if allowed {
         return true;
     }
     if board.is_some_and(|b| marker(dir, b, path).is_file()) {
-        with(label, |s| s.allowed.insert(path.to_owned()));
-        return true;
+        return probe
+            .current(|s| s.allowed.insert(path.to_owned()))
+            .is_some();
     }
     false
 }
@@ -217,7 +290,7 @@ pub fn stage_board(view: &Webview, id: &str) -> Result<PathBuf, String> {
 // directory and bound the number of blocking OS waits per window. Probes
 // cover overflow, missing directories, unsupported volumes and other hosts.
 #[cfg(windows)]
-fn subscribe(host: Webview, paths: Vec<PathBuf>) {
+fn subscribe(probe: &Probe, host: Webview, paths: Vec<PathBuf>) {
     use crate::desktop_project_watch::ProjectWatch;
     use std::os::windows::ffi::OsStrExt;
     let mut groups: std::collections::BTreeMap<PathBuf, Vec<Vec<u16>>> = Default::default();
@@ -229,7 +302,7 @@ fn subscribe(host: Webview, paths: Vec<PathBuf>) {
                 .push(name.encode_wide().collect());
         }
     }
-    with(host.label(), |w| {
+    probe.current(|w| {
         w.watching
             .retain(|dir, (names, _)| groups.get(dir) == Some(names));
         for (dir, names) in groups.into_iter().take(8) {
@@ -355,6 +428,66 @@ fn publish(job: Export) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn start_probe(label: &str) -> Probe {
+        with(label, |files| Probe::start(label, files))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn late_probe_cannot_restore_closed_window_grants() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = clean(&temp.path().canonicalize().unwrap());
+        let board = root.join("plan.mgcanvas");
+        let source = root.join("file.csv");
+        File::create_new(marker(&root, &board, &source)).unwrap();
+        let label = "attachment-probe-close";
+        let probe = start_probe(label);
+        clear(label);
+        assert!(!permitted(&probe, &root, Some(&board), &source));
+        assert!(!WINDOWS.lock().unwrap().contains_key(label));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_latest_probe_can_change_window_state() {
+        let label = "attachment-probe-reuse";
+        let windows = Workbenches::default();
+        windows.register(label.to_owned());
+        let first = windows.get(label).unwrap();
+        let probe_action = || Action::Probe {
+            paths: vec![],
+            remember: false,
+        };
+        let begin = |action| Probe::begin(label, &windows, &first, &action).unwrap();
+        let stale = begin(probe_action()).unwrap();
+        let current = begin(probe_action()).unwrap();
+        let (_watch, cancel) = crate::desktop_project_watch::ProjectWatch::new().unwrap();
+        let folder = PathBuf::from("latest");
+        current
+            .current(|w| w.watching.insert(folder.clone(), (vec![], cancel)))
+            .unwrap();
+        assert!(stale.current(|w| w.watching.clear()).is_none());
+        assert!(with(label, |w| w.watching.contains_key(&folder)));
+        begin(Action::Suspend);
+        assert!(with(label, |w| w.watching.is_empty()));
+        assert!(current.current(|_| ()).is_none());
+        let resumed = begin(probe_action()).unwrap();
+        begin(Action::Reset);
+        let reset = begin(probe_action()).unwrap();
+        assert!(resumed.current(|_| ()).is_none());
+        windows.remove(label);
+        clear(label);
+        windows.register(label.to_owned());
+        let next = windows.get(label).unwrap();
+        let fresh = Probe::begin(label, &windows, &next, &probe_action())
+            .unwrap()
+            .unwrap();
+        assert!(reset.current(|_| ()).is_none());
+        assert!(Probe::begin(label, &windows, &first, &probe_action()).is_err());
+        assert!(fresh.current(|_| ()).is_some());
+        clear(label);
+    }
+
     #[test]
     fn require_permission_for_exact_board_and_path() {
         let temp = tempfile::tempdir().unwrap();
@@ -363,14 +496,16 @@ mod tests {
         let other = root.join("other.mgcanvas");
         let source = root.join("报价.csv");
         let label = "attachment-grant-test";
-        assert!(!permitted(label, &root, Some(&board), &source));
+        let probe = start_probe(label);
+        assert!(!permitted(&probe, &root, Some(&board), &source));
         fs::write(&source, b"today").unwrap();
         grant(label, source.clone()).unwrap();
-        assert!(permitted(label, &root, Some(&board), &source));
+        assert!(permitted(&probe, &root, Some(&board), &source));
         File::create_new(marker(&root, &board, &source)).unwrap();
         clear(label);
-        assert!(!permitted(label, &root, Some(&other), &source));
-        assert!(permitted(label, &root, Some(&board), &source));
+        let probe = start_probe(label);
+        assert!(!permitted(&probe, &root, Some(&other), &source));
+        assert!(permitted(&probe, &root, Some(&board), &source));
         clear(label);
         for bad in ["..", "", ".", "CON.txt", "data:stream", "a/b", "report."] {
             assert!(!safe_name(bad));
@@ -459,11 +594,23 @@ pub enum Action {
 }
 #[tauri::command]
 pub async fn attachment_action(webview: Webview, action: Action) -> Result<Value, String> {
+    let label = webview.label().to_owned();
     #[cfg(windows)]
-    let board = crate::workbench::attachment_board(&webview).await?;
+    let (board, probe) = {
+        let state = crate::workbench::authorize(&webview)?;
+        let probe = if matches!(
+            action,
+            Action::Probe { .. } | Action::Suspend | Action::Reset
+        ) {
+            Probe::begin(&label, &webview.state::<Workbenches>(), &state, &action)?
+        } else {
+            None
+        };
+        let files = state.files.lock().await;
+        (files.current.as_ref().map(|file| file.path.clone()), probe)
+    };
     #[cfg(target_os = "macos")]
     let board = crate::macos_project::attachment_board(&webview).await?;
-    let label = webview.label().to_owned();
     let start = board.as_ref().and_then(|p| p.parent().map(Path::to_owned));
     let grants = webview
         .path()
@@ -474,13 +621,11 @@ pub async fn attachment_action(webview: Webview, action: Action) -> Result<Value
         Action::Base => Ok(
             json!({"path":board.as_deref().map(clean),"desktop":webview.path().desktop_dir().ok()}),
         ),
-        Action::Reset => {
-            clear(&label);
-            Ok(Value::Null)
-        }
-        Action::Suspend => {
-            #[cfg(windows)]
-            with(&label, |w| w.watching.clear());
+        Action::Reset | Action::Suspend => {
+            #[cfg(target_os = "macos")]
+            if matches!(action, Action::Reset) {
+                clear(&label);
+            }
             Ok(Value::Null)
         }
         Action::Pick => {
@@ -512,18 +657,26 @@ pub async fn attachment_action(webview: Webview, action: Action) -> Result<Value
             .map_err(error)?
         }
         Action::Probe { paths, remember } => tauri::async_runtime::spawn_blocking(move || {
+            #[cfg(windows)]
+            let probe = probe.ok_or(INVALID)?;
+            #[cfg(target_os = "macos")]
+            let probe = Probe { label };
             let mut states = Vec::new();
             #[cfg(windows)]
             let mut watched = Vec::new();
             for path in paths {
-                if !permitted(&label, &grants, board.as_deref(), &path) {
+                if !permitted(&probe, &grants, board.as_deref(), &path) {
                     states.push(json!({"error":"denied"}));
                     continue;
                 }
                 if remember {
                     if let Some(b) = &board {
                         let _ = fs::create_dir_all(&grants);
-                        let _ = File::create_new(marker(&grants, b, &path));
+                        let grant = marker(&grants, b, &path);
+                        #[cfg(windows)]
+                        let _ = probe.current(|_| File::create_new(grant));
+                        #[cfg(target_os = "macos")]
+                        let _ = File::create_new(grant);
                     }
                 }
                 let status = match regular(&path).and_then(|_| fs::metadata(&path).map_err(error)) {
@@ -540,7 +693,7 @@ pub async fn attachment_action(webview: Webview, action: Action) -> Result<Value
                 states.push(status);
             }
             #[cfg(windows)]
-            subscribe(webview, watched);
+            subscribe(&probe, webview, watched);
             Ok(Value::Array(states))
         })
         .await

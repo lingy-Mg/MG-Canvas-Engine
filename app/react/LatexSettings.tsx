@@ -2,15 +2,12 @@ import {optionLabel,tr} from "../i18n.ts";
 import {useLayoutEffect,useRef,useState} from "react";
 import {packageNames,requires,saveLatexSettings,selectPackages,texPackages,type LatexSettings} from "../latex.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 export function LatexEntry(){
   const ui=useWorkspace(),status=useView(ui.latexStatus);
   return <button type="button" className="latex-entry" aria-haspopup="dialog" aria-label={tr("LaTeX 公式")}
-    onClick={event=>{
-      const menu=event.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
-      if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
-      ui.latexDialog.set(true);
-    }}>
+    onClick={()=>ui.latexDialog.set(true)}>
     <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
       <path d="M18 7V4H6l7 8-7 8h12v-3"/>
     </svg>{tr("LaTeX 公式")}<span>{{off:tr("关"),loading:tr("加载中"),ready:tr("已开启"),failed:tr("加载失败")}[status]}</span>
@@ -40,7 +37,7 @@ function LatexEditor(){
     <div className="overlay-heading">
       <h2 id="latex-title">{tr("LaTeX 公式")}</h2>
       <button type="button" className="icon-button overlay-close" aria-label={tr("关闭公式设置")} onClick={()=>dialog.current?.close()}>
-        <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg>
+        <HeaderGlyph name="close"/>
       </button>
     </div>
     <button type="button" id="latex-enabled" className="view-snap" role="switch" aria-checked={enabled}

@@ -3,6 +3,7 @@ import {useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from "react";
 import {mapInkPressure,movePressurePoint,type InkPressureCurve} from "../../features/ink-pressure.ts";
 import {selectedCurve,savePressureSettings,type PressureMode,type PressureSettings} from "../ink-pressure.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {PressurePad} from "./PressurePad.tsx";
 
 const modes:Record<PressureMode,[string,string]>=localized(()=>({
@@ -18,12 +19,8 @@ const percent=(value:number)=>Math.round(value*100)+"%";
 export function PressureEntry(){
   const ui=useWorkspace(),settings=useView(ui.inkPressure);
   return <button type="button" className="pressure-entry" aria-haspopup="dialog" aria-label={tr("手写压感曲线")}
-    onClick={e=>{
-      const menu=e.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
-      if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
-      ui.pressureDialog.set(true);
-    }}>
-    <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg>{tr("手写压感曲线")}<span>{modes[settings.mode][0]}</span>
+    onClick={()=>ui.pressureDialog.set(true)}>
+    <HeaderGlyph name="ink-pen"/>{tr("手写压感曲线")}<span>{modes[settings.mode][0]}</span>
   </button>;
 }
 
@@ -72,7 +69,7 @@ function PressureEditor(){
     <div className="overlay-heading">
       <h2 id="pressure-title">{tr("手写压感曲线")}</h2>
       <button type="button" className="icon-button overlay-close" aria-label={tr("关闭压感设置")} onClick={()=>dialog.current?.close()}>
-        <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg>
+        <HeaderGlyph name="close"/>
       </button>
     </div>
     <div className="pressure-modes" role="group" aria-label={tr("压感曲线")}>

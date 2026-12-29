@@ -2,7 +2,8 @@ import {useMemo,useRef,useState,type DragEvent} from "react";
 import {allocateId} from "../../core/id.ts";
 import {presetIds,ungroupedStickers,type StickerEdit,type StickerGroup} from "../../features/sticker-library.ts";
 import {tr} from "../i18n.ts";
-import {GroupChoice,Icon,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
+import {HeaderGlyph as Icon} from "./GlyphLibrary.tsx";
+import {GroupChoice,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
 import {StickerUpload} from "./StickerUpload.tsx";
 
 type Modal="upload"|"replace"|"name"|"new"|"group"|"rename"|"deleteGroup"|"join"|"move"|"actions"|"delete";

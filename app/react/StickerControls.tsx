@@ -3,14 +3,12 @@ import {allocateId} from "../../core/id.ts";
 import type {StickerEdit,StickerLibrary} from "../../features/sticker-library.ts";
 import type {Sticker} from "../stickers.ts";
 import {tr} from "../i18n.ts";
+import {HeaderGlyph as Icon} from "./GlyphLibrary.tsx";
 
 export type StickerActions={
   library:StickerLibrary;items:Map<string,Sticker>;busy:boolean;error:string;
   edit:(action:StickerEdit,files?:ReadonlyMap<string,Blob>)=>Promise<StickerLibrary|undefined>;
 };
-export function Icon({name}:{name:string}){
-  return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
-}
 export function StickerImage({item}:{item:Sticker}){
   const img=useRef<HTMLImageElement>(null);
   useLayoutEffect(()=>{

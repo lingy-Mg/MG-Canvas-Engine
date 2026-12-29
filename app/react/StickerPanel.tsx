@@ -7,7 +7,8 @@ import {tr,language} from "../i18n.ts";
 import {builtInStickers,type Sticker} from "../stickers.ts";
 import type {StickerView} from "../sticker-tool.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
-import {GroupChoice,Icon,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
+import {HeaderGlyph as Icon} from "./GlyphLibrary.tsx";
+import {GroupChoice,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
 import {StickerManager} from "./StickerManager.tsx";
 import {StickerUpload} from "./StickerUpload.tsx";
 

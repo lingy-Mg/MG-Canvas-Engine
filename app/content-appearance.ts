@@ -3,7 +3,7 @@ import {isCard,isHexPaint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
 import {cardInk,fittedCard,isPlainSticky} from "../features/card-content.ts";
-import {changeCells,formatCells,rangeEdges,tableLimits} from "../features/table.ts";
+import {changeCells,formatCells,tableLimits} from "../features/table.ts";
 import {tableGrid,sizeTableBands} from "../features/table-geometry.ts";
 import {tableBands} from "../features/table-arrange.ts";
 import {MAX_CELL_TEXT,fitsTable} from "../core/table.ts";

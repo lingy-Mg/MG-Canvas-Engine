@@ -122,19 +122,19 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <div id="topic-quick-add" role="group" aria-label={tr("脑图快捷添加")} hidden>
           <Control as="button" id="topic-quick-child-left" className="topic-quick-add" type="button"
             aria-label={tr("在左侧添加子主题")} title={tr("在左侧添加子主题")} hidden>
-            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+            <HeaderGlyph name="plus"/>
           </Control>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
             aria-label={tr("添加子主题")} title={tr("添加子主题")} hidden>
-            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+            <HeaderGlyph name="plus"/>
           </Control>
           <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
             aria-label={tr("在下方添加同级主题")} title={tr("在下方添加同级主题")} hidden>
-            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+            <HeaderGlyph name="plus"/>
           </Control>
           <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
             aria-label={tr("在上方添加同级主题")} title={tr("在上方添加同级主题")} hidden>
-            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+            <HeaderGlyph name="plus"/>
           </Control>
         </div>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>

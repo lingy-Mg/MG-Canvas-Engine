@@ -7,11 +7,11 @@ import {paintPngPreview,pngAvailability,pngScene,type PngBackground,type PngOpti
 import {pngImages} from "../png-render.ts";
 import {backgrounds} from "../settings-catalog.ts";
 import {useView,useWorkspace} from "./Controls.tsx";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {PngBatch,PngScopes,usePngScopes} from "./PngScopes.tsx";
 import {PngPresets} from "./PngPresets.tsx";
 
 type Matte="checker"|"white"|"black";
-const icon=(name:string)=><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
 
 export function PngExportDialog(){
   const source=useView(useWorkspace().pngSource);
@@ -126,7 +126,7 @@ function ExportDialog({source}:{source:PngSource}){
     <form id="png-export-form" noValidate onSubmit={e=>{e.preventDefault();void submit();}} onChange={()=>setError("")}>
       <header className="workspace-dialog-heading">
         <h2 id="png-export-title">{batch?tr("批量导出 PNG"):active.kind==="selected"?tr("导出选区为 PNG"):tr("导出画板为 PNG")}</h2>
-        <button type="button" className="png-reset" disabled={busy} onClick={reset}>{icon("reset")}{tr("恢复默认")}</button>
+        <button type="button" className="png-reset" disabled={busy} onClick={reset}><HeaderGlyph name="reset"/>{tr("恢复默认")}</button>
       </header>
       <PngScopes state={scopes} disabled={busy}/>
       <div className="png-body">
@@ -134,7 +134,7 @@ function ExportDialog({source}:{source:PngSource}){
           <Preview key={active.id+JSON.stringify(bounds)} source={source} area={active}
             options={settingsValid&&!limit?options:undefined} matte={matte} fit={limit?fit:undefined}/>
           <div className="png-caption">
-            {icon("image")}<strong id="png-export-size" role="status">{validSize&&validPadding?
+            <HeaderGlyph name="image"/><strong id="png-export-size" role="status">{validSize&&validPadding?
               frame.width+" × "+frame.height+tr(" 像素"):"—"}</strong>
             {tiled&&!issue?<span>{tr("分块生成单张 PNG")}</span>:!bounds?<span>{tr("空白画板")}</span>:null}
             {!batch&&active.kind==="crop"&&<button type="button" disabled={busy} id="png-reframe"
@@ -183,7 +183,7 @@ function ExportDialog({source}:{source:PngSource}){
               }}
               apply={p=>{setKind(p.kind);setGrid(p.grid);setSize(p.size);setColor(p.color);setPadding(String(p.padding));}}/>
             <div className="png-dimensions">
-              {dimension("width",tr("宽"))}<span title={tr("锁定比例")}>{icon("lock")}</span>{dimension("height",tr("高"))}
+              {dimension("width",tr("宽"))}<span title={tr("锁定比例")}><HeaderGlyph name="lock"/></span>{dimension("height",tr("高"))}
             </div>
           </section>
           <section>

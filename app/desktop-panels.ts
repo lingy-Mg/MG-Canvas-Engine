@@ -32,9 +32,6 @@ export function desktopPanelSession(workspace:HTMLElement,signal:AbortSignal){
   }
   return session;
 }
-export function mountDesktopPanels(workspace:HTMLElement,signal:AbortSignal){
-  return desktopPanelSession(workspace,signal).apply;
-}
 
 function createPanels(workspace:HTMLElement,signal:AbortSignal){
   const view=workspace.querySelector<HTMLElement>("#viewport")!;

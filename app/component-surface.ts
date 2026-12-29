@@ -72,10 +72,15 @@ export function componentSurface(host:Host,actions:ComponentActions){
     }
   }
   const panel=componentPanel(host,faceActions),arrange=document.getElementById("arrange-menu");
+  function renderComponent(node:HTMLElement,item:Component){
+    drawFace(node,item,host,faceActions,()=>{
+      if(enabled&&canAuthor()&&!e.isLocked(item.id)){e.select(item.id);panel.show(item,true);}
+    });
+  }
   function redraw(id:string){
     const cell=cells.get(id),item=e.doc.objects[id];
     if(!cell||!isComponent(item)||cell.item!==item)return;
-    drawFace(cell.node,item,host,faceActions,()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}});
+    renderComponent(cell.node,item);
   }
   componentGestures(host,layer,isComponent,item=>{if(enabled&&canAuthor())panel.show(item,true);});
   function tip(text:string){
@@ -540,8 +545,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       const node=cell.node;
       if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
-        const edit=()=>{if(enabled&&canAuthor()&&!e.isLocked(id)){e.select(id);panel.show(item,true);}};
-        drawFace(node,item,host,faceActions,edit);cell.item=item;
+        renderComponent(node,item);cell.item=item;
       }
       node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
       const clip=clips?.get(id);

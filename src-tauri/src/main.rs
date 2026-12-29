@@ -160,13 +160,7 @@ mod workbench {
         Ok(files.current.clone())
     }
 
-    pub(super) async fn attachment_board(view: &Webview) -> Result<Option<PathBuf>, String> {
-        let state = authorize(view)?;
-        let files = state.files.lock().await;
-        Ok(files.current.as_ref().map(|file| file.path.clone()))
-    }
-
-    fn authorize(webview: &Webview) -> Result<Arc<ProjectWindow>, String> {
+    pub(super) fn authorize(webview: &Webview) -> Result<Arc<ProjectWindow>, String> {
         if webview.url().is_ok_and(|url| workbench_page(&url)) {
             if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                 return Ok(state);
@@ -2442,8 +2436,8 @@ mod workbench {
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
                     WindowEvent::Destroyed => {
-                        crate::attachment_files::clear(label);
                         workbenches.remove(label);
+                        crate::attachment_files::clear(label);
                         standby::closed(window.app_handle(), label, false);
                     }
                     WindowEvent::CloseRequested { api, .. } => {

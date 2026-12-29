@@ -1793,8 +1793,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .transform-fields label :focus-visible{outline:0}
 .transform-fields input::-webkit-inner-spin-button,.transform-fields input::-webkit-outer-spin-button{appearance:none;margin:0}
 .transform-fields input::placeholder,.flat-input::placeholder{color:var(--muted);opacity:1}
-.style-select{font:inherit;cursor:pointer}
-.flow-field>.style-select{flex:1;min-width:0;min-height:36px;padding:4px 8px;background:var(--well);border:1px solid var(--line);border-radius:var(--radius-control)}
 .appearance-paint{display:grid;grid-template-columns:minmax(0,1fr) 38px;grid-column:1/-1;gap:6px}
 .appearance-paint .paint-choice{position:relative;overflow:hidden;cursor:pointer;background:repeating-conic-gradient(#fff 0 25%,#c9ced2 0 50%) 0 0/10px 10px}
 .paint-choice .paint-chip{position:absolute;inset:0;pointer-events:none}
@@ -2064,16 +2062,12 @@ details.font-picker>summary{
 .topic-field-reset:enabled:hover,.topic-field-reset:focus-visible{background:var(--soft)}
 .topic-field-reset:disabled{visibility:hidden}
 [data-topic-group=structure] .topic-section-body{grid-template-columns:repeat(2,minmax(0,1fr))}
-.topic-count{grid-column:1/-1;color:var(--secondary);font-size:12px}
-.mind-commands>*{grid-column:1/-1}
 .mind-levels{display:flex;grid-column:1/-1;align-items:center;gap:8px;flex-wrap:wrap}
 .mind-style .mind-levels>.transform-fields{display:block;flex:1;min-width:min(165px,100%)}
 .mind-style .mind-levels label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px}
 .mind-style .mind-levels label span{white-space:nowrap}
 .mind-style .mind-levels select{width:auto;min-width:0;max-width:66%;flex:1}
 [data-topic-group=structure] .topic-section-body>.button:only-child{grid-column:1/-1}
-.mind-commands h3{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.mind-commands .topic-count{color:var(--muted);font-weight:400}
 .mind-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .mind-command,.topic-inherit{
   display:flex;align-items:center;justify-content:center;min-width:0;gap:6px;min-height:var(--row,34px);padding:5px;

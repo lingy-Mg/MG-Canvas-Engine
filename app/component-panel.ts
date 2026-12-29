@@ -368,7 +368,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
   }
   function reveal(){
     if(!current||root.hidden)return;
-    const {id,interaction:{kind}}=current,generation=e.generation;
+    const {id}=current,generation=e.generation;
     // Keep the selection in sight. Moving the camera here never writes the board.
     requestAnimationFrame(()=>{
       if(root.hidden||root.hasAttribute("data-panel-covered")||current?.id!==id||e.generation!==generation||e.busy||host.signal.aborted)return;

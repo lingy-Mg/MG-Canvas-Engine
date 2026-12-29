@@ -75,7 +75,6 @@ import { DEFAULT_MIND_LAYOUT,MIND_LAYOUTS,objectAssetIds,objectById } from "../c
 import type {RescueIssue} from "../core/document-rescue.ts";
 import {markRescuedBoard} from "./rescue-markers.ts";
 import {mindExample} from "./mind-examples.ts";
-import {localToday} from "../features/gantt-chart.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
@@ -84,7 +83,7 @@ import {dragDamage,sameDragSelection} from "./drag-damage.ts";
 import {MotionCost} from "./motion-cost.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {bindZoomWheel,isCanvasNavigation,wheelPreference,wheelIntent,webkitPinch,zoomLabel,zoomStep} from "./canvas-navigation.ts";
-import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen,ZOOM } from "../core/geometry.ts";
+import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,rectBetween,screenToWorld,worldToScreen,ZOOM } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -153,7 +152,7 @@ import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
 import {PreviewScheduler} from "./preview-scheduler.ts";
 import type { FrameRate } from "./frame-pace.ts";
-import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
+import { diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
@@ -207,7 +206,7 @@ import {attachments,embeddedFile,hasReferences,includeFile,linkedFile,planAttach
 import {AttachmentFiles} from "./attachment-files.ts";
 import {referenceMode} from "./attachment-mode.ts";
 import {attachmentOptions,browserDestination,missingSource} from "./attachment-output.ts";
-import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
+import {isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
 import {canvasGanttEditor,chartCursor} from "./gantt-editor.ts";
 import {chartHeight,createBoardGantt,createGantt,initialGanttBox} from "../features/gantt-chart.ts";
@@ -5266,10 +5265,18 @@ async function mountTodoLayer(){
       todoFaces=ids;priorPaint=undefined;invalidate();
     }
   });
+  // The mounted surface now follows the session, including document replacements.
+  stopTodoProbe();
+  todoDocument=undefined;
   return todos;
 }
 function loadTodos(){
-  return loadingTodos??=mountTodoLayer();
+  if(loadingTodos)return loadingTodos;
+  return loadingTodos=mountTodoLayer().catch(error=>{
+    loadingTodos=undefined;
+    if(!lifetime.signal.aborted)clipboardStatus(tr("未能加载组件 · ")+error.message,true);
+    return undefined;
+  });
 }
 function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Request["kind"],target?:string){
   if(desktopEncrypted||securityBusy){
@@ -6897,7 +6904,8 @@ function attachTodos(change?:{added:readonly Id[];updated:readonly Id[]}){
   };
   if(change?change.added.some(has)||change.updated.some(has):editor.doc.order.some(has))void loadTodos();
 }
-cleanups.push(editor.listen(attachTodos));
+const stopTodoProbe=editor.listen(attachTodos);
+cleanups.push(stopTodoProbe);
 attachTodos();
 cleanups.push(editor.listen(attachComponents));
 attachComponents();
@@ -7671,7 +7679,7 @@ for(const strip of root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-
 
 function creationMap(map:MindMap){
   const blank={...map,layout:creationLayout};
-  return useMindExample?mindExample(blank,language()==="en",localToday()):blank;
+  return useMindExample?mindExample(blank,language()==="en",localDay()):blank;
 }
 function refreshMindCreation(){
   const sample=newMindDraft(editor,{x:0,y:0},"preview-map","preview-root");
@@ -11266,7 +11274,7 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
     const detach=externalFiles.seen||hasReferences(snapshot)||!!history&&await archiveHasReferences(history,lifetime.signal);
     if(items.length||detach){
       if(hasReferences(snapshot))await externalFiles.check();
-      const option=items.length?await attachmentOptions(snapshot,externalFiles,id=>editor.isHidden(id),desktopEncrypted,lifetime.signal):{mode:"embed" as const};
+      const option=items.length?await attachmentOptions(snapshot,assets,externalFiles,id=>editor.isHidden(id),desktopEncrypted,lifetime.signal):{mode:"embed" as const};
       if(!option||generation!==editor.generation||lifetime.signal.aborted)return;
       // Never publish conversion artifacts into autosave, ZIP history, export caches or the live vault.
       if(option.mode==="link"||detach){

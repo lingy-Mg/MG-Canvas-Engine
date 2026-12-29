@@ -1,7 +1,7 @@
 import type {BoardDocument,Id} from "../core/document.ts";
 import {attachments,safeFilename,sourceKey,type AttachmentOutput} from "../features/attachment-references.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
-import {releaseObjectAssets} from "../features/image-assets.ts";
+import {releaseObjectAssets,type AssetVault} from "../features/image-assets.ts";
 import type {AttachmentFiles} from "./attachment-files.ts";
 import {englishMode,tr} from "./i18n.ts";
 
@@ -38,15 +38,15 @@ export function missingSource(name:string,signal:AbortSignal){
     pick.onclick=()=>finish("pick");embed.onclick=()=>finish("embed");buttons.append(embed,pick);
   });
 }
-export function attachmentOptions(doc:BoardDocument,files:AttachmentFiles,hidden:(id:Id)=>boolean,encrypted:boolean,signal:AbortSignal){
+export function attachmentOptions(doc:BoardDocument,vault:AssetVault,files:AttachmentFiles,hidden:(id:Id)=>boolean,encrypted:boolean,signal:AbortSignal){
   const items=attachments(doc),concealed=items.filter(o=>hidden(o.id)).length;
   const sources=[...new Map(items.map(o=>[sourceKey(o,files.base),o])).values()];
   const external=sources.filter(o=>o.reference);
-  const bytes=new Blob([JSON.stringify(doc)]).size+Object.values(doc.assets).reduce((n,m)=>n+m.byteLength,0);
+  const bytes=new Blob([JSON.stringify(doc)]).size+vault.activeByteLength(doc.assets);
   let detachable=0;
   for(const patch of releaseObjectAssets(doc,new Set(items.map(o=>o.id))))
-    if(patch.op==="removeAsset")detachable+=doc.assets[patch.id].byteLength;
-  const size=(o:typeof items[number])=>o.reference?files.state(o)?.size??0:doc.assets[o.assetId].byteLength;
+    if(patch.op==="removeAsset")detachable+=vault.assetByteLength(patch.id);
+  const size=(o:typeof items[number])=>o.reference?files.state(o)?.size??0:vault.assetByteLength(o.assetId);
   return modal<AttachmentOutput>(tr("本次附件方式"),signal,(dialog,finish,buttons)=>{
     const info=el("p",tr("只转换副本中的独立附件，图片、文档内资源和 Web 组件保持原样。"));
     if(concealed)info.append(" · "+tr("包含隐藏附件")+" × "+concealed);

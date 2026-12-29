@@ -263,13 +263,13 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
 <>
     {phoneMenus&&<PhoneCanvasChrome/>}
     <Control as="div" id="path-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("路径操作")} hidden>
-      <Control as="label" id="path-segment-label" className="dock-control" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-point"/></svg><span>{tr("段")}</span> <Control as="input" id="path-segment" type="number" inputMode="numeric" min="1" step="1" aria-label={tr("选中路径段")}/></Control>
-      <Control as="button" id="path-insert" className="tool" type="button" aria-pressed="false" title={tr("点路径插入，Enter 在选中段的参数中点插入")} hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-insert"/></svg><span>{tr("插入顶点")}</span></Control>
-      <Control as="button" id="path-convert" className="tool" type="button" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-curve"/></svg><span>{tr("转为曲线")}</span></Control>
-      <label className="dock-control part-control"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-point"/></svg><span>{tr("目标")}</span><Control as="select" id="path-part" aria-label={tr("重叠时选择拖动目标")} title={tr("重叠时选择拖动目标")} hidden><option value="auto">{tr("自动选点")}</option><option value="vertex">{tr("顶点")}</option><option value="out">{tr("起点柄")}</option><option value="in">{tr("终点柄")}</option></Control></label>
-      <Control as="button" id="path-finish" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-check"/></svg><span>{tr("完成开放路径")}</span></Control>
-      <Control as="button" id="path-close" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-loop"/></svg><span>{tr("闭合路径")}</span></Control>
-      <Control as="button" id="path-cancel" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg><span>{tr("取消")}</span></Control>
+      <Control as="label" id="path-segment-label" className="dock-control" hidden><HeaderGlyph name="point"/><span>{tr("段")}</span> <Control as="input" id="path-segment" type="number" inputMode="numeric" min="1" step="1" aria-label={tr("选中路径段")}/></Control>
+      <Control as="button" id="path-insert" className="tool" type="button" aria-pressed="false" title={tr("点路径插入，Enter 在选中段的参数中点插入")} hidden><HeaderGlyph name="insert"/><span>{tr("插入顶点")}</span></Control>
+      <Control as="button" id="path-convert" className="tool" type="button" hidden><HeaderGlyph name="curve"/><span>{tr("转为曲线")}</span></Control>
+      <label className="dock-control part-control"><HeaderGlyph name="point"/><span>{tr("目标")}</span><Control as="select" id="path-part" aria-label={tr("重叠时选择拖动目标")} title={tr("重叠时选择拖动目标")} hidden><option value="auto">{tr("自动选点")}</option><option value="vertex">{tr("顶点")}</option><option value="out">{tr("起点柄")}</option><option value="in">{tr("终点柄")}</option></Control></label>
+      <Control as="button" id="path-finish" className="tool" type="button"><HeaderGlyph name="check"/><span>{tr("完成开放路径")}</span></Control>
+      <Control as="button" id="path-close" className="tool" type="button"><HeaderGlyph name="loop"/><span>{tr("闭合路径")}</span></Control>
+      <Control as="button" id="path-cancel" className="tool" type="button"><HeaderGlyph name="close"/><span>{tr("取消")}</span></Control>
     </Control>
     <MindCreateMenu/>
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("脑图主题操作")} hidden>
@@ -304,12 +304,12 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </Control>
     <ConnectorTools/>
     <Control as="div" id="shape-palette" className="tool-strip secondary-tools" role="group" aria-label={tr("形状工具")} hidden>
-      <Control as="button" id="shape-process" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-rect"/></svg><span>{tr("矩形 · 流程")}</span></Control>
-      <Control as="button" id="shape-decision" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-diamond"/></svg><span>{tr("菱形 · 判断")}</span></Control>
-      <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>{tr("自由直线")}</span></Control>
-      <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>{tr("箭头")}</span></Control>
+      <Control as="button" id="shape-process" className="tool" type="button"><HeaderGlyph name="rect"/><span>{tr("矩形 · 流程")}</span></Control>
+      <Control as="button" id="shape-decision" className="tool" type="button"><HeaderGlyph name="diamond"/><span>{tr("菱形 · 判断")}</span></Control>
+      <Control as="button" id="shape-line" className="tool" type="button"><HeaderGlyph name="line"/><span>{tr("自由直线")}</span></Control>
+      <Control as="button" id="shape-arrow" className="tool" type="button"><HeaderGlyph name="arrow"/><span>{tr("箭头")}</span></Control>
       {lite&&<Control as="button" id="shape-stickers" className="tool" type="button" aria-controls="sticker-picker" aria-expanded={false}>
-        <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sticker"/></svg><span>{tr("贴画")}</span>
+        <HeaderGlyph name="sticker"/><span>{tr("贴画")}</span>
       </Control>}
     </Control>
     <StickerPanel/>
@@ -347,7 +347,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     </div>
     <Control as="div" id="sticky-palette" deferChildren className="tool-strip secondary-tools sticky-palette" role="radiogroup" aria-label={tr("便签底色")} hidden><PaperSwatches/></Control>
     <Control as="div" id="document-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("文档操作")} hidden>
-      <Control as="button" id="import-markdown" className="tool" type="button" title={tr("导入 Markdown 文件")}><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-file"/></svg><span>{tr("导入 .md")}</span></Control>
+      <Control as="button" id="import-markdown" className="tool" type="button" title={tr("导入 Markdown 文件")}><HeaderGlyph name="file"/><span>{tr("导入 .md")}</span></Control>
     </Control>
     <DockRail>
       <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>

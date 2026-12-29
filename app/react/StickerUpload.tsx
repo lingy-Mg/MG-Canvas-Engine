@@ -3,7 +3,8 @@ import {allocateId} from "../../core/id.ts";
 import {stickerName,type NewStickerGroup,type UploadedSticker} from "../../features/sticker-library.ts";
 import {prepareSticker,stickerAccept} from "../stickers.ts";
 import {tr} from "../i18n.ts";
-import {Icon,NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
+import {HeaderGlyph as Icon} from "./GlyphLibrary.tsx";
+import {NameDialog,StickerDialog,StickerImage,type StickerActions} from "./StickerControls.tsx";
 
 type Row={file:File;item?:UploadedSticker;problem?:string};
 export function StickerUpload({actions,target,replace,done,close}:{

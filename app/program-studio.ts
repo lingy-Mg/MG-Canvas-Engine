@@ -4,7 +4,7 @@ import {automationCommand} from "../features/automation-commands.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {parentScope,scopeMembers} from "../features/automation-scopes.ts";
 import {initJSEngine} from "../features/js-engine.ts";
-import {dialog,el,btn,input,choose,row,labelled,type Host} from "./interaction-ui.ts";
+import {dialog,el,btn,input,choose,row,type Host} from "./interaction-ui.ts";
 import type {automationSession} from "./automation-session.ts";
 
 type Session=ReturnType<typeof automationSession>;

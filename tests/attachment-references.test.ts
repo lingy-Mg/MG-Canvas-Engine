@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readDocument,objectAssetIds,validateDocument} from "../core/document.ts";
 import {absoluteSource,referenceTo,validReference} from "../core/attachment-reference.ts";
 import {EditorSession} from "../session/editor.ts";
-import {commitCanvasFiles} from "../features/attachments.ts";
+import {attachmentSizeLabel,commitCanvasFiles} from "../features/attachments.ts";
 import {attachments,hasReferences,planAttachments,rebaseReferences,uniqueFilename} from "../features/attachment-references.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {captureClipboard,encodeClipboard,decodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -12,6 +12,9 @@ import {projectDownload} from "../app/project-transfer.ts";
 import {settingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {HostBoard,openSnapshot} from "../platform/shared-board.ts";
 import {buildScene} from "../scene/board.ts";
+import {attachmentOptions} from "../app/attachment-output.ts";
+import type {AttachmentFiles} from "../app/attachment-files.ts";
+import {cacheFixture} from "./fixtures/cache-images.ts";
 
 const base="C:/团队/排期.mgcanvas",dest="D:/work/排期.mgcanvas";
 const empty=readDocument({id:"board",schemaVersion:1,theme:"paper",objects:{},assets:{},order:[]});
@@ -48,6 +51,7 @@ test("20 MiB linked files use no assets, preview offline, survive undo, clipboar
   assert(buildScene(doc)[0].filePreview);
   editor.undo();assert.deepEqual(editor.doc,empty);editor.redo();assert.deepEqual(editor.doc,doc);
   const clip=decodeClipboard(encodeClipboard(captureClipboard(doc,doc.order,vault)!));
+  assert(clip);
   assert(pasteClipboard(editor,vault,clip,{}));
   assert.equal(attachments(editor.doc).length,2);
   for(const encoding of ["archive","editable"] as const){
@@ -123,6 +127,37 @@ test("distinct attachment names remain distinct even when the vault shares origi
   assert.equal(vault.assetIds().length,1);
   const output=await planAttachments(doc,vault,{mode:"link",pack:true},noRead,"plan.mgcanvas");
   assert.deepEqual(output.files.map(f=>f.name),["报价.csv","资料.txt"]);
+});
+test("export sizes count active images once, omit undo bytes and distinguish links from packed files",async t=>{
+  const {document:source,vault}=cacheFixture(true),editor=new EditorSession(source,camera);
+  const imageBytes=vault.byteLength,file={...embedded,bytes:new Uint8Array(4096)};
+  assert(commitCanvasFiles(editor,vault,[file,file,link,link],{x:0,y:0},editor.generation));
+  const doc=editor.doc,baseBytes=Buffer.byteLength(JSON.stringify(doc))+imageBytes;
+  assert(commitCanvasFiles(editor,vault,[{...embedded,bytes:new Uint8Array(8192)}],{x:0,y:0},editor.generation));
+  editor.undo();
+  assert.equal(vault.byteLength,imageBytes+4096+8192);
+  t.mock.method(vault,"get",()=>assert.fail("estimates must not copy original bytes"));
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"document");
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,"document",previous);else Reflect.deleteProperty(globalThis,"document");});
+  const nodes:{tag:string;className:string;textContent:string;checked:boolean;onchange?:()=>void}[]=[];
+  Object.defineProperty(globalThis,"document",{configurable:true,value:{
+    body:{append(){}},createElement(tag:string){
+      const node={tag,className:"",textContent:"",checked:false,append(){},setAttribute(){},remove(){},
+        querySelector:()=>({}),showModal(){},onclose(){},close(){this.onclose();}};
+      nodes.push(node);return node;
+    }
+  }});
+  const files={base,state:()=>({size:2048}),issue:()=>false,description:()=>"OK"} as unknown as AttachmentFiles;
+  const controller=new AbortController();
+  const pending=attachmentOptions(doc,vault,files,()=>false,false,controller.signal);
+  const summary=nodes.find(n=>n.className==="attachment-totals")!,dialog=nodes.find(n=>n.tag==="dialog")!;
+  const [,linked,pack]=nodes.filter(n=>n.tag==="input");
+  assert.equal(summary.textContent,"画板约 "+attachmentSizeLabel(baseBytes+4096+2048)+" · 随附文件 × 0");
+  linked.checked=true;dialog.onchange!();
+  assert.equal(summary.textContent,"画板约 "+attachmentSizeLabel(baseBytes)+" · 随附文件 × 1 · 4.0 KiB");
+  pack.checked=true;dialog.onchange!();
+  assert.equal(summary.textContent,"画板约 "+attachmentSizeLabel(baseBytes)+" · 随附文件 × 2 · 6.0 KiB");
+  controller.abort();assert.equal(await pending,undefined);
 });
 test("legacy embedded boards and attachment preferences are independent",async()=>{
   const {doc,vault}=board([embedded]);

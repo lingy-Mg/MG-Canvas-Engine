@@ -21,11 +21,7 @@ export function DockEntry({label}:{label:string}){
   const name=settings.layouts.find(layout=>sameDockLayout(layout,settings))?.name??
     (!settings.order.length&&!settings.toolbox&&currentPreset(settings.hidden)?.label||tr("自定义"));
   return <button type="button" className="settings-row dock-entry" aria-haspopup="dialog" aria-label={label}
-    onClick={event=>{
-      const menu=event.currentTarget.closest<HTMLDetailsElement>("#diagnostics");
-      if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
-      ui.dockDialog.set(true);
-    }}>
+    onClick={()=>ui.dockDialog.set(true)}>
       <HeaderGlyph name="sliders"/>{label}<span><b>{name}</b><HeaderGlyph name="chevron"/></span>
   </button>;
 }

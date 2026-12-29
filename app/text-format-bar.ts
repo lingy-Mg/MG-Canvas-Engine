@@ -298,6 +298,11 @@ export class TextFormatBar{
     const dock=this.mindDock.getBoundingClientRect(),origin=this.mount.getBoundingClientRect();
     this.placePopup(dock.left-origin.left,dock.top-origin.top,dock.height,this.mindDock,this.mindDock);
   }
+  private popupCeiling(left:number,width:number,top:number,margin:number){
+    let edge=top+margin;
+    for(const r of this.occupied)if(left<r.right+margin&&left+width>r.left-margin)edge=Math.max(edge,r.bottom+margin);
+    return edge;
+  }
   private placeContext(){
     const context=this.open?.context,v=this.viewport;if(!context||!v)return;
     const panel=this.fields,margin=6;
@@ -306,8 +311,7 @@ export class TextFormatBar{
     panel.style.width=this.sheet?"440px":"";
     const width=panel.offsetWidth;
     const left=this.sheet?(v.left+v.right-width)/2:clamp(context.point.x,v.left+margin,v.right-margin-width);
-    const top=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
-      ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
+    const top=this.popupCeiling(left,width,v.top,margin);
     const bottom=this.docked&&!this.root.hidden?Math.min(v.bottom,this.root.offsetTop):v.bottom;
     panel.style.maxHeight=Math.max(1,bottom-top-margin)+"px";
     panel.style.left=left+"px";
@@ -356,8 +360,7 @@ export class TextFormatBar{
       for(const r of this.occupied)if(r.left-left>=280+margin)right=Math.min(right,r.left-margin);
       if(right-left>=280){
         const width=Math.min(440,right-left);
-        const top=this.occupied.reduce((edge,r)=>left<r.right+margin&&left+width>r.left-margin?
-          Math.max(edge,r.bottom+margin):edge,v.top+margin);
+        const top=this.popupCeiling(left,width,v.top,margin);
         if(top<y+barHeight){
           panel.style.width=width+"px";panel.style.left=left+"px";
           panel.style.maxHeight=Math.max(1,v.bottom-margin-top)+"px";
@@ -371,8 +374,7 @@ export class TextFormatBar{
     const origin=bar.getBoundingClientRect();
     const left=sheet?(v.left+v.right-width)/2:
       clamp(x+clamp(trigger.left,rail.left,rail.right)-origin.left,v.left+margin,v.right-margin-width);
-    const ceiling=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
-      ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
+    const ceiling=this.popupCeiling(left,width,v.top,margin);
     panel.style.left=(op.fields?left:left-x)+"px";
     // Only the bottom format bar reserves the space above it. The mind dock
     // can sit at the top of a narrow window, below the navigation controls.
