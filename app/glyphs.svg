@@ -63,7 +63,11 @@
   <symbol id="glyph-document" viewBox="0 0 24 24"><path d="M5.2 3.2h9l4.8 4.9v12.7H5.2Z"/><path class="glyph-surface" d="M13.6 3.5v5.3h5.1"/><path d="M8.5 12.3h7.2m-7.2 4h5.2"/></symbol>
   <symbol id="glyph-note" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3.3A2 2 0 0 1 3 16V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10m-10 4h7"/></symbol>
   <symbol id="glyph-table" viewBox="0 0 24 24"><path class="glyph-surface" d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3Z"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11m6-11v11"/></symbol>
-  <symbol id="glyph-section" viewBox="0 0 24 24"><rect class="glyph-surface" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 11h18M7 7.5h6"/></symbol>
+  <g id="section-frame">
+    <path fill="none" d="M2.5 6v2m0 4v2m0 4v.5a2 2 0 0 0 2 2H7m4 0h2m4 0h2.5a2 2 0 0 0 2-2V18m0-4v-2m0-4V7a2 2 0 0 0-2-2H17"/>
+    <rect x="1.5" y="2" width="12" height="6" rx="1.5" stroke="none"/>
+  </g>
+  <symbol id="glyph-section" viewBox="0 0 24 24"><use href="#section-frame" fill="currentColor"/></symbol>
   <symbol id="glyph-path" viewBox="0 0 24 24"><path d="M4 17c0-6 4-11 10-11h5"/><path class="glyph-surface" d="M2 15h4v4H2zm15-11h4v4h-4Z"/><path d="M4 17V9"/><circle cx="4" cy="8.5" r="1"/></symbol>
   <symbol id="glyph-image" viewBox="0 0 24 24"><rect x="2.8" y="4.4" width="18.4" height="15.2" rx="2.6"/><path class="glyph-surface" d="m3.3 17 5.3-5.2 4.2 4.2 3-3.1 5.1 5.3c-.4.9-1.3 1.4-2.3 1.4H5c-.9 0-1.6-.8-1.7-2.6Z"/><circle class="glyph-solid" cx="15.6" cy="8.6" r="1.2" stroke="none"/></symbol>
   <symbol id="glyph-snap" viewBox="0 0 24 24"><path d="M4 5v14m4-10h10v6H8zM3 3h2m-2 18h2"/></symbol>
@@ -157,7 +161,7 @@
   <symbol id="dock-sticky" viewBox="0 0 24 24"><path d="M20.5 10V6A2.5 2.5 0 0 0 18 3.5H6A2.5 2.5 0 0 0 3.5 6v12A2.5 2.5 0 0 0 6 20.5h4M8 8.5h7.4M8 13h2"/><path d="M13 20.5v-4a3.5 3.5 0 0 1 3.5-3.5h4Z" fill="var(--dock-accent,var(--brand))" stroke="var(--dock-accent,var(--brand))"/></symbol>
   <symbol id="dock-toolbox" viewBox="0 0 24 24"><path d="M8 7V5a1.6 1.6 0 0 1 1.6-1.6h4.8A1.6 1.6 0 0 1 16 5v2M3 12.8h5.5m7 0H21"/><rect x="2.5" y="7" width="19" height="13" rx="2.5"/><rect x="9.4" y="10.4" width="5.2" height="5.2" rx="1.3" fill="var(--dock-accent,var(--brand))" stroke="none"/></symbol>
   <symbol id="dock-interactions" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/><path fill="var(--dock-accent,var(--brand))" stroke="var(--dock-accent,var(--brand))" stroke-width="1.4" d="m18 1.7 4.3 4.4-4.3 4.3-4.4-4.3Z"/></symbol>
-  <symbol id="dock-section" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/><rect x="7" y="8" width="10" height="8" rx="1.6" stroke="var(--dock-accent,var(--brand))"/></symbol>
+  <symbol id="dock-section" viewBox="0 0 24 24"><use href="#section-frame" fill="var(--dock-accent,var(--brand))"/></symbol>
   <symbol id="dock-path" viewBox="0 0 24 24"><path d="M5 16.5Q6 6 16.5 5"/><path d="M5 15V5h10" stroke-width="1.4"/><rect x="2.5" y="16" width="5.5" height="5.5" rx="1.3"/><rect x="16" y="2.5" width="5.5" height="5.5" rx="1.3"/><circle cx="5" cy="5" r="3.2" fill="var(--dock-accent,var(--brand))" stroke="none"/></symbol>
   <symbol id="dock-image" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="m3 16 5.1-5.3 6.4 6.1 3.5-3.5 3.5 3.5"/><circle cx="15.7" cy="8.7" r="2.35" stroke="none" fill="var(--dock-accent,var(--brand))"/></symbol>
   <symbol id="dock-note" viewBox="0 0 24 24"><path d="M6 18H5a2.5 2.5 0 0 1-2.5-2.5V6A2.5 2.5 0 0 1 5 3.5h14A2.5 2.5 0 0 1 21.5 6v9.5A2.5 2.5 0 0 1 19 18h-8l-5 3.5Z"/><path d="M7.6 9h8.8"/><path d="M7.6 13h4.6" stroke="var(--dock-accent,var(--brand))"/></symbol>
