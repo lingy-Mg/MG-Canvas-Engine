@@ -38,6 +38,57 @@ button:disabled{cursor:default;opacity:.45}
 .icon-library{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 .ui-icon,.tool svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 /* html-viewer:end */
+/* Workbench motion. Keep the exported viewer static. Dialogs, popovers and
+   lazy tools can live outside #workspace, so the policy belongs to the page. */
+:root{
+  --motion-feedback:90ms ease-out;
+  --motion-menu:110ms cubic-bezier(.2,.75,.3,1);
+  --motion-panel:130ms cubic-bezier(.2,.75,.3,1)
+}
+@media screen and (prefers-reduced-motion:no-preference){
+  /* Only tint controls. Never interpolate layout, focus rings, colour samples,
+     drag handles, previews or the positions of objects on the board. */
+  :where(.workspace-command,.desktop-menu-item,.desktop-file-name,.desktop-window-button,.button,.flat,.icon-button,.tool,
+    .view-switch,.menu-switch,.choice-strip label>span,.settings-themes>label,.settings-options label,.sound-styles label,
+    .sound-presets label,.sound-groups label,.surface-import,.mc-tile,.mc-control-entry,.mc-segment label,.le-row,
+    .animation-toggle,.json-branch,.card-source-switch,.code-copy),
+  :where(dialog,.arrange-menu,[popover],[data-popup],.desktop-panel-tabs,.floating-panel,.local-options,
+    .format-bar,.table-axis-menu,.isolation-path,.json-views,.calc-actions,.mc-panel,.mc-shelf,
+    .mc-navigation,.mc-pagination,.mc-indicator,.mc-tree,.practice-guide,.practice-welcome,.timer-editor,
+    .timer-reminder,.rescue-notice,#sticker-picker,#calendar-editor,#layout-editor,#shared-roster,
+    #board-search,#board-search-return) :where(button,summary,select):not(:where(.gantt-scroll *,.paper-control *,.mc-swatches *)){
+    transition:background-color var(--motion-feedback),border-color var(--motion-feedback),color var(--motion-feedback)
+  }
+  .view-switch::after{transition:inset-inline-start var(--motion-menu),background-color var(--motion-feedback)}
+  .quick-hint{transition:opacity var(--motion-feedback)}
+  :where(.settings-disclosure,.phone-menu-history>summary)>.ui-icon:last-child,
+  :where(.creation-styles>summary,.sound-actions summary,.sound-expand,.announcement-entries summary,.frame-meter-heading button)>.ui-icon,
+  :where(.st-fold,.st-pin,.le-collapse,.mc-indicator button,#table-picker) svg,
+  .share-icon-arrow,#desktop-always-on-top .ui-icon,.custom-properties>summary::after,.font-picker>summary::after,
+  .mc-expand::after,.mc-tree button::before{transition:transform var(--motion-menu)}
+
+  /* Enter once when shown. No exit delay, replay on preference changes, or
+     transforms that could alter measurement and fixed-position descendants. */
+  :where(dialog[open]:not(.mi-picking,#print-dialog,#print-picker,#desktop-pin-crop,#layout-editor),
+    #layers-panel,#component-drawer,#component-properties,#component-shelf,#sticker-picker,
+    #board-search,.practice-welcome,.practice-guide){
+    transition:opacity var(--motion-panel);
+    @starting-style{opacity:.72}
+  }
+  :where(:popover-open,[data-popup-open],.header-disclosure[open]>.header-popover,.arrange-menu,
+    #creation-tools[data-open],#shape-palette,#document-tools,.table-axis-menu,.local-options,.calc-menu,.mc-more[open]>div,
+    #calendar-editor,.timer-editor,#share-roster-list,.rescue-notice>section,
+    #canvas-notice,.share-notice,.timer-reminder,.tl-hint,#dock-hint,#board-search-return){
+    transition:opacity var(--motion-menu);
+    @starting-style{opacity:.6}
+  }
+}
+/* The root flag combines the app switch and OS setting, including changes
+   mid-transition. Cover styles supplied later by other editors, too. */
+:root[data-reduce-motion],:root[data-reduce-motion] *,
+:root[data-reduce-motion] ::before,:root[data-reduce-motion] ::after,:root[data-reduce-motion] ::backdrop{
+  animation:none!important;transition:none!important;scroll-behavior:auto!important
+}
 .brand-mark{display:block;flex:none}
 .brand-diagram{
   display:flex;align-items:center;justify-content:center;width:min(100%,300px);height:90px;position:relative;
@@ -167,10 +218,9 @@ html[data-board-host=app] .desktop-toolbar{padding-right:max(112px,var(--header-
   .desktop-toolbar .desktop-brand:focus-visible{outline-offset:-2px}
 }
 @media(prefers-reduced-motion:no-preference) and (hover:hover){
-  .desktop-toolbar .desktop-brand{transition:background-color .15s ease-out}
-  .desktop-brand .brand-mark{transition:transform .18s ease-out}
-  .desktop-brand:hover .brand-mark{transform:rotate(-6deg)}
-  .desktop-brand:active .brand-mark{transform:scale(.94)}
+  :root:not([data-reduce-motion]) .desktop-brand .brand-mark{transition:transform var(--motion-menu)}
+  :root:not([data-reduce-motion]) .desktop-brand:hover .brand-mark{transform:rotate(-3deg)}
+  :root:not([data-reduce-motion]) .desktop-brand:active .brand-mark{transform:scale(.97)}
 }
 @media(min-width:761px){
   .desktop-toolbar-nav::before{content:"";height:18px;width:1px;background:var(--line);margin-inline-end:5px}
@@ -2286,7 +2336,7 @@ details.font-picker>summary{
   position:fixed;z-index:2;top:var(--hint-top);left:var(--hint-left);transform:translate(-50%,-100%);
   width:max-content;max-width:min(240px,calc(100vw - 16px));
   padding:4px 9px;border-radius:6px;background:var(--head);color:var(--surface);pointer-events:none;
-  text-align:center;font-size:12px;opacity:0;transition:opacity .1s
+  text-align:center;font-size:12px;opacity:0
 }
 .arrange-menu:not(:has(button:hover)) [data-quick]:focus-visible .quick-hint{opacity:1;transition-delay:.4s}
 .arrange-menu [data-quick][data-menu-key=unlock]{background-color:var(--soft);color:var(--accent-ink)}
@@ -2838,8 +2888,8 @@ details.font-picker>summary{
 .card-editor[data-kind=calculator][data-composing] .card-input{color:inherit}
 .card-editor[data-kind=calculator][data-composing] :is(.calc-lines,.calc-example){visibility:hidden}
 @media(prefers-reduced-motion:no-preference){
-  .calc-value.changed{animation:calc-change .85s ease-out}
-  @keyframes calc-change{from{background:#d6efe4}to{background:transparent}}
+  .calc-value.changed{animation:calc-change .16s ease-out}
+  @keyframes calc-change{from{background-color:color-mix(in srgb,var(--success) 16%,transparent)}}
 }
 @media(forced-colors:active){
   .card-editor[data-kind=calculator] .card-input{color:CanvasText;caret-color:CanvasText}
@@ -3043,6 +3093,15 @@ details.font-picker>summary{
 .mind-outline-row[data-outline-drop=before]{box-shadow:inset 0 2px var(--focus)}
 .mind-outline-row[data-outline-drop=after]{box-shadow:inset 0 -2px var(--focus)}
 .mind-outline-row[data-outline-drop=child]{outline:2px solid var(--focus);outline-offset:-2px}
+@media screen and (prefers-reduced-motion:no-preference){
+  /* Virtual rows, keyboard selection and drop markers update in place. */
+  :is(.mind-workbench-bar,.mind-outline-nav,.mind-outline-search) button,
+  #mind-tools :is(.mind-dock-opener,.format-opener),
+  #mind-workbench:not([data-outline-dragging]) .mind-outline-row button:not(.mind-outline-grip){
+    transition:background-color var(--motion-feedback),color var(--motion-feedback)
+  }
+  #mind-workbench:not([data-outline-dragging]) .mind-outline-caret .ui-icon{transition:transform var(--motion-menu)}
+}
 .mind-outline-field{display:flex;flex:1;align-items:flex-start;gap:4px;min-width:0}
 .mind-outline-field textarea{
   flex:1;min-width:0;min-height:32px;max-height:min(35vh,220px);field-sizing:content;resize:none;user-select:text;
@@ -3579,7 +3638,7 @@ details.font-picker>summary{
 }
 .custom-properties summary::after{
   content:"";margin-left:auto;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
-  transform:translateY(-2px) rotate(45deg);color:var(--muted);transition:transform .15s ease
+  transform:translateY(-2px) rotate(45deg);color:var(--muted)
 }
 .custom-properties[open]>summary::after{transform:translateY(2px) rotate(225deg)}
 .custom-properties summary:hover{background:var(--hover)}
@@ -3766,9 +3825,13 @@ details.font-picker>summary{
 .windows-workspace #mind-panel-fields .mind-choice-grid input:checked+.mind-choice-card>.mind-layout-glyph{color:var(--accent-ink)}
 .windows-workspace #mind-panel-fields [data-topic-group=structure] .transform-fields.appearance-fields>label{grid-template-columns:auto minmax(0,1fr);gap:8px}
 .windows-workspace #mind-panel-fields [data-topic-group=layout] .mind-choice .transform-fields>label{grid-column:auto;grid-template-columns:20px minmax(0,1fr);background:var(--well);padding-inline:10px}
-@media(prefers-reduced-motion:no-preference){
-  .windows-workspace #mind-quick-panel :is(button,.mind-choice-card,.choice-strip span,.property-faces label){
-    transition:background-color .12s,color .12s,box-shadow .12s,border-color .12s
+@media screen and (prefers-reduced-motion:no-preference){
+  .windows-workspace #mind-quick-panel :is(button,.mind-choice-card,.choice-strip label>span,.property-faces label){
+    transition:background-color var(--motion-feedback),color var(--motion-feedback),border-color var(--motion-feedback)
+  }
+  #mind-quick-panel:has(.mind-inspector){
+    transition:opacity var(--motion-panel);
+    @starting-style{opacity:.84}
   }
 }
 @media(min-width:881px){
@@ -4096,10 +4159,6 @@ details.font-picker>summary{
   .dock-presets button:hover,.dock-saved>div:hover{border-color:var(--focus)}
   .dock-presets button[aria-pressed=false]:hover{background:var(--well)}
   .dock-heading .flat:hover{color:var(--accent-ink);background:var(--soft)}
-}
-@media(prefers-reduced-motion:no-preference){
-  .dock-body .view-switch::after{transition:inset-inline-start .14s}
-  .dock-presets button{transition:background .14s,border-color .14s}
 }
 @media(any-pointer:coarse){
   #dock-settings button{min-height:44px;min-width:44px}
@@ -4584,13 +4643,6 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 @media(max-width:480px){
   .tl-dialog header,.tl-dialog section,.tl-dialog footer{padding:12px}
   .tl-dialog .tl-new{flex-wrap:wrap}.tl-new .tl-identity{min-width:120px}
-}
-@media(prefers-reduced-motion:no-preference){
-  .tl-dialog[open],.tl-hint:not([hidden]){animation:task-show .14s ease-out}
-  .tl-layer>svg path{animation:task-flow 1s linear infinite}
-  [data-viewport-paused] .tl-layer>svg path{animation-play-state:paused}
-  @keyframes task-show{from{opacity:.1;transform:translateY(5px)}}
-  @keyframes task-flow{to{stroke-dashoffset:-22}}
 }
 
 #empty-board-hint{pointer-events:none;user-select:none;position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);

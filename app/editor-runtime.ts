@@ -83,6 +83,7 @@ import {mindExample} from "./mind-examples.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
+import {bindMotionPreference,motionAllowed} from "./motion-preference.ts";
 import {CameraResolution} from "./camera-resolution.ts";
 import {dragDamage,sameDragSelection} from "./drag-damage.ts";
 import {MotionCost} from "./motion-cost.ts";
@@ -445,21 +446,25 @@ const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:cardHints,
   fileFrame:filesOnCanvas.frame,cardTiles:cameraRaster.cards});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const timelineFeedback=new TimelineFeedback(required("timeline-preview"));
-const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
+const motion=new SceneMotion();
 const zoomMotion=new SmoothZoom();
-let smoothZoom=false,reduceMotion=false;
+let smoothZoom=false;
 bindCanvasSwitch(ui,lifetime.signal,"smooth-zoom",enabled=>{
   smoothZoom=enabled;
-  if(!enabled)zoomMotion.cancel();
+  if(!enabled&&zoomMotion.active)editor.setCamera(zoomMotion.finish(editor.camera));
 });
-const motionAllowed=()=>!reduceMotion&&motionPreference?.matches;
-function syncMotion(){
-  if(!motionAllowed())zoomMotion.cancel();
-  if(!motionAllowed()&&motion.active){motion.clear();scenePatchDirty=true;invalidate();}
-}
-listen(motionPreference,"change",syncMotion);
-bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{
-  reduceMotion=enabled;workspaceRoot.toggleAttribute("data-reduce-motion",enabled);syncMotion();
+bindMotionPreference(lifetime.signal,{
+  root:workspaceRoot,preview:obsidian?.preview,
+  bind:update=>bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",update),
+  changed(reduced){
+    animations.setAutoplay(!reduced);
+    if(!reduced)return;
+    laser.clearReleased();
+    if(zoomMotion.active)editor.setCamera(zoomMotion.finish(editor.camera));
+    if(motion.active||motion.topics.animatingHint||avoidance?.animating){
+      motion.clear();scenePatchDirty=true;invalidate();
+    }
+  },
 });
 const editor:EditorSession = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag,
   (id,camera)=>projector.prepareResize(id,visibleWorld(camera),camera.zoom));
@@ -1003,7 +1008,7 @@ const animations=new CanvasAnimations(viewport,bounds=>{
   cameraRaster.clear();clearInteractionRaster();
   animationDamage=mergeBounds(animationDamage,bounds);
   requestPointerFeedback();
-});
+},motionAllowed());
 const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
 let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
 let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
@@ -9449,7 +9454,8 @@ function startTopic(draft:TopicDraft,fromTree=false,recovery?:DraftTarget){
     text:topic.text,fontFamily:topic.appearance?.fontFamily,fontSize:frame.fontSize,color:paint.textColor,align:paint.align};
   function layout(value:string):Box{
     const map=withTopicInput(draft.map,draft.topicId,value,draft.newTopic);
-    if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());
+    if(mindDraft&&motion.topics.liveRows(map.id)&&motionAllowed()&&!viewportPaused)
+      motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());
     mindDraft={...draft,map};
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
     if(row&&!android)keepTopicVisible(row.box);

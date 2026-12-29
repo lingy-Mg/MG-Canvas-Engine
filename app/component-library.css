@@ -36,10 +36,8 @@
 .mc-widget[data-feedback=error]{--message:light-dark(#ab2834,#ff9299);--mark:"×"}
 .mc-feedback{position:absolute;inset:auto 10px 3px 16px;pointer-events:auto;color:var(--message);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px}
 .mc-feedback::before{display:inline-grid;place-content:center;vertical-align:1px;content:var(--mark);border:1px solid;border-radius:50%;width:12px;height:12px;margin-right:6px;line-height:1;font-size:11px;font-weight:bold}
-.mc-widget[data-state=loading] .mc-feedback::before{content:"";border-width:2px;border-right-color:transparent;animation:mc-wait 1s linear infinite;vertical-align:-3px}
+.mc-widget[data-state=loading] .mc-feedback::before{content:"";border-width:2px;border-right-color:transparent;vertical-align:-3px}
 .mc-widget[data-state=loading] .mc-face{opacity:.67;cursor:progress}
-@keyframes mc-wait{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.mc-widget[data-state=loading] .mc-feedback::before{animation:none}}
 .mc-widget[data-feedback]:not([data-feedback=""]) .mc-face :is(input:not([type=range],[type=radio],[type=checkbox]),textarea,select){border-color:var(--message)}
 .mc-widget .mc-face :is(input,textarea,select)[aria-invalid=true]{outline:1px solid light-dark(#ab2834,#ff9299)}
 .mc-widget .mc-action svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}

@@ -183,6 +183,8 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 [嵌入 GIF、文档与子画板](AI-Batches.md#动图和文件框)。磁盘 `addImageFile`、`addAttachmentFile` 读取明确路径，实时只传小型 Base64。`previewFrame` 标识预览条件，实际播放或翻页查 `canvas_media`。
 
+动图返回 `paused` 时，工作台或系统可能已开启[减少动效](Editing.md#操作与性能)。`canvas_media` 只读取状态。需要查看播放效果时，可在工作台点该动图左下角的播放按钮，无需修改本机偏好。
+
 ### 多表报告
 
 [建表和逐格核对](AI-Batches.md#多表报告)。用 `read --tables` 对比文本，`fitTableRows` 校正行高。大表用 `canvas_view.cells` 放大局部。

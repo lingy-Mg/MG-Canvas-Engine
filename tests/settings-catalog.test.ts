@@ -46,6 +46,7 @@ test("settings expose only the controls available on the current surface",()=>{
     for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","纸笔音效","纸笔音量","手写摩擦声","橡皮擦声","擦除","eraser","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
+    assert.deepEqual(results(surface,"减少动画"),["motion"]);
     for(const id of ["boardView","windowSize","windowPosition","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","attachmentMode","saveMode","drafts"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
@@ -85,7 +86,7 @@ test("Lite shares general, connector deletion and reopening controls without exp
     const pages=settingsFor(surface),quick=quickSettingsFor(surface);
     const keys=quick.flatMap(group=>group.items.map(item=>item.id));
     const restore=surface==="windows"?["boardView","windowSize","windowPosition"]:[];
-    assert.deepEqual(keys,["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines",...restore]);
+    assert.deepEqual(keys,["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion",...restore]);
     assert.deepEqual(quick.filter(group=>group.fold).flatMap(group=>group.items.map(item=>item.id)),restore);
     assert(quick.every(group=>group.items.every(item=>pages.some(page=>page.groups.some(g=>g.items.includes(item))))));
     assert(visibleSettings(pages,"appearance","").items.has("sounds"));

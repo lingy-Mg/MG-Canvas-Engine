@@ -24,6 +24,7 @@ import {linkViews,readMembers,readViews,shareVersion,validMember,versionWarning,
 import type {Member,ViewAction} from "./share-views.ts";
 import type {FilePreviews} from "./file-previews.ts";
 import {ShareFileScroll} from "./share-file-scroll.ts";
+import {motionAllowed} from "./motion-preference.ts";
 
 type External={ip:string;port:number};
 type Forward={address:string;port:number};
@@ -72,7 +73,6 @@ export function attachSharing(hooks:Hooks){
   const canJoin=()=>ui.android?editor.history.revision===pendingRevision:hooks.blank();
   let noticeTimer=0,joinTimer=0,pointerFrame=0,paintFrame=0,copyTimer=0,lastSample=0;
   let followNotice=false;
-  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   let mouse:Point|undefined,pressed=false;
   const display=(changes:Partial<ShareView>)=>view.set({...view.read(),...changes});
   const notify=(notice:string,tracking=false)=>{
@@ -86,10 +86,10 @@ export function attachSharing(hooks:Hooks){
     paintFrame=requestAnimationFrame(()=>{
       paintFrame=0;
       if(!room)return;
-      const now=performance.now(),camera=editor.camera;
+      const now=performance.now(),camera=editor.camera,smooth=motionAllowed();
       let moving=false;
       const positions=Array.from(room.pointers.values(),track=>{
-        const pointer=track.project(camera,now);
+        const pointer=track.project(camera,now,smooth);
         moving||=track.moving;
         return pointer;
       });
@@ -564,7 +564,7 @@ export function attachSharing(hooks:Hooks){
   function pointer(r:Room,member:number,presence:Presence|null,nativeRelayed=false){
     const track=r.pointers.get(member),now=performance.now();
     if(!presence)r.pointers.delete(member);
-    else if(track)track.update(presence,now,!reducedMotion.matches);
+    else if(track)track.update(presence,now,motionAllowed());
     else r.pointers.set(member,new PointerTrack(member,presence,now));
     if(r.host)relay(r,member,presence,undefined,nativeRelayed);
     paint();

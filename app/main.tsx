@@ -5,9 +5,11 @@ import {readWorkspaceSource} from "./workspace-source.ts";
 import {openEmbeddedWorkspace} from "./embedded-workspace.ts";
 import {attachDesktopBridge,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {englishMode,tr} from "./i18n.ts";
+import {prepareMotionPreference} from "./motion-preference.ts";
 
 const host=document.getElementById("root");
 if(!host)throw new Error("缺少编辑器挂载点");
+prepareMotionPreference();
 bindPopupFallback(host);
 const source=readWorkspaceSource(document);
 declare const __DESKTOP_SHARING__:boolean;
@@ -24,6 +26,8 @@ if(englishMode)document.documentElement.lang="en";
 if(marker){
   void openEmbeddedWorkspace(host,marker).then(portable=>{
     const board=portable.obsidian;
+    // Obsidian installs its storage adapter during the embedded handshake.
+    if(board)prepareMotionPreference(board.preview);
     // React reports render and layout-effect errors outside the opening promise.
     // The parent cannot inspect the sandbox's DOM or console.
     createRoot(host,board?{onUncaughtError:(error:unknown)=>{

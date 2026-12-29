@@ -332,6 +332,9 @@ test("a blocked growth is atomic, and reducing motion still enforces geometry",(
   assert(solver.rejected);assert.equal(e.doc,initial);assert.match(messages.at(-1)!,/解锁/);
   e.setLayerLocks(["b"],false);
   e.down(1,"mouse",point(30,10),"a",false);e.move(1,point(85,10));
+  solver.preview(e.preview!,20,true);
+  assert(solver.animating);
+  // Changing the preference within this frame must bypass the preview cache.
   const goal=solver.preview(e.preview!,20,false);
   assert.deepEqual(objectOrigin(goal.objects.get("b")!),point(167));assert(!solver.animating);
 });

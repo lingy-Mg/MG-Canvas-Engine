@@ -7,8 +7,7 @@ import {mapSegment,segmentDistance,type PathSegment} from "../core/path-geometry
 import {layoutGroups,layoutIndex,layoutMap} from "../features/mindmap-layout.ts";
 import {planTopicAddition} from "../features/mindmap.ts";
 import {mindBranches} from "../scene/mindmap-branches.ts";
-import {MindLayoutMotion} from "../scene/mindmap-motion.ts";
-import {reflowDuration} from "../scene/motion-timing.ts";
+import {MindLayoutMotion,mindReflowDuration as reflowDuration} from "../scene/mindmap-motion.ts";
 
 const topic=(id:string,childIds:string[]=[],extra?:Partial<Topic>):Topic=>({id,text:id,childIds,collapsed:false,...extra});
 function diagram(layout:MindMap["layout"],children:string[],...topics:Topic[]):MindMap{

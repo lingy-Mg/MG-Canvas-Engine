@@ -1691,7 +1691,7 @@ export const english={
   "连线两端都已绑定时，删除任一端的对象会同时删除连线。关闭后保留连线并解除对应绑定。":"When a connector joins two objects, deleting either object also deletes the connector. Turn off to keep the connector and detach the affected end.",
   "显示与性能":"Display & performance",
   "减少编辑动效":"Reduce motion",
-  "跳过元素和脑图的过渡动画。关闭时跟随系统。":"Skip transitions for objects and mind maps. When off, follow system settings.",
+  "跳过界面和画布的过渡动画，暂停动图自动播放。关闭时跟随系统。":"Skip interface and canvas transitions and pause animated image autoplay. When off, follow system settings.",
   "帧率调试":"Frame rate monitor",
   "查看近 6 秒的帧率曲线和最慢帧耗时，可设置最大帧率。":"Show a six-second FPS chart and timings for the slowest frame. Optionally set a frame rate limit.",
   "创作与输入":"Creation & input",

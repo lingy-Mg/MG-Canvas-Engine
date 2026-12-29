@@ -10,8 +10,8 @@ import {branchDragLayers} from "../scene/selection.ts";
 import {topicPlacement} from "../scene/topic-placement.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {buildScene} from "../scene/board.ts";
-import {MindLayoutMotion} from "../scene/mindmap-motion.ts";
-import {reflowDuration} from "../scene/motion-timing.ts";
+import {MindLayoutMotion,mindReflowDuration as reflowDuration} from "../scene/mindmap-motion.ts";
+import {SelectionPainter} from "../renderers/canvas2d/selection-painter.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
@@ -19,6 +19,84 @@ const basis:MindMap={...mixed.objects["map-a"],origin:{x:0,y:0}};
 const add=(map:MindMap,parent:string,id:string)=>planTopicAddition(map,parent,"child",id)!.map;
 const row=(rows:readonly LocalTopic[],id:string)=>rows.find(r=>r.topic.id===id)!;
 const port=(r:LocalTopic,left:boolean)=>({x:r.box.at.x+(left?0:r.box.width),y:r.box.at.y+r.box.height*(r.depth>=3?1:.5)});
+function branch(count:number,collapsed=false,first=0,map=basis,id="child-a"):MindMap{
+  const childIds=Array.from({length:count},(_,i)=>id+"-leaf"+(first+i));
+  return {...map,topics:{...map.topics,[id]:{...map.topics[id],childIds,collapsed},
+    ...Object.fromEntries(childIds.map(id=>[id,{id,text:id,childIds:[],collapsed:false}]))}};
+}
+
+test("a repeated display sample reuses its layout and typing never extends an insertion",()=>{
+  const motion=new MindLayoutMotion(),after=add(basis,"child-a","draft");
+  const typed=withTopicInput(after,"draft","拼音输入",true);
+  motion.transition(basis,after,0);
+  const first=motion.liveRows(after.id);
+  motion.tick(0);assert.equal(motion.liveRows(after.id),first);
+  motion.transition(after,typed,60);assert(motion.active);
+  motion.tick(140);assert(!motion.active);
+  motion.transition(typed,after,150);assert(!motion.active);
+  // A delayed frame can leave a finished track in memory before the next input.
+  motion.transition(basis,after,200);
+  motion.transition(after,typed,350);assert(!motion.active);assert(!motion.liveRows(after.id));
+});
+
+test("bulk expansion, collapse and edits on large visible maps land without a frame loop",()=>{
+  const motion=new MindLayoutMotion(),one=branch(1),open=branch(48),closed=branch(48,true);
+  motion.transition(basis,one,0);assert(motion.active);
+  motion.transition(one,open,30);assert(!motion.active);assert(!motion.liveRows(open.id));
+  motion.transition(open,closed,60);assert(!motion.active);
+  motion.transition(closed,open,90);assert(!motion.active);
+  motion.transition(branch(550),branch(551),120);assert(!motion.active);
+  const hidden=branch(550,true);
+  motion.transition(hidden,add(hidden,"child-b","new"),150);
+  assert(motion.active);motion.clear();assert(!motion.active);assert.equal(motion.layouts.size,0);
+});
+
+test("switching equally sized branches counts both arrivals and departures",()=>{
+  for(const count of [17,480]){
+    const before=branch(count,false,0,branch(count,true),"child-b");
+    const after=branch(count,true,0,branch(count),"child-b");
+    assert.equal(layoutMap(before).length,layoutMap(after).length);
+    const motion=new MindLayoutMotion();
+    motion.transition(before,after,0);
+    assert(!motion.active);assert(!motion.layouts.size);assert(!motion.liveRows(before.id));
+  }
+});
+
+test("an interrupted edit counts all sampled rows against both per-frame limits",()=>{
+  for(const [before,between,after] of [
+    [branch(48),branch(28),branch(8)], // 20 still leaving and another 20 removed.
+    [branch(8),branch(28),branch(48)], // 20 still appearing and another 20 inserted.
+    [branch(500),branch(490),branch(500,false,-10)], // Only 20 fade, but 513 would be painted.
+  ]){
+    const motion=new MindLayoutMotion();
+    motion.transition(before,between,0);motion.tick(40);
+    assert(motion.active);assert.equal(motion.liveRows(before.id)?.length,layoutMap(between).length);
+    motion.transition(between,after,40);
+    assert(!motion.active);assert(!motion.layouts.size);assert(!motion.liveRows(before.id));
+  }
+});
+
+test("the drop label stays anchored while its emphasis settles or reduced motion takes over",()=>{
+  const camera={zoom:1,offset:{x:20,y:200}},editor=new EditorSession(mixed,camera);
+  const map=mixed.objects["map-a"],motion=new MindLayoutMotion(),mind=new MindMapInput(editor,()=>map.id,()=>{});
+  const at=(id:string)=>worldToScreen(center(topicBox(map,id)!.box),camera);
+  mind.down(1,"mouse",at("child-a"));mind.move(1,at("child-b"));
+  const hint=mind.decor();assert(hint.drop?.valid);
+  const painter=new SelectionPainter();
+  function paint(now:number,allow:boolean){
+    const state=motion.decorate(hint,now,allow)!;
+    let label:number[]=[];
+    const c=new Proxy({measureText:()=>({width:40}),translate:(...xy:number[])=>{label=xy;}},
+      {get:(target,key)=>Reflect.get(target,key)??(()=>{})}) as unknown as CanvasRenderingContext2D;
+    painter.draw({c,camera,r:1,w:800,h:500,theme:"light",scene:[],selected:[],mind:state});
+    assert(label.length);return label;
+  }
+  const start=paint(0,true);assert(motion.animatingHint);
+  assert.deepEqual(paint(90,true),start);assert(!motion.animatingHint);
+  motion.clear();paint(100,true);assert(motion.animatingHint);
+  assert.deepEqual(paint(120,false),start);assert(!motion.animatingHint);
+  assert.deepEqual(paint(125,true),start);assert(!motion.animatingHint);
+});
 
 test("the grabbed branch follows the pointer in transformed maps and the final sample hands off to reflow only once",()=>{
   const map:MindMap={...add(basis,"child-a","leaf"),layout:"org",structureOptions:{orgDirection:"up"},

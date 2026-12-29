@@ -4,6 +4,7 @@ import {localToWorld,worldToScreen,type Camera} from "../core/geometry.ts";
 import {calculatedTSV,calculationCopy,calculationMessage,calculationSummary,calculationTarget,type CalculationRow} from "../features/calculator.ts";
 import {calculatorMetrics,calculatorResult,calculatorRows} from "../features/calculator-layout.ts";
 import {showCalculatorReference} from "./calculator-reference.ts";
+import {motionAllowed} from "./motion-preference.ts";
 import {language,tr} from "./i18n.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
@@ -230,7 +231,7 @@ export class CalculatorEditor{
     if(row.result&&(old.result!==row.result||row.value!==old.value)){
       const button=line.lastElementChild as HTMLButtonElement;
       this.result(button,row);
-      button.classList.add("changed");
+      if(motionAllowed())button.classList.add("changed");
     }
     return true;
   }
@@ -290,8 +291,9 @@ export class CalculatorEditor{
       });
       button.className="calc-value";
       button.onanimationend=()=>button.classList.remove("changed");
+      button.addEventListener("animationcancel",button.onanimationend);
       this.result(button,row);
-      if(old&&old.result!==row.result)button.classList.add("changed");
+      if(old&&old.result!==row.result&&motionAllowed())button.classList.add("changed");
       line.append(button);
     }
     return line;

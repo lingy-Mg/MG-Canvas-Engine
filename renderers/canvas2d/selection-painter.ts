@@ -67,10 +67,10 @@ function drawBranchDrop({c,camera,theme,w,h,mind}:Selection){
   const {roots,map}=drag.source,caption=map.topics[roots[0]].text.trim().split(/\r?\n/,1)[0];
   const title=graphemePrefix(caption,16),label=title+(title===caption?"":"…")+(roots.length>1?"  +"+(roots.length-1):"");
   const focus=mind.dropFocus??1;
-  c.save();c.globalAlpha=.5+.5*focus;c.font=nodeFont(13,600);c.textBaseline="middle";c.textAlign="left";
+  c.save();c.globalAlpha=.82+.18*focus;c.font=nodeFont(13,600);c.textBaseline="middle";c.textAlign="left";
   const span=Math.min(188,c.measureText(label).width)+36;
   const x=Math.max(5,Math.min(w-span-5,drag.screen.x-span/2)),y=drag.screen.y;
-  const gap=54+6*focus;
+  const gap=60;
   c.translate(x,y>85?y-gap:Math.min(h-19,y+gap));
   c.beginPath();c.roundRect(0,-14,span,28,14);
   c.fillStyle=color;c.shadowColor="rgba(0,0,0,.18)";c.shadowBlur=8;c.shadowOffsetY=2;c.fill();

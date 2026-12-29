@@ -1,6 +1,7 @@
 import type {Camera,Rect} from "../core/geometry.ts";
 import {LaserTail,type LaserSample} from "../features/laser-trail.ts";
 import {printInkPath} from "../renderers/print-ink.ts";
+import {motionAllowed} from "./motion-preference.ts";
 
 const svg="http://www.w3.org/2000/svg";
 type Stroke={tail:LaserTail;path:SVGPathElement;released?:number};
@@ -51,9 +52,18 @@ export class LaserPointer {
 
   end(){
     if(!this.active)return;
+    if(!motionAllowed())return this.cancel();
     this.active.released=performance.now();
     this.active=undefined;
     this.schedule();
+  }
+
+  clearReleased(){
+    if(!this.active){this.clear();return;}
+    for(const stroke of this.strokes)if(stroke!==this.active){
+      stroke.path.remove();
+      this.strokes.delete(stroke);
+    }
   }
 
   cancel(){

@@ -9,7 +9,7 @@ import {propertySection} from "./property-choices.ts";
 
 type Entry={
   player:AnimatedImage;bounds?:Rect;button?:HTMLButtonElement;
-  bytes:number;
+  bytes:number;automatic:boolean;
 };
 // Tiny repeated stickers can otherwise create thousands of independent native decoders.
 const MAX_ACTIVE_DECODERS=32;
@@ -33,10 +33,28 @@ export class CanvasAnimations {
   private panel?:{entry:Entry;toggle:HTMLButtonElement;restart:HTMLButtonElement};
   private layer=document.createElement("div");
   private redraw:(bounds?:Rect)=>void;
-  constructor(viewport:HTMLElement,redraw:(bounds?:Rect)=>void){
+  private autoplay:boolean;
+  constructor(viewport:HTMLElement,redraw:(bounds?:Rect)=>void,autoplay=true){
     this.layer.className="canvas-animations";
     viewport.append(this.layer);
     this.redraw=redraw;
+    this.autoplay=autoplay;
+  }
+  setAutoplay(enabled:boolean){
+    if(enabled===this.autoplay)return;
+    this.autoplay=enabled;
+    for(const entry of this.players()){
+      // Explicit play/pause and a naturally ended animation belong to the user.
+      if(!entry.automatic)continue;
+      if(enabled)entry.player.play();
+      else{
+        // Use the shared poster until resumed. Retaining every paused frame
+        // outside the pixel budget would crowd out explicitly played copies.
+        entry.player.pause();entry.player.release();
+      }
+      this.sync(entry);
+    }
+    if(this.entries.size)this.redraw();
   }
   status(id:Id,asset:Id){
     if(typeof ImageDecoder==="undefined")return {state:"unsupported"};
@@ -52,8 +70,9 @@ export class CanvasAnimations {
     if(current)return current;
     const player=new AnimatedImage(()=>{
       if(entry.bounds)this.redraw(entry.bounds);
-    },()=>{this.sync(entry);this.redraw();});
-    const entry:Entry={player,bytes:0};
+    },()=>{entry.automatic=false;this.sync(entry);this.redraw();});
+    if(!this.autoplay)player.pause();
+    const entry:Entry={player,bytes:0,automatic:true};
     group.set(asset,entry);
     return entry;
   }
@@ -71,6 +90,7 @@ export class CanvasAnimations {
     }
   }
   private toggle(entry:Entry,restart=false){
+    entry.automatic=false;
     if(entry.player.playing&&!restart)entry.player.pause();
     else entry.player.play(restart);
     this.sync(entry);this.redraw();
@@ -125,7 +145,7 @@ export class CanvasAnimations {
       entry.bounds=mergeBounds(entry.bounds,boxBounds(item.box));
       if(repeated)continue;
       this.placeControl(entry,id,item.box,camera,width,height,hit);
-      if(!foreground||player.failed)continue;
+      if(!foreground||player.failed||entry.automatic&&!this.autoplay)continue;
       const area=poster.width*poster.height;
       if(pixels+area>MAX_CACHE_PIXELS){player.release();continue;}
       pixels+=area;

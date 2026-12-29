@@ -1,4 +1,7 @@
 import type {PinMode,PinRequest,PinResponse,PinSample,PinSide} from "./desktop-pin-types.ts";
+import {bindMotionPreference} from "./motion-preference.ts";
+
+bindMotionPreference();
 
 // No workbench or native API is loaded in a pin. Only completed gestures
 // cross the channel. The ink preview stays on this window's own 2D surface.

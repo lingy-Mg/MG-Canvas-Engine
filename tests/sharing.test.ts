@@ -678,6 +678,11 @@ test("only sparse positions ease, never overshoot and never lag an action change
   assert.equal(track.project(camera,145).at.x,60);
   track.update({...p(90),action:"select"},205,false);
   assert.equal(track.project(camera,205).at.x,90);
+  track.update({...p(160),action:"select"},255,true);
+  assert(track.project(camera,256).at.x<160);
+  assert.equal(track.project(camera,257,false).at.x,160);
+  assert.equal(track.moving,false);
+  assert.equal(track.project(camera,258).at.x,160);
 });
 
 test("image probes keep per-peer order without stalling other people, and late probes cannot cross a disconnect",async()=>{

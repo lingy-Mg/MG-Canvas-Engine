@@ -201,6 +201,18 @@ test("input immediately before every display frame cannot starve the zoom",()=>{
   assert(camera.zoom>1.4);
   assert(Math.abs(motion.step(camera,400).zoom-1.03**20)<1e-10);
 });
+test("reducing motion settles queued zoom without overriding a newer camera",()=>{
+  const motion=new SmoothZoom();
+  motion.push(origin,point,2,0);
+  motion.push(origin,point,1.5,3);
+  const frame=motion.step(origin,36);
+  assert.deepEqual(motion.finish(frame),zoomAt(origin,point,3));
+  assert(!motion.active);
+  motion.push(origin,point,2,0);
+  const elsewhere={...origin,zoom:1.5};
+  assert.equal(motion.finish(elsewhere),elsewhere);
+  assert(!motion.active);
+});
 test("retargeting preserves accumulated wheel anchors, limits, reset, interruption and below-floor fits",()=>{
   const motion=new SmoothZoom(),other={x:15,y:47};
   motion.push(origin,point,32,0);

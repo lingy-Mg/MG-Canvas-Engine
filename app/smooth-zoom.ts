@@ -6,6 +6,11 @@ export class SmoothZoom {
 
   get active(){return !!this.flight;}
   cancel(){this.flight=undefined;}
+  finish(current:Camera){
+    const target=this.flight?.displayed===current?this.flight.target:current;
+    this.cancel();
+    return target;
+  }
 
   push(current:Camera,point:Point,factor:number,now:number,reset=false){
     const previous=this.flight?.displayed===current?this.flight:undefined;

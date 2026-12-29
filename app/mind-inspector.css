@@ -249,38 +249,14 @@
     & .format-swatch::before{width:26px}
   }
 }
-@media(prefers-reduced-motion:no-preference){
-  .windows-workspace #mind-quick-panel:has(.mind-inspector){
-    & :is(.choice-strip label>span,.topic-presets button,#desktop-property-scopes button,.mi-fold>summary,.font-picker>summary,.mind-choice-card,#property-parent){
-      transition:color .14s,background-color .14s,box-shadow .14s,border-color .14s
-    }
-    & :is(.mi-fold,.font-picker)>summary::after{transition:transform .16s ease}
-    & .mi-fold[open]>.mi-fields,& .font-picker[open]>.font-options{animation:mi-reveal .15s ease-out}
-    & .choice-strip label:active>span,& .format-swatch:active::before{scale:.96}
-    & .mi-layout-preview :is(rect,path){transition:fill .15s,stroke .15s,rx .15s}
-    & .mi-font .font-picker>summary strong::after{transition:background-color .15s,box-shadow .15s,color .15s}
-    & #desktop-property-scopes:not([hidden])~#mind-panel-fields .property-section:not([data-scope-hidden]){
-      animation:mi-reveal .14s ease-out
-    }
-    /* Keep a single moving highlight below the radio hit areas. */
-    & #mind-panel-fields .choice-strip:has(.mi-option-name):not(:has(.mind-swatches)){
-      --mi-count:2;--mi-index:0;
-      position:relative;isolation:isolate;
-      &:has(>label:nth-child(3)){--mi-count:3}
-      &:has(>label:nth-child(2)>input:checked){--mi-index:1}
-      &:has(>label:nth-child(3)>input:checked){--mi-index:2}
-      &:has(input:checked)::before{
-        content:"";position:absolute;z-index:-1;inset:3px auto 3px 3px;
-        width:calc((100% - 4px) / var(--mi-count) - 2px);
-        transform:translateX(calc(var(--mi-index) * (100% + 2px)));
-        background:var(--mi-raised);border-radius:7px;box-shadow:var(--mi-shadow);
-        transition:transform .16s cubic-bezier(.2,.8,.3,1)
-      }
-      & label input:checked+span{background:transparent;box-shadow:none}
-    }
+/* Field groups are also rebuilt during edits. Keep the content, swatches and
+   preview geometry still, including when an open group is restored. */
+@media screen and (prefers-reduced-motion:no-preference){
+  .mind-inspector :is(.mi-fold>summary,.font-picker>summary,.mind-choice-card,.topic-presets button,.mind-command,.mind-reset,.topic-inherit,.mi-reset,.topic-field-reset){
+    transition:color var(--motion-feedback),background-color var(--motion-feedback),border-color var(--motion-feedback)
   }
+  .mind-inspector .mi-fold>summary::after{transition:transform var(--motion-menu)}
 }
-@keyframes mi-reveal{from{opacity:.35;translate:0 -3px}}
 #mind-panel-fields .mind-inspector :is(.topic-section-body,.mind-inspector-body){
   display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mi-section)
 }

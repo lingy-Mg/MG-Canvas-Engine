@@ -141,7 +141,7 @@
 .settings-select select:hover{background:var(--well)}
 .settings-select .ui-icon{position:absolute;top:50%;transform:translateY(-50%);right:9px;width:14px;color:var(--secondary);pointer-events:none}
 .settings-field .view-switch{width:36px;height:21px}
-.settings-field .view-switch::after{width:15px;height:15px;transition:inset-inline-start .14s}
+.settings-field .view-switch::after{width:15px;height:15px}
 .settings-field .view-snap[aria-checked=true] .view-switch::after{inset-inline-start:17px}
 .settings-message{color:var(--warning);font-size:13px;overflow-wrap:anywhere}
 #desktop-settings-status{grid-area:status;padding:10px var(--gutter);max-height:20dvh;overflow:auto;border-top:1px solid var(--line)}
@@ -605,7 +605,6 @@
   .settings-nav button,.settings-mode button,.settings-group h3 button{min-height:44px}
   .settings-search input{font-size:16px}
 }
-@media(prefers-reduced-motion:reduce){.settings-field .view-switch::after{transition:none}}
 @media(forced-colors:active){
   .settings-nav button[aria-current],.settings-themes>label:has(:checked),.settings-options label:has(:checked),.settings-mode button[aria-pressed=true]{
     outline:2px solid Highlight;outline-offset:-2px

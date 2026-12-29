@@ -45,6 +45,8 @@ python -X utf8 $tool --repo . verify $board
 
 ## 动图与文件框验收
 
+工作台开启「减少编辑动效」或系统要求减少动态效果时，画布动图不会自动播放。实时 `canvas_media` 返回 `paused` 时，可在工作台手动播放该图并再次查看状态，无需更改本机设置。
+
 `animatedAssetIds` 来自资源内容。旧版若缺少该字段，不能推断素材为静态。实时 `canvas_read` 用 `detail:"context"` 查 `image` 或带图 `shape` 的 `animated`。播放仍需前台、可见、支持逐帧解码的工作台。图片太小时放大后再看左下角的暂停或播放按钮。Windows 图片属性还可从头播放。移出视野、失焦或最小化会暂停，每个副本单独控制，暂停状态和播放位置不写入工程。
 
 `previewFormat` 由扩展名选择阅读器，未知格式返回 `null`。`previewFrame:true` 只表示格式匹配且宽至少 228、高至少 174。旧紧凑附件可能仅 272 × 54，可在原 ID 上 `update.fields` 增大宽高。预览还取决于原件有效、容量和解码结果。

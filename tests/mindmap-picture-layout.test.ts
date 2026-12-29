@@ -9,8 +9,7 @@ import {pickPort,portSurfaces,surfacePorts} from "../features/flow-ports.ts";
 import {layoutMap,previousTaskLayout,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {TopicViewport} from "../renderers/canvas2d/topic-viewport.ts";
 import {buildScene,topicContentBoxes,topicLabelBox} from "../scene/board.ts";
-import {MindLayoutMotion} from "../scene/mindmap-motion.ts";
-import {reflowDuration} from "../scene/motion-timing.ts";
+import {MindLayoutMotion,mindReflowDuration as reflowDuration} from "../scene/mindmap-motion.ts";
 import {selectionScene} from "../scene/selection.ts";
 
 const photo:TopicImage={assetId:"photo",pixelWidth:1920,pixelHeight:1080};

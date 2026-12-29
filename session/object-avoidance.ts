@@ -355,7 +355,7 @@ export class ObjectAvoidance{
     this.prepareFrame(raw);
     this.waiting=undefined;
     const movedView=this.viewMoved(viewport);
-    if(!movedView&&raw===this.raw&&this.rendered&&(!this.animating||now-this.time<2))return this.rendered;
+    if(!movedView&&raw===this.raw&&this.rendered&&(!this.animating||animate&&now-this.time<2))return this.rendered;
     const drag=this.editor.dragTranslation;
     if(drag&&this.canTranslate(raw,drag)&&!this.shown?.size){
       this.shown=undefined;this.animating=false;this.raw=undefined;

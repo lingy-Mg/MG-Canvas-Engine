@@ -161,12 +161,8 @@
 }
 #dock-hint small{grid-column:1/-1;margin-top:2px;font-size:12px;line-height:18px;opacity:.85}
 @media(prefers-reduced-motion:no-preference){
-  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) :is(#main-tools,#layout-center) .tool{
-    transition:background-color .14s ease,box-shadow .14s ease,color .14s ease
-  }
-  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) .tool>.dock-symbol{transition:transform .16s cubic-bezier(.2,.75,.3,1)}
-  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) #table-picker svg{transition:transform .15s ease}
-  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) .tool:enabled:active>.dock-symbol{transition-duration:65ms;transform:scale(.91)}
+  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) .tool>.dock-symbol{transition:transform var(--motion-menu)}
+  #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) .tool:enabled:active>.dock-symbol{transition-duration:65ms;transform:scale(.96)}
   @media(hover:hover){
     #workspace:where([data-dock-style=icons]):not([data-reduce-motion]) .tool:enabled:hover:not(:active)>.dock-symbol{transform:translateY(-1px)}
   }

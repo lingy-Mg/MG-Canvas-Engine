@@ -1,4 +1,5 @@
 import type {DockStyle} from "./dock-style.ts";
+import {motionPreferenceKey} from "./motion-preference.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import type {MarqueeMode} from "../session/editor.ts";
 import type {CanvasBackground} from "../platform/theme.ts";
@@ -16,7 +17,7 @@ const switches={
   "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
   "object-avoidance":{key:"mg-canvas:workspace-object-avoidance",initial:false,on:"on",off:"off"},
   "delete-connected-lines":{key:"mg-canvas:workspace-delete-connected-lines",initial:true,on:"on",off:"off"},
-  "reduce-motion":{key:"mg-canvas:workspace-reduce-motion",initial:false,on:"on",off:"off"},
+  "reduce-motion":{key:motionPreferenceKey,initial:false,on:"on",off:"off"},
   "settings-drag-snap":{key:"mg-canvas:workspace-drag-snap",initial:false,on:"on",off:"off"},
   "settings-grid-snap":{key:"mg-canvas:workspace-grid-snap",initial:false,on:"on",off:"off"},
   "show-android-navigation":{key:"mgcanvas.android.showNavigation",initial:false,on:"true",off:"false"},

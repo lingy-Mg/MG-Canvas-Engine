@@ -78,6 +78,49 @@ test("an animation waits for paint, cancels pending frames and releases stale de
   image.release();assert.equal(canvas.width,0);assert.equal(released,4);
 });
 
+test("reduced motion suppresses only autoplay and preserves explicit playback per copy",t=>{
+  const oldDecoder=globalThis.ImageDecoder,oldDocument=globalThis.document;
+  let starts=0,closed=0;
+  class Decoder{
+    tracks={ready:new Promise<void>(()=>{})};
+    constructor(){starts++;}
+    close(){closed++;}
+  }
+  const controls:HTMLButtonElement[]=[];
+  const createElement=()=>({
+    dataset:{},style:{setProperty(){}},setAttribute(){},remove(){},
+    append(button:HTMLButtonElement){controls.push(button);},
+  });
+  globalThis.ImageDecoder=Decoder as unknown as typeof ImageDecoder;
+  globalThis.document={createElement} as unknown as Document;
+  t.after(()=>{globalThis.ImageDecoder=oldDecoder;globalThis.document=oldDocument;});
+  const vault=new AssetVault(),cache=new ImageCache(()=>{});
+  const gif=vault.add({meta:{id:"gif",mime:"image/gif",pixelWidth:80,pixelHeight:64},bytes:decodeBase64(animatedGif,4096)});
+  const items=["left","right"].map((id,i)=>({kind:"image" as const,id,assetId:gif.id,
+    at:{x:100*i,y:0},width:80,height:64,rotation:0}));
+  const scene=buildScene({id:"gifs",schemaVersion:1,theme:"paper",assets:{gif},
+    objects:Object.fromEntries(items.map(item=>[item.id,item])),order:items.map(item=>item.id)});
+  cache.add("gif",handle(80,64).bitmap);
+  const animations=new CanvasAnimations({append(){}} as unknown as HTMLElement,()=>{},false);
+  const paint=()=>animations.place(scene,{offset:{x:0,y:0},zoom:1},500,200,vault,cache,true,p=>p.x<100?"left":"right");
+  paint();paint();
+  assert.equal(starts,0);assert.equal(controls.length,2);
+  assert.equal(animations.status("left","gif").state,"paused");
+  controls[0].onclick!(new Event("click") as PointerEvent);paint();
+  assert.equal(starts,1);
+  animations.setAutoplay(true);paint();
+  assert.equal(starts,2);
+  animations.setAutoplay(false);paint();
+  assert.equal(closed,1);
+  assert.equal(animations.status("left","gif").state,"loading");
+  assert.equal(animations.status("right","gif").state,"paused");
+  controls[0].onclick!(new Event("click") as PointerEvent);
+  animations.setAutoplay(true);
+  assert.equal(animations.status("left","gif").state,"paused");
+  assert.notEqual(animations.status("right","gif").state,"paused");
+  animations.dispose();cache.reset();
+});
+
 function handle(width=1500,height=1000){
   let closed=0;return {bitmap:{width,height,close:()=>{closed++;}} as unknown as Bitmap,closes:()=>closed};
 }

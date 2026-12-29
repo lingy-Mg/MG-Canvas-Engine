@@ -78,7 +78,9 @@
 .print-sheet>label {position:absolute;left:6px;top:-14px;font-size:12px;border-radius:6px;padding:2px 7px 2px 4px;background:var(--surface);box-shadow:0 1px 6px #24160230;cursor:pointer}
 :is(#print-dialog,#print-picker) input[type=checkbox]:not(:where(.paper-control *)) {accent-color:var(--focus);vertical-align:-2px}
 .print-sheet.skip>svg {opacity:.2}
-.paper-control,.paper-control * {pointer-events:none!important;animation:none!important;transition:none!important}
+.paper-control,.paper-control *,.paper-control ::before,.paper-control ::after {
+  pointer-events:none!important;animation:none!important;transition:none!important
+}
 .paper-control .mc-grip {visibility:hidden}
 .paper-control .mc-grip::before {content:none}
 :root[data-workspace-theme=dark] .paper-control {color-scheme:dark}

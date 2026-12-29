@@ -118,8 +118,9 @@ export class PointerTrack {
       min:mix(from.boxes[i].min,min),max:mix(from.boxes[i].max,max),
     }))};
   }
-  project(camera:Camera,time:number){
+  project(camera:Camera,time:number,smooth=true){
     if(!this.projected||this.camera!==camera||this.from){
+      if(!smooth)this.from=undefined;
       this.camera=camera;
       this.projected=projectPointer(this.member,this.sample(time),camera);
     }

@@ -1,6 +1,7 @@
 import {language,optionLabel,subscribeLanguage,tr} from "./i18n.ts";
 import {screenToWorld,worldToScreen,localToWorld} from "../core/geometry.ts";
 import {componentPlayback} from "./component-playback.ts";
+import {motionScroll} from "./motion-preference.ts";
 import {widgetClip,widgetClips} from "./wireframe-clip.ts";
 import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 import type {Point} from "../core/geometry.ts";
@@ -392,7 +393,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   more.ontoggle=populate;
   function scroll(direction:number){
-    const b=btn(direction===1?"›":"‹",()=>strip.scrollBy({left:direction*strip.clientWidth*.65,behavior:"smooth"}),"mc-arrow");
+    const b=btn(direction===1?"›":"‹",()=>motionScroll(strip,{left:direction*strip.clientWidth*.65}),"mc-arrow");
     b.setAttribute("aria-label",direction===1?tr("更多组件"):tr("前面的组件"));return b;
   }
   const tray=el("div","","mc-tray");

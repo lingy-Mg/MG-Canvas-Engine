@@ -31,7 +31,15 @@ body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active))
 #pin-toggle[aria-pressed=true]{color:var(--hot)}
 #pin-toggle[aria-pressed=true] svg{fill:currentColor}
 #pin-close:hover{background:#bf2f42;color:white}
-@media(prefers-reduced-motion:no-preference){#pin-actions{transition:opacity .12s ease-out}}
+@media screen and (prefers-reduced-motion:no-preference){
+  :where(:root:not([data-reduce-motion])) #pin-actions{transition:opacity 90ms ease-out}
+  :where(:root:not([data-reduce-motion])) :is(button,select){transition:color 90ms ease-out,background-color 90ms ease-out,border-color 90ms ease-out}
+  :where(:root:not([data-reduce-motion])) #tab svg{transition:opacity 90ms ease-out}
+  :where(:root:not([data-reduce-motion])) :is(dialog[open],#status){
+    transition:opacity 110ms ease-out;
+    @starting-style{opacity:.65}
+  }
+}
 #tab{
   inset:5px 0 5px auto;width:calc(100% - 5px);height:calc(100% - 10px);padding:0;
   align-content:center;gap:9px;border-radius:17px 0 0 17px;background:var(--paper);color:var(--ink);
@@ -39,7 +47,7 @@ body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active))
 }
 #tab img{width:22px;height:22px;pointer-events:none}
 #tab svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2;opacity:.65}
-#tab:is(:hover,:focus-visible){width:calc(100% - 2px);color:var(--hot);border-color:color-mix(in srgb,var(--hot) 35%,transparent)}
+#tab:is(:hover,:focus-visible){color:var(--hot);border-color:color-mix(in srgb,var(--hot) 35%,transparent)}
 #tab:is(:hover,:focus-visible) svg{opacity:1}
 #tab[data-side=left]{inset:5px auto 5px 0;border-radius:0 17px 17px 0;border:1px solid var(--edge);border-left:0}
 #tab[data-side=left] svg{transform:rotate(180deg)}
@@ -50,9 +58,7 @@ body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active))
 #tab[data-side=top] svg{transform:rotate(-90deg)}
 #tab[data-side=bottom]{inset:auto 5px 0;border:1px solid var(--edge);border-bottom:0;border-radius:17px 17px 0 0}
 #tab[data-side=bottom] svg{transform:rotate(90deg)}
-#tab:is([data-side=top],[data-side=bottom]):is(:hover,:focus-visible){height:calc(100% - 2px)}
 #tab:active{background:var(--hover)}
-@media(prefers-reduced-motion:no-preference){#tab,#tab svg{transition:width .14s ease-out,transform .14s ease-out}}
 #menu{width:min(222px,95vw);padding:5px}
 #menu select{cursor:pointer;text-overflow:ellipsis}
 #menu>*{width:100%;text-align:left}

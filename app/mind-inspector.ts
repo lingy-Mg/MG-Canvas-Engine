@@ -4,6 +4,7 @@ import {numericInput,type LiveProperties} from "./property-draft.ts";
 import {tr} from "./i18n.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {selectionFont} from "./font-picker.ts";
+import {motionScroll} from "./motion-preference.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
 import {propertyWidget,type PropertyWidget} from "./property-view.ts";
 
@@ -64,10 +65,10 @@ function revealOnOpen(details:HTMLDetailsElement){
     if(details.open)return;
     requestAnimationFrame(()=>{
       const pane=details.closest<HTMLElement>("#mind-panel-fields");
-      if(!pane||!details.open||pane.scrollHeight<=pane.clientHeight)return;
+      if(!pane?.isConnected||!details.open||pane.scrollHeight<=pane.clientHeight)return;
       const view=pane.getBoundingClientRect(),box=details.getBoundingClientRect();
       const delta=Math.min(box.top-view.top-5,box.bottom-view.bottom+6);
-      if(delta>0)pane.scrollBy({top:delta,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+      if(delta>0)motionScroll(pane,{top:delta});
     });
   });
 }

@@ -160,19 +160,23 @@
   .practice-guide .practice-progress,.practice-guide .practice-art{display:none}
 }
 @media(prefers-reduced-motion:no-preference){
-  #workspace:not([data-reduce-motion]) .practice-plane{animation:practice-flight 1s cubic-bezier(.2,.72,.18,1) both}
-  #workspace:not([data-reduce-motion]) .practice-stars{animation:practice-glint 1.8s ease-in-out 2}
-  #workspace:not([data-reduce-motion]) .practice-seal{animation:practice-stamp .55s cubic-bezier(.2,.78,.42,1.35)}
-  #workspace:not([data-reduce-motion]) :is(.practice-steps p,.practice-result){animation:practice-appear .26s ease-out}
-  #workspace:not([data-reduce-motion]):has(.practice-guide) :is(#practice-target,#topic-quick-child)::before{animation:practice-ring 1.5s ease-out 3}
-  #workspace:not([data-reduce-motion]) #practice-target::after{animation:practice-tap 1.5s ease-in-out 3}
+  #workspace:not([data-reduce-motion]) .practice-plane{
+    transition:transform var(--motion-panel);
+    @starting-style{transform:translate(-5px,3px)}
+  }
+  #workspace:not([data-reduce-motion]) .practice-seal{
+    transition:transform var(--motion-panel);
+    @starting-style{transform:scale(.95)}
+  }
+  #workspace:not([data-reduce-motion]) :is(.practice-steps p,.practice-result){
+    transition:opacity var(--motion-menu);
+    @starting-style{opacity:.7}
+  }
+  #workspace:not([data-reduce-motion]):has(.practice-guide) :is(#practice-target,#topic-quick-child)::before{
+    transition:opacity .16s ease-out;
+    @starting-style{opacity:.65}
+  }
 }
-@keyframes practice-flight{from{opacity:0;transform:translate(-42px,24px)}}
-@keyframes practice-stamp{from{opacity:0;transform:rotate(-24deg) scale(.45)}}
-@keyframes practice-glint{50%{opacity:.3}}
-@keyframes practice-appear{from{opacity:0;transform:translateY(4px)}}
-@keyframes practice-ring{from{opacity:.8}to{opacity:0;inset:-17px}}
-@keyframes practice-tap{0%,100%{transform:translate(4px,5px)}45%,55%{transform:translate(-2px,-2px)}}
 @media(forced-colors:active){
   .practice-welcome,.practice-guide,#practice-target,.practice-steps [aria-current] .practice-index{border:2px solid Highlight}
   #practice-target::after{display:none}
