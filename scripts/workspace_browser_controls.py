@@ -19,6 +19,14 @@ def export_action(page, command):
     return page.locator("#" + command)
 
 
+def confirm_embedded_attachments(page):
+    from playwright.sync_api import expect
+    options = page.get_by_role("dialog", name="本次附件方式")
+    expect(options.get_by_role("radio", name="附加")).to_be_checked()
+    expect(options.locator(".attachment-totals")).not_to_contain_text("NaN")
+    options.get_by_role("button", name="导出", exact=True).click()
+
+
 def history_action(page, command):
     page.locator(f'#desktop-history [data-workbench-command="{command}"]:visible, #{command}:visible').click()
 

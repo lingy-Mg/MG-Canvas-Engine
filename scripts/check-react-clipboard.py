@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import export_action, history_action, open_menu_group, professional_context
+from workspace_browser_controls import confirm_embedded_attachments, export_action, history_action, open_menu_group, professional_context
 from project_test_utils import project_payload
 from animated_images_browser import fixtures, verify_animated_clipboard
 
@@ -670,10 +670,7 @@ def verify(page):
     expect(status).to_contain_text("已添加 2 个文件")
     with page.expect_download() as downloaded:
         export_action(page, "project-export").click()
-        options = page.get_by_role("dialog", name="本次附件方式")
-        expect(options.get_by_role("radio", name="附加")).to_be_checked()
-        expect(options.locator(".attachment-totals")).not_to_contain_text("NaN")
-        options.get_by_role("button", name="导出", exact=True).click()
+        confirm_embedded_attachments(page)
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     package = project_payload(archive)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import open_header_disclosure, open_object_section, professional_context
+from workspace_browser_controls import professional_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +62,7 @@ DESKTOP_MOCK = r"""(() => {
         case "desktop_save_project": {
           testFiles.saves.push(args);
           if (testFiles.cancelSave) { testFiles.cancelSave = false; return null; }
-          const result={fileId:"editor-test",fileName:"交互验收.mgcanvas"};
+          const result={fileId:"editor-test",fileName:"交互验收.mgcanvas",filePath:"C:\\Boards\\交互验收.mgcanvas"};
           if (args.mode==="automatic" && testFiles.holdAutomaticSave)
             return new Promise((resolve,reject)=>{
               testFiles.finishAutomaticSave=error=>error?reject(Error(error)):resolve(result);
@@ -193,7 +193,7 @@ def redo_draft(board):
     field = board.rename()
     p.keyboard.press("Control+a")
     p.keyboard.insert_text("还在输入的新草稿")
-    redo = p.locator("#redo")
+    redo = p.locator('#desktop-history [data-workbench-command="redo"]')
     expect(redo).to_be_disabled()
     p.mouse.click(*center(redo))
     expect(field).to_be_focused()
@@ -209,7 +209,7 @@ def redo_draft(board):
     expect(redo).to_be_enabled()
     redo.click()
     assert board.objects()["a"]["label"] == "第一次修改"
-    p.locator("#undo").click()
+    p.locator('#desktop-history [data-workbench-command="undo"]').click()
     assert board.objects()["a"]["label"] == "原名称"
     board.key("Control+y")
     assert board.objects()["a"]["label"] == "第一次修改"
@@ -503,12 +503,17 @@ def hand_mode(board):
     return {"temporaryPanPixels":[65,42],"temporaryTopicKept":True,"handEditingBlocked":True,"childAfterExit":1}
 
 
+def radius_field(page):
+    panel = page.locator("#mind-quick-panel")
+    panel.locator('[data-custom="node-paint"] summary').click()
+    return panel.get_by_role("spinbutton",name="圆角",exact=True)
+
+
 def number_wheel(board):
     p = board.p
     board.open(project(shape("a","起始节点",0,0),mind()))
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"外观")
-    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
+    field = radius_field(p)
     expect(field).to_be_visible()
     field.click()
     expect(field).to_have_value("8")
@@ -518,7 +523,7 @@ def number_wheel(board):
     board.frame()
     expect(field).to_have_value("8")
     expect(field).to_be_focused()
-    assert p.evaluate("() => inputEvents.some(e => e.type==='wheel' && e.target==='radius' && e.trusted && e.prevented)")
+    assert field.evaluate("f => inputEvents.some(e => e.type==='wheel' && e.target===f.id && e.trusted && e.prevented)")
     assert board.read()["revision"] == before["revision"] and board.read()["viewport"] == before["viewport"]
 
     field.press("ArrowUp")
@@ -529,14 +534,12 @@ def number_wheel(board):
 
     p.set_viewport_size(dict(width=1440,height=520))
     p.locator("#fit").click()
+    board.frame()
     board.label("回归根主题")
     panel = p.locator("#mind-panel-fields")
     if not panel.is_visible():
         p.locator("#toggle-mind-properties").click()
-    section = panel.locator('details[data-section="layout"]')
-    if not section.evaluate("e => e.open"):
-        section.locator(":scope > summary").click()
-    number = section.locator('input[type="number"]').first
+    number = panel.get_by_role("spinbutton",name="换行宽度",exact=True)
     expect(number).to_be_visible()
     number.click()
     initial = number.input_value()
@@ -862,16 +865,20 @@ def timeline_dates(board):
     return {"sameDate":True,"tick":True,"properties":True}
 
 
+def set_save_mode(page, mode):
+    page.locator("#desktop-settings-open").click()
+    settings = page.get_by_role("dialog",name="设置")
+    settings.get_by_role("button", name="保存与恢复").click()
+    settings.get_by_role("radio",name=mode).check()
+    settings.get_by_role("button",name="关闭设置").click()
+
+
 def timeline_close(board):
     p = board.p
     board.open(project(mind("timeline"),topicDates={"map":{"first":"2026-06-01","second":"2026-06-22"}}))
     if not p.locator("#mind-timeline-dialog").count():
         raise AssertionError("timeline-close requires the timeline date dialog in the tested build")
-    p.locator("#desktop-settings-open").click()
-    settings = p.get_by_role("dialog",name="设置")
-    settings.get_by_role("button", name="保存与恢复").click()
-    settings.get_by_role("radio",name="询问保存位置").check()
-    settings.get_by_role("button",name="关闭设置").click()
+    set_save_mode(p,"询问保存位置")
     board.label("回归根主题")
     add = p.locator("#mind-add-time")
     editor = p.get_by_role("dialog",name="新增时间点")
@@ -936,6 +943,7 @@ def timeline_close(board):
 
 def mind_export_notice(board):
     p = board.p
+    set_save_mode(p,"自动保存到桌面")
     board.open(project(mind()))
     p.evaluate("() => { testFiles.holdAutomaticSave=true; }")
     board.label("回归根主题")
@@ -1058,6 +1066,10 @@ def select_all_focus(board):
     assert before["selection"]["ids"] == ["a"]
     dock = p.locator("#tool-select")
     dock.click()
+    expect(board.canvas).to_be_focused()
+    # Pointer activation returns to the canvas. Enter the dock by keyboard.
+    p.locator("#desktop-theme-toggle").click()
+    p.keyboard.press("Tab")
     expect(dock).to_be_focused()
     select_all_blocked(p,"选择工具")
     assert p.evaluate("selectAllResult.path[0]") == "tool-select"
@@ -1087,13 +1099,14 @@ def select_all_focus(board):
     p.keyboard.press("Control+z")
     assert board.objects() == original
 
-    view = open_header_disclosure(p, "diagnostics")
-    expect(p.locator("#view-settings")).to_be_visible()
-    select_all_blocked(p,"视图菜单打开")
-    heading = p.locator("#view-settings-title")
+    layers = p.locator("#toggle-layers")
+    layers.click()
+    expect(p.locator("#layers-panel")).to_be_visible()
+    select_all_blocked(p,"图层面板打开")
+    heading = p.locator("#layers-panel .panel-title strong")
     covered = center(heading)
     b = board.node("b")
-    assert hit(p,covered,"#view-settings")
+    assert hit(p,covered,"#layers-panel")
     pointer = board.at((200,230))
     assert hit(p,pointer,"#canvas")
     p.mouse.move(*pointer)
@@ -1104,23 +1117,38 @@ def select_all_focus(board):
       const {offset, zoom}=read.viewport;
       return Math.hypot(r.x+offset.x+at[0]*zoom-p[0],r.y+offset.y+at[1]*zoom-p[1])<2;
     }""",arg=[covered,[425+68,180+32]])
-    assert hit(p,board.node("b"),"#view-settings")
+    assert hit(p,board.node("b"),"#layers-panel")
     covered_before=board.read()
     heading.dblclick()
     assert not p.locator("textarea:visible").count()
     assert board.read()["revision"] == covered_before["revision"] and board.read()["selection"] == covered_before["selection"]
-    selected = p.evaluate("""() => {
+    selected = heading.evaluate("""el => {
       const s=getSelection();
-      return document.querySelector("#view-settings-title").contains(s.anchorNode)?s.toString():"";
+      return el.contains(s.anchorNode)?s.toString():"";
     }""")
     assert selected, "Read-only heading permits ordinary mouse selection"
     result = select_all_key(p)
     assert result["prevented"] and result["text"] == selected, result
-    p.locator("#view-settings-close").click()
-    expect(view).to_be_focused()
-    select_all_blocked(p,"视图菜单关闭")
+    p.locator("#close-layers").click()
+    expect(layers).to_be_focused()
+    select_all_blocked(p,"图层面板关闭")
+
+    settings = p.locator("#desktop-settings-open")
+    assert hit(p,pointer,"#canvas")
+    settings.click()
+    dialog = p.locator("#desktop-settings:modal")
+    expect(dialog).to_be_visible()
+    assert dialog.evaluate("el=>el.contains(document.activeElement)")
+    select_all_blocked(p,"设置弹窗")
+    assert not hit(p,pointer,"#canvas")
+    p.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(settings).to_be_focused()
+    assert hit(p,pointer,"#canvas")
+    select_all_blocked(p,"设置弹窗关闭")
 
     p.locator("#fit").click()
+    board.frame()
     p.mouse.click(*board.node("a"),button="right")
     expect(p.locator("#arrange-menu")).to_be_visible()
     select_all_blocked(p,"画布右键菜单")
@@ -1128,15 +1156,18 @@ def select_all_focus(board):
     expect(board.canvas).to_be_focused()
     result = select_all_key(p)
     assert result["prevented"] and not result["text"] and len(board.read()["selection"]["ids"]) == 2
-    file_menu = p.locator("#file-history > summary")
-    if file_menu.count():
-        file_menu.click()
+    file_menu = p.locator("#desktop-file")
+    file_menu.click()
+    opener = p.locator('#desktop-file-center [data-workbench-command="open-project"]')
+    for _ in range(16):
+        if opener.evaluate("el => el === document.activeElement"):
+            break
         p.keyboard.press("Tab")
-        expect(p.locator("#project-open")).to_be_focused()
-        select_all_blocked(p,"文件菜单")
-        p.keyboard.press("Escape")
-        expect(file_menu).to_be_focused()
-        select_all_blocked(p,"文件菜单关闭")
+    expect(opener).to_be_focused()
+    select_all_blocked(p,"文件菜单")
+    p.keyboard.press("Escape")
+    expect(file_menu).to_be_focused()
+    select_all_blocked(p,"文件菜单关闭")
     return {"navigationBackToCanvas":preceding,"coveredNodeDidNotEdit":True,
             "pointerSelectedReadOnlyText":selected,"canvasSelectDeleteUndo":True}
 
@@ -1170,6 +1201,9 @@ def select_all_fields_project():
 
 def select_all_fields(board):
     p = board.p
+    # Narrow windows move formatting from the properties panel to the floating bar.
+    original_size = p.viewport_size
+    p.set_viewport_size({**original_size, "width":860})
     board.open(select_all_fields_project())
     read = {}
     bar = p.locator("#text-format-bar")
@@ -1179,12 +1213,31 @@ def select_all_fields(board):
     bar.get_by_role("button",name="选择字体",exact=True).click()
     bar.get_by_role("button",name="思源宋体",exact=True).click()
     expect(text).to_be_focused()
+    original = board.objects()["text"]["text"]
+    text.fill("窄屏浮栏草稿")
     p.keyboard.press("Alt+F10")
     assert bar.evaluate("el => el.contains(document.activeElement)")
+    assert board.objects()["text"]["text"] == original
+    expect(text).to_have_value("窄屏浮栏草稿")
     select_all_blocked(p,"文字浮栏键盘焦点")
     p.keyboard.press("Escape")
     read["textAfterToolbar"]=select_all_in_field(text)
     p.keyboard.press("Escape")
+
+    p.set_viewport_size(original_size)
+    board.frame()
+    # In wide windows the shortcut applies the draft and focuses its properties.
+    before = board.objects()["text"]
+    p.mouse.dblclick(*board.node("text"))
+    text.fill("宽屏文字属性草稿")
+    p.keyboard.press("Alt+F10")
+    board.frame()
+    expect(text).to_have_count(0)
+    assert board.objects()["text"]["text"] == "宽屏文字属性草稿"
+    expect(p.locator("#mind-quick-panel :focus:enabled, #mind-quick-panel summary:focus")).to_be_visible()
+    select_all_blocked(p,"文字属性面板焦点")
+    board.key("Control+z")
+    assert board.objects()["text"] == before
 
     p.mouse.dblclick(*board.node("sticky"))
     read["sticky"]=select_all_in_field(p.get_by_role("textbox",name="便签内容",exact=True))
@@ -1194,15 +1247,19 @@ def select_all_fields(board):
     expect(rich).to_be_focused()
     p.keyboard.press("End")
     assert p.evaluate("getSelection().isCollapsed")
+    selection = board.read()["selection"]
     value = select_all_key(p)
     assert rich.evaluate("n => n===selectAllTarget && n.contains(getSelection().anchorNode) && n.contains(getSelection().focusNode)")
-    assert not value["prevented"] and "文档待选开头" in value["text"] and "文档待选末尾" in value["text"]
+    # CodeMirror handles Ctrl+A itself and keeps selection inside the document.
+    assert value["prevented"] and value["text"] == "## 文档待选开头\n\n文档待选末尾"
+    assert board.read()["selection"] == selection
     read["markdown"]=len(value["text"])
     p.keyboard.press("Escape")
 
     p.mouse.click(*board.at((451,267)))
     assert board.read()["selection"]["ids"] == ["wire"]
-    label = open_object_section(p,"标签").get_by_role("textbox",name="连线标签",exact=True)
+    p.locator('#mind-quick-panel [data-scope="label"]').click()
+    label = p.get_by_role("textbox",name="连线标签",exact=True)
     label.click()
     read["connector"]=select_all_in_field(label)
     p.keyboard.press("Escape")
@@ -1217,6 +1274,7 @@ def select_all_fields(board):
         topic = p.get_by_role("textbox",name="脑图主题内容",exact=True)
         read[layout]=select_all_in_field(topic)
         p.keyboard.press("Escape")
+    p.locator("#tool-mind").click()
     p.locator("#mind-outline").click()
     modal = p.get_by_role("dialog",name="粘贴导入脑图")
     expect(modal).to_be_visible()
@@ -1241,8 +1299,7 @@ def select_all_number(board):
     data["document"]["objects"]["a"]["cornerRadius"] = 123
     board.open(data)
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"外观")
-    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
+    field = radius_field(p)
     field.click()
     expect(field).to_have_value("123")
     p.keyboard.press("End")
@@ -1320,16 +1377,13 @@ def select_all_timeline(board):
 
 def custom_shortcuts(board):
     p, canvas = board.p, board.canvas
-    desktop = p.locator(".windows-workspace").count() > 0
+    desktop = p.evaluate("window.isTauri === true")
     dialog = p.locator("#shortcut-settings")
     errors = []
     p.on("pageerror", lambda error: errors.append(str(error)))
     def open_keys():
         expect(dialog).to_have_count(0)
-        if desktop:
-            p.locator("#desktop-settings-open").click()
-        else:
-            open_header_disclosure(p, "diagnostics")
+        p.locator("#desktop-settings-open").click()
         p.get_by_role("button", name="创作与输入", exact=True).click()
         p.locator(".shortcut-entry:visible").click()
         expect(dialog).to_be_visible()
@@ -1338,8 +1392,7 @@ def custom_shortcuts(board):
     def close_keys():
         dialog.get_by_label("关闭快捷键设置").click()
         expect(dialog).to_have_count(0)
-        if desktop or p.locator("#diagnostics").get_attribute("open") is not None:
-            p.keyboard.press("Escape")
+        p.keyboard.press("Escape")
         canvas.focus()
 
     def row(id_):
@@ -1462,18 +1515,16 @@ def custom_shortcuts(board):
     board.key("F6")
     assert p.evaluate("shortcutCopies")=={"native":0,"custom":1}
     p.evaluate("() => {delete navigator.clipboard; document.removeEventListener('copy',countCopy,true)}")
-    if desktop:
-        board.key("F4")
-        assert board.objects()["map"]["layout"]=="right"
-        if not p.locator("#mind-quick-panel").is_visible():
-            p.locator("#toggle-mind-properties").click()
-        p.locator("#property-parent").click()
+    board.key("F4")
+    assert board.objects()["map"]["layout"]=="right"
+    if not p.locator("#mind-quick-panel").is_visible():
+        p.locator("#toggle-mind-properties").click()
+    p.locator("#property-parent").click()
     board.key("F4")
     assert board.objects()["map"]["layout"]=="tree"
     board.key("F7")
     assert board.objects()["map"]["layout"]=="right"
-    if desktop:
-        board.label("回归根主题")
+    board.label("回归根主题")
     board.key("F8")
     field = p.get_by_role("textbox",name="脑图主题内容",exact=True)
     expect(field).to_be_focused()

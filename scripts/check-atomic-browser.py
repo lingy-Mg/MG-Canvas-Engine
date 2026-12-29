@@ -145,7 +145,7 @@ def failed_load(browser, url):
 
 def markdown_batch(browser, url):
     from project_test_utils import project_payload
-    from workspace_browser_controls import export_action
+    from workspace_browser_controls import confirm_embedded_attachments, export_action
     with professional_context(browser, accept_downloads=True) as context:
         page = context.new_page()
         page.goto(url)
@@ -158,21 +158,23 @@ def markdown_batch(browser, url):
         }""")
         expect(page.locator("#status")).to_contain_text("2 份 Markdown 文档 · 2 个关联文件")
 
-        def snapshot():
+        def snapshot(*, with_attachment):
             with page.expect_download() as dl:
                 export_action(page,"project-export").click()
+                if with_attachment:
+                    confirm_embedded_attachments(page)
             return project_payload(Path(dl.value.path()).read_bytes())["document"]
 
-        imported = snapshot()
+        imported = snapshot(with_attachment=True)
         a, b, extra = [imported["objects"][key] for key in imported["order"][-3:]]
         assert a["content"]["kind"] == b["content"]["kind"] == "markdown"
         assert a["content"]["media"][0]["assetId"] == b["content"]["media"][0]["assetId"]
         assert a["at"]["y"] + a["height"] <= b["at"]["y"]
         assert extra["kind"] == "attachment" and extra["name"] == "另附.txt"
         canvas.press("Control+z")
-        assert snapshot()["order"] == imported["order"][:-3]
+        assert snapshot(with_attachment=False)["order"] == imported["order"][:-3]
         canvas.press("Control+y")
-        assert snapshot() == imported
+        assert snapshot(with_attachment=True) == imported
     print("Verified one drop, two Markdown documents, a shared PDF, an extra file and batch undo/redo.")
 
 

@@ -1476,6 +1476,11 @@ function openMindPanel(){
     componentInspector.open();return true;
   }
   if(!mindPanelAvailable||selectionToolsPaused||compactTextEditing)return false;
+  // Committing standalone text rebuilds the property controls. Focus the new ones.
+  if(desktopProperties&&textFormatDraft){
+    textOverlay.finishOutside(null);
+    if(!mindPanelAvailable)return false;
+  }
   panelUI?.select("properties");
   if(zen)zenProperties=true;
   else mindPanelPreference[mindPanelView()]=true;
@@ -5779,7 +5784,7 @@ function finishForControl(event:Event){
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
   // The dock can hide or remount Redo, including on a cold start in Pro mode.
-  if(event.target instanceof Element&&(event.target.closest("#redo")||
+  if(event.target instanceof Element&&(event.target.closest("#redo,[data-workbench-command=redo]")||
     desktop&&required("desktop-theme-toggle").contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
