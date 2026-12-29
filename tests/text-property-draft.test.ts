@@ -15,7 +15,7 @@ const values=(text:TextObject)=>({fontSize:text.fontSize,color:text.color,align:
 const vault=new AssetVault();
 
 test("standalone text style plan projects CJK reflow and exactly matches the single committed edit",()=>{
-  const e=new EditorSession(doc),base=e.doc,item=base.objects.approval as TextObject;e.select(item.id);
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),base=e.doc,item=base.objects.approval as TextObject;e.select(item.id);
   const original=e.history,projector=new SceneProjection(base);
   const input={...values(item),fontSize:24,width:72,align:"right" as const,color:"#af1438",rotation:Math.PI/6,x:0,y:-10};
   const next=planTextStyle(item,input)!;assert(next&&next!==item);
@@ -54,7 +54,7 @@ test("text no-op and unrelated styling preserve a legacy frame, full rotation an
 });
 
 test("invalid single-text fields invalidate the whole edit while complete zero positions and angles are legal",()=>{
-  const e=new EditorSession(doc),fixed=e.doc.objects.fixed as TextObject;e.select(fixed.id);const history=e.history;
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),fixed=e.doc.objects.fixed as TextObject;e.select(fixed.id);const history=e.history;
   const baseline={...values(fixed),heightMode:"fixed" as const,x:0,y:0,rotation:0};
   for(const change of [{fontSize:NaN},{fontSize:0},{fontSize:161},{width:0},{width:23.9},{width:5001},{x:NaN},{y:Infinity},
     {rotation:NaN},{height:0},{height:NaN},{height:.0009},{color:""},{color:"#abc"},{align:"bad"},{heightMode:"bad"}]){
@@ -65,7 +65,7 @@ test("invalid single-text fields invalidate the whole edit while complete zero p
 });
 
 test("single-text commands reject locked, hidden, mixed, and stale text from another document",()=>{
-  const e=new EditorSession(doc),item=e.doc.objects.approval as TextObject;e.select(item.id);const change={...values(item),fontSize:24};
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),item=e.doc.objects.approval as TextObject;e.select(item.id);const change={...values(item),fontSize:24};
   e.setLayerLocks([item.id],true);assert(!setTextStyle(e,item,change));e.setLayerLocks([item.id],false);
   e.select(fixed.id,true);assert(!setTextStyle(e,item,change));
   e.select(item.id);e.setLayerVisibility([item.id],false);assert(!setTextStyle(e,item,change));

@@ -469,12 +469,13 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const item=current();
     results.replaceChildren();
     if(!item||!draft)return;
+    const {id}=item;
     const matches=searchCalendar(item,keyword.value,draft.day,accepted);
     let hit=matches.next();
     function more(){
       for(let i=0;i<40&&!hit.done;i++){
         const {date,line,index,key}=hit.value;
-        const b=button(line,key?()=>{if(finish())links.overview({id:item.id,key});}:()=>go(date,undefined,index));
+        const b=button(line,key?()=>{if(finish())links.overview({id,key});}:()=>go(date,undefined,index));
         const stamp=document.createElement("small");
         stamp.textContent=date;b.prepend(stamp);results.append(b);
         hit=matches.next();
@@ -544,7 +545,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   },{signal});
   for(const b of modes)b.addEventListener("click",()=>switchMode(b.dataset.mode as Mode),{signal});
   keyword.addEventListener("input",renderResults,{signal});
-  heading.addEventListener("click",()=>toggleJump(jump.hidden),{signal});
+  heading.addEventListener("click",()=>toggleJump(!!jump.hidden),{signal});
   prev.addEventListener("click",()=>go(offsetCalendarDate(draft!.day,-1)),{signal});
   next.addEventListener("click",()=>go(offsetCalendarDate(draft!.day,1)),{signal});
   find("[data-today]").addEventListener("click",()=>go(localDay()),{signal});

@@ -13,11 +13,15 @@ export type PressureSettings=Readonly<{mode:PressureMode;custom:InkPressureCurve
 export const defaultPressure:PressureSettings={mode:"linear",custom:linearPressure};
 export const selectedCurve=({mode,custom}:PressureSettings):InkPressureCurve=>mode==="custom"?custom:presets[mode];
 
+function isPressureMode(mode:unknown):mode is PressureMode{
+  return typeof mode==="string"&&(mode==="custom"||Object.hasOwn(presets,mode));
+}
+
 export function parsePressureSettings(raw:string|null):PressureSettings{
   if(!raw)return defaultPressure;
   try{
     const {mode,custom}=JSON.parse(raw);
-    if(typeof mode==="string"&&(mode==="custom"||Object.hasOwn(presets,mode))&&validPressureCurve(custom))
+    if(isPressureMode(mode)&&validPressureCurve(custom))
       return {mode,custom};
   }catch{/* Ignore unreadable settings. */}
   return defaultPressure;

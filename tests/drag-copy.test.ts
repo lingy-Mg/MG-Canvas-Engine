@@ -56,7 +56,7 @@ test("a drag copy follows the preview into a section and filters the originals b
   copyDown(e,"a");
   const pose=()=>(e.preview!.objects.get(e.preview!.ids[0]) as ShapeObject).at;
   e.move(1,point(155,2));assert.equal(pose().y,0);
-  e.move(1,point(235,9));assert.equal(pose().y,9);assert.deepEqual(e.alignmentGuides,[]);
+  e.move(1,point(235,9));assert.equal(pose().y,9);assert.deepEqual(e.alignmentGuides?.slice(),[]);
   e.move(1,point(400,10));assert.equal(pose().y,14);
   assert.deepEqual(e.alignmentGuides!.map(g=>g.targetId),["b","b"]);
   e.pointerCancelled(1);assert(!e.preview&&!e.alignmentGuides&&!e.history.past.length);

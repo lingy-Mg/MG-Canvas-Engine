@@ -250,7 +250,7 @@ export function attachmentPreview(doc:BoardDocument,id:string,child:string,avail
   const next=op?draft(doc,op,available).next:source(doc,id,available).c;
   let point:Point|undefined;
   const player=prepare(doc,next,available,(key,p)=>{if(key===child)point=p;});
-  return {duration:player.duration,sample(time:number){
+  return {duration:player.duration,sample(time:number):{frame:ReturnType<typeof player.sample>;point:Point|undefined}{
     point=undefined;
     const frame=player.sample(time,player.duration>0);
     return {frame,point};

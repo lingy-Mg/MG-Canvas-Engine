@@ -9,7 +9,7 @@ import {arrangeSelection,canArrange} from "../features/arrange.ts";
 import {captureClipboard,cutClipboardSelection,duplicateClipboardSelection,encodeClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {deleteBoardSelection,free,setConnectorEnd,setFlowNodeLabel,setWaypoint} from "../features/flow.ts";
 import {SelectionProperties} from "../features/selection-appearance.ts";
-import {resolveEndpoint} from "../core/document.ts";
+import {resolveEndpoint,isImageAsset} from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {moveObjects,movePatches,planMove} from "../session/transform.ts";
 import {addDownstream} from "../features/flow-keyboard.ts";
@@ -26,6 +26,7 @@ function changed(o:BoardObject):BoardObject{
     case "ink":case "text":return {...o,color:"#324865"};
     case "image":return {...o,rotation:.25};
     case "mindmap":return {...o,origin:{x:o.origin.x+15,y:o.origin.y}};
+    default:assert.fail("Unexpected fixture kind: "+o.kind);
   }
 }
 test("workspace locks protect every object kind through the publish boundary and leave v5 bytes, dirty and history alone",()=>{
@@ -38,7 +39,8 @@ test("workspace locks protect every object kind through the publish boundary and
     assert(!e.commitEdit({label:"locked",patches:[{op:"putObject",value:changed(e.doc.objects[id])}]},e.generation));
     assert.equal(e.history,h);
   }
-  assert(!e.commitEdit({label:"asset",patches:[{op:"putAsset",value:{...e.doc.assets["asset-1"],pixelWidth:16}}]},e.generation));
+  const asset=e.doc.assets["asset-1"];assert(isImageAsset(asset));
+  assert(!e.commitEdit({label:"asset",patches:[{op:"putAsset",value:{...asset,pixelWidth:16}}]},e.generation));
   assert.equal(e.history,h);e.open(data.document,true);assert(!e.dirty);assert(ids.every(id=>!e.isLocked(id)));assert.equal(packet(e),bytes);
 });
 test("mixed selection rejects moves, properties, align, restack and delete as an atomic operation",()=>{
@@ -122,7 +124,7 @@ test("after a clipboard write starts, changing locks invalidates deletion even i
 });
 test("mouse and touch never create a locked drag/resize preview, with valid second-touch camera takeover",()=>{
   const e=init(),h=e.history;e.select("standalone");e.setLayerLocks(["standalone"],true);
-  e.down(1,"mouse",{x:360,y:52},"standalone",false,false,{id:"standalone",corner:"se"});e.move(1,{x:390,y:83});
+  e.down(1,"mouse",{x:360,y:52},"standalone",false,false,{id:"standalone",corner:"se",lockRatio:false});e.move(1,{x:390,y:83});
   assert(!e.preview);assert(!e.setLayerLocks(["standalone"],false));e.up(1,{x:395,y:83});assert.equal(e.history,h);assert.equal(e.selection,"standalone");
   e.down(2,"touch",{x:360,y:52},"standalone",false);e.down(3,"touch",{x:410,y:52},"standalone",false);e.move(3,{x:470,y:52});
   assert(e.camera.zoom>1);e.pointerCancelled(2);e.up(3,{x:470,y:52});assert(!e.preview&&!e.busy);assert.equal(e.history,h);

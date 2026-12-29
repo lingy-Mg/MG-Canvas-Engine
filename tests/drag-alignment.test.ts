@@ -217,7 +217,7 @@ test("only the intersection of the current group and the current frame can affec
   assert.deepEqual(preview(),p(220,373));
   assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="alignment"&&[g.targetId,g.count]),[["b",2],["b",2]]);
   e.setMoveCenterSnap(true);assert.deepEqual(e.alignmentGuides?.map(g=>g.targetId),["b"]);
-  e.setMoveBypass(true);assert.deepEqual(preview(),p(216,373));assert.deepEqual(e.alignmentGuides,[]);
+  e.setMoveBypass(true);assert.deepEqual(preview(),p(216,373));assert.deepEqual(e.alignmentGuides?.slice(),[]);
   e.up(1,end);assert.deepEqual((e.doc.objects.c as ShapeObject).at,p(220,373));e.undo();assert.equal(e.doc,original);
   assert(e.leaveGroup());assert.equal(e.editingGroup,"outer");
   e.select("a");e.down(2,"mouse",p(250,30),"a",false);e.move(2,p(246,114));
@@ -249,7 +249,7 @@ test("size guides exclude other regions and other groups and release when the re
   const narrow=framed([frame("frame",0,0,687,600),c,{...local,at:p(400,120)}]);
   const align=new SceneProjection(narrow).prepareResize("c",view,1);
   const next=align.resolve(c,"e",p(65,0),false);
-  assert(next?.kind==="shape");assert.equal(next.width,245);assert.deepEqual(align.guides,[]);
+  assert(next?.kind==="shape");assert.equal(next.width,245);assert.deepEqual(align.guides?.slice(),[]);
   const diagonal=align.resolve(c,"se",p(65,49),false);
   assert(diagonal?.kind==="shape");assert.deepEqual([diagonal.width,diagonal.height],[245,154]);
   assert.deepEqual(align.guides.map(g=>g.axis),["y"]);
@@ -534,7 +534,8 @@ test("ordinary snapped group move uses one preview and one history frame for nod
   assert.equal(e.history.past.length,0);assert.equal(encode(e.doc),old);assert.equal(e.alignmentGuides!.length,2);
   const expect=moveObjects(planMove(e.doc,["a","b"]),p(50,24));assert.deepEqual(e.preview!.objects,expect);
   const projected=buildScene(e.doc,e.preview),cross=projected.find(g=>g.id==="cross")!;
-  assert.deepEqual((cross.items[0] as {points:Point[]}).points[0],p(220,109));
+  const route=cross.items[0];assert(route.kind==="path");
+  assert.deepEqual(route.points[0],p(220,109));
   e.up(9,end);assert.equal(e.history.past.length,1);assert(!e.alignmentGuides?.length);
   const after=e.doc;assert.deepEqual((after.objects.a as ShapeObject).at,p(90,94));assert.deepEqual((after.objects.b as ShapeObject).at,p(180,94));
   const internal=after.objects.internal as Connector,external=after.objects.cross as Connector;

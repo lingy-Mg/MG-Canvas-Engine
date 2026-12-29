@@ -1,5 +1,5 @@
 import {localized,optionLabel,tr} from "../i18n.ts";
-import React,{useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
+import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import type {ButtonHTMLAttributes,CSSProperties,HTMLAttributes,ReactNode} from "react";
 import {isLocalFontName,textFamilies} from "../../core/text-style.ts";
 import type {TextFamily} from "../../core/text-style.ts";

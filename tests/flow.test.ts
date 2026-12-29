@@ -297,7 +297,7 @@ test("a blank start supports two taps without adding a node, even with snapping 
   assert(flow.down(1,"touch",screen(a)));assert(flow.up(1,screen(a)));assert(flow.pending);
   assert(flow.down(2,"touch",screen(b)));
   const preview=flow.decor();assert(preview.draft?.some(q=>q.x!==a.x));
-  assert(preview.draft.every(q=>q.y>=a.y&&q.y<=b.y));
+  assert(preview.draft?.every(q=>q.y>=a.y&&q.y<=b.y));
   assert(flow.up(2,screen(b)));assert(!flow.drop);
   const edge=lineAt(editor,editor.selection!);
   assert.deepEqual([edge.from,edge.to],[free(a),free(b)]);

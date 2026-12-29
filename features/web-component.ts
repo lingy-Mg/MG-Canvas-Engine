@@ -6,7 +6,7 @@ import {htmlPath,maxWebFiles,webPath,type WebFile,type WebSource} from "../core/
 import type {EditorSession} from "../session/editor.ts";
 import {MAX_TOTAL_ASSET_BYTES,releaseObjectAssets,type AssetVault} from "./image-assets.ts";
 
-export type WebObject=AttachmentObject&{web:WebSource};
+export type WebObject=Extract<AttachmentObject,{assetId:string}>&{web:WebSource};
 export const isWeb=(item:BoardObject|undefined):item is WebObject=>item?.kind==="attachment"&&!!item.web;
 export const webSize={width:640,height:450};
 export type WebResource=WebFile|Readonly<{path:string;bytes:Uint8Array}>;

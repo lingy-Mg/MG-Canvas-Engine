@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {createHistory,diffDocuments,dispatch,redo,undo} from "../core/history.ts";
+import {createHistory,isValidatedHistoryDocument,diffDocuments,dispatch,redo,undo} from "../core/history.ts";
 import type {History,HistoryResult,Patch} from "../core/history.ts";
 import {assertDocument,DocumentValidationError,resolveEndpoint,prepareGeometryCopy,discardGeometryCopy} from "../core/document.ts";
 import {prepareConnections,incident} from "../core/connection-index.ts";
@@ -42,6 +42,7 @@ test("large geometry batches use a single immutable snapshot even on interrupted
   for(const _ of edges){}
   assert.equal(links,incident(h.doc));
   for(const mode of ["ready","interrupted","discard"]){
+    assert(isValidatedHistoryDocument(h.doc));
     const draft=prepareGeometryCopy(h.doc);
     assert(!draft.next().done);
     if(mode==="ready")for(const _ of draft){}

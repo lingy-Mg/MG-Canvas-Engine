@@ -1,3 +1,4 @@
+import {blobBytes} from "../platform/blob.ts";
 import {isImageAsset,type ImageAsset} from "../core/document.ts";
 import {inspectImage,type AssetPayload} from "../features/image-assets.ts";
 import {tr} from "./i18n.ts";
@@ -179,7 +180,7 @@ export class PrintImages{
     const data=this.read(id);
     if(!data||!isImageAsset(data.meta))throw Error(tr("找不到所选图片的原始数据。"));
     const {meta,bytes}=data;
-    let blob=new Blob([bytes as Uint8Array<ArrayBuffer>],{type:meta.mime});
+    let blob=new Blob([blobBytes(bytes)],{type:meta.mime});
     const reserve=(n:number)=>{
       this.pixels+=n;
       if(this.pixels>64_000_000)throw Error(tr("本批图片过大，请减少每批页数或缩小打印范围。"));

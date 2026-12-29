@@ -189,7 +189,7 @@ function guest(files:Record<string,string>,address:string,redirect:string,delay:
     return nativeFetch(input,options);
   };
   const open=XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open=function(method:string,url:string|URL,async=true,user?:string,password?:string){
+  XMLHttpRequest.prototype.open=function(method:string,url:string|URL,async:boolean=true,user?:string,password?:string){
     open.call(this,method,resolve(String(url))??url,async,user,password);
   };
   for(const proto of [HTMLImageElement.prototype,HTMLMediaElement.prototype,HTMLSourceElement.prototype,HTMLScriptElement.prototype]){

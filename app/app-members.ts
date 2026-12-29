@@ -67,7 +67,7 @@ export function memberPreview(doc:BoardDocument,id:string,ids:string[],locate:(i
       query.oninput=()=>populate();filters.onchange=()=>populate();
       canvas.onclick=e=>{
         const r=canvas.getBoundingClientRect();
-        const key=hitTest(scene,{x:((e.clientX-r.left)*w/r.width-offset.x)/zoom,y:((e.clientY-r.top)*h/r.height-offset.y)/zoom},2/zoom,zoom);
+        const key=hitTest(scene,{x:((e.clientX-r.left)*w/r.width-offset.x)/zoom,y:((e.clientY-r.top)*h/r.height-offset.y)/zoom},2/zoom);
         if(key&&byId.has(key)){
           if(!items.has(key)){query.value="";filters.value="all";limit=members.findIndex(m=>m.id===key)+1;populate(false);}
           focus(key);items.get(key)?.scrollIntoView({block:"nearest"});

@@ -2,7 +2,9 @@
 import {library,fromLibrary,isExtra} from "../features/component-library.ts";
 import {layoutsFor,variantHeight} from "../features/component-variants.ts";
 import {skins} from "../features/components.ts";
-const ops=[],all=library.filter(isExtra);
+/** @type {Array<{op:"control",id:string,config:unknown} | {op:"create"|"update"}>} */
+const ops=[];
+const all=library.filter(isExtra);
 const perColumn=[
   e=>["输入","日期时间"].includes(e.category),
   e=>["选择","导航"].includes(e.category),

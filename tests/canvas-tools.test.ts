@@ -12,6 +12,7 @@ import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from ".
 import {shapePreset} from "../features/flow.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {animatedGif} from "./fixtures/images.ts";
+import {record,rows} from "./fixtures/tool-result.ts";
 import {canvasToolDefinitions,type ToolSchema} from "../platform/canvas-tools.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import type {BlockReason} from "../platform/live-commands.ts";
@@ -96,6 +97,15 @@ test("live mind-map creation, layout edits and branch overrides offer the same t
   assert.ok(saved.kind==="mindmap"&&saved.layout==="timeline"&&saved.topics.a.branchStructure?.layout==="timeline");
 });
 
+function errorMessage(reply:Record<string,unknown>){
+  assert.ok(typeof reply.message==="string");
+  return reply.message;
+}
+
+function trialFrames(plan:Record<string,unknown>){
+  return rows(rows(plan.scriptTrials)[0].frames);
+}
+
 const runtimeExample=(name:string)=>JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/runtime-"+name+".json",import.meta.url),"utf8"));
 test("a short MCP patch changes one anchor, preserves the source and is guarded by line, revision and undo",async()=>{
   const b=board();
@@ -104,12 +114,12 @@ test("a short MCP patch changes one anchor, preserves the source and is guarded 
   const baseRevision=b.revision(),script=b.editor.doc.objects.run.interaction!.script;
   const inspect={op:"inspectAttachments",id:"run",child:"flag"};
   const query=await b.call("canvas_plan",{baseRevision,operations:[inspect],brief:true});
-  const link=query.appReports[0].attachments[0];
-  assert.ok(link.editable&&link.line>0);
+  const [link]=rows(rows(query.appReports)[0].attachments);
+  assert.ok(link.editable&&typeof link.line==="number"&&link.line>0);
   assert.equal(link.anchorX,2);
   const edit={op:"editAttachment",id:"run",child:"flag",line:link.line,anchorX:7};
   const plan=await b.call("canvas_plan",{baseRevision,operations:[edit,inspect],brief:true,retain:true});
-  assert.equal(plan.appReports[1].attachments[0].anchorX,7);
+  assert.equal(rows(rows(plan.appReports)[1].attachments)[0].anchorX,7);
   assert.equal(b.editor.doc.objects.run.interaction!.script,script);
   for(const op of [{...edit,line:link.line+1},{...edit,anchorX:100001},{...edit,remove:true},{...edit,child:"run"}])
     await b.call("canvas_plan",{baseRevision,operations:[op]},"INVALID");
@@ -122,19 +132,20 @@ test("a short MCP patch changes one anchor, preserves the source and is guarded 
 test("app trials replay native controls and validate saves without writing, activating or retaining anything",async()=>{
   const b=board();
   const discovered=await b.call("canvas_read",{detail:"status",ops:["previewScript"],script:"app"});
-  assert.ok(discovered.schemas.previewScript.properties.steps&&discovered.script["app.save"]);
+  const properties=record(discovered.schemas,"previewScript","properties");
+  assert.ok(properties.steps&&record(discovered.script)["app.save"]);
   await b.call("canvas_edit",batch(b.revision(),"example",runtimeExample("ops")));
   const baseRevision=b.revision(),original=b.editor.doc;
   const plan={baseRevision,trialsOnly:true,operations:runtimeExample("replay")};
   const trial=await b.call("canvas_plan",plan);
   assert.equal(trial.dryRun,true);assert.equal(trial.changed,false);
   assert.ok(!("before" in trial)&&!("after" in trial)&&!("planId" in trial));
-  const [result]=trial.scriptTrials;
+  const [result]=rows(trial.scriptTrials),frames=rows(result.frames);
   assert.equal(result.writes,0);assert.equal(result.plannedWrites,1);
-  assert.deepEqual(result.frames.map(f=>f.state.count),[0,1,5,5,0]);
-  assert.equal(result.frames[2].event,"qty");assert.equal(result.frames[3].watch.record.text,"未提交");
-  assert.equal(result.frames[4].watch.publish.disabled,true);
-  assert.equal(discovered.schemas.previewScript.properties.checksOnly.type,"boolean");
+  assert.deepEqual(frames.map(f=>record(f.state).count),[0,1,5,5,0]);
+  assert.equal(frames[2].event,"qty");assert.equal(record(frames[3].watch,"record").text,"未提交");
+  assert.equal(record(frames[4].watch,"publish").disabled,true);
+  assert.equal(record(properties.checksOnly).type,"boolean");
   const compact={op:"previewScript",id:"counter",checksOnly:true,steps:plan.operations[0].steps};
   const checks=(await b.call("canvas_plan",{...plan,operations:[compact]})).scriptTrials;
   assert.deepEqual(checks,[{id:"counter",added:0,updated:0,removed:0,writes:0,plannedWrites:1,checkedSteps:5}]);
@@ -142,10 +153,10 @@ test("app trials replay native controls and validate saves without writing, acti
     {...compact,checksOnly:"true"}])await b.call("canvas_plan",{...plan,operations:[operation]},"INVALID");
   const broken={...compact,steps:[{event:"press"},{event:"press",expect:{state:{count:7}}}]};
   const failure=await b.call("canvas_plan",{...plan,operations:[broken]},"INVALID");
-  assert.match(failure.message,/steps\[1\].*state.count.*预期 7.*实际 2/);
+  assert.match(errorMessage(failure),/steps\[1\].*state.count.*预期 7.*实际 2/);
   const replay=(steps:unknown[])=>({...plan,operations:[{op:"previewScript",id:"counter",steps}]});
   const mismatch=await b.call("canvas_plan",replay([{event:"press"},{event:"press",expect:{state:{count:1}}}]),"INVALID");
-  assert.match(mismatch.message,/steps\[1\].*state.count/);
+  assert.match(errorMessage(mismatch),/steps\[1\].*state.count/);
   for(const request of [replay([{event:"publish"}]),replay([{event:"qty",value:"8"}]),replay([{event:"missing"}]),
     replay([{time:1}]),replay([{event:"press",bogus:true}]),replay([{playing:true}]),replay([{value:"5"}]),
     {...plan,retain:true},{...plan,operations:[node("intruder")]},{...plan,operations:Array(9).fill(plan.operations[0])}])
@@ -177,20 +188,21 @@ if event.playing { frame.text(mark,"播放") } else { frame.text(mark,"暂停") 
   ]};
   const dry={baseRevision:b.revision(),trialsOnly:true};
   const result=await b.call("canvas_plan",{...dry,operations:[check]});
-  const frames=result.scriptTrials[0].frames;
+  const frames=trialFrames(result);
   assert.equal(frames[3].time,0);assert.equal(frames[3].event,"reset");
-  assert.deepEqual(Object.keys(frames[1].watch),["mark","qty","badge"]);
+  assert.deepEqual(Object.keys(record(frames[1].watch)),["mark","qty","badge"]);
   const partial=await b.call("canvas_plan",{...dry,operations:[{...check,watch:["item"]}]},"INVALID");
-  assert.match(partial.message,/单元格/);
+  assert.match(errorMessage(partial),/单元格/);
   const legacy={op:"configureScript",id:"counter",config:{...owner.config,script:"timeline(4) frame.move(mark, event.time * 10, 0)"}};
   await b.call("canvas_edit",batch(b.revision(),"legacy",[legacy]));
   const trial={op:"previewScript",id:"counter",watch:["mark"]};
   const plan={baseRevision:b.revision(),trialsOnly:true,operations:[trial]};
   const old=await b.call("canvas_plan",plan);
-  assert.deepEqual(old.scriptTrials[0].frames.map(f=>f.watch.mark.x),[472,492,512]);
+  assert.deepEqual(trialFrames(old).map(f=>record(f.watch,"mark").x),[472,492,512]);
   const brief=await b.call("canvas_plan",{...plan,operations:[{op:"previewScript",id:"counter",checksOnly:true,
     steps:[{time:2,expect:{objects:{mark:{x:492}}}}]}]});
-  assert.equal(brief.scriptTrials[0].checkedSteps,1);assert.ok(!("frames" in brief.scriptTrials[0]));
+  const [summary]=rows(brief.scriptTrials);
+  assert.equal(summary.checkedSteps,1);assert.ok(!("frames" in summary));
   await b.call("canvas_plan",{...plan,operations:[check]},"INVALID");
 });
 
@@ -200,30 +212,31 @@ test("library, auto placement, member report and layout stage and undo as one li
   const operations=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/library-app.json",import.meta.url),"utf8"));
   const plan=await b.call("canvas_plan",{baseRevision:rev,retain:true,brief:true,operations});
   assert.equal(b.editor.doc.scriptLibrary,undefined);
-  assert.equal(plan.scriptTrials[0].checkedSteps,1);
-  const [layout,library,check]=plan.appReports;
+  assert.equal(rows(plan.scriptTrials)[0].checkedSteps,1);
+  const [layout,library,check]=rows(plan.appReports),[module]=rows(library.modules);
   assert.equal(layout.columns,2);
-  assert.equal(library.modules[0].userCount,2);
-  assert.equal(library.modules[0].source,undefined);
+  assert.equal(module.userCount,2);
+  assert.equal(module.source,undefined);
   assert.deepEqual(check.libraries,["pricing"]);
   assert.equal(check.memberCount,2);
   assert.deepEqual(check.members,[]);
-  assert.equal(check.compatibility.valid,true);
+  assert.equal(record(check.compatibility).valid,true);
   const saved=await b.call("canvas_edit",{baseRevision:rev,operationId:"lib",planId:plan.planId,brief:true});
   assert.deepEqual(saved.appReports,plan.appReports);
   const current=b.revision();
   assert.equal(b.editor.doc.order.length,4);
   const member=await b.call("canvas_plan",{baseRevision:current,operations:[{op:"inspectApp",id:"second",query:"out"},
     {op:"inspectLibrary",name:"pricing",includeSource:true}]});
-  assert.equal(member.results[0].members[0].id,plan.appCopies[0].mapping.amount);
-  assert.equal(member.results[1].modules[0].source,"fn total(n) = n * 12");
+  const [app,sourceDetails]=rows(member.results);
+  assert.equal(rows(app.members)[0].id,record(rows(plan.appCopies)[0].mapping).amount);
+  assert.equal(rows(sourceDetails.modules)[0].source,"fn total(n) = n * 12");
   const d=b.editor.doc,source=d.objects.second;
   const legacy=board({document:{...d,objects:{...d.objects,second:{...source,
     interaction:{...source.interaction!,script:"instance(base)",aliases:{...source.interaction!.aliases,base:{id:"counter"}},parameters:{step:"手填",stepLocal:13}}}}},assets:[]});
   const old=legacy.revision();
   await legacy.call("canvas_edit",batch(old,"type-unsafe",[{op:"syncAppParameters",id:"second"}]),"INVALID");
   const fixed=await legacy.call("canvas_edit",batch(old,"type-backup",[{op:"syncAppParameters",id:"second",repairTypes:true}]));
-  assert.equal(fixed.results[0].backups[0].backup,"stepLocal2");
+  assert.equal(rows(rows(fixed.results)[0].backups)[0].backup,"stepLocal2");
   assert.deepEqual(legacy.editor.doc.objects.second.interaction!.parameters,{step:1,stepLocal:13,stepLocal2:"手填"});
   await b.call("canvas_edit",batch(current,"bad-module",[{op:"removeModule",name:"pricing"}]),"INVALID");
   assert.equal(b.revision(),current);
@@ -234,17 +247,19 @@ test("library, auto placement, member report and layout stage and undo as one li
 test("instantiateApp stages deterministic local groups, retains mapping and previews new members before one undo",async()=>{
   const b=board(),ops=reusableExample();
   const discovery=await b.call("canvas_read",{detail:"status",ops:["instantiateApp"],script:"app"});
-  assert.ok(discovery.script["app.use"]&&discovery.script["app.instance"]&&discovery.schemas.instantiateApp.properties.linked);
+  const script=record(discovery.script);
+  assert.ok(script["app.use"]&&script["app.instance"]&&record(discovery.schemas,"instantiateApp","properties").linked);
   await b.call("canvas_edit",batch(b.revision(),"source",[...ops.slice(0,3),node("extra",0,234),
     {op:"groupObjects",groupId:"original",members:["result","counter"]}]));
   const baseRevision=b.revision(),initial=b.editor.doc;
   const operations=[{...ops[3],members:["extra"]},ops[6]];
   const plan=await b.call("canvas_plan",{baseRevision,operations,retain:true,brief:true});
   assert.equal(b.editor.doc,initial);assert.equal(plan.copyCount,1);
-  const copy=plan.appCopies[0];
-  assert.equal(copy.mapping.counter,"second");assert.ok(copy.mapping.extra&&copy.mapping.result);
-  assert.ok(!copy.mapping.rules);assert.deepEqual(copy.groupIds,[copy.group]);assert.notEqual(copy.group,"original");
-  assert.equal(plan.scriptTrials[0].checkedSteps,1);
+  const [copy]=rows(plan.appCopies),mapping=record(copy.mapping);
+  assert.ok(typeof copy.group==="string");
+  assert.equal(mapping.counter,"second");assert.ok(mapping.extra&&mapping.result);
+  assert.ok(!mapping.rules);assert.deepEqual(copy.groupIds,[copy.group]);assert.notEqual(copy.group,"original");
+  assert.equal(rows(plan.scriptTrials)[0].checkedSteps,1);
   const request={baseRevision,operationId:"apply-copy",planId:plan.planId,brief:true};
   const edit=await b.call("canvas_edit",request);
   assert.deepEqual(edit.appCopies,plan.appCopies);
@@ -252,9 +267,11 @@ test("instantiateApp stages deterministic local groups, retains mapping and prev
   const doc=b.editor.doc;
   assert.equal(doc.order.length,initial.order.length+3);
   assert.deepEqual(doc.flowGroups!.members.original,initial.flowGroups!.members.original);
-  assert.deepEqual(doc.flowGroups!.members[copy.group],[copy.mapping.result,"second"]);
-  assert.deepEqual(doc.objects.second.at,{x:472,y:88});
-  assert.equal(doc.objects.second.interaction.aliases.output.id,copy.mapping.result);
+  assert.deepEqual(doc.flowGroups!.members[copy.group],[mapping.result,"second"]);
+  const second=doc.objects.second;
+  assert.ok(second.kind==="shape"&&second.interaction?.aliases);
+  assert.deepEqual(second.at,{x:472,y:88});
+  assert.equal(second.interaction.aliases.output.id,mapping.result);
   await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{...ops[6],group:"original"}]},"CONFLICT");
   await b.call("canvas_history",{baseRevision:b.revision(),operationId:"undo-copy",action:"undo"});
   assert.deepEqual(b.editor.doc,initial);
@@ -275,7 +292,7 @@ test("linked application code follows provider changes but retains local values 
   const legacy={...ops[2],id:"second",x:472,config:{...ops[2].config,script:"instance(base)",
     aliases:{base:{id:"counter"},output:{id:"resultB"}},parameters:{step:2}}};
   await b.call("canvas_edit",batch(b.revision(),"apps",[...ops.slice(0,3),{...ops[1],id:"resultB",x:472},legacy,...ops.slice(4)]));
-  const read=async(id:string)=> (await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{op:"inspectInteraction",id}]})).results[0];
+  const read=async(id:string)=>rows((await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{op:"inspectInteraction",id}]})).results)[0];
   assert.deepEqual((await read("second")).dependencies,["counter","rules"]);
   assert.equal((await read("third")).dependencies,undefined);
   const source=ops[0].config;
@@ -283,11 +300,11 @@ test("linked application code follows provider changes but retains local values 
     config:{...source,script:source.script.replace("count + n","count + n + 3")}}]));
   const trials=["counter","second","third"].map(id=>({op:"previewScript",id,steps:[{event:"press"}]}));
   const replay=await b.call("canvas_plan",{baseRevision:b.revision(),operations:trials,trialsOnly:true});
-  assert.deepEqual(replay.scriptTrials.map(t=>t.frames[0].state.count),[4,5,3]);
+  assert.deepEqual(rows(replay.scriptTrials).map(t=>record(rows(t.frames)[0].state).count),[4,5,3]);
   const before=b.editor.doc,baseRevision=b.revision();
   const circular={op:"configureScript",id:"rules",config:{...source,aliases:{loop:{id:"counter"}},script:"app() use loop state count = 0"}};
   const receipt=await b.call("canvas_edit",batch(baseRevision,"bad-cycle",[node("temporary"),circular]),"INVALID");
-  assert.match(receipt.message,/循环/);
+  assert.match(errorMessage(receipt),/循环/);
   await b.call("canvas_plan",{baseRevision,operations:[{op:"rebindInteraction",id:"counter",slot:"alias.common",target:{id:"counter"}}]},"INVALID");
   for(const change of [{parameters:{step:"3"}},{parameters:{missing:2}},{members:["absent"]},{members:["result","result"]},{x:0.5}]){
     const bad={...ops[3],newId:"another",...change};
@@ -296,7 +313,7 @@ test("linked application code follows provider changes but retains local values 
   assert.equal(b.editor.doc,before);assert.equal(b.revision(),baseRevision);
   await b.call("canvas_edit",batch(baseRevision,"lock-library",[{op:"setLocked",ids:["rules"],locked:true}]));
   const blocked=await read("second");
-  assert.equal(blocked.valid,false);assert.match(blocked.issues.join(" "),/锁定/);
+  assert.equal(blocked.valid,false);assert.ok(Array.isArray(blocked.issues));assert.match(blocked.issues.join(" "),/锁定/);
   await b.call("canvas_plan",{baseRevision:b.revision(),operations:[trials[1]],trialsOnly:true},"INVALID");
   await b.call("canvas_plan",{baseRevision:b.revision(),operations:[{...ops[3],newId:"blocked"}]},"INVALID");
   await b.call("canvas_plan",{baseRevision:b.revision(),operations:[trials[2]],trialsOnly:true});
@@ -305,7 +322,7 @@ test("linked application code follows provider changes but retains local values 
   await b.call("canvas_edit",batch(b.revision(),"detach-source",[{op:"configureScript",id:"counter",config:detached}]));
   assert.equal(b.editor.doc.objects.counter.interaction?.aliases?.common,undefined);
   const next=await b.call("canvas_plan",{baseRevision:b.revision(),operations:[trials[1]],trialsOnly:true});
-  assert.equal(next.scriptTrials[0].frames[0].state.count,8);
+  assert.equal(record(trialFrames(next)[0].state).count,8);
 });
 
 test("explicit @aliases select the instance's own controls even when a source object ID is identical",async()=>{
@@ -318,9 +335,9 @@ test("explicit @aliases select the instance's own controls even when a source ob
       {event:"@publish",expect:{plannedWrites:1}},
       {event:"@clear",expect:{state:{count:0}}}
     ]};
-  const frame=(await b.call("canvas_plan",{...plan,operations:[trial]})).scriptTrials[0].frames[0];
-  assert.equal(frame.watch["@meter"].value,60);assert.equal(frame.watch.meter.value,"0");
-  assert.equal(frame.watch["@qty"].value,"3");assert.equal(frame.event,"qty");
+  const [frame]=trialFrames(await b.call("canvas_plan",{...plan,operations:[trial]}));
+  assert.equal(record(frame.watch,"@meter").value,60);assert.equal(record(frame.watch,"meter").value,"0");
+  assert.equal(record(frame.watch,"@qty").value,"3");assert.equal(frame.event,"qty");
   for(const event of ["@unknown","@meter","@press","@@qty"]){
     await b.call("canvas_plan",{...plan,operations:[{...trial,steps:[{event}]}]},"INVALID");
   }
@@ -336,18 +353,20 @@ test("runtime is paged live state, never the last preview or a saved document va
   await b.call("canvas_edit",batch(b.revision(),"example",runtimeExample("ops")));
   const baseRevision=b.revision(),query={detail:"runtime",baseRevision};
   const first=await b.call("canvas_read",{...query,limit:1});
-  assert.equal(first.nextOffset,1);assert.equal(first.instances[0].state.count,7);
-  assert.equal(first.instances[0].trace.length,8);assert.equal(first.instances[0].trace[0].time,2);
-  assert.ok(!("changes" in first.instances[0].trace[0]));
-  const second=(await b.call("canvas_read",{...query,offset:1,trace:true})).instances[0];
+  const [instance]=rows(first.instances),trace=rows(instance.trace);
+  assert.equal(first.nextOffset,1);assert.equal(record(instance.state).count,7);
+  assert.equal(trace.length,8);assert.equal(trace[0].time,2);
+  assert.ok(!("changes" in trace[0]));
+  const [second]=rows((await b.call("canvas_read",{...query,offset:1,trace:true})).instances);
   assert.equal(second.id,"clear");assert.equal(second.redacted,true);assert.deepEqual(second.state,{});
   assert.deepEqual(second.trace,[]);
   count++;
   const last=await b.call("canvas_read",{...query,ids:["counter"],fields:["count"],trace:false});
-  assert.equal(last.instances.length,1);assert.equal(last.instances[0].state.count,8);
-  assert.ok(!("trace" in last.instances[0]));assert.deepEqual(last.instances[0].state,{count:8});
-  const detailed=(await b.call("canvas_read",{...query,trace:true,limit:1})).instances[0];
-  assert.deepEqual(detailed.trace[0].changes,[{name:"count",line:4,sourceId:"rules"}]);
+  const instances=rows(last.instances);
+  assert.equal(instances.length,1);assert.equal(record(instances[0].state).count,8);
+  assert.ok(!("trace" in instances[0]));assert.deepEqual(instances[0].state,{count:8});
+  const [detailed]=rows((await b.call("canvas_read",{...query,trace:true,limit:1})).instances);
+  assert.deepEqual(rows(detailed.trace)[0].changes,[{name:"count",line:4,sourceId:"rules"}]);
   await b.call("canvas_read",{...query,fields:[]},"INVALID");
   await b.call("canvas_read",{detail:"context",trace:true},"INVALID");
   await b.call("canvas_read",{...query,ids:["missing"]},"NOT_FOUND");

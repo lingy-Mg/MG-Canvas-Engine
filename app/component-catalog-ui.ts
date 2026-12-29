@@ -1,3 +1,4 @@
+import {blobBytes} from "../platform/blob.ts";
 import {tr} from "./i18n.ts";
 import type {Host} from "./interaction-ui.ts";
 import {allocateId} from "../core/id.ts";
@@ -46,7 +47,7 @@ async function renderThumbnail(host:Host,def:ComponentDefinition){
       const payload=vault.get(meta.id);
       if(!payload)continue;
       try{
-        const image=await createImageBitmap(new Blob([payload.bytes],{type:meta.mime}),
+        const image=await createImageBitmap(new Blob([blobBytes(payload.bytes)],{type:meta.mime}),
           {resizeWidth:Math.min(meta.pixelWidth,w),resizeHeight:Math.min(meta.pixelHeight,h)});
         images.set(meta.id,image);
       }catch{/* The renderer provides a file placeholder for unavailable decoders. */}

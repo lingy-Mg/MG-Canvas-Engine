@@ -65,7 +65,7 @@ function markedRange(row:CardBlock,r:MarkdownRange){
   return {start,end};
 }
 export function markdownState(source:string,r:MarkdownRange){
-  const rows=covered(parsed(source),r),first=rows[0],block=first&&rows.every(b=>style(b)===style(first))?style(first):"mixed";
+  const rows=covered(parsed(source),r),first=rows[0],block=first&&rows.every(b=>style(b)===style(first))?style(first):"mixed" as const;
   const inline=rows.flatMap(b=>chars(b,r)),selected=inline.filter(run=>!run.code&&!run.math&&/\S/.test(run.text.slice(Math.max(0,r.start-run.at!),r.end-run.at!)));
   const canMark=r.start<r.end&&selected.length>0;
   const on=(key:Emphasis)=>canMark&&selected.every(run=>run[key]);

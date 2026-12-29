@@ -97,8 +97,9 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
           return fail("time 必须在 0 至 "+player.duration+" 秒内");
         time=step.time;
       }
-      let playing=step.playing===undefined?player.duration>0:step.playing;
-      if(typeof playing!=="boolean"||playing&&!player.duration)return fail("playing 必须是布尔值，且无时钟应用不能播放");
+      const requested=step.playing===undefined?player.duration>0:step.playing;
+      if(typeof requested!=="boolean"||requested&&!player.duration)return fail("playing 必须是布尔值，且无时钟应用不能播放");
+      let playing=requested;
       if(value!==undefined&&(event===undefined||typeof value!=="string"||value.length>12000))return fail("value 需要事件和不超过 12000 字符的字符串");
       let count=0,trace:Record<string,unknown>|undefined;
       if(event!==undefined){

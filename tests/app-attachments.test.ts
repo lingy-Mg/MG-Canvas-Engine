@@ -12,7 +12,7 @@ const item=(id:string,x:number,y:number):ShapeObject=>
   ({...shapePreset("process",{x,y},id),at:{x,y},width:80,height:40,label:id});
 const board=(script="app(8)\nframe.pose(body, 10, 20, 2, 90)"):BoardDocument=>{
   const run={...item("run",5,5),interaction:{version:2,kind:"button",command:"script",script,
-    aliases:{body:{id:"body"},mark:{id:"mark"}}}};
+    aliases:{body:{id:"body"},mark:{id:"mark"}}}} as const;
   return {schemaVersion:10,id:"attach",theme:"paper",assets:{},order:["run","body","mark","tag","tip"],
     objects:{run,body:item("body",100,200),mark:item("mark",250,100),tag:item("tag",800,310),tip:item("tip",130,190)}};
 };

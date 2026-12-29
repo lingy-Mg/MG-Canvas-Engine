@@ -8,7 +8,7 @@ import {boardPreferences,readPreferences} from "../platform/obsidian/board-prefe
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
-import {encodeProject} from "../platform/project.ts";
+import {encodeProject,type ProjectPackage} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import type {FromBoard,ToBoard} from "../platform/obsidian/protocol.ts";
 import {rescueReport} from "../platform/obsidian/protocol.ts";
@@ -16,6 +16,7 @@ import type {RescueIssue} from "../core/document-rescue.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const raw=Uint8Array.of(0,1,255);
+const issues=(initial:ProjectPackage)=>initial.rescueIssues;
 test("Obsidian stores only workspace preferences, independently per vault, without echoing remote writes",()=>{
   const key="mg-canvas:workspace-grid-snap",messages:FromBoard[]=[];
   const initial={[key]:"on","mg-canvas:desktop-layout":"desktop",theme:"dark",autosave:3000,"__proto__":null};
@@ -85,17 +86,17 @@ test("Obsidian repairs once, protects the old target and only passes diagnostics
   assert.equal(new TextDecoder().decode(data),json);
 
   const editable=await connect(t.signal,copy.data,false,"lite",copy.rescueIssues);
-  assert.deepEqual(editable.board.initial.rescueIssues,copy.rescueIssues);
+  assert.deepEqual(issues(editable.board.initial),copy.rescueIssues);
   editable.send({type:"snapshot",id:2,flush:true});
   assert.deepEqual(await editable.next(),{type:"changed",revision:1});
   const save=await editable.next();
   assert(save.type==="snapshot"&&save.revision===1);
   const opened=await connect(t.signal,save.data);
-  assert.equal(opened.board.initial.rescueIssues,undefined);
+  assert.equal(issues(opened.board.initial),undefined);
   assert.equal(opened.board.initial.document.order.length,3);
   const bad=[{path:"test",reason:"bad",objectId:{} as string}];
   const untrusted=await connect(t.signal,copy.data,false,"lite",bad);
-  assert.equal(untrusted.board.initial.rescueIssues,undefined);
+  assert.equal(issues(untrusted.board.initial),undefined);
   for(const value of [null,{},[1],[{path:"p",reason:0}],[{path:"p",reason:"oops",placeholder:"yes"}]])
     assert.equal(rescueReport(value),undefined);
 });
@@ -162,7 +163,7 @@ test("Obsidian notes are single card links and preview cannot edit",{timeout:500
   const card=noteCard(edit.notes[0],{x:5,y:10},"明天九点集合");
   assert(card.label.includes("明天九点集合"));
   assert.equal(edit.board.noteTarget(card.label),request.link);
-  const doc={schemaVersion:1,id:"board",theme:"paper",assets:{},objects:{[card.id]:card},order:[card.id]};
+  const doc={schemaVersion:1 as const,id:"board",theme:"paper",assets:{},objects:{[card.id]:card},order:[card.id]};
   const roundtrip=await readProjectInput(encodeProject(doc,new AssetVault(),{},"editable"));
   assert.deepEqual(boardLinks(roundtrip.document),[request.link]);
   assert.deepEqual([...wikiLinks("[[目录/笔记#段落|别名]] 和 [[项目]]")],["目录/笔记#段落","项目"]);

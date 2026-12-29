@@ -56,7 +56,7 @@ export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
       if((e.ctrlKey||e.metaKey)&&["Enter","s"].includes(e.key)){e.preventDefault();if(!removing)submit();}}}
     onCancel={e=>{e.stopPropagation();if(dirty){e.preventDefault();setError("修改尚未应用。请点「应用」或「取消」。");}}}
     onClose={e=>{e.stopPropagation();close();}}>
-    <form noValidate onSubmit={e=>{e.preventDefault();submit();}} onChange={e=>{if((e.target as HTMLInputElement).type!=="search")setDirty(true);setError("");}}>
+    <form noValidate onSubmit={e=>{e.preventDefault();submit();}} onChange={e=>{if(!(e.target instanceof HTMLInputElement&&e.target.type==="search"))setDirty(true);setError("");}}>
       <h2 id="gantt-form-title">{add?"新增任务":removing?"删除任务":branch?"编辑分支":"编辑任务"}</h2>
       {source&&<small>{add?parent?"将在原脑图中添加子主题。":"将在画板上新建独立任务。":ref?.topicId?"修改会同步到原脑图主题。":"修改会同步到画布上的独立任务。"}</small>}
       {removing?<p>{source?ref?.topicId?"将从原脑图删除主题":"将从画板删除独立任务":"将删除"}「{text}」{branch?"及其所有子任务":""}，同时移除相关前置关系。</p>:<>

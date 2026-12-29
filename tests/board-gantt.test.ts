@@ -144,7 +144,7 @@ test("a linked task respects source read-only mode and dependency edits cannot i
   assert.throws(()=>save(e,cycle),/循环/);
   assert.equal(e.history.past.length,0);
   assert(ticket.kind==="shape"&&ticket.interaction);
-  const locked={...ticket,interaction:{...ticket.interaction,settings:{readOnly:true}}};
+  const locked={...ticket,interaction:{...ticket.interaction,settings:{readOnly:true}}} as const;
   assert(e.commitEdit({label:"只读",patches:[{op:"putObject",value:locked}]},e.generation));
   assert(!canEditChart(e,current(e),"ticket/"));
   assert.throws(()=>save(e,{kind:"resolve"}),/锁定/);

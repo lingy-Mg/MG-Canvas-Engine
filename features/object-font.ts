@@ -53,7 +53,7 @@ export function selectionFamily(doc:BoardDocument,ids:readonly Id[],topics:Topic
 
 function withFont<T extends {fontFamily?:TextFamily}>(style:T,fontFamily:TextFamily):T{
   if((style.fontFamily??"system")===fontFamily)return style;
-  const next={...style,fontFamily};
+  const next:T={...style,fontFamily};
   if(fontFamily==="system")delete next.fontFamily;
   return next;
 }

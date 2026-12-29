@@ -8,7 +8,7 @@ import {scheduleRows,taskKey} from "./task-view.ts";
 import {initialGanttBox} from "./gantt-chart.ts";
 
 export type ChartObject=BoardView|GanttObject;
-export function isChart(item?:BoardObject):item is ChartObject{return item?.kind==="gantt"||isGantt(item);}
+export function isChart<T extends BoardObject>(item?:T):item is T&ChartObject{return item?.kind==="gantt"||isGantt(item);}
 
 // Board views persist references only. The renderer and both editors consume the
 // same immutable row model as a project chart, with source identities kept off disk.
@@ -43,7 +43,7 @@ export function projectTasks(get:Lookup,order:readonly string[],hidden:ReadonlyS
 }
 
 export function projectBoardChart(doc:BoardDocument,hidden:ReadonlySet<string>,view?:BoardView,
-    control=view?.interaction,point:Point=view?.at??{x:0,y:0},preview?:Lookup):GanttObject{
+    control:Interaction|undefined=view?.interaction,point:Point=view?.at??{x:0,y:0},preview?:Lookup):GanttObject{
   const cached=view&&!preview?snapshots.get(view):undefined;
   const prev=cached&&sources.get(cached);
   if(cached&&prev?.doc===doc&&prev.hidden===hidden)return cached;

@@ -29,8 +29,8 @@ export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"
 
 const shortHex=/^#[0-9a-f]{3}$/i;
 function literalHex(token:string):string|undefined{
-  if(isHexPaint(token))return token.toLowerCase();
   if(shortHex.test(token))return "#"+[...token.slice(1)].map(d=>d.toLowerCase().repeat(2)).join("");
+  if(isHexPaint(token))return token.toLowerCase();
 }
 const surfaces=new WeakMap<Document,CanvasRenderingContext2D|null>();
 /** Derive only the seed for the opaque native picker. Keep the stored token separate. */

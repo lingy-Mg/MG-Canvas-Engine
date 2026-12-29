@@ -343,7 +343,9 @@ test("CLI creates ZIP projects and retains original assets when editing a ZIP ex
   const changed=run(["apply","--file",file,"--batch","-"],0,batch(verified.revision,[update("ZIP 工程已更新")]));
   const raw=readFileSync(file),reopened=await readProjectInput(raw);
   assert.equal(raw.subarray(0,4).toString(),"PK\x03\x04");
-  assert.equal(reopened.document.objects["flow-submit"].label,"ZIP 工程已更新");
+  const submitted=reopened.document.objects["flow-submit"];
+  assert.equal(submitted.kind,"shape");
+  assert.equal(submitted.label,"ZIP 工程已更新");
   assert.deepEqual(reopened.assets,old.assets);
   assert.equal(run(["verify","--file",file]).revision,changed.revision);
 });

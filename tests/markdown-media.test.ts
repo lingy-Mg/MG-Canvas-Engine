@@ -20,7 +20,7 @@ const source="前文\n![[素材/图.png|80x70]]\n中间 ![图](素材/%E5%9B%BE.
 const image=new Uint8Array(Buffer.from(png,"base64")),pdf=new TextEncoder().encode("PDF bytes");
 const files=[{path:"素材/图.png",name:"图.png",bytes:image},{path:"a b.pdf",name:"a b.pdf",bytes:pdf}];
 function fixture(){
-  const editor=new EditorSession(demo),vault=new AssetVault(),card=newCard("markdown",{x:10,y:12},source);
+  const editor=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(),card=newCard("markdown",{x:10,y:12},source);
   assert(commitResources(editor,vault,card,files,editor.generation));
   return {editor,vault,card:editor.doc.objects[card.id] as CardObject};
 }
@@ -50,7 +50,7 @@ test("import is atomic, shared bytes survive save, cross-board paste, removal an
   assert.throws(()=>assertDocument({...editor.doc,assets:{}}));
   const fragment=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[card.id],vault)!))!;
   assert.equal(fragment.assets.length,2);
-  const dest=new EditorSession(demo),other=new AssetVault();
+  const dest=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),other=new AssetVault();
   assert(pasteClipboard(dest,other,fragment,{delta:{x:10,y:10}}));
   const pasted=dest.doc.objects[dest.selection!] as CardObject;
   for(const m of pasted.content.media!)assert.deepEqual(other.get(m.assetId)!.bytes,m.width?image:pdf);
@@ -79,7 +79,7 @@ test("a folder of Markdown notes resolves each relative path and commits one und
   function entry(path:string,data:string|Uint8Array){
     return {path,read:async()=>{
       reads.set(path,(reads.get(path)??0)+1);
-      return new File([data],path.split("/").pop()!);
+      return new File([typeof data==="string"?data:new Uint8Array(data)],path.split("/").pop()!);
     }};
   }
   const notes=await readMarkdownDrop([
@@ -93,7 +93,7 @@ test("a folder of Markdown notes resolves each relative path and commits one und
   assert.equal(notes.linked,4);
   assert.equal(reads.get("共用.png"),1);
   assert(!reads.has("乙/无关.dat"));
-  const editor=new EditorSession(demo),vault=new AssetVault(),before=editor.doc;
+  const editor=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(),before=editor.doc;
   assert(commitCanvasFiles(editor,vault,notes.documents,{x:22,y:36},editor.generation));
   const [first,second]=editor.selectedIds.map(id=>editor.doc.objects[id] as CardObject);
   assert.equal(editor.selectedIds.length,2);
@@ -121,7 +121,7 @@ test("mixed drops keep loose files, cancel stale reads and roll back a failed ba
   assert.equal(batch.documents.length,2);
   assert.deepEqual(batch.loose,[extra]);
   assert.equal(await readMarkdownDrop(entries,()=>false),undefined);
-  const editor=new EditorSession(demo),vault=new AssetVault(),before=editor.doc;
+  const editor=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(),before=editor.doc;
   assert.throws(()=>commitCanvasFiles(editor,vault,[batch.documents[0],{markdown:"x".repeat(262145),files:[]}],
     {x:0,y:0},editor.generation));
   assert.equal(editor.doc,before);

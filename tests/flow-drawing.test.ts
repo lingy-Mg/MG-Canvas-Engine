@@ -160,7 +160,7 @@ test("generated type sizes stay with native nodes and edges through projects and
 });
 test("vertical label direction survives saving, reopening, clipboard and undo without changing ports",()=>{
   const {doc}=document({mermaid:"flowchart LR; A[运维保障体系] --> B[处理]"});
-  const editor=new EditorSession(doc),vault=new AssetVault();
+  const editor=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault();
   const before=editor.doc;
   executeBatch(editor,vault,[{op:"update",id:"A",fields:{labelDirection:"vertical"}}]);
   const changed=editor.doc;
@@ -188,7 +188,7 @@ test("vertical label direction survives saving, reopening, clipboard and undo wi
 });
 test("node styling and alignment survive every project encoding, clipboard and one-step undo",async()=>{
   const {doc}=document({mermaid:"flowchart LR; A[提交] next@--> B[复核]"});
-  const editor=new EditorSession(doc),vault=new AssetVault(),before=editor.doc;
+  const editor=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(),before=editor.doc;
   const paint={align:"right",verticalAlign:"bottom",textColor:"#314159",keepFill:true} as const;
   const ids=["A","B"];
   const patch={...paint,fill:"#feedd0",stroke:"#824027",strokeWidth:2,cornerRadius:12};
@@ -222,7 +222,7 @@ test("node styling and alignment survive every project encoding, clipboard and o
 });
 test("node and connector label weights render and survive ZIP, editable JSON and the object clipboard",async()=>{
   const {doc}=document({mermaid:"flowchart LR; A[提交] next@-->|通过| B[处理]"});
-  const editor=new EditorSession(doc),vault=new AssetVault(),before=editor.doc;
+  const editor=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(),before=editor.doc;
   const nodeStyle={...node(before,"A"),labelFontSize:24,labelFontWeight:400 as const};
   const lineStyle={...edge(before,"next"),labelFontSize:20,labelFontWeight:700 as const};
   assert(editor.commitEdit({label:"修改流程文字",patches:[{op:"putObject",value:nodeStyle},{op:"putObject",value:lineStyle}]},editor.generation));

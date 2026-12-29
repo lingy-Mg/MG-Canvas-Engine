@@ -76,10 +76,11 @@ test("fixed world camera and optional grid stay within PNG budget",()=>{
 
 test("preview hides sensitive inputs, observes visibility gates and rejects a hidden or locked source",async()=>{
   const board=structuredClone(demo);
-  const amount=board.objects.amount as ShapeObject;
+  const amount=board.objects.amount;
+  assert.equal(amount.kind,"shape");
   const privateItem={...amount,id:"secretField",label:"验证码",interaction:{version:2 as const,kind:"text" as const,value:"123456"}};
   const gated={...amount,id:"gateField",label:"条件显示",interaction:{...amount.interaction!,
-    aliases:{gate:{id:"amount"}},settings:{when:"2",hide:true}}};
+    aliases:{gate:{id:"amount"}},settings:{when:"2",hide:true as const}}};
   const copy={...board,objects:{...board.objects,secretField:privateItem,gateField:gated},order:[...board.order,"secretField","gateField"]};
   const {samples}=sampleAppSheet(copy,{owner,times:[0,1],events:[{event:"qty",value:"2",time:1}]});
   assert.deepEqual(samples.map(shot=>shot.hidden.has("gateField")),[true,false]);

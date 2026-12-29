@@ -11,6 +11,7 @@ import {contextFor} from "../features/interaction-programs.ts";
 import {runtimeCommit} from "../features/runtime-commit.ts";
 import {componentCode,componentSource} from "../features/component-code.ts";
 import {completions} from "../features/interaction-completion.ts";
+import {expectObject} from "./fixtures/board-object.ts";
 
 const load=async(name:string)=>readProjectInput(await readFile(new URL("../docs/fixtures/"+name+".mgcanvas",import.meta.url)));
 const flight=await load("Launch-Console"),orders=await load("Order-Workbench");
@@ -44,7 +45,7 @@ test("all launch scenarios scrub deterministically, one marked reading survives 
     player.dispatch("scenario",mission);
     player.dispatch("press");
     const split=player.sample(22);
-    assert.equal(split.objects.get("phase")?.text,mission==="遥测中断"?"信号中断":"两级分离");
+    assert.equal(expectObject(split.objects.get("phase"),"text").text,mission==="遥测中断"?"信号中断":"两级分离");
     for(let i=0;i<=480;i++){
       const frame=player.sample(i/10,true);
       for(const key of ["fuelA","fuelB"]){
@@ -55,25 +56,25 @@ test("all launch scenarios scrub deterministically, one marked reading survives 
     }
     assert.deepEqual(player.sample(22),split);
     assert.equal(player.sample(48).values.get("fuelA"),mission==="低燃料返航"?2:12);
-    assert.equal(player.sample(48).objects.get("phase")?.text,"回收完成");
+    assert.equal(expectObject(player.sample(48).objects.get("phase"),"text").text,"回收完成");
   }
-  assert.equal(player.sample(36).objects.get("phase")?.text,"自动保护");
+  assert.equal(expectObject(player.sample(36).objects.get("phase"),"text").text,"自动保护");
   assert.throws(()=>player.dispatch("deploy","",29.9),/不可用/);
   player.dispatch("deploy","",31);
   assert.throws(()=>player.dispatch("deploy","",32),/不可用/);
   player.dispatch("mark","",36);
   assert.match(String(player.state.marked),/T\+00:30\.0/);
-  assert.match(player.sample(36).objects.get("note")!.text!,/T\+00:25\.0/);
+  assert.match(expectObject(player.sample(36).objects.get("note"),"text").text,/T\+00:25\.0/);
   const receipt=player.dispatch("logbook","",36);
   assert.equal(receipt.writes.length,1);
   assert.throws(()=>runtimeCommit(doc,owner,receipt.writes,id=>id!=="archive"),/锁定/);
   const tx=runtimeCommit(doc,owner,receipt.writes,available)!;
   const saved=dispatch(createHistory(doc),tx).state;
-  assert.equal(saved.doc.objects.archive.text,player.state.marked);
-  assert.equal(undo(saved).state.doc.objects.archive.text,doc.objects.archive.text);
+  assert.equal(expectObject(saved.doc.objects.archive,"text").text,player.state.marked);
+  assert.equal(expectObject(undo(saved).state.doc.objects.archive,"text").text,expectObject(doc.objects.archive,"text").text);
   assert.equal(JSON.stringify(doc),before);
   const reopened=await readProjectInput(await writeProjectArchive(saved.doc,new Map()));
-  assert.equal(reopened.document.objects.archive.text,player.state.marked);
+  assert.equal(expectObject(reopened.document.objects.archive,"text").text,player.state.marked);
   assert.deepEqual(open(reopened.document,"run").state,{mission:"标准任务",opened:-1,marked:"",saved:false});
 });
 
@@ -82,8 +83,8 @@ test("two workbenches share the program and independently save three stable cell
   const a=open(doc,"aplus"),b=open(doc,"bplus"),owner=doc.objects.aplus.interaction!;
   a.dispatch("press");a.dispatch("member","true");
   b.dispatch("product","书架");b.dispatch("press");b.dispatch("press");
-  assert.equal(a.sample(0).objects.get("aamount")?.text,"¥ 216.00");
-  assert.equal(b.sample(0).objects.get("bamount")?.text,"¥ 780.00");
+  assert.equal(expectObject(a.sample(0).objects.get("aamount"),"text").text,"¥ 216.00");
+  assert.equal(expectObject(b.sample(0).objects.get("bamount"),"text").text,"¥ 780.00");
   const result=a.dispatch("submit");
   assert.equal(result.writes.length,3);
   assert.throws(()=>runtimeCommit(doc,owner,result.writes,id=>id!=="atable"),/锁定/);

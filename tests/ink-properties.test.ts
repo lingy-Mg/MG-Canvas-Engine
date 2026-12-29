@@ -162,7 +162,7 @@ test("an ink transform beyond world bounds rejects the whole style and geometry 
 const mixedInk=decodeProject(readFileSync(new URL("../docs/fixtures/M5AG-Layer-Locks.mgcanvas",import.meta.url),"utf8"));
 const inkId="sample-ink",baseBrush={color:"#a13c52",baseWidth:8};
 function selectedInk(){
-  const editor=new EditorSession(mixedInk.document),vault=new AssetVault(mixedInk.assets);
+  const editor=new EditorSession(mixedInk.document,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(mixedInk.assets);
   editor.select(inkId);
   return {editor,vault,stroke:editor.doc.objects[inkId] as InkObject};
 }

@@ -33,6 +33,7 @@ test("component definition, parameter labels and independent data survive undo, 
   assert.equal(undo(start.state).state.doc.componentDefinitions,undefined);
   assert.deepEqual(redo(undo(start.state).state).state.doc.componentDefinitions,doc.componentDefinitions);
   const {components}=inspectComponents(doc,{name,includeSource:true},known(doc));
+  assert.ok("labels" in components[0]);
   assert.deepEqual(components[0].labels,labels);
   assert.throws(()=>changeParameter(doc,"counter","newParam",5,known(doc)),/解除关联/);
   const {definition,...local}=doc.objects.counter.interaction!;
@@ -41,7 +42,9 @@ test("component definition, parameter labels and independent data survive undo, 
   const independent=insertComponent(doc,{name,newId:"independent"},known(doc));
   const own=dispatch(start.state,{label:"独立放置",patches:componentPatches(doc,independent)}).state.doc;
   assert.deepEqual(own.objects.independent.interaction?.parameterLabels,labels);
-  assert.deepEqual(inspectProgram(own,"independent",{},known(own)).labels,labels);
+  const program=inspectProgram(own,"independent",{},known(own));
+  assert.ok("labels" in program);
+  assert.deepEqual(program.labels,labels);
   assert.throws(()=>defineComponent(document,"counter",name,known(document),[],{another:"未知"}),/显示名/);
   assert.throws(()=>removeComponent(doc,name),/解除关联/);
   const nested=structuredClone(doc) as any;
@@ -82,8 +85,9 @@ test("editing a single handler preserves other blocks, while publishing updates 
   const copy=insertComponent(doc,{name,newId:"other",linked:true,parameters:{step:3}},known(doc));
   const s=dispatch(start.state,{label:"放置",patches:componentPatches(doc,copy)}).state;
   const info=inspectProgram(s.doc,"other",{event:"press"},known(s.doc));
+  assert.ok("events" in info);
   assert.deepEqual(info.state,["count"]);
-  assert.equal(info.events![0].body,"set count = count + param.step");
+  assert.equal(info.events[0].body,"set count = count + param.step");
   assert.deepEqual(eventOwners(s.doc,copy.mapping.amount,known(s.doc)),[]);
   const source=s.doc.objects.counter.interaction!.script!+"\n// unchanged";
   assert.throws(()=>updateComponent(s.doc,name,source,id=>id!=="other"),/锁定/);
@@ -92,7 +96,7 @@ test("editing a single handler preserves other blocks, while publishing updates 
   assert.equal(next.doc.objects.other.interaction?.script,source);
   assert.equal(next.doc.objects.other.interaction?.parameters?.step,3);
   const change=(event:string,body:string)=>editProgram(next.doc,"other",{op:"setEvent",event,body},known(next.doc));
-  assert.deepEqual(change("press",info.events![0].body!),[]);
+  assert.deepEqual(change("press",info.events[0].body),[]);
   assert.throws(()=>change("press","} on reset {"),/边界/);
   const edited=dispatch(next,{label:"独立编辑",patches:change("press","set count = count + 10")}).state;
   assert.equal(edited.doc.objects.other.interaction?.definition,undefined);

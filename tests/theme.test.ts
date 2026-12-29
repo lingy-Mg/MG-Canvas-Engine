@@ -136,7 +136,7 @@ test("shared trunks use one stroke in each workspace with any branch palette",()
   for(const theme of MIND_THEMES){
     const sample={...sampleMap(),theme};
     const dated=withTopicDate(withTopicDate(sample,"root","2026-06-01")!,"branch-0","2026-06-12")!;
-    const maps=layouts.map(layout=>({...sample,layout}));
+    const maps:MindMap[]=layouts.map(layout=>({...sample,layout}));
     maps.push({...dated,layout:"timeline"});
     for(const map of maps){
       const items=buildScene(board(map))[0].items;

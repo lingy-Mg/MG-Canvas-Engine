@@ -130,7 +130,8 @@ test("clockwise rotation uses relative 15-degree Shift snapping; export and obje
   assert.deepEqual(pathSegments(preview)[0].from,gridPoint(around(pathSegments(live)[0].from,pivot,Math.PI/6,1)));
   assert.equal(bytes(e.doc),old);assert.equal(wire(),before);assert.equal(e.history.past.length,0);
   e.up(1,end,undefined,true);assert.equal(bytes(e.doc),bytes(alone(preview)));assert.equal(e.history.past.length,1);
-  assert.equal(decodeClipboard(wire()).document.schemaVersion,4);e.undo();assert.equal(wire(),before);assert.equal(bytes(e.doc),old);
+  const restored=decodeClipboard(wire());assert(restored);
+  assert.equal(restored.document.schemaVersion,4);e.undo();assert.equal(wire(),before);assert.equal(bytes(e.doc),old);
 });
 test("interruptions clear a whole-path draft before late release, second-contact handoff, selection or board replacement",()=>{
   for(const operation of ["rotate","scale"] as const)for(const reason of ["cancel","lost","second","open","select","camera"]){
@@ -156,7 +157,8 @@ test("mixed selection keeps whole-path handles inactive and format, pressure, as
     for(const other of e.doc.order.filter(s=>s!==id))assert.deepEqual(e.doc.objects[other],pkg.document.objects[other]);
     const saved=serialized(),reopen=decodeProject(saved);assert.deepEqual(reopen.assets,pkg.assets);
     assert.equal(e.doc.schemaVersion,pkg.document.schemaVersion);assert.equal(encodeProject(reopen.document,new AssetVault(reopen.assets)),saved);
-    const fragment=captureClipboard(e.doc,e.doc.order,vault)!;assert.deepEqual(decodeClipboard(encodeClipboard(fragment)).assets,pkg.assets);
+  const fragment=captureClipboard(e.doc,e.doc.order,vault)!;
+  const restored=decodeClipboard(encodeClipboard(fragment));assert(restored);assert.deepEqual(restored.assets,pkg.assets);
     assert.equal(e.history.past.length,1);e.undo();assert.equal(serialized(),original);e.redo();assert.equal(serialized(),saved);
   }
 });

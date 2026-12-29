@@ -96,7 +96,7 @@ test("timer copies retain settings but no progress and coexist with Gantt tasks,
 
 test("timer controls use the painted geometry at every size and round phase",()=>{
   const running=startRound(215000,0);
-  const small=resizeObject(card,"se",{x:-500,y:-500},false)!;
+  const small=resizeObject(card,"se",{x:-500,y:-500},false)!;assert(small.kind==="timer");
   assert.equal(small.width,minimumTimerBox.width);assert.equal(small.height,minimumTimerBox.height);
   for(const item of [card,{...card,...minimumTimerBox,rotation:Math.PI/5},{...card,width:675,height:320}]){
     for(const round of [undefined,running,updateRound(running,"pause",1000),updateRound(running,"stop",1000),updateRound(running,"tick",215000)]){

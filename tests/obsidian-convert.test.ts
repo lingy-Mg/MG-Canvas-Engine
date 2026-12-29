@@ -11,7 +11,7 @@ const nodes=[
   {...box,id:"说明",type:"text",text:"# 项目\n**文字**",color:"#de2540"},
   {...box,id:"file",x:200,type:"file",file:"文件夹/项目.md",subpath:"#章节"},
   {...box,id:"url",x:520,type:"link",url:"https://example.org/"},
-];
+] as const;
 const edges=[
   {id:"first",fromNode:"说明",toNode:"file",label:"继续"},
   {id:"second",fromNode:"group",fromSide:"bottom",toNode:"url",toSide:"top",fromEnd:"arrow",toEnd:"arrow"},

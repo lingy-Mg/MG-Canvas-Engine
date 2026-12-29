@@ -71,7 +71,9 @@ test("canvas Gantt is a single selectable object with its own hierarchy, progres
   assert.equal(after.x-before.x,18);assert.equal(after.y-before.y,21);
   assert.deepEqual(current(editor).tasks,chart.tasks);
   editor.undo();assert.deepEqual(editor.doc,doc);
-  assert.equal(resizeObject(chart,"se",{x:90,y:100},false)?.width,1350);
+  const resized=resizeObject(chart,"se",{x:90,y:100},false);
+  assert(resized?.kind==="gantt");
+  assert.equal(resized.width,1350);
 });
 
 test("Gantt gestures snap in chart coordinates at non-unit zoom, resize dates, cancel on pinch and undo once",()=>{

@@ -6,6 +6,8 @@ import {library} from "../platform/interaction-library.ts";
 import {createVersion,upgrade,detach,instantiate,isTemplate} from "../features/interaction-templates.ts";
 import {mixed} from "./fixtures/mixed.ts";
 import type {Interaction} from "../core/interactions.ts";
+import type {BoardDocument} from "../core/document.ts";
+const objects:BoardDocument["objects"]=mixed.objects;
 const source:Interaction={kind:"checkbox",version:1,disabled:true,target:{id:"project-secret",topicId:"task-secret"},
   field:"completed",aliases:{memo:{id:"private-note"}},parameters:{label:"OK",n:1},trigger:"change",
   script:'content.set(memo,param.label)',effects:[{field:"text",target:{id:"cells-secret",row:5,col:1},value:"ok"}]};
@@ -25,14 +27,14 @@ test("upgrade preview and rollback preserve local targets, overrides and disable
   const own=instantiate(v1,{...source,target:{id:"map-a",topicId:"child-a"},aliases:{memo:{id:"note"}},
     effects:[{field:"text",target:{id:"note"},value:"x"}],parameters:{label:"华北",n:12}});
   const v2=createVersion([v1],{...own,parameters:{label:"华南",n:"数",color:"#FFF"},script:'content.set(memo,"new")'},"验收",true);
-  const next=upgrade(v2,own,id=>mixed.objects[id]);
+  const next=upgrade(v2,own,id=>objects[id]);
   assert.deepEqual(next.parameters,{label:"华北",n:"数",color:"#FFF"});
   assert(next.disabled);assert.deepEqual(next.aliases,own.aliases);assert.deepEqual(next.effects,own.effects);
   assert.equal(own.template!.version,1);assert.equal(next.template!.version,2);
-  assert.equal(upgrade(v1,next,id=>mixed.objects[id]).script,source.script);
-  assert(!detach(next).template);assert.equal(detach(next).script,next.script);
+  assert.equal(upgrade(v1,next,id=>objects[id]).script,source.script);
+  assert(!("template" in detach(next)));assert.equal(detach(next).script,next.script);
   const missing=createVersion([v1,v2],{...next,aliases:{extra:{id:"unknown"}}},"第三版",true);
-  assert.throws(()=>upgrade(missing,own,id=>mixed.objects[id]),/extra/);
+  assert.throws(()=>upgrade(missing,own,id=>objects[id]),/extra/);
 });
 test("local catalogs are read on demand, stale writers fail and corrupt data isn't overwritten",()=>{
   let data:string|null=null;
@@ -49,7 +51,7 @@ test("template actions keep their own destinations after reordering, removal and
   const a={field:"text" as const,target:{id:"note"},value:"写便签",slot:"memo"};
   const b={...a,target:{id:"shape-start"},value:"写徽标",slot:"badge"};
   const one:Interaction={version:1,kind:"switch",effects:[a,b]};
-  const v1=createVersion([],one,"签收"),instance={...one,template:v1.template},get=(id:string)=>mixed.objects[id];
+  const v1=createVersion([],one,"签收"),instance={...one,template:v1.template},get=(id:string)=>objects[id];
   const v2=createVersion([v1],{...instance,effects:[b,a]},"签收",true);
   const next=upgrade(v2,instance,get);
   assert.deepEqual(next.effects,[b,a]);

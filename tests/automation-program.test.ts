@@ -9,6 +9,7 @@ import {automationNode} from "../core/automation.ts";
 import {EditorSession} from "../session/editor.ts";
 import {objectFields} from "../core/automation-fields.ts";
 import {createBoardGantt,createGantt} from "../features/gantt-chart.ts";
+import {record} from "./fixtures/tool-result.ts";
 
 await initJSEngine();
 const operations=JSON.parse(await readFile(new URL("../skills/mg-canvas-diagrams/examples/scope-orders.json",import.meta.url),"utf8"));
@@ -27,8 +28,8 @@ function setup(){
 test("the skill order runs in isolation, and preview and rejected edits leave the document intact",()=>{
   const {session,apply}=setup(),before=session.doc;
   const trial=apply("previewAutomation",{id:"add",watch:["amount","order"]});
-  assert.equal(trial.watch.amount.value,"¥36.00");
-  assert.equal(trial.watch.order.data.count,3);
+  assert.equal(record(trial.watch,"amount").value,"¥36.00");
+  assert.equal(record(trial.watch,"order","data").count,3);
   assert.equal(session.doc,before);
   apply("runAutomation",{id:"add"});
   assert.equal(objectFields(session.doc.objects.amount).value,"¥36.00");
@@ -36,7 +37,7 @@ test("the skill order runs in isolation, and preview and rejected edits leave th
   assert.throws(()=>apply("setJSModule",{name:"price.ts",source:""}));
   assert.equal(session.doc,after);
   apply("setJSModule",{name:"price.ts",source:"export const amount = (n: number) => n * 2"});
-  assert.equal(apply("previewAutomation",{id:"add",watch:["amount"]}).watch.amount.value,"¥12");
+  assert.equal(record(apply("previewAutomation",{id:"add",watch:["amount"]}).watch,"amount").value,"¥12");
 });
 
 test("literal references follow their saved identity, dynamic lookups stay dynamic and comments are never rewritten",()=>{
@@ -49,8 +50,8 @@ test("literal references follow their saved identity, dynamic lookups stay dynam
   apply("setProgram",{id:"add",source,refs:{amount:target}});
   assert.equal(automationNode(session.doc,"add").program!.source,source);
   const {watch}=apply("previewAutomation",{id:"add",watch:["amount",target]});
-  assert.equal(watch.amount.value,"dynamic");
-  assert.equal(watch[target].value,"bound");
+  assert.equal(record(watch,"amount").value,"dynamic");
+  assert.equal(record(watch,target).value,"bound");
 });
 
 test("script-created bindings can be removed and reset with a new set of defaults",()=>{
@@ -86,7 +87,8 @@ test(`JavaScript reads and edits a Gantt ${chart.kind} without changing its task
     chart.move(10,0)`});
   const before=session.doc;
   const sample=apply("previewAutomation",{event:"frame",time:.25,watch:["chart"]});
-  assert.equal(sample.watch.chart.kind,"gantt");assert.equal(sample.watch.chart.x,35);
+  const watched=record(sample.watch,"chart");
+  assert.equal(watched.kind,"gantt");assert.equal(watched.x,35);
   assert.equal(session.doc,before);
   apply("runAutomation");
   const updated=objectFields(session.doc.objects.chart);
@@ -105,7 +107,7 @@ test("fractional geometry remains transient and frame programs cannot be committ
   apply("setProgram",{source:"canvas.get('tile').move(event.time, 0)"});
   const before=session.doc;
   const sample={event:"frame",time:0.375,watch:["tile"]};
-  assert.equal(apply("previewAutomation",sample).watch.tile.x,52.375);
+  assert.equal(record(apply("previewAutomation",sample).watch,"tile").x,52.375);
   assert.throws(()=>apply("runAutomation",sample));
   assert.equal(session.doc,before);
   apply("setProgram",{source:"globals.count=42"});

@@ -11,7 +11,7 @@ import {buildScene} from "../scene/board.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import type {BoardDocument,Connector} from "../core/document.ts";
+import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
 
 const camera={zoom:1,offset:{x:0,y:0}};
 function tabPair(decision=false){
@@ -104,7 +104,7 @@ test("diamond Tab creates opposite labelled branches, fills either missing answe
   const fixture=demo.objects["flow-arrow"] as Connector;
   const custom:Connector={...fixture,id:"manual",label:"稍后重试",from:{kind:"anchor",objectId:source.id,portId:"south"},to:{kind:"free",point:{x:80,y:190}}};
   const doc:BoardDocument={...demo,order:[...demo.order,custom.id],objects:{...demo.objects,[custom.id]:custom}};
-  const editor=new EditorSession(doc),before=editor.doc,vault=new AssetVault();
+  const editor=new EditorSession(doc,camera),before=editor.doc,vault=new AssetVault();
   const create=()=>addDownstream(editor,source,()=>false);
   const yes=create()!;assert.equal(yes.routing,"curve");assert.equal(yes.portCurve,true);assert.equal(yes.label,"Yes");assert.deepEqual(yes.from,{kind:"anchor",objectId:source.id,portId:"east"});
   const yn=editor.doc.objects[editor.selection!];assert(yn.kind==="shape"&&yn.at.x>source.at.x+source.width);
@@ -116,14 +116,14 @@ test("diamond Tab creates opposite labelled branches, fills either missing answe
   editor.undo();assert.strictEqual(editor.doc,one);editor.undo();assert.strictEqual(editor.doc,before);
   editor.redo();editor.redo();assert.strictEqual(editor.doc,both);
   const reverse:Connector={...custom,id:"reject",from:{kind:"anchor",objectId:source.id,portId:"north"},label:" no "};
-  const seeded=new EditorSession({...doc,objects:{...doc.objects,reject:reverse},order:[...doc.order,"reject"]});
+  const seeded=new EditorSession({...doc,objects:{...doc.objects,reject:reverse},order:[...doc.order,"reject"]},camera);
   const added=addDownstream(seeded,source,()=>false)!;assert.equal(added.label,"Yes");assert.deepEqual(added.from,{kind:"anchor",objectId:source.id,portId:"south"});
   const target=seeded.doc.objects[seeded.selection!];assert(target.kind==="shape"&&target.at.y>source.at.y+source.height);
 });
 
 test("Tab downstream fills nearby empty space, selects the new node, and fully undoes in one step",()=>{
-  const before=new EditorSession(demo).doc;
-  const editor=new EditorSession(before);
+  const before=new EditorSession(demo,camera).doc;
+  const editor=new EditorSession(before,camera);
   const source=editor.doc.objects["flow-source"];assert(source.kind==="shape");
   editor.select(source.id);
   const scene=new SceneProjection(editor.doc);
@@ -157,8 +157,8 @@ test("downstream placement is rightward and aligned if unblocked, scans bounded 
 test("pointer-directed Tab uses local ports on straight and rotated nodes and places each child outwards",()=>{
   const seed=demo.objects["flow-source"];assert(seed.kind==="shape");
   for(const rotation of [0,.57,Math.PI/2]){
-    const shape={...seed,rotation};
-    const doc={...demo,objects:{[shape.id]:shape},order:[shape.id]};
+    const shape:ShapeObject={...seed,rotation};
+    const doc:BoardDocument={...demo,objects:{[shape.id]:shape},order:[shape.id]};
     const center={x:shape.at.x+shape.width/2,y:shape.at.y+shape.height/2};
     for(const side of ["west","north","east","south"] as const){
       const aim=portWorld(shape,shape.shape,side);
@@ -175,7 +175,7 @@ test("pointer-directed Tab uses local ports on straight and rotated nodes and pl
 
 test("first Yes follows the chosen exit and the missing No always takes its opposite",()=>{
   const shape=demo.objects["flow-decision"];assert(shape.kind==="shape");
-  const editor=new EditorSession(demo),aim=portWorld(shape,"diamond","north");
+  const editor=new EditorSession(demo,camera),aim=portWorld(shape,"diamond","north");
   const yes=addDownstream(editor,shape,()=>false,aim)!,no=addDownstream(editor,shape,()=>false,aim)!;
   assert.deepEqual([yes.label,yes.from.kind==="anchor"&&yes.from.portId,no.label,no.from.kind==="anchor"&&no.from.portId],["Yes","north","No","south"]);
 });

@@ -1,4 +1,3 @@
-import React from "react";
 import {isMindLayout,type SelectableMindLayout} from "../../core/document.ts";
 import {MAX_MIND_GRID_COLUMNS} from "../../core/mind-structure.ts";
 

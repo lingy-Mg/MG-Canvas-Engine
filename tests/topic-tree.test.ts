@@ -142,7 +142,7 @@ test("sidebar preorder, local branch state, full-depth normalized search and sam
   assert.deepEqual(ids("复核"),["dup-a","dup-same","dup-b"]);assert(map.topics.desk.collapsed&&!map.topics.booking.collapsed);
 });
 test("outline searches notes and folded titles in tree order, and limits depth relative to a branch",()=>{
-  const topics={...map.topics,calendar:{...map.topics.calendar,note:"周一复核，CAFÉ"}};
+  const topics:typeof map.topics={...map.topics,calendar:{...map.topics.calendar,note:"周一复核，CAFÉ"}};
   const tree=new TopicOutline({...map,topics});
   assert.deepEqual(tree.find(" 复核 ").map(r=>r.topic.id),["dup-a","dup-same","calendar","dup-b"]);
   assert.deepEqual(tree.find("Cafe\u0301").map(r=>r.topic.id),["calendar","cafe"]);

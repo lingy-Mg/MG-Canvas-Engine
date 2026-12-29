@@ -16,7 +16,7 @@ const {picture:_picture,...objects}=mixed.objects;
 const board=readDocument({...mixed,objects,order:mixed.order.filter(id=>id!=="picture"),assets:{}});
 const session=()=>new EditorSession(board,{offset:{x:0,y:0},zoom:1});
 const node={objectId:"shape-start"},line={objectId:"link-main"},topic={objectId:"map-a",topicId:"child-a"};
-const refs=[node,line,topic];
+const refs:Parameters<typeof elementNoteTarget>[1][]=[node,line,topic];
 const vault=new AssetVault();
 const read=(editor:EditorSession,ref:typeof refs[number])=>elementNoteTarget(editor.doc,ref)?.note;
 

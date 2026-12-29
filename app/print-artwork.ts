@@ -197,7 +197,7 @@ export class PrintArtwork{
     // The workbench paints native controls above the drawing layer. Keep
     // their own theme, corners and fills out of the generic paper restyling.
     for(const control of controls)svg.append(control);
-    try{await Promise.all([...svg.querySelectorAll("image")].map(node=>node.decode()));}
+    try{await Promise.all([...svg.querySelectorAll<SVGImageElement & {decode():Promise<void>}>("image")].map(node=>node.decode()));}
     catch{throw Error(tr("无法准备打印图片。"));}
     signal.throwIfAborted();
     return {svg,ppi,files};

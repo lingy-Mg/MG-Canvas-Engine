@@ -18,7 +18,7 @@ export async function readPreviewBoard(bytes:Uint8Array,signal:AbortSignal){
   const writing=prepareWriting(document.theme);
   if(writing){await writing;signal.throwIfAborted();}
   const vault=AssetVault.takeProjectAssets(assets),scene=buildScene(document);
-  const children=new Map<Id,AttachmentObject>();
+  const children=new Map<Id,Extract<AttachmentObject,{assetId:Id}>>();
   for(const id of document.order){
     const item=document.objects[id];
     if(item.kind==="attachment"&&!item.reference&&previewFormat(item.name)==="mgcanvas")children.set(id,item);

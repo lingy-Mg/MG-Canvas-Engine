@@ -235,7 +235,7 @@ test("input constraints apply to programmatic and form edits, with date and week
     const item=newComponent("text","item",{x:0,y:0}),interaction={...item.interaction,settings:{variant}};
     const get=()=>({...item,interaction});
     assert.equal(controlWrites(get,"item",good)[0].value,good);
-    assert.throws(()=>controlWrites(get,"item",bad),undefined,variant);
+    assert.throws(()=>controlWrites(get,"item",bad),variant);
     assert.throws(()=>validateValue(interaction,bad,[],true));
     assert.doesNotThrow(()=>validateValue(interaction,"",[]));
   }

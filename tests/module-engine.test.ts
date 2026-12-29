@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
+import {expectObject} from "./fixtures/board-object.ts";
 import assert from "node:assert/strict";
 import type {BoardDocument,BoardObject} from "../core/document.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
@@ -46,17 +47,20 @@ function run(c:Interaction,doc=board()){
 test("the two shop scripts from the in-app manual share the price but keep separate counters",()=>{
   const manual=readFileSync(new URL("../docs/Scripting.md",import.meta.url),"utf8");
   const examples=manual.split("## 两个不同应用共用函数")[1].split("## 排查一次操作")[0].split("```");
-  const doc=board({unit:app(""),copy:app("")});
-  doc.objects.unit={...doc.objects.unit,label:"计价"};
-  doc.objects.text={...doc.objects.text,text:"甲店"};
-  doc.objects.text2={...doc.objects.text2,text:"乙店"};
+  const base=board({unit:app(""),copy:app("")});
+  const objects={...base.objects,
+    unit:{...expectObject(base.objects.unit,"shape"),label:"计价"},
+    text:{...expectObject(base.objects.text,"text"),text:"甲店"},
+    text2:{...expectObject(base.objects.text2,"text"),text:"乙店"}
+  };
+  const doc={...base,objects};
   const first=componentCode(doc,"unit",doc.objects.unit.interaction!,examples[1].trim());
   doc.objects.unit={...doc.objects.unit,interaction:first};
-  const second=componentCode(doc,"copy",doc.objects.copy.interaction!,examples[3].trim());
+  const second=componentCode(doc,"copy",base.objects.copy.interaction!,examples[3].trim());
   const a=run(first,doc),b=run(second,doc);
   a.dispatch("press");b.dispatch("press");
-  assert.equal(a.sample(0).objects.get("text")?.text,"12 元");
-  assert.equal(b.sample(0).objects.get("text2")?.text,"24 元");
+  assert.equal(expectObject(a.sample(0).objects.get("text"),"text").text,"12 元");
+  assert.equal(expectObject(b.sample(0).objects.get("text2"),"text").text,"24 元");
 });
 
 test("instance resolves transitive modules and uses only local state, events, parameters and targets",()=>{

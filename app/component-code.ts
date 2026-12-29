@@ -151,7 +151,7 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
   });
   reset.title=tr("丢弃未保存的草稿，恢复已保存的代码");
   const prior=drafts.get(id);
-  let original="",local=c,legacy=false,conflict=false,failed=false;
+  let original="",local:Interaction=c,legacy=false,conflict=false,failed=false;
   function editable(){
     if(!/^(?:\s|\/\/[^\n]*\n)*instance\b/.test(c.script??""))return c;
     return independentInteraction(e.doc,id,available);

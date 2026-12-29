@@ -51,13 +51,14 @@ test("section drag carries contents and internal routes once, stretches crossing
     const editor=new EditorSession(doc,camera,indexed?(ids,cam)=>projection.prepareDrag(ids,view,cam.zoom):undefined);
     editor.select(section.id);editor.select(nested.id,true);
     const drag=()=>{editor.down(1,"mouse",p(10,10),section.id,false);editor.move(1,p(90,50),false,true);};
+    const currentPreview=()=>editor.preview;
     const before=editor.history;
     editor.setLayerLocks([crossing.id],true);
-    drag();assert(!editor.preview);editor.up(1,p(90,50));assert.equal(editor.history,before);
+    drag();assert(!currentPreview());editor.up(1,p(90,50));assert.equal(editor.history,before);
     editor.setLayerLocks([crossing.id],false);
-    drag();assert(editor.preview);editor.pointerCancelled(1);assert.equal(editor.history,before);
+    drag();assert(currentPreview());editor.pointerCancelled(1);assert.equal(editor.history,before);
     drag();
-    const preview=editor.preview!;
+    const preview=currentPreview();assert(preview);
     assert.deepEqual(preview.objects.get(b.id),{...b,at:p(b.at.x+80,b.at.y+40)});
     assert.deepEqual(preview.objects.get(nested.id),{...nested,at:p(250,155)});
     for(const id of [outside.id,overlap.id,through.id])assert(!preview.objects.has(id));
@@ -135,7 +136,7 @@ test("section creation, mixed-schema project reopen, clipboard and history prese
     assert.deepEqual(decodeProject(encodeProject(editor.doc,vault,{},encoding)).document,structuredClone(editor.doc));
   assert.equal(checkedHead({version:1,token:"token",camera,lineage:7}).lineage,7);
   assert.match(encodeBoardMarkdown(editor.doc,"审批看板"),/### 审批流程\n\n核实预算  \n确认负责人/);
-  const copy=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[section.id],vault)!));
+  const copy=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[section.id],vault)!));assert(copy);
   assert.deepEqual(copy.document.order,[section.id]);assert.equal(copy.document.schemaVersion,7);
   const target=new EditorSession(empty,camera);
   assert(pasteClipboard(target,vault,copy!));

@@ -12,8 +12,8 @@ function make(items:BoardObject[]){
   const doc:BoardDocument={id:"extremes",schemaVersion:1,theme:"paper",order:items.map(o=>o.id),
     assets:{},objects:Object.fromEntries(items.map(o=>[o.id,o]))};
   const view={min:p(-200,-500),max:p(1200,500)};
-  const editor=new EditorSession(doc,{zoom:1,offset:p(0)},(ids,c)=>scene.prepareDrag(ids,view,c.zoom));
-  const scene=new SceneProjection(editor.doc);
+  const editor:EditorSession=new EditorSession(doc,{zoom:1,offset:p(0)},(ids,c)=>scene.prepareDrag(ids,view,c.zoom));
+  const scene:SceneProjection=new SceneProjection(editor.doc);
   const messages:string[]=[];
   const solver=new ObjectAvoidance(editor,scene,s=>messages.push(s),avoidanceHost());
   editor.prepareAvoidance=solver.plan;

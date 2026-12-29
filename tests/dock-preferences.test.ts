@@ -158,7 +158,7 @@ test("reordering in both directions moves only visible tools, including across h
         continue;
       }
       assert.equal(moved.length,original.length);
-      const next=moved.filter(id=>visible.includes(id));
+      const next=moved.filter(id=>visible.some(key=>key===id));
       assert.equal(next.indexOf(from),visible.indexOf(to));
       assert.deepEqual(next.filter(id=>id!==from),visible.filter(id=>id!==from));
       original.forEach((id,index)=>{if(!visible.includes(id))assert.equal(moved[index],id);});

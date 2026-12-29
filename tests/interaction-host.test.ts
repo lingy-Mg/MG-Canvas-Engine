@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {workbenchHost,type WorkbenchSource} from "../app/interaction-host.ts";
+import {ViewState} from "../app/react/workspace-ui.ts";
 import {decodeProject} from "../platform/project.ts";
 import {EditorSession} from "../session/editor.ts";
 import type {CellRange} from "../features/table.ts";
@@ -12,6 +13,8 @@ function fixture(){
   let range:CellRange|undefined;
   const source:WorkbenchSource={
     editor,canvas:{} as HTMLCanvasElement,signal:new AbortController().signal,desktop:false,sharing:false,
+    workspaceMode:new ViewState<"lite"|"pro">("pro"),componentDock:{dock:"bottom",page:"assets",pinned:false},
+    ready:()=>true,covered:()=>false,showGantt:()=>{},nativeFaces:()=>{},animation:()=>{},componentMenu:()=>{},
     tables:{table:{id:"report"},startEdit:()=>events.push("table"),get range(){return range;},select(next){range=next;}},
     ui:{control:id=>({read:()=>({disabled:id==="undo",hidden:id==="mind-add-time"})}),dispatch:id=>events.push(id)},
     hit:()=>undefined,mask:()=>{},outlineEditor:{active:false,open:()=>events.push("outline"),find:()=>events.push("find"),query:s=>events.push(s)},

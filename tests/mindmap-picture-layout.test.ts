@@ -114,7 +114,7 @@ test("oversized image-only roots stay centred, with rotated ports and corners ma
 });
 
 test("live picture hits follow rotating, scaled maps through expansion and ignore retiring rows",()=>{
-  const base=diagram(),pose={rotation:.64,scale:1.37},map={...base,scale:1.4,boardTransform:pose,
+  const base=diagram(),pose={rotation:.64,scale:1.37},map:MindMap & {scale:number}={...base,scale:1.4,boardTransform:pose,
     topics:{...base.topics,deep:{...base.topics.deep,image:photo}}};
   const closed={...map,topics:{...map.topics,branch:{...map.topics.branch,collapsed:true}}};
   const motion=new MindLayoutMotion();

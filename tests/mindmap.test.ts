@@ -399,7 +399,7 @@ test("tap selects nested topic; top-edge drop reorders and a different map is no
   const {e,mind,screen}=env();
   const node=add(e,ref("child-a"),"一"),second=add(e,ref(node),"二","sibling");
   const map=getMap(e,"map-a")!,other=getMap(e,"map-b")!;
-  assert(!mind.selected,"start outside topic editing mode");
+  assert.equal(Boolean(mind.selected),false,"start outside topic editing mode");
   const source=screen(center(map,second));
   assert(mind.down(1,"touch",source));mind.up(1,source);
   assert.equal(mind.selected?.topicId,second);assert.equal(e.selection,map.id);

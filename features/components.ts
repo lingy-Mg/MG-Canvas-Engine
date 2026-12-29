@@ -59,7 +59,7 @@ export function newComponent(kind:InsertKind,id:string,at:Point):Component{
     interaction:{version:1,...group,...config,kind}};
 }
 
-export function targetFields(get:Lookup,kind:ComponentKind,ref:Reference):Field[]{
+export function targetFields(get:Lookup,kind:ComponentKind|"gantt",ref:Reference):Field[]{
   const allowed:Field[]=kind==="checkbox"||kind==="switch"?["completed","value"]:
     kind==="dates"?["date"]:kind==="date"?["date","endDate","value","text"]:
     kind==="progress"||kind==="range"||kind==="number"?["progress","value","duration","text"]:

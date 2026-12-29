@@ -218,7 +218,7 @@ test("file paste, cross-board copy and deletion preserve original bytes and atom
   const clipboard=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,selected,vault)!))!;
   const target=new EditorSession(demo,camera),files=new AssetVault();
   assert(pasteClipboard(target,files,clipboard));
-  const item=target.doc.objects[target.selectedIds[0]];assert(item.kind==="attachment");
+  const item=target.doc.objects[target.selectedIds[0]];assert(item.kind==="attachment");assert(item.assetId);
   assert.equal(item.name,"巡检记录.xlsx");assert.deepEqual(files.get(item.assetId)?.bytes,raw);
   assert(deleteBoardSelection(target));assert.equal(Object.keys(target.doc.assets).length,0);
   target.undo();assert.deepEqual(files.get(item.assetId)?.bytes,raw);
@@ -426,7 +426,7 @@ test("a missing or corrupt ZIP attachment only affects its owners, including a l
   const {editor,vault}=fixture(),original=await encodeProjectArchive(editor.doc,vault);
   const attachment=editor.doc.objects[editor.selectedIds[0]];
   assert.equal(attachment.kind,"attachment");
-  const key=attachment.assetId;
+  const key=attachment.assetId;assert(key);
   const damaged=await corruptEntries(original,"assets/"+encodeURIComponent(key)+".bin");
   await assert.rejects(readValidatedProjectInput(damaged));
   const cut=Math.floor(damaged.size/2),previews:ValidatedDocument[]=[];

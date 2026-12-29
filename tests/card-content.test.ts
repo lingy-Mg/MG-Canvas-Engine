@@ -200,7 +200,7 @@ test("unsupported and invalid TeX stays editable and cannot break later expressi
   const item=newCard("markdown",{x:0,y:0},label),layout=cardLayout(item);
   assert.deepEqual(layout.glyphs.filter(g=>g.formula).map(g=>g.text),["$\\sqrt{4}$"]);
   assert.equal(layout.glyphs.map(g=>g.text).join(""),label.replaceAll("\n",""));
-  const editor=new EditorSession(demo),vault=new AssetVault();
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   assert(editor.commitEdit({label:"公式",patches:[{op:"putObject",value:item}]},editor.generation));
   const raw=encodeProject(editor.doc,vault);
   assert(!raw.includes('"shapes":'));
@@ -269,7 +269,7 @@ test("Markdown does not auto-link inside code, math, explicit links or invalid a
 });
 
 test("toolbox lists preserve their own content, title and checkmarks without programming",()=>{
-  const editor=new EditorSession(demo),vault=new AssetVault();
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   editor.programmingEnabled=false;
   const card=newCard("todo",{x:20,y:10},"打包\n[x] 订票");
   const value={...card,content:{...card.content,title:"出发前",readOnly:true}};
@@ -284,7 +284,7 @@ test("toolbox lists preserve their own content, title and checkmarks without pro
 });
 
 test("cards round-trip and copy without offering new ports, while legacy ports still resolve",()=>{
-  const editor=new EditorSession(demo),vault=new AssetVault();
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   const doc=newCard("markdown",{x:10,y:15},source),note=newCard("sticky",{x:90,y:130},"便签第一行\n明天继续");
   assert(editor.commitEdit({label:"放置",patches:[{op:"putObject",value:doc},{op:"putObject",value:note}]},editor.generation,[doc.id,note.id]));
   const before=editor.doc,wire=encodeProject(before,vault);assertDocument(JSON.parse(wire).document);
@@ -296,7 +296,8 @@ test("cards round-trip and copy without offering new ports, while legacy ports s
     const group=buildScene(before,undefined,[item.id])[0];assert(group.items.some(p=>p.kind==="cardText"));assert(!group.items.some(p=>p.kind==="nodeLabel"));
   }
   const fragment=captureClipboard(before,[doc.id,note.id],vault)!;
-  assert(pasteClipboard(editor,vault,decodeClipboard(encodeClipboard(fragment)),{anchor:{x:700,y:100}}));
+  const restored=decodeClipboard(encodeClipboard(fragment));assert(restored);
+  assert(pasteClipboard(editor,vault,restored,{anchor:{x:700,y:100}}));
   for(const id of editor.selectedIds){const item=editor.doc.objects[id];assert(isCard(item));assert([source,note.label].includes(item.label));assert(![doc.id,note.id].includes(id));}
   const pasted=editor.doc;editor.undo();assert.strictEqual(editor.doc,before);editor.redo();assert.strictEqual(editor.doc,pasted);
 });
@@ -434,7 +435,7 @@ test("switching paper respects protected layers and preserves group membership, 
 });
 
 test("paperless notes keep their custom text color and copy as borderless editable stickies",()=>{
-  const editor=new EditorSession(demo),vault=new AssetVault();
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   const note=newCard("sticky",{x:90,y:112},"中文\n**原样**","transparent");
   const plain={...note,content:{...note.content,color:"#3567bd",italic:true}};
   assert.equal(plain.strokeWidth,0);assert.equal(plain.width,352);
@@ -447,7 +448,8 @@ test("paperless notes keep their custom text color and copy as borderless editab
   assert.deepEqual(withCardPaper(md,"transparent"),{...md,fill:"transparent"});
   assert(editor.commitEdit({label:"无底色便签",patches:[{op:"putObject",value:plain}]},editor.generation,[plain.id]));
   const fragment=captureClipboard(editor.doc,[plain.id],vault)!;
-  assert(pasteClipboard(editor,vault,decodeClipboard(encodeClipboard(fragment)),{anchor:{x:700,y:100}}));
+  const restored=decodeClipboard(encodeClipboard(fragment));assert(restored);
+  assert(pasteClipboard(editor,vault,restored,{anchor:{x:700,y:100}}));
   const copy=editor.doc.objects[editor.selectedIds[0]];
   assert(isCard(copy));assert.notEqual(copy.id,plain.id);
   assert.deepEqual(copy,{...plain,id:copy.id,at:copy.at});

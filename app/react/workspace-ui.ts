@@ -26,6 +26,8 @@ export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
   title?:string; value?:string; checked?:boolean; max?:string; tabIndex?:number;
   placeholder?:string; href?:string; style?:CSSProperties; shortcut?:boolean;
+  "aria-pressed"?:boolean|"true"|"false"|"mixed";
+  "aria-expanded"?:boolean|"true"|"false";
   [attribute:`aria-${string}`]:string|boolean|undefined;
   [attribute:`data-${string}`]:string|undefined;
 };

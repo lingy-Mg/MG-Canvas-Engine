@@ -8,7 +8,7 @@ export function componentGestures<T extends BoardObject>(
   host:Pick<Host,"canvas"|"editor"|"signal"|"ready"|"componentMenu">,layer:HTMLElement,
   accepts:(item:BoardObject|undefined)=>item is T,edit:(item:T)=>void){
   const {canvas,editor:e,signal}=host;
-  let press:{id:number;key:string;x:number;y:number;shift:boolean;select:boolean;generation:number}|undefined;
+  let press:{id:number;key:string;x:number;y:number;shift:boolean;select:boolean;generation:symbol}|undefined;
   const reset=()=>{press=undefined;};
   const widget=(event:Event)=>(event.target as Element).closest<HTMLElement>(".mc-widget");
   bindTouchMenu(layer,".mc-widget",signal);

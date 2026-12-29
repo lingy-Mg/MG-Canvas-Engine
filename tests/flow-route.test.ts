@@ -3,10 +3,10 @@ import {test} from "node:test";
 import {anchoredFlowPath,connectFlow,flowLabelAnchor,flowPath,styleConnector} from "../features/flow.ts";
 import {demo} from "../app/demo.ts";
 import {assertDocument,resolveEndpoint} from "../core/document.ts";
-import type {BoardDocument,Connector} from "../core/document.ts";
+import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
 import {portNormal} from "../core/geometry.ts";
 import type {PortId} from "../core/geometry.ts";
-import {buildScene,hitTest} from "../scene/board.ts";
+import {buildScene,hitTest,type Primitive} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -44,14 +44,15 @@ test("almost aligned process and decision ports share one segment, centered labe
     ["east","west",{x:-84,y:-65}],   // 114 units across and 2 down, as in the screenshot.
     ["south","north",{x:-334,y:136}], // 114 units down and 2 left.
   ] as const){
-    const target={...decision,at,width:136,height:122};
-    const start={kind:"anchor",objectId:source.id,portId:fromSide} as const;
-    const finish={kind:"anchor",objectId:target.id,portId:toSide} as const;
-    for(const [from,to] of [[start,finish],[finish,start]]){
+    const target:ShapeObject={...decision,at,width:136,height:122};
+    const start:Connector["from"]={kind:"anchor",objectId:source.id,portId:fromSide};
+    const finish:Connector["to"]={kind:"anchor",objectId:target.id,portId:toSide};
+    const directions:[Connector["from"],Connector["to"]][]=[[start,finish],[finish,start]];
+    for(const [from,to] of directions){
       const edge={...line,from,to,waypoints:[],arrow:"both" as const};
-      const doc={...demo,objects:{...demo.objects,[target.id]:target,[line.id]:edge}};
+      const doc:BoardDocument={...demo,objects:{...demo.objects,[target.id]:target,[line.id]:edge}};
       const ends=[resolveEndpoint(doc,from)!,resolveEndpoint(doc,to)!];
-      const items=buildScene(doc,undefined,[line.id])[0].items;
+      const items:readonly Primitive[]=buildScene(doc,undefined,[line.id])[0].items;
       const path=items.find(item=>item.kind==="path"),label=items.find(item=>item.kind==="text");
       assert(path&&label);assert.deepEqual(path.points,ends);
       assert.deepEqual(path.arrows?.heads.map(head=>head[0]),ends);
@@ -62,7 +63,7 @@ test("almost aligned process and decision ports share one segment, centered labe
 });
 
 test("manual jogs, port detours, free ends and significant or steep offsets keep their orthogonal segments",()=>{
-  const line=demo.objects["flow-arrow"];assert(line.kind==="connector"&&line.to.kind==="anchor");
+  const line=demo.objects["flow-arrow"];assert(line.kind==="connector"&&line.to.kind==="anchor"&&line.to.portId);
   const lookup=(id:string)=>demo.objects[id],from={x:0,y:0},toEnd=line.to;
   const port=(portId:PortId)=>({...toEnd,portId});
   const pins=[{x:72,y:0},{x:72,y:2}];
@@ -91,7 +92,7 @@ test("new curves follow rotated port tangents, with matching painted arrows and 
   const a=demo.objects["flow-source"],b=demo.objects["flow-decision"],old=demo.objects["flow-arrow"];
   assert(a.kind==="shape"&&b.kind==="shape"&&old.kind==="connector");
   const source={...a,rotation:.34},target={...b,at:{x:68,y:116},rotation:-.36};
-  const e=new EditorSession({...demo,order:[a.id,b.id],objects:{[a.id]:source,[b.id]:target}});
+  const e=new EditorSession({...demo,order:[a.id,b.id],objects:{[a.id]:source,[b.id]:target}},{zoom:1,offset:{x:0,y:0}});
   const edge=connectFlow(e,old.from,old.to)!;
   assert.equal(edge.routing,"curve");assert.equal(edge.portCurve,true);
   const verify=()=>{
@@ -111,7 +112,7 @@ test("new curves follow rotated port tangents, with matching painted arrows and 
 });
 
 test("switching a manually routed line keeps its pins, bindings, arrows and label through undo and reopening",()=>{
-  const e=new EditorSession(demo),id="flow-arrow",before=e.doc,original=before.objects[id] as Connector;
+  const e=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),id="flow-arrow",before=e.doc,original=before.objects[id] as Connector;
   const originalPath=painted(before,id).path.points;
   assert(styleConnector(e,id,{...original,routing:"curve"}));
   const curved=e.doc,edge=curved.objects[id] as Connector,points=painted(curved,id).path.points;
@@ -119,7 +120,7 @@ test("switching a manually routed line keeps its pins, bindings, arrows and labe
   for(const pin of original.waypoints)assert(points.some(p=>p.x===pin.x&&p.y===pin.y));
   const vault=new AssetVault(),file=JSON.parse(encodeProject(curved,vault));
   assert.deepEqual(file.portCurves,[id]);assert(!("portCurve" in file.document.objects[id]));
-  const reopened=new EditorSession(decodeProject(JSON.stringify(file)).document);
+  const reopened=new EditorSession(decodeProject(JSON.stringify(file)).document,{zoom:1,offset:{x:0,y:0}});
   assert.deepEqual(painted(reopened.doc,id).path.points,points);
   assert(styleConnector(reopened,id,{...edge,routing:"orthogonal"}));
   assert.deepEqual(reopened.doc.objects[id],original);assert.deepEqual(painted(reopened.doc,id).path.points,originalPath);
@@ -134,8 +135,8 @@ test("opening old automatic and pinned curves preserves their original spline an
   const old=demo.objects["flow-arrow"];assert(old.kind==="connector");
   const vault=new AssetVault();
   for(const waypoints of [old.waypoints,[]]){
-    const edge={...old,routing:"curve" as const,waypoints};
-    const doc={...demo,objects:{...demo.objects,[edge.id]:edge}},file=encodeProject(doc,vault);
+    const edge:Connector={...old,routing:"curve" as const,waypoints};
+    const doc:BoardDocument={...demo,objects:{...demo.objects,[edge.id]:edge}},file=encodeProject(doc,vault);
     const reopened=decodeProject(file).document,path=painted(reopened,edge.id).path;
     assert.deepEqual(path.points,flowPath(resolveEndpoint(doc,edge.from)!,resolveEndpoint(doc,edge.to)!,"curve",waypoints));
     assert.deepEqual(reopened.objects[edge.id],edge);assert.equal(encodeProject(reopened,vault),file);
@@ -144,7 +145,7 @@ test("opening old automatic and pinned curves preserves their original spline an
 
 test("a curved return link leaves its host and comes back onto the chosen side from outside",()=>{
   const shape=demo.objects["flow-source"];assert(shape.kind==="shape");
-  const editor=new EditorSession(demo),anchor=(portId:PortId)=>({kind:"anchor",objectId:shape.id,portId} as const);
+  const editor=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),anchor=(portId:PortId)=>({kind:"anchor",objectId:shape.id,portId} as const);
   for(const side of ["west","north","south"] as const){
     const line=connectFlow(editor,anchor("east"),anchor(side))!,{path}=painted(editor.doc,line.id);
     assert.deepEqual(path.points[0],resolveEndpoint(editor.doc,line.from));

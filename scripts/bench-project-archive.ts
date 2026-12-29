@@ -20,7 +20,7 @@ if(!Number.isSafeInteger(iterations)||iterations<1)throw new Error("Expected a p
 function sample(objects:number,files:number,fileBytes:number,images:boolean){
   const base=largeBoard(objects).document;
   const boardObjects:Record<string,BoardObject>={...base.objects};
-  const assets:BoardDocument["assets"]=images?{...imageBoard.document.assets}:{};
+  const assets:Record<string,BoardDocument["assets"][string]>=images?{...imageBoard.document.assets}:{};
   const vault=new AssetVault(images?imageBoard.assets:[]);
   const order=[...base.order];
   if(images){
@@ -31,7 +31,7 @@ function sample(objects:number,files:number,fileBytes:number,images:boolean){
   for(let i=0;i<files;i++){
     const id="bench-file-"+i,assetId="bench-asset-"+i,name=id+".bin";
     if(history)new DataView(payload.buffer).setUint32(payload.length-4,i);
-    const meta={id:assetId,mime:"application/octet-stream",byteLength:payload.length};
+    const meta={id:assetId,mime:"application/octet-stream" as const,byteLength:payload.length};
     assets[assetId]=vault.add({meta,bytes:payload});
     boardObjects[id]={kind:"attachment",id,assetId,name,at:{x:0,y:0},width:220,height:56,rotation:0};
     order.push(id);

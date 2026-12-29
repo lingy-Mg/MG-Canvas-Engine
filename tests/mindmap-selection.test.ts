@@ -22,7 +22,7 @@ function setup(){
   const ids=["shape-start",map.id,"map-b"] as const;
   const doc:BoardDocument={...mixed,assets:{},order:ids,objects:Object.fromEntries(ids.map(id=>[id,id===map.id?map:mixed.objects[id]]))};
   const e=new EditorSession(doc,{offset:point(60,55),zoom:1.4}),vault=new AssetVault();
-  const mind=new MindMapInput(e,p=>hitTest(buildScene(e.doc),screenToWorld(p,e.camera)),()=>{});
+  const mind=new MindMapInput(e,p=>hitTest(buildScene(e.doc),screenToWorld(p,e.camera),0),()=>{});
   e.listen(()=>mind.sync());
   const current=()=>getMap(e,map.id)!;
   const screen=(p:Point)=>worldToScreen(p,e.camera);

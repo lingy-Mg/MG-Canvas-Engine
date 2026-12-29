@@ -12,7 +12,7 @@ test("fractional refresh schedules sustain their target without callbacks betwee
   for(const hz of [60,144,240]){
     for(const rate of frameRates){
       const pace=new FramePace();pace.set(rate);
-      const refresh=1000/hz,painted=[];
+      const refresh=1000/hz,painted:number[]=[];
       for(let tick=0;tick<hz*10;tick++){
         const now=tick*refresh;
         if(pace.ready(now))painted.push(now);

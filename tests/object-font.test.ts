@@ -107,7 +107,7 @@ test("calculator cards and both Gantt sources stay out of font selection and mix
   assert.equal(selectionFamily(doc,doc.order,all),"system");
   const changes=planSelectionFont(doc,doc.order,all,"simhei")!;
   assert.deepEqual([...changes.keys()],[note.id]);
-  const e=new EditorSession(doc);
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}});
   assert.ok(e.commitEdit({label:"修改字体",patches:movePatches(changes)},e.generation));
   assert.equal(selectionFamily(e.doc,e.doc.order,all),"simhei");
   for(const item of fixed)assert.deepEqual(e.doc.objects[item.id],item);
@@ -136,7 +136,7 @@ test("mixed selection changes all text surfaces together, including literal stic
   const extra=[note,doc,table,createSection({at,width:260,height:180}),createCalendar(at)];
   const before:BoardDocument={...demo,schemaVersion:11,order:[...demo.order,...extra.map(o=>o.id)],
     objects:{...demo.objects,...Object.fromEntries(extra.map(o=>[o.id,o]))}};
-  const e=new EditorSession(before),ids=before.order;
+  const e=new EditorSession(before,{zoom:1,offset:{x:0,y:0}}),ids=before.order;
   assert.equal(selectionFamily(before,ids,all),undefined);
   const changes=planSelectionFont(before,ids,all,local)!;
   assert.equal(changes.size,ids.length);

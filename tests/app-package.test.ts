@@ -15,6 +15,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {EditorSession} from "../session/editor.ts";
 import {interactionSummary} from "../features/board-commands.ts";
+import {expectObject} from "./fixtures/board-object.ts";
 
 const load=async(name:string)=>(await readProjectInput(await readFile(new URL("../docs/fixtures/"+name+".mgcanvas",import.meta.url)))).document;
 const doc=await load("Launch-Modules"),original=await load("Launch-Console");
@@ -75,20 +76,20 @@ test("independent copies are deterministic, move complete groups, keep inputs lo
   const pasted=insert(doc,copy);
   const d=pasted.doc,c=d.objects.second.interaction!;
   assertDocument(d);
-  assert.deepEqual(d.objects.second.at,{x:1650,y:900});
+  assert.deepEqual(expectObject(d.objects.second,"shape").at,{x:1650,y:900});
   const p=app(d,"second");
   assert.equal(p.seek,copy.mapping.seek);
   p.dispatch("scenario","手动开伞");p.dispatch("deploy","",33);
-  assert.equal(p.sample(37).objects.get(copy.mapping.phase)?.text,"手动开伞");
+  assert.equal(expectObject(p.sample(37).objects.get(copy.mapping.phase),"text").text,"手动开伞");
   const saved=p.dispatch("logbook","",37);
   assert.equal(resolveWrites([...saved.writes],c.aliases!)[0].target.id,copy.mapping.archive);
   const after=dispatch(pasted,runtimeCommit(d,c,saved.writes,id=>!!d.objects[id])!).state;
-  assert.equal(after.doc.objects.archive.text,doc.objects.archive.text);
-  assert.match(after.doc.objects[copy.mapping.archive].text!,/T\+00:27/);
+  assert.equal(expectObject(after.doc.objects.archive,"text").text,expectObject(doc.objects.archive,"text").text);
+  assert.match(expectObject(after.doc.objects[copy.mapping.archive],"text").text,/T\+00:27/);
   assert.deepEqual(undo(undo(after).state).state.doc.order,doc.order);
   const reopened=(await readProjectInput(await writeProjectArchive(after.doc,new Map()))).document;
   assert.equal(app(reopened,"second").state.mission,"标准任务");
-  assert.equal(reopened.objects[copy.mapping.archive].text,p.state.marked);
+  assert.equal(expectObject(reopened.objects[copy.mapping.archive],"text").text,p.state.marked);
 });
 
 test("portable app crosses boards as standalone logic, including grouped graphics and instance parameters",()=>{
@@ -116,9 +117,9 @@ test("repeated copies materialize the original provider, detached code and type-
   const c=d.objects.third.interaction!;
   assert.equal(moduleLinks(c).instance,undefined);
   assert.ok(!Object.values(c.aliases!).some(r=>r.id==="probe"));
-  assert.equal(parameterLabel(d.objects.third.label!,c),"推进 8 秒");
+  assert.equal(parameterLabel(expectObject(d.objects.third,"shape").label,c),"推进 8 秒");
   assert.equal(parameterLabel("{param.step} / {param.unknown}",c),"8 / {param.unknown}");
-  assert.equal(parameterLabel(d.objects.probeB.label!,d.objects.probeB.interaction),"推进 10 秒");
+  assert.equal(parameterLabel(expectObject(d.objects.probeB,"shape").label,d.objects.probeB.interaction),"推进 10 秒");
   const local=detachApp(d,"third",key=>!!d.objects[key]);
   assert.ok(!Object.values(local.aliases!).some(r=>r.id==="probe"));
   const independent=instantiateApp(doc,{...op,linked:false},available);

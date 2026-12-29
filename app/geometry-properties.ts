@@ -35,7 +35,7 @@ export function geometryProperties(editor:EditorSession,enabled:()=>boolean,loca
   trigger.className="geometry-trigger";
   let priorScroll=0;
   const button=propertyWidget(trigger,{kind:"action",title,glyph:"geometry",label:"",className:"workspace-command",run:()=>{
-    const scroll=form.parentElement!,open=position.hidden;
+    const scroll=form.parentElement!,open=!!position.hidden;
     if(open)priorScroll=scroll.scrollTop;
     setExpanded(open);
     scroll.scrollTop=open?0:priorScroll;

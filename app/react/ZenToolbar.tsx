@@ -65,7 +65,7 @@ function Toolbar({desktop}:{desktop:boolean}){
         if(event.isDefaultPrevented()||event.nativeEvent.isComposing)return;
         const step=({ArrowRight:1,ArrowLeft:-1,ArrowDown:2,ArrowUp:-2} as Record<string,number>)[event.key];
         if(!step)return;
-        const buttons=[...event.currentTarget.querySelectorAll("button:enabled")].filter(b=>b.getClientRects().length);
+        const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")].filter(b=>b.getClientRects().length);
         event.preventDefault();
         buttons[(buttons.indexOf(event.target as HTMLButtonElement)+step+buttons.length)%buttons.length]?.focus();
       }}>

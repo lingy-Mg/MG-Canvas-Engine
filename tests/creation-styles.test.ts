@@ -6,6 +6,8 @@ import {captureStyle,readStyles,styleKey,styleKeys} from "../features/creation-s
 import {connectDroppedNode,createFlowNode,free,shapePreset} from "../features/flow.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {addDownstream} from "../features/flow-keyboard.ts";
+import {createCalendar} from "../features/calendar.ts";
+import {createGantt} from "../features/gantt-chart.ts";
 import {createTable} from "../features/table.ts";
 import {createSection} from "../features/sections.ts";
 import {finishPath} from "../features/vector-path.ts";
@@ -14,6 +16,13 @@ import {mixed} from "./fixtures/mixed.ts";
 
 const origin={x:0,y:0},camera={offset:origin,zoom:1};
 const saved=(...items:BoardObject[])=>readStyles(JSON.parse(JSON.stringify(Object.assign({},...items.map(item=>captureStyle(item))))));
+
+test("a calendar or standalone chart does not become a creation style",()=>{
+  for(const item of [createCalendar(origin),createGantt(origin)]){
+    assert.equal(styleKey(item),undefined);
+    assert.deepEqual(captureStyle(item),{});
+  }
+});
 
 test("local creation styles separate cards, flow shapes and brushes without copying user data",()=>{
   const sticky=newCard("sticky",origin,"机密便签","#cde5fd"),plain=newCard("sticky",origin,"机密文字","transparent");

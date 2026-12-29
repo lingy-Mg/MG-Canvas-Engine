@@ -1,3 +1,4 @@
+import {blobBytes} from "../platform/blob.ts";
 import {invoke} from "@tauri-apps/api/core";
 import {absoluteSource,filePath,referenceTo} from "../core/attachment-reference.ts";
 import type {AttachmentObject,BoardDocument} from "../core/document.ts";
@@ -10,7 +11,7 @@ const action=<T>(kind:string,options:object={})=>invoke<T>("attachment_action",{
 async function transfer(options:{source?:string;ticket?:string;name?:string;extract?:boolean},bytes?:Uint8Array){
   const header=new TextEncoder().encode(JSON.stringify(options)),size=new Uint8Array(4);
   new DataView(size.buffer).setUint32(0,header.length,true);
-  const frame=new Blob([size,header,...bytes?[bytes as Uint8Array<ArrayBuffer>]:[]]);
+  const frame=new Blob([size,header,...bytes?[blobBytes(bytes)]:[]]);
   return new Uint8Array(await invoke<ArrayBuffer>("attachment_data",await frame.arrayBuffer()));
 }
 

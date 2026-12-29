@@ -688,8 +688,8 @@ test("legacy topic actions remap on copy and removal without registering live ru
   e.prepareInteraction=undefined;
   const vault=new AssetVault(),copy=captureClipboard(e.doc,[parent.id,note.id],vault)!;
   assert(pasteClipboard(e,vault,decodeClipboard(encodeClipboard(copy))!));
-  const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(x=>x.kind==="mindmap") as MindMap;
-  for(const c of [clone.interaction!,...clone.interaction!.hotspots!]){
+  const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(x=>x.kind==="mindmap");assert(clone?.interaction?.hotspots);
+  for(const c of [clone.interaction,...clone.interaction.hotspots]){
     assert(clone.topics[c.sourceTopic!]);assert.equal(c.target?.topicId,c.sourceTopic);assert.equal(c.target?.id,clone.id);
   }
   e.undo();

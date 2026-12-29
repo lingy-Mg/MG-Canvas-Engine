@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "app/**/*.ts", "app/**/*.tsx", "core/**/*.ts", "features/**/*.ts",
+    "platform/**/*.ts", "renderers/**/*.ts", "scene/**/*.ts", "session/**/*.ts",
+    "obsidian-plugin/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"
+  ]
+}

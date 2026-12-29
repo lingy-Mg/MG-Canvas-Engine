@@ -15,7 +15,7 @@ import {buildScene} from "../scene/board.ts";
 const raw=readFileSync(new URL("../docs/fixtures/M5AI-Topic-Tree.mgcanvas",import.meta.url),"utf8");
 const doc=decodeProject(raw).document,map=doc.objects["booking-map"] as MindMap,ref={mapId:map.id,topicId:"dup-a"};
 test("all topics default to centered text, including underlined topics and parents changing to leaves",()=>{
-  const e=new EditorSession(doc);
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}});
   function labels(id=map.id){
     const [group]=buildScene(e.doc,undefined,[id]);
     return Object.fromEntries(group.items.filter(i=>i.kind==="nodeLabel").map(i=>[i.topicId,i.align]));
@@ -66,7 +66,7 @@ test("topic style planning validates nullable overrides, changes only the stable
   assert.deepEqual(next.topics[topic.id],{...topic,appearance:style});
   for(const id of Object.keys(map.topics))if(id!==topic.id)assert.equal(next.topics[id],map.topics[id]);
   assert.equal(next.topics[topic.id].childIds,topic.childIds);
-  const e=new EditorSession(doc);assert(setTopicAppearance(e,ref,style));assert(!setTopicAppearance(e,ref,style));
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}});assert(setTopicAppearance(e,ref,style));assert(!setTopicAppearance(e,ref,style));
   assert.equal(e.history.past.length,1);assert.equal((e.doc.objects[map.id] as MindMap).topics.desk.collapsed,true);
   const edited=e.doc,reopened=decodeProject(encodeProject(edited,new AssetVault())).document.objects[map.id];
   assert(reopened.kind==="mindmap");assert.deepEqual(reopened.topics[topic.id].appearance,style);

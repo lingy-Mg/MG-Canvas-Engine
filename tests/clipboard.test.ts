@@ -68,8 +68,10 @@ test("paste remaps all new identities and anchored/waypoint geometry across docu
   assert.deepEqual(editor.doc.order.slice(-chosen.length),ids);
   assert(ids.every(id=>!before.objects[id]));
   const [a,b,line,map,image]=ids.map(id=>pick(editor,id)) as [ShapeObject,ShapeObject,Connector,MindMap,ImageObject];
-  assert.deepEqual(a.at,p(source.editor.doc.objects["shape-start"].at.x+45,source.editor.doc.objects["shape-start"].at.y-80));
-  assert.deepEqual(b.at,p(source.editor.doc.objects["shape-choice"].at.x+45,source.editor.doc.objects["shape-choice"].at.y-80));
+  const start=source.editor.doc.objects["shape-start"],choice=source.editor.doc.objects["shape-choice"];
+  assert(start.kind==="shape"&&choice.kind==="shape");
+  assert.deepEqual(a.at,p(start.at.x+45,start.at.y-80));
+  assert.deepEqual(b.at,p(choice.at.x+45,choice.at.y-80));
   assert.deepEqual(line.from,{kind:"anchor",objectId:a.id,portId:"east"});
   assert.deepEqual(line.to,{kind:"anchor",objectId:b.id,portId:"west"});
   assert.deepEqual(line.waypoints,mixed.objects["link-main"].waypoints.map(point=>p(point.x+45,point.y-80)));

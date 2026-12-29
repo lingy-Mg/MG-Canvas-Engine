@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {expectObject} from "./fixtures/board-object.ts";
 import {readFile} from "node:fs/promises";
 import {readProjectInput} from "../platform/project-archive.ts";
 import {lookup} from "../features/interaction-edits.ts";
@@ -59,7 +60,7 @@ test("every tenth of a second keeps nozzles and chute attached, clears overhead 
         for(const v of o.vertices)assert.ok(o.at.y+v.y>=139.99,"canopy at "+time);
       }
       if(tick===500){
-        assert.equal(frame.objects.get("status")?.text,"回收完成");
+        assert.equal(expectObject(frame.objects.get("status"),"text").text,"回收完成");
         assert.equal(anchor("stageA").x,603);
         assert.equal(anchor("stageB").x,1281);
         assert.ok(frame.hidden.has(aliases.silk.id));

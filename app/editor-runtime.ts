@@ -1,3 +1,4 @@
+import {blobBytes} from "../platform/blob.ts";
 import {hidePopup,openPopover,showPopup} from "./popovers.ts";
 import {language,localized,subscribeLanguage,tr} from "./i18n.ts";
 import {liteCommand,liteMenu,professionalObject,rememberMode} from "./workspace-mode.ts";
@@ -138,7 +139,7 @@ import {changeTopicLevel,levelDrop} from "../features/mindmap-levels.ts";
 import {pickTimeline} from "../scene/timeline-picks.ts";
 import {TimelineFeedback,timelineCursor} from "./timeline-feedback.ts";
 import type {TimelineTarget} from "../scene/timeline-picks.ts";
-import { SceneProjection } from "../scene/projector.ts";
+import { SceneProjection, type SceneOverride } from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
 import { cornerPoint,hitResizeHandle,hitResizeSide,hitRotationHandle,isResizeSide,resizable,rotationHandle } from "../session/resize.ts";
 import {isNodeBox,nodeProbe,type NodeFeedback} from "../session/node-handles.ts";
@@ -451,7 +452,7 @@ listen(motionPreference,"change",syncMotion);
 bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{
   reduceMotion=enabled;workspaceRoot.toggleAttribute("data-reduce-motion",enabled);syncMotion();
 });
-const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag,
+const editor:EditorSession = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag,
   (id,camera)=>projector.prepareResize(id,visibleWorld(camera),camera.zoom));
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
@@ -592,7 +593,7 @@ const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
   open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow,
   blob:id=>{
     const file=vault.get(id);
-    if(file)return new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:file.meta.mime});
+    if(file)return new Blob([blobBytes(file.bytes)],{type:file.meta.mime});
   },
   download:media=>void downloadResource(media),insert:insertDocumentFiles
 });
@@ -1050,7 +1051,7 @@ const summaries:MindSummaryEditor=new MindSummaryEditor(editor,ui,canvas,textOve
   copy:text=>writePlainClipboard(text),endFocus:endNodeFocus,
   reveal:(box,size)=>{if((!size||!focusNode(box,size))&&!android)keepTopicVisible(box);},
 });
-const projector = new SceneProjection(editor.doc);
+const projector:SceneProjection = new SceneProjection(editor.doc);
 let avoidance:import("../session/object-avoidance.ts").ObjectAvoidance|undefined;
 const downstream=new DownstreamAction(editor,projector,()=>{updateChrome();invalidate();});
 let scenePatchDirty=false;
@@ -1094,7 +1095,7 @@ function outlinePanelMode(body?:OutlineBody){
   if((body.selected?.size??0)>1)return "multiple";
   if(body.search||body.unfinished||body.branch===body.cursor)return "fixed";
 }
-const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
+const outlineEditor:MindOutlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
   const previous=ui.mindOutline.read()?.body;
   present(()=>ui.mindOutline.set(model));
   if(Boolean(previous)===Boolean(model?.body)){
@@ -2559,14 +2560,14 @@ function updateChrome() {
     tableTool==="table"?chromeText.placeTable:
     box?.kind==="timer"?(timers?.canEdit(box)?tr("点数字设置时长 · 拖动空白处移动计时器"):tr("拖动空白处移动计时器")):
     box?.kind==="calendar"?chromeText.calendar:
-    isChart(box)?tr("点单元格编辑 · 拖任务条改期 · 拖两端调工期 · 拖标题栏移动"):
+    box?.kind==="gantt"?tr("点单元格编辑 · 拖任务条改期 · 拖两端调工期 · 拖标题栏移动"):
     box?.kind==="table"?(tables.range?chromeText.editCell:chromeText.resizeTable):
     box?.kind==="section"?chromeText.frameTitle+keyHint("edit",chromeText.editFrame)+chromeText.frameSize:
     box?.kind==="text"?chromeText.editText:
     box?.kind==="path"?chromeText.transformPath:
-    isComponent(box)?(android?chromeText.touchWidget:chromeText.moveWidget+(shortcuts().apple?"⌘":"Ctrl")+chromeText.dragWidget):
-    isTierCard(box)?tr("点档名修改分档 · 拖动项目排序 · 拖空白处移动榜单"):
-    isCard(box)?chromeText.card:box?.kind==="shape"?chromeText.rename+keyHint("downstream",chromeText.downstream)+chromeText.sizeShape:
+    box?.kind==="shape"&&isComponent(box)?(android?chromeText.touchWidget:chromeText.moveWidget+(shortcuts().apple?"⌘":"Ctrl")+chromeText.dragWidget):
+    box?.kind==="shape"&&isTierCard(box)?tr("点档名修改分档 · 拖动项目排序 · 拖空白处移动榜单"):
+    box?.kind==="shape"&&isCard(box)?chromeText.card:box?.kind==="shape"?chromeText.rename+keyHint("downstream",chromeText.downstream)+chromeText.sizeShape:
     box?.kind==="image"?chromeText.image:
     selectedObject?.kind==="ink"?chromeText.ink:selectedObject?.kind==="connector"?chromeText.properties:box?chromeText.rotateHint:"");
 
@@ -2779,7 +2780,7 @@ function updateScene(){
     const objects=motion.objects.size||playback?new Map([...motion.objects,...(playback?.objects??[]),...(preview?.objects??[])]):preview?.objects;
     const moving=revealed&&objects?.get(revealed.id);
     const shown=mindDraft?mind.displayMap(mindDraft.map,mindDraft.topicId):moving?.kind==="mindmap"?mind.displayMap(moving):revealed;
-    const override=shown?{objects:new Map(objects).set(shown.id,shown),extra:mindDraft&&!mindDraft.before?[shown.id]:[]}:
+    const override:SceneOverride|undefined=shown?{objects:new Map(objects).set(shown.id,shown),extra:mindDraft&&!mindDraft.before?[shown.id]:[]}:
       objects&&(motion.objects.size||playback)?{...preview,objects}:preview;
     const previousPatch=scenePatch;
     previewWindow=windowed?{camera:editor.camera,width,height}:undefined;
@@ -2885,7 +2886,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true,pen=
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
-  if(item.kind!=="table"&&item.kind!=="calendar"&&item.kind!=="timer"&&!isChart(item)&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
+  if(item.kind!=="table"&&item.kind!=="calendar"&&item.kind!=="timer"&&item.kind!=="gantt"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
@@ -3607,7 +3608,7 @@ function placeFormattingOverlay(previewingConnection=false){
     formatBar.showMindDock(barSpace);return;
   }
   const id=editor.selection;
-  const selected=id&&(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]);
+  const selected=id?(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]):undefined;
   const singleText=editor.selectedIds.length===1&&selected&&selected.kind==="text";
   if(!lite()&&!textOverlay.active&&contextProperties&&!singleText){
     if(reopening||!wholePathMode()||editor.busy)formatBar.hide();
@@ -5640,7 +5641,7 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     }
     if(single.kind==="section")edit.push(command("select-section-contents",tr("选择区域内对象"),()=>selectSectionContents(single)));
     if(!locked){
-      if(single.kind==="shape"&&!single.content&&!single.assetId&&!single.interaction&&!editor.groupAt(id))
+      if(single.kind==="shape"&&!single.content&&!single.assetId&&!("interaction" in single&&single.interaction)&&!editor.groupAt(id))
         options.push(command("task-link",tr("绑定任务…"),()=>taskLinks.inspector.overview({id,key:flowKey})));
     if(isChart(single))edit.unshift(command("edit",tr("展开甘特图"),()=>expandChart(single)));
       if(single.kind==="timer"&&timers&&!editor.groupAt(id)){
@@ -7036,7 +7037,7 @@ listen(tableOptions,"click",event=>{
 listen(tableOptions,"keydown",event=>{
   if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
   event.preventDefault();
-  const choices=Array.from(tableOptions.querySelectorAll("button:enabled")).filter(button=>button.getClientRects().length);
+  const choices=Array.from(tableOptions.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(button=>button.getClientRects().length);
   if(!choices.length)return;
   const i=choices.findIndex(b=>b===event.target);
   const step=event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1;
@@ -7376,7 +7377,7 @@ if(windows){
   }));
   ui.on("desktop-close","click",()=>void requestDesktopClose());
 }
-function lockControlsBusy(){
+function lockControlsBusy():boolean{
   return reopening||!!summaries.pointer||editor.busy||ink.drawing||outlineEditor.dragging||Boolean(rightPress||flow.pointer||mind.pointer||paths.pointer||textPointer);
 }
 function restoreCaption(id:Id):string{
@@ -9704,7 +9705,7 @@ function canvasClipboardReady(copyOnly=false){
   return document.activeElement===canvas&&!reopening&&!textOverlay.active&&!desktopProperties?.detail&&!ganttSelection.current&&!flow.selectedWaypoint&&!paths.mode&&!ink.drawing&&(!editor.busy||copyOnly&&(editor.pathTransforming||editor.resizingText||groupCopy))&&!textPointer&&!flow.working&&!mind.pointer&&arrangeMenu.hidden;
 }
 function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
-  return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&canvasClipboardReady(copyOnly);
+  return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&!!canvasClipboardReady(copyOnly);
 }
 function showCanvasNotice(message:string){
   clearTimeout(noticeTimer);
@@ -9844,7 +9845,7 @@ async function copyCanvasSelection(event?:ClipboardEvent){
     if(original&&(windows||nativeWrite)){
       const fragment=canvasClipboard();
       const owner=desktopEncrypted?desktopFileId:undefined;
-      const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([bytes],{type:mime})},signal):
+      const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([blobBytes(bytes)],{type:mime})},signal):
         (bytes:Uint8Array,mime:string)=>copyDesktopImage(bytes,mime,owner);
       if(fragment&&await selectionClipboard.writeOriginal(fragment,write)&&generation===editor.generation){
         sounds.cue("copy");
@@ -10897,7 +10898,8 @@ async function prepareProjectView(project:OpenProjectPackage,check:()=>void,prev
   const doc=project.document;
   return doc.order.length>=1024?SceneProjection.prepare(doc,async()=>{await yieldToEditor();check();}):undefined;
 }
-async function importProject(fileName:string,read:()=>ProjectInput|undefined|Promise<ProjectInput>,native?:DesktopImport,access?:DocumentAccess):Promise<CanvasToolPayload>{
+type ImportResult={ok:true;revision:string;fileName:string}|{ok:false;code:"BUSY"|"CANCELLED"|"INVALID";message:string};
+async function importProject(fileName:string,read:()=>ProjectInput|undefined|Promise<ProjectInput>,native?:DesktopImport,access?:DocumentAccess):Promise<ImportResult>{
   if(reopening||desktopFiles&&(saving||importsBusy()||closingDesktop))return {ok:false,code:"BUSY",message:tr("文件操作正在进行。")};
   if(desktopFiles&&!dayEditor.finish())return {ok:false,code:"BUSY",message:tr("请先完成日程编辑。")};
   const field=native?.fileId?textOverlay.field:undefined;
@@ -10937,7 +10939,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       return projection;
     }).catch(()=>undefined);
   }
-  function changed():CanvasToolPayload{
+  function changed():ImportResult{
     savedHint=tr("已有新修改，未切换画板");
     return {ok:false,code:"BUSY",message:savedHint};
   }
@@ -11069,7 +11071,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(!await keepAndroidBoard(false,!!original&&access?.key===original.origin.key))return {ok:false,code:"BUSY",message:tr("应用内保存失败，请检查可用空间或导出工程。")};
       if(library&&access){
         const recent=await library.list();
-        recentId=recent.find(item=>item.source===access.key+":"+access.hash)?.id;
+        const source=access.key+":"+access.hash;
+        recentId=recent.find(item=>item.source===source)?.id;
       }
       if(!stillCurrent())return changed();
     }
@@ -11225,7 +11228,7 @@ async function downloadAttachment(id:Id){
       if(saved)clipboardStatus(tr("已保存附件 · ")+saved.path,true);
     }else{
       const bytes=await externalFiles.read(item);
-      if(doc===editor.doc)await boardDownloads.download(doc,allocateId("file"),FILE_ASSET_MIME,item.name,()=>new Blob([bytes as Uint8Array<ArrayBuffer>]));
+      if(doc===editor.doc)await boardDownloads.download(doc,allocateId("file"),FILE_ASSET_MIME,item.name,()=>new Blob([blobBytes(bytes)]));
     }
   }catch(error){clipboardStatus(tr("保存附件失败 · ")+String(error),true);}
   finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
@@ -11239,7 +11242,7 @@ async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
   try{
     const name=await (windows?exportToDisk(file.bytes,"attachment",item.name):
       boardDownloads.download(doc,"attachment:"+item.assetId,FILE_ASSET_MIME,item.name,
-        ()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME})));
+        ()=>new Blob([blobBytes(file.bytes)],{type:FILE_ASSET_MIME})));
     if(nativePicker&&name&&!lifetime.signal.aborted)clipboardStatus(tr("已保存附件 · ")+name,true);
   }catch(error){
     if(!lifetime.signal.aborted)clipboardStatus(tr("保存附件失败 · ")+String(error),true);
@@ -11316,7 +11319,7 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
             for(const {name,item} of output.files){
               const bytes=item.reference?await externalFiles.read(item):assets.get(item.assetId)?.bytes;
               if(!bytes)throw new Error(tr("附件数据缺失。"));
-              entries.set(name,new Blob([bytes as Uint8Array<ArrayBuffer>]));
+              entries.set(name,new Blob([blobBytes(bytes)]));
             }
             entries.set(filename,blob);
             await folder(entries);
@@ -11676,7 +11679,7 @@ async function exportMindMapFile(format:MindMapExportFormat){
     if(!isCurrent())return;
     const mime={pdf:"application/pdf",svg:"image/svg+xml",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"}[format];
     const name=windows?await exportToDisk(bytes,format,title):
-      await boardDownloads.download(doc,"mind:"+id+":"+format,mime,(exportFileStem(title)||tr("脑图"))+"."+format,()=>new Blob([bytes],{type:mime}));
+      await boardDownloads.download(doc,"mind:"+id+":"+format,mime,(exportFileStem(title)||tr("脑图"))+"."+format,()=>new Blob([blobBytes(bytes)],{type:mime}));
     if(name&&isCurrent()){
       savedHint=tr("已导出脑图 · ")+name;
       showCanvasNotice(savedHint);

@@ -1,5 +1,20 @@
 import {readings} from "./晨星读数"
 
+// Bindings supplied by the program host, local to this example.
+type Part={x:number;y:number;fill:string;stroke:string}
+type Group={visible:boolean;children:Part[];transform(dx:number,dy:number,scale:number,angle:number,x:number,y:number):void}
+type Display={text:string;color:string}
+declare const canvas:{
+  get(id:`group-${string}`):Group
+  get(id:"speed"|"scenario"|"repeat"):{value:string}
+  get(id:"cursor"|"markerA"|"markerB"):{move(x:number,y:number):void}
+  get(id:string):Display
+}
+declare const self:{data:{lift:number;missions:number;opened:number}}
+declare const event:{type:"press"|"frame";playing:boolean;time:number}
+declare const state:{phase:string}
+declare const timeline:{pause():void;resume():void;play(seconds:number,speed:number,repeat:boolean):void}
+
 if(event.type==="press"){
   if(event.playing)timeline.pause()
   else if(event.time>0&&event.time<60)timeline.resume()
@@ -19,11 +34,11 @@ if(event.type==="frame"){
   }
 
   // Derive each pivot from its own first path. Copies can live anywhere on the board.
-  function place(group,dx:number,dy:number,angle=0,scale=1){
+  function place(group:Group,dx:number,dy:number,angle=0,scale=1){
     const origin=group.children[0]
     if(scale<0.01)group.visible=false
     else group.transform(dx,dy,scale,angle,origin.x,origin.y)
-    return (child,y:number,size:number,anchor=0)=>{
+    return (child:Group,y:number,size:number,anchor=0)=>{
       const pivot=child.children[0], r=angle*Math.PI/180, offset=y-anchor*size
       const x1=origin.x+dx-Math.sin(r)*offset
       const y1=origin.y+dy+Math.cos(r)*offset
@@ -50,7 +65,7 @@ if(event.type==="frame"){
   place(canvas.get("group-mist"),0,-18*ease(5,12),0,6*ease(5,8)*(1-ease(9,13)))
   canvas.get("countdown").text=t>=3&&t<6?String(6-Math.floor(t)):""
 
-  function tank(display,bar,amount:number,tint:string){
+  function tank(display:Display,bar:Group,amount:number,tint:string){
     display.text=amount+"%"
     display.color=amount<15?"#FF7661":tint
     bar.children.forEach((segment,i)=>{

@@ -74,7 +74,11 @@ test("new line styles survive clipboard, ZIP and JSON with old defaults and bind
 
 test("twelve arrow and route combinations share projected endpoints and paint, while straight hides but retains manual points",()=>{
   const editor=new EditorSession(board,camera),line=asLine(editor.doc),projection=new SceneProjection(editor.doc),flow=new FlowInput(editor,()=>undefined);
-  const bytes=encodeProject(editor.doc,vault),clip=encodeClipboard(captureClipboard(editor.doc,editor.doc.order,vault));
+  const clipboard=()=>{
+    const fragment=captureClipboard(editor.doc,editor.doc.order,vault);assert(fragment);
+    return encodeClipboard(fragment);
+  };
+  const bytes=encodeProject(editor.doc,vault),clip=clipboard();
   editor.select(line.id);
   const from=resolveEndpoint(board,line.from),to=resolveEndpoint(board,line.to);
   for(const routing of ["straight","orthogonal","curve"] as const)for(const arrow of ["none","start","end","both"] as const){
@@ -91,7 +95,7 @@ test("twelve arrow and route combinations share projected endpoints and paint, w
     assert.deepEqual(marks.filter(m=>m.kind==="waypoint").map(m=>m.point),routing==="straight"?[]:line.waypoints);
     assert.equal(flowHandles(editor.doc,line.id).length,6);
   }
-  assert.equal(encodeProject(editor.doc,vault),bytes);assert.equal(encodeClipboard(captureClipboard(editor.doc,editor.doc.order,vault)),clip);
+  assert.equal(encodeProject(editor.doc,vault),bytes);assert.equal(clipboard(),clip);
   assert.equal(editor.history.past.length,0);
 });
 

@@ -340,7 +340,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     body.append(swatches);
     const state=choose({normal:tr("可用"),readOnly:tr("只读"),disabled:tr("停用")},c.disabled?"disabled":p?.readOnly?"readOnly":"normal");
-    state.onchange=()=>update({disabled:state.value==="disabled"?true:undefined,settings:compact({...p,readOnly:state.value==="readOnly"?true:undefined})});
+    state.onchange=()=>update({disabled:state.value==="disabled"?true:undefined,settings:compact({...p,readOnly:state.value==="readOnly"?true as const:undefined})});
     const states=row(labelled(tr("状态"),state));
     if(!["radio","multi","checkbox","switch","range","task","progress","display"].includes(kind)){
       const radius=item.cornerRadius??10;

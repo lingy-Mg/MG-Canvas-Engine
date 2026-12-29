@@ -141,7 +141,7 @@ test("animation detection stays outside the document and original bytes survive 
     assert(result);
     const id=result.asset.id;
     assert(vault.isAnimated(id));assert(!("animated" in result.asset));
-    editor.undo();assert(!editor.doc.assets[id]);
+    editor.undo();assert(!Object.hasOwn(editor.doc.assets,id));
     editor.redo();assert.equal(editor.doc.assets[id].mime,mime);
     const restored=new AssetVault(decodeProject(encodeProject(editor.doc,vault)).assets);
     assert(restored.isAnimated(id));assert.deepEqual(restored.get(id)?.bytes,content);
@@ -280,6 +280,7 @@ test("editable project files preserve legacy content, object order, styling, and
   }
 
   const {document}=decodeProject(await readFile(new URL("../docs/fixtures/Editable-Project.mgcanvas",import.meta.url),"utf8"));
+  assert(document.objects.request.kind==="shape");
   const card={...document.objects.request,kind:"shape",shape:"rect",at:point(0,440),width:470,height:240,rotation:0,
     cornerRadius:5,fill:"#fcfdff",stroke:"#b7c5d9",label:"# 多行\n正文",content:{kind:"markdown",fontSize:16}} as const;
   const map=document.objects.checklist,link=document.objects.approval,table=document.objects.actions;

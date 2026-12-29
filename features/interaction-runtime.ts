@@ -189,7 +189,7 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
       ...((assignments.length!==changes.length||assignments.some((step,i)=>step.line!==changes[i].line))&&
           {assignments:Object.freeze(assignments)}),
       ...(saveLines.length&&{saveLines:Object.freeze(saveLines)}),
-      ...(truncated&&{truncated:true as const})
+      ...(truncated?{truncated:true as const}:{})
     });
     state=Object.freeze(draft);inputs=nextInputs;context=next;
     if(!redacted)trace=remember(trace,diagnostic(receipt));

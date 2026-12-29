@@ -148,7 +148,7 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
       const names=cache??await installedFamilies();
       if(!details.isConnected)return;
       local.replaceChildren(...names.map(f=>{
-        const option=new Option(f,"local:"+f);option.style.fontFamily=fontChoice("local:"+f).stack;return option;
+        const option=new Option(f,"local:"+f);option.style.fontFamily=fontChoice(`local:${f}`).stack;return option;
       }));
       loaded=true;local.hidden=false;manual.hidden=true;
       status.textContent=names.length+tr(" 个本机字体");load.textContent=tr("刷新列表");set(selected);

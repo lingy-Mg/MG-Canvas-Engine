@@ -155,7 +155,7 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
         const field=node.querySelector<HTMLInputElement>('input[type="range"]');
         if(field&&next.value!==undefined&&field.value!==next.value){
           field.value=next.value;
-          field.oninput?.call(field,new Event("input"));
+          field.oninput?.call(field,new InputEvent("input"));
         }
       }else redraw(key);
     }

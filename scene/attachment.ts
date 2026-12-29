@@ -41,7 +41,7 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
     line(11,y,[7,14,9,19,12,21,15,22,18,21,21,18,22,14],"#ffffff",2.6);
     rect(16,y+10,6,6,3,"#241b16");rect(30,y+10,6,6,3,"#241b16");
     line(11,y,[25,0,27,-4],"#ff6800",2.8);line(11,y,[29,3,33,1],"#ff6800",2.8);
-  }else if(icon){
+  }else if(icon&&!nested){
     const x=13,y=center-17;
     rect(x,y,30,34,7,color);
     rect(x+19,y+3,8,7,2,"#ffffff55");

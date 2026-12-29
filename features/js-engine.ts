@@ -55,7 +55,7 @@ function compile(source:string,language:Language,module=false,bindObjects=false)
     }
     if(node.type==="CallExpression"&&node.arguments.length===1){
       const callee=unwrapped(node.callee),argument=node.arguments[0],arg=unwrapped(argument);
-      const receiver=callee.type==="MemberExpression"&&unwrapped(callee.object);
+      const receiver=callee.type==="MemberExpression"?unwrapped(callee.object):undefined;
       if(receiver?.type==="Identifier"&&receiver.name==="canvas"&&
          (callee.computed?unwrapped(callee.property).value==="get":callee.property.name==="get")){
         const name=arg.type==="Literal"?arg.value:arg.type==="TemplateLiteral"&&!arg.expressions.length?arg.quasis[0].value.cooked:null;

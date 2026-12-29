@@ -128,7 +128,7 @@ test("explicit type repair preserves every old value, avoids name collisions and
 test("a shared plan never caches instance permissions, source field shape or initial values",()=>{
   const d=replace("original",{script:"app() state n=10 / param.amount frame.value(out,n)"});
   const bad={...copy,id:"broken",interaction:{...copy.interaction!,parameters:{amount:0}}};
-  const more=Object.freeze({...d,order:[...d.order,"broken"],objects:{...d.objects,broken:bad}});
+  const more:BoardDocument=Object.freeze({...d,order:[...d.order,"broken"],objects:{...d.objects,broken:bad}});
   const report=compatibilityReport(more,"original",usableId=>!!more.objects[usableId]);
   assert.equal(report.valid,false);
   assert.equal(report.members.find(r=>r.id==="copy")?.issues.length,0);

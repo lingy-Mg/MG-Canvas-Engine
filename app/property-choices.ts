@@ -42,7 +42,7 @@ export function propertySection(parent:HTMLElement,title:string){
 export function propertyChoice<T extends string>(parent:HTMLElement,name:string,caption:string,options:readonly (readonly [T,string])[],initial:T,onChange:(input:HTMLInputElement)=>void){
   const field=propertyWidget(parent,{kind:"radio",name,caption,values:options,initial,change:onChange});
   const inputs=Array.from(field.querySelectorAll("input"));
-  return {field,get value(){return (inputs.find(i=>i.checked)?.value??initial) as T;},
+  return {field,get value():T{return (inputs.find(i=>i.checked)?.value??initial) as T;},
     set value(value:T|undefined){
       field.toggleAttribute("data-mixed",value===undefined);
       for(const input of inputs)input.checked=input.value===value;

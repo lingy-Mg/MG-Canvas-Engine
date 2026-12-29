@@ -89,6 +89,7 @@ function specialized(key:string){
 export function appearance(c:Interaction){
   const variant=c.settings?.variant??"default",owner=ownerOf(c);
   const entries=owner?.mode.entries;
+  if(c.kind==="gantt")return {styles:{},value:variant};
   if(specialized(variant))return {styles:fieldLabels,value:c.settings?.fieldStyle??"default"};
   return {styles:entries?Object.fromEntries(entries.map(e=>[e.variant,e.label])):variantsFor(c.kind),value:variant};
 }

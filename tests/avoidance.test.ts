@@ -23,7 +23,7 @@ function setup(items:BoardObject[]=chain(),enabled=true){
   const doc:BoardDocument={id:"test-board",schemaVersion:1,theme:"paper",order:items.map(o=>o.id),
     assets:{},objects:Object.fromEntries(items.map(o=>[o.id,o]))};
   const view={min:point(-100,-100),max:point(1000,800)};
-  const e=new EditorSession(doc,camera,(ids,c)=>scene.prepareDrag(ids,view,c.zoom),(id,c)=>scene.prepareResize(id,view,c.zoom));
+  const e:EditorSession=new EditorSession(doc,camera,(ids,c)=>scene.prepareDrag(ids,view,c.zoom),(id,c)=>scene.prepareResize(id,view,c.zoom));
   const scene=new SceneProjection(e.doc),messages:string[]=[];
   e.setSnapping(false,"none");
   const solver=new ObjectAvoidance(e,scene,message=>messages.push(message),avoidanceHost(),async()=>{});

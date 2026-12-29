@@ -40,7 +40,7 @@ function sample(assetBytes:number){
   const assets={...document.assets},objects={...document.objects},order=[...document.order];
   if(assetBytes){
     const id="asset-for-benchmark",fileId="large-attachment";
-    const meta={id,mime:"application/octet-stream",byteLength:assetBytes};
+    const meta={id,mime:"application/octet-stream" as const,byteLength:assetBytes};
     assets[id]=vault.add({meta,bytes:new Uint8Array(assetBytes).fill(165)});
     objects[fileId]={kind:"attachment",id:fileId,assetId:id,name:"原始附件.bin",at:{x:0,y:0},width:220,height:56,rotation:0};
     order.push(fileId);

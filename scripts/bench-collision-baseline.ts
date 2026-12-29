@@ -57,7 +57,8 @@ function query(count:number,near:number){
 }
 function commits(count:number,prepared=false){
   const base=createHistory(board(count,1)),scene=new SceneProjection(base.doc);
-  assert(isValidatedHistoryDocument(base.doc));
+  const {doc}=base;
+  assert(isValidatedHistoryDocument(doc));
   return [1,128,129].map(moved=>{
     const patches=base.doc.order.slice(0,moved).map(id=>{
       const item=base.doc.objects[id];
@@ -70,7 +71,7 @@ function commits(count:number,prepared=false){
       const start=performance.now();
       if(prepared){
         for(const _ of prepareConnections(base.doc)){}
-        for(const _ of prepareGeometryCopy(base.doc)){}
+        for(const _ of prepareGeometryCopy(doc)){}
       }
       const t0=performance.now();
       const result=dispatch(base,transaction);

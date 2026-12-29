@@ -43,7 +43,7 @@ export function rebind(c:Interaction,slot:string,r:Reference){
 export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>,put:(value:BoardObject)=>void,available:(id:string)=>boolean,
   native:BoardPlanner,validate:(tx:Transaction)=>{added:readonly string[];updated:readonly string[];removed:readonly string[]}){
   const {id,topicId,target,input,end}=op;
-  let config=op.config;
+  const inputConfig=op.config;
   if(!isId(id)||topicId!==undefined&&!isId(topicId))throw new Error("无效的控件或主题编号");
   const get=lookup(doc),owner=op.op==="control"?makeControl(id,op):get(id);
   if(!owner||op.op!=="control"&&!available(id))throw new Error("控件缺失、锁定或隐藏 · "+id);
@@ -68,12 +68,13 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(errors.length&&!(next.disabled&&op.op==="setInteractionEnabled"))throw new Error(errors.join("、"));
     const item=replaceEntry(owner!,topicId as string|undefined,next);
     if(op.op!=="control"&&op.op!=="setInteractionEnabled"&&(timelineScript(next)||timelineScript(c))){
-      for(const patch of appUpdatePatches(doc,id,item.interaction!,available))put(patch.value);
+      for(const patch of appUpdatePatches(doc,item.id,item.interaction!,available))put(patch.value);
     }else put(item);
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
   if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
-    if(!validInteraction(config)||config.definition||config.parts||config.kind==="hotspot"||config.sourceTopic||config.hotspots||config.outputs||config.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    if(!validInteraction(inputConfig)||inputConfig.definition||inputConfig.parts||inputConfig.kind==="hotspot"||inputConfig.sourceTopic||inputConfig.hotspots||inputConfig.outputs||inputConfig.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
+    let config=inputConfig;
     if(c&&isGantt(owner)!==(config.kind==="gantt"))throw new Error("甘特图和交互控件不能相互转换");
     if(config.kind==="variable"&&c?.kind!=="variable")throw new Error("新建单行输入请使用 kind: text，通过 .value 读写内容");
     if(op.op!=="configureInteraction"&&config.script&&usesObjectSyntax(config.script)){

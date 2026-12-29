@@ -7,13 +7,15 @@ import {createHistory,dispatch,undo} from "../core/history.ts";
 import {shapePreset,newConnector} from "../features/flow.ts";
 import {layoutApps,placeApp} from "../features/app-layout.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
+import {expectObject} from "./fixtures/board-object.ts";
 
+type Control=Extract<BoardObject,{kind:"shape"}>;
 const all=()=>true;
 const item=(id:string,x:number,y:number,width=80,height=40):ShapeObject=>
   ({...shapePreset("process",{x,y},id),at:{x,y},width,height,label:id});
-const control=(id:string,x:number,y:number,width=80,height=40):ShapeObject=>
+const control=(id:string,x:number,y:number,width=80,height=40):Control=>
   ({...item(id,x,y,width,height),interaction:{kind:"button",version:2}});
-const app=(id:string,x:number,y:number,target:string):ShapeObject=>({...control(id,x,y),
+const app=(id:string,x:number,y:number,target:string):Control=>({...control(id,x,y),
   interaction:{kind:"button",version:2,command:"script",aliases:{out:{id:target}},script:"app() state n = 0 on press { set n = n + 1 } frame.text(out, concat(n))"}});
 const board=(...items:BoardObject[]):BoardDocument=>({schemaVersion:10,id:"layout",theme:"paper",assets:{},
   order:items.map(o=>o.id),objects:Object.fromEntries(items.map(o=>[o.id,o]))});
@@ -57,10 +59,10 @@ test("whole apps retain relative positions, nested groups, line pins and unrelat
   const moved=layoutApps(doc,options,all);
   assert.deepEqual(moved.ids,["owner","free"]);
   const changed=Object.fromEntries(moved.objects.map(o=>[o.id,o]));
-  assert.deepEqual(changed.owner.at,{x:-330,y:180});
-  assert.deepEqual(changed.title.at,{x:-170,y:180});
-  assert.deepEqual(changed.tag.at,{x:-150,y:290});
-  assert.deepEqual(changed.internal.waypoints,[{x:-228,y:264},{x:-198,y:264}]);
+  assert.deepEqual(expectObject(changed.owner,"shape").at,{x:-330,y:180});
+  assert.deepEqual(expectObject(changed.title,"shape").at,{x:-170,y:180});
+  assert.deepEqual(expectObject(changed.tag,"shape").at,{x:-150,y:290});
+  assert.deepEqual(expectObject(changed.internal,"connector").waypoints,[{x:-228,y:264},{x:-198,y:264}]);
   assert.ok(!changed.outside&&!changed.remote);
   for(const bad of ["icon","tag","owner","title","internal","outside"])
     assert.throws(()=>layoutApps(doc,options,key=>key!==bad),/锁定|隐藏/);

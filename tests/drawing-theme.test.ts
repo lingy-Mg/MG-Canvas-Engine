@@ -310,7 +310,7 @@ test("camera moves reuse paths across canvas views and the overview bypasses the
     v.setDrawingTheme(id);
     if(palette)assert.equal(v.backgroundColor,palette.paper);
     v.draw(scene,{zoom:1,offset:{x:420,y:300}});
-    const count=created;
+    const count:number=created;
     other.setDrawingTheme(id);
     other.draw(scene,{zoom:1.1,offset:{x:430,y:290}});
     assert.equal(created,count,id);

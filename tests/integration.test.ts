@@ -53,7 +53,7 @@ test("side drags preview a single edit and keep existing text, shape and image s
     e.select(id);
     const drag=()=>{e.down(1,"mouse",start,id,false,false,{id,corner:"n",lockRatio:true});e.move(1,end);};
     drag();assert(e.preview);e.pointerCancelled(1);
-    assert.deepEqual(e.doc,mixed);assert.equal(e.history.past.length,0);
+    assert.deepEqual({...e.doc},mixed);assert.equal(e.history.past.length,0);
     drag();e.up(1,end);
     const result=e.doc.objects[id];
     assert(result.kind==="shape"||result.kind==="image"||result.kind==="text");

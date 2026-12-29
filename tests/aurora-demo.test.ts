@@ -9,6 +9,7 @@ import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {componentCode,componentSource} from "../features/component-code.ts";
 import {scriptHelp} from "../features/interaction-ai.ts";
 import {scriptTrials} from "../features/board-commands.ts";
+import {expectObject} from "./fixtures/board-object.ts";
 
 const {document:doc,assets}=await readProjectInput(await readFile(new URL("../docs/fixtures/Native-Launch.mgcanvas",import.meta.url)));
 const button=doc.objects.run.interaction!,get=lookup(doc),inputs=contextFor(button,get);
@@ -22,16 +23,16 @@ test("native launch is editable, self-contained and deterministic across seek, r
   assert.equal(doc.order.filter(id=>doc.objects[id].interaction).length,8);
   assert.ok(doc.order.every(id=>["text","path","shape"].includes(doc.objects[id].kind)));
   const before=JSON.stringify(doc),track=player(),first=track.sample(3),split=track.sample(23),last=track.sample(48);
-  assert.equal(first.objects.get("counter")?.text,"3");
+  assert.equal(expectObject(first.objects.get("counter"),"text").text,"3");
   assert.ok(!first.hidden.has("counter")&&split.hidden.has("counter"));
-  assert.equal(split.objects.get("phase")?.text,"两级分离");
-  assert.equal(last.objects.get("phase")?.text,"回收完成");
+  assert.equal(expectObject(split.objects.get("phase"),"text").text,"两级分离");
+  assert.equal(expectObject(last.objects.get("phase"),"text").text,"回收完成");
   assert.equal(last.values.get("fuelA"),12);
   assert.equal(last.values.get("fuelB"),15);
   assert.equal(last.objects.get("fuelA")?.interaction?.value,"12");
   assert.equal(last.objects.get("seek")?.interaction?.value,"48");
-  assert.equal(last.objects.get(button.aliases!.booster.id)?.at.x,632);
-  assert.equal(last.objects.get(button.aliases!.orbiter.id)?.at.x,1195);
+  assert.equal(expectObject(last.objects.get(button.aliases!.booster.id),"path").at.x,632);
+  assert.equal(expectObject(last.objects.get(button.aliases!.orbiter.id),"path").at.x,1195);
   assert.deepEqual(track.sample(23),split);
   assert.equal(JSON.stringify(doc),before);
   const restored=await readProjectInput(await writeProjectArchive(doc,new Map()));
@@ -52,9 +53,9 @@ test("every stage stays inside the scene, shares the launch clock and consumes f
       const next=s.values.get("fuelA")!,upper=s.values.get("fuelB")!;
       assert.ok(next<=a+.0001&&upper<=b+.0001&&next>=0&&upper>=0);
       a=next;b=upper;
-      if(i<=150)assert.equal(s.objects.get("baseData")?.text,s.objects.get("upperData")?.text);
-      if(i===220)assert.equal(s.objects.get("phase")?.text==="信号中断",scenario==="遥测中断");
-      if(i===240)assert.equal(s.objects.get("phase")?.text,"两级分离");
+      if(i<=150)assert.equal(expectObject(s.objects.get("baseData"),"text").text,expectObject(s.objects.get("upperData"),"text").text);
+      if(i===220)assert.equal(expectObject(s.objects.get("phase"),"text").text==="信号中断",scenario==="遥测中断");
+      if(i===240)assert.equal(expectObject(s.objects.get("phase"),"text").text,"两级分离");
       for(const [id,o] of s.objects)if(o.kind==="path"&&!s.hidden.has(id)){
         assert.ok(o.vertices.every(p=>p.y+o.at.y>=78&&p.y+o.at.y<624&&p.x+o.at.x>=400&&p.x+o.at.x<=1408),id+" at "+i);
       }
@@ -77,8 +78,9 @@ test("timeline helpers respect permissions, use named controls, and never dispat
   assert.throws(()=>player("timeline(1) frame.move(timer, ease(2,2,0),0)").sample(0),/相同/);
   const code=componentCode(doc,"run",{version:2,kind:"button"},'timeline(5) frame.text(object("任务时钟"),clock(event.time))');
   assert.ok(compileScript(code.script!,contextFor(code,get),true).timeline);
-  assert.ok(scriptHelp("frame")["frame.follow"]);
-  assert.ok(scriptHelp("frame")["frame.attach"]);
+  const frame=scriptHelp("frame");
+  assert.ok("frame.follow" in frame&&frame["frame.follow"]);
+  assert.ok("frame.attach" in frame&&frame["frame.attach"]);
   const mounted=player("timeline(1) frame.group(booster,20,30,2,90) frame.attach(legs,booster,0,12)").sample(0);
   const base=mounted.objects.get(button.aliases!.booster.id)!,gear=mounted.objects.get(button.aliases!.legs.id)!;
   assert.ok(base.kind==="path"&&gear.kind==="path");

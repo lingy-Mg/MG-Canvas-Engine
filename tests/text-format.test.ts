@@ -30,7 +30,7 @@ test("automatic standalone ink follows the actual background and preserves a del
 });
 
 test("one style transaction preserves family choice, fixed and fitted geometry, clipboard and saved history",()=>{
-  const e=new EditorSession(demo),before=e.doc,item=before.objects["mind-heading"] as TextObject;
+  const e=new EditorSession(demo,{zoom:1,offset:{x:0,y:0}}),before=e.doc,item=before.objects["mind-heading"] as TextObject;
   e.select(item.id);
   const values={width:90,align:"right" as const,fontSize:25,fontFamily:"noto-serif" as const,fontWeight:700 as const,italic:true,
     background:"#16283c",color:"#edcc99",colorMode:"custom" as const};

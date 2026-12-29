@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {expectObject} from "./fixtures/board-object.ts";
 import {DIRECTIONAL_MIND_LAYOUTS,MIND_LAYOUTS,readDocument,STRUCTURED_MIND_LAYOUTS} from "../core/document.ts";
 import type {BoardDocument,Connector,Id,MindMap,Topic} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
@@ -48,7 +49,7 @@ const ref=(topicId:Id)=>({mapId:source.id,topicId});
 
 function setup(doc=board){
   const editor=new EditorSession(doc,camera),projection=new SceneProjection(editor.doc);
-  const mind=new MindMapInput(editor,p=>hitTest(projection.all(),p),()=>{});
+  const mind=new MindMapInput(editor,p=>hitTest(projection.all(),p,0),()=>{});
   editor.listen(change=>{projection.update(editor.doc,change);mind.sync();});
   return {editor,mind,projection};
 }
@@ -179,7 +180,7 @@ test("changing layout preserves one tree, focus, completion and bound connectors
     assert.deepEqual(mind.selected,ref("detail"));
     const group=projection.all().find(g=>g.id===source.id)!;
     const placed=(id:Id)=>topicBox(map,id)!.box;
-    assert.equal(hitDetail([group],center(placed("detail")))?.topicId,"detail");
+    assert.equal(hitDetail([group],center(placed("detail")),0)?.topicId,"detail");
     assert.equal(group.topicCount,visible.length);
     assert.equal(topicBox(map,"hidden"),undefined);
     assert.notEqual(layoutIndex(layoutMap(map)).get("detail")?.checkLabelWidth,undefined);
@@ -194,7 +195,7 @@ test("changing layout preserves one tree, focus, completion and bound connectors
     const legacy=encodeProject(editor.doc,vault),packed=JSON.parse(legacy);
     if(STRUCTURED_MIND_LAYOUTS.some(v=>v===layout)){
       assert.equal(packed.mindLayouts[source.id],layout);
-      assert.equal(readDocument(packed.document).objects[source.id].layout,"right");
+      assert.equal(expectObject(readDocument(packed.document).objects[source.id],"mindmap").layout,"right");
     }else{
       assert.equal(packed.mindLayouts,undefined);
       assert.equal(packed.document.objects[source.id].layout,layout);
@@ -421,7 +422,7 @@ test("grid, fishbone and timeline layouts keep a deep tree editable without trun
     assert(Number.isFinite(last.box.at.x)&&Number.isFinite(last.box.at.y));
     const [group]=buildScene(editor.doc);
     assert.equal(group.picks.length,220);
-    assert.equal(hitDetail([group],center(last.box))?.topicId,id);
+    assert.equal(hitDetail([group],center(last.box),0)?.topicId,id);
     const draft=topicDraft(editor,{mapId:map.id,topicId:id},"child","deeper")!;
     assert(finishTopicDraft(editor,draft,"更深的主题"));
     assert.equal(topicBox(getMap(editor,map.id)!,"deeper")!.depth,220);
@@ -564,7 +565,7 @@ test("calendar timeline orders dated topics without changing the outline and use
   assert.strictEqual(editor.doc.objects[wire.id],before.objects[wire.id]);
   const group=projection.all().find(group=>group.id===map.id)!;
   assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="2026-05-30"));
-  assert.equal(hitDetail([group],center(topicBox(edited,"detail")!.box))?.topicId,"detail");
+  assert.equal(hitDetail([group],center(topicBox(edited,"detail")!.box),0)?.topicId,"detail");
   const cleared=withTopicDate(edited,"a",undefined)!;
   assert.equal(Object.hasOwn(cleared.topics.a,"date"),false);
   const legacy=encodeProject(editor.doc,new AssetVault()),packed=JSON.parse(legacy);
@@ -728,7 +729,7 @@ test("different timeline directions pack simultaneous cards and route overlappin
       assert.equal(range.start,index.get(range.topicId)!.timelineMark);
       const p=center(bar.box);
       assert(Math.abs(p[along]-map.origin[along]-(range.start+range.end)/2)<1e-6);
-      assert.deepEqual(hitTimeline(scene,p,2,hitDetail(scene,p)),{kind:"edit",...ref(range.topicId)});
+      assert.deepEqual(hitTimeline(scene,p,2,hitDetail(scene,p,0)),{kind:"edit",...ref(range.topicId)});
       assert.equal(hitTest(scene,p,1),undefined);
       for(const other of axis.ranges.slice(i+1))if(range.lane===other.lane)assert(range.end<other.start);
     }
@@ -746,12 +747,12 @@ test("timeline bar drags use the painted horizontal or vertical ruler and commit
     const {editor,mind,projection}=setup({...board,objects:{map},order:["map"]}),before=editor.doc;
     const scene=projection.all(),bar=scene[0].items.find(i=>i.kind==="box"&&i.decoration&&i.strokeWidth===0);
     assert(bar?.kind==="box");
-    const along=vertical?"y":"x",mid=center(bar.box),pick=pickTimeline(scene,mid,5,hitDetail(scene,mid));
+    const along=vertical?"y":"x",mid=center(bar.box),pick=pickTimeline(scene,mid,5,hitDetail(scene,mid,0));
     assert(pick?.grip?.bar);assert.equal(pick.grip.mode,"move");assert.equal(pick.target.topicId,id);
     const grip=pick.grip,{axis}=grip,day=(axis.end-axis.start)/(axis.lastDay-axis.firstDay);
     const at=(days:number)=>({...mid,[along]:mid[along]+days*day});
     for(const [offset,mode] of [[-3,"start"],[3,"end"]] as const){
-      const p=at(offset),edge=pickTimeline(scene,p,5,hitDetail(scene,p));
+      const p=at(offset),edge=pickTimeline(scene,p,5,hitDetail(scene,p,0));
       assert.equal(edge?.grip?.mode,mode);
     }
     const press=()=>mind.downTimeline(10,"mouse",mid,ref(id),grip,undefined,()=>assert.fail("unexpected click"));
@@ -809,7 +810,8 @@ test("calendar cadence stays bounded across millennia, equal spacing maps each s
   assert.equal(timelineDateAt(axis,(a.x+b.x)/2),"0001-01-06");
   for(const t of axis.ticks)assert.equal(timelineDateAt(axis,t.x),t.label);
   assert.strictEqual(equal.topics,map.topics);
-  assert(!withMindStructureOption(map,"timelineTicks","decade"));
+  // Exercise the runtime guard for a JavaScript caller outside the typed option set.
+  assert(!Reflect.apply(withMindStructureOption,null,[map,"timelineTicks","decade"]));
 });
 
 test("scheduling respects nested layouts and folds, shifts across leap day, imports a spreadsheet and undoes as one edit",()=>{

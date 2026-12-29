@@ -3,7 +3,9 @@ import {newComponent,presets,skins} from "../features/components.ts";
 import {basicVariants} from "../core/interactions.ts";
 import {layoutsFor,variantHeight,variantsFor} from "../features/component-variants.ts";
 
-const ops=[],pane=1568,columns=["首页","搜索","详情","结算"],names=["林夏","陈嘉","苏言","高原"];
+/** @type {Array<{op:"control",id:string,config:unknown} | {op:"create"|"update"}>} */
+const ops=[];
+const pane=1568,columns=["首页","搜索","详情","结算"],names=["林夏","陈嘉","苏言","高原"];
 const tasks=columns.map((_,i)=>({id:"task"+i}));
 // The second board (component-library.mjs) covers specialized inputs and navigation.
 function basics(kind){const labels=variantsFor(kind);return ["default",...basicVariants[kind]].map(v=>[v,labels[v]]);}

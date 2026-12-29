@@ -6,7 +6,7 @@ import {TopicTreePanel} from "./TopicTreePanel.tsx";
 
 export function LayersPanel(){
   return (
-  <Control as="aside" id="layers-panel" className="floating-panel layers-panel" aria-label={tr("图层")} tabIndex="-1" hidden>
+  <Control as="aside" id="layers-panel" className="floating-panel layers-panel" aria-label={tr("图层")} tabIndex={-1} hidden>
     <div className="panel-title"><strong><HeaderGlyph name="layers"/>{tr("图层")}</strong><div className="layer-lock-actions">
       <Control as="button" id="layer-hide" type="button" title={tr("隐藏所选图层，仅限本次打开")} aria-label={tr("隐藏所选图层")} disabled>{tr("隐藏")}</Control>
       <Control as="button" id="layer-show-all" type="button" title={tr("显示当前画板的全部图层")} aria-label={tr("显示全部图层")} hidden>{tr("全显")}</Control>

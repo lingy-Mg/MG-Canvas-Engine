@@ -237,12 +237,12 @@ export function encodeBase64(bytes:Uint8Array):string {
   for(let i=0;i<bytes.length;i+=24000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+24000)));
   return btoa(chunks.join(""));
 }
-export function decodeBase64(src:unknown,limit:number):Uint8Array {
+export function decodeBase64(src:unknown,limit:number):Uint8Array<ArrayBuffer> {
   const invalid=()=>new Error("资源编码不完整。");
   if(typeof src!=="string"||src.length>Math.ceil(limit/3)*4||src.length%4!==0)throw invalid();
   if(typeof Uint8Array.fromBase64==="function"){
     const padding=src.endsWith("==")?2:src.endsWith("=")?1:0;
-    let bytes:Uint8Array;
+    let bytes:Uint8Array<ArrayBuffer>;
     try{bytes=Uint8Array.fromBase64(src);}catch{throw invalid();}
     // The native decoder accepts whitespace. Enforce the project's compact wire length.
     if(bytes.length!==src.length/4*3-padding)throw invalid();

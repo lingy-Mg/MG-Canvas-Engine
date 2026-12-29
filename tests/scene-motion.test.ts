@@ -50,7 +50,7 @@ test("retargeted layout and drag handoff start at the visible pose while bound c
   const seen=motion.objects.get(source.id);assert(seen?.kind==="shape");assert(seen.at.x>source.at.x&&seen.at.x<source.at.x+300);
   const patch=scene.overlay({objects:motion.objects});
   const connector=Object.values(doc.objects).find(o=>o.kind==="connector"&&o.from.kind==="anchor"&&o.from.objectId===source.id);
-  assert(connector?.kind==="connector"&&connector.from.kind==="anchor");
+  assert(connector?.kind==="connector"&&connector.from.kind==="anchor"&&connector.from.portId);
   const route=patch.get(connector.id)?.items.find(x=>x.kind==="path");
   assert(route?.kind==="path");assert.deepEqual(route.points[0],portWorld(seen,seen.shape,connector.from.portId));
   const setup=scene.prepareDrag([source.id],region,1,undefined,motion.objects,patch);

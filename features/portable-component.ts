@@ -81,7 +81,7 @@ export function stageComponent(doc:BoardDocument,name:string,value:PortableCompo
       if(item.kind==="mindmap")objects[id]=remapTopicImages(item,mapping);
       if(item.kind==="shape"&&item.content?.media)
         objects[id]={...item,content:{...item.content,media:item.content.media.map(m=>({...m,assetId:mapping.get(m.assetId)!}))}};
-      if(assetId&&(item.kind==="shape"||item.kind==="image"||item.kind==="attachment"))
+      if(assetId&&(item.kind==="shape"||item.kind==="image"||item.kind==="attachment"&&item.assetId!==undefined))
         objects[id]={...item,assetId:mapping.get(assetId)!,...(item.kind==="attachment"&&item.web?{web:mapWebFiles(item.web,mapping)}:{})};
     }
     const next={...value.definition,members:{...members,objects,assets}};

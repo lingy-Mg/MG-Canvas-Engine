@@ -27,7 +27,7 @@ test("file frames keep original bytes and stack as one undoable import, includin
   const {doc,selectedIds}=editor;
   let y=10;
   for(const [i,id] of selectedIds.entries()){
-    const item=doc.objects[id];assert(item.kind==="attachment");
+    const item=doc.objects[id];assert(item.kind==="attachment"&&item.assetId);
     assert.equal(item.name,names[i]);assert.equal(item.at.y,y);
     assert.equal(item.width%22,0);assert.equal(item.height%22,0);
     assert.equal(item.height>66,i<9);
@@ -58,7 +58,7 @@ test("file cards keep a distinct format line and fit long titles before their co
     const item=editor.doc.objects[id];
     assert(item.kind==="attachment");
     const [group]=buildScene(editor.doc,undefined,[id]);
-    const labels=group.items.filter(i=>i.kind==="text"&&i.align==="left");
+    const labels=group.items.filter(i=>i.kind==="text").filter(i=>i.align==="left");
     const [title,format,bytes]=labels;
     assert(title.text.endsWith("…"));
     assert.equal(format.text.toLowerCase(),formats[index]);
@@ -82,7 +82,7 @@ test("nested boards stay isolated attachments through undo and ZIP round trips, 
   const editor=new EditorSession(demo,camera),vault=new AssetVault();
   assert(commitCanvasFiles(editor,vault,[{name:"父画板.mgcanvas",bytes}],{x:15,y:35},editor.generation));
   const doc=editor.doc,item=doc.objects[editor.selectedIds[0]];
-  assert(item.kind==="attachment"&&resizable(item)&&!rotatable(item));
+  assert(item.kind==="attachment"&&item.assetId&&resizable(item)&&!rotatable(item));
   assert.equal(doc.order.length,demo.order.length+1);
   const preview=filePreview(item)!;
   assert.equal(preview.format,"mgcanvas");
@@ -93,7 +93,7 @@ test("nested boards stay isolated attachments through undo and ZIP round trips, 
   const saved=await readPreviewBoard(await pack(editor,vault),signal);
   const middle=await readPreviewBoard(saved.vault.get(item.assetId)!.bytes,signal);
   const child=middle.children.get(parent.selectedIds[0])!;
-  assert.equal(child.name,"子画板.MgCanvas");
+  assert.equal(child.name,"子画板.MgCanvas");assert(child.assetId);
   const raw=middle.vault.get(child.assetId)!.bytes;
   assert.deepEqual(raw,inner);
   const leaf=await readPreviewBoard(raw,signal);
@@ -240,7 +240,7 @@ function previewBoard(){
   const doc=editor.doc,scene=buildScene(doc,undefined,editor.selectedIds);
   const point=(i:number,position:number)=>{
     const item=doc.objects[scene[i].id];
-    assert(item.kind==="attachment");
+    assert(item.kind==="attachment"&&item.assetId);
     return {id:item.id,assetId:item.assetId,position};
   };
   return {editor,vault,doc,scene,point};

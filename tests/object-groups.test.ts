@@ -421,7 +421,8 @@ test("cyclic, duplicate, deep and invalid membership or locks reject without pub
   for(let i=1;i<=MAX_GROUP_DEPTH;i++)deep["g"+i]=["g"+(i-1),"s"+i];
   const objects={...mixed.objects,...Object.fromEntries(Array.from({length:MAX_GROUP_DEPTH},(_,i)=>["s"+(i+1),{...mixed.objects.note,id:"s"+(i+1)}]))};
   assert.throws(()=>assertDocument({...mixed,schemaVersion:8,objects,order:Object.keys(objects),flowGroups:{baseVersion:1,members:deep}}));
-  for(const members of [{x:[a,edge]},{x:[a,"y"],y:[note,"x"]},{x:[note,map],y:["x",note]},{x:[a,"missing"]}]){
+  const invalid:Record<string,string[]>[]=[{x:[a,edge]},{x:[a,"y"],y:[note,"x"]},{x:[note,map],y:["x",note]},{x:[a,"missing"]}];
+  for(const members of invalid){
     assert.throws(()=>dispatch(h,{label:"bad group",patches:[{op:"setFlowGroups",members}]}));
   }
   for(const ids of [[a,a],[a,"missing"],["constructor"],[null]]){

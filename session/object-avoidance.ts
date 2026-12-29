@@ -13,8 +13,8 @@ const origin={x:0,y:0};
 const denseMessage="附近对象过密，请移到空白处或先分开重叠。";
 type Poses=ReadonlyMap<Id,BoardObject>;
 function translate(item:BoardObject,delta:Point):BoardObject{
-  const p=item.kind==="mindmap"?item.origin:item.kind!=="connector"?item.at:undefined;
-  if(!p)return item;
+  if(item.kind==="connector")return item;
+  const p=item.kind==="mindmap"?item.origin:item.at;
   const at={x:p.x+delta.x,y:p.y+delta.y};
   return item.kind==="mindmap"?{...item,origin:at}:{...item,at};
 }

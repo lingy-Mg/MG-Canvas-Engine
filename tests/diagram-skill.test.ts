@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
+import {expectObject} from "./fixtures/board-object.ts";
+import {rows as reportRows} from "./fixtures/tool-result.ts";
 import {cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -15,11 +17,10 @@ import {animatedGif,animatedWebp,animatedAvif,png} from "./fixtures/images.ts";
 import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
 import {validateToolInput} from "../platform/canvas-tool-input.ts";
 import {runDiskTool} from "../app/desktop-disk-tools.ts";
-import {DocumentValidationError} from "../core/document.ts";
+import {DocumentValidationError,isRecord} from "../core/document.ts";
 
 const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
 const attachment = Buffer.from([3, 17, 255, 0]);
-
 test("disk operation catalogs, examples, live schemas and the skill index stay in sync",async()=>{
   const {report}=await runDiskTool("tools",{},new Uint8Array());
   const node=JSON.parse(spawnSync(process.execPath,["scripts/mgcanvas.mjs","capabilities"],{encoding:"utf8",windowsHide:true}).stdout);
@@ -38,7 +39,10 @@ test("disk operation catalogs, examples, live schemas and the skill index stay i
   assert.doesNotMatch(readFileSync(join(examples,"../references/mindmap.md"),"utf8"),/matrix|tree-table|树型表格|矩阵图/);
   for(const op of Object.keys(node.operations)){
     const details=node.operationDetails[op];
-    assert.deepEqual(details,(report.operationDetails as Record<string,unknown>)[op]);
+    assert(isRecord(report.operationDetails));
+    assert.deepEqual(details,report.operationDetails[op]);
+    assert(isRecord(details)&&isRecord(details.example)&&Array.isArray(details.required));
+    assert(details.optional===undefined||Array.isArray(details.optional));
     assert.equal(details.example.op,op);
     assert.deepEqual([...details.required,...details.optional??[]].sort(),[...node.operations[op]].sort(),op);
     for(const field of details.required)assert.ok(Object.hasOwn(details.example,field),op+"."+field);
@@ -91,7 +95,8 @@ test("every advertised disk example runs against its prerequisite objects and su
     operations:[details.inspectAttachments.example]}},bytes);
   assert.equal(inspection.report.changed,false);
   assert.equal(inspection.output,undefined);
-  assert.equal(inspection.report.results[0].attachments[0].anchorY,4);
+  const [summary]=reportRows(inspection.report.results);
+  assert.equal(reportRows(summary.attachments)[0].anchorY,4);
   const request=JSON.parse(readFileSync(join(examples,"attachment-frames.json"),"utf8"));
   validateToolInput(canvasToolDefinitions.find(t=>t.name==="canvas_snapshot")!.inputSchema,request);
   const counter=JSON.parse(readFileSync(join(examples,"library-app.json"),"utf8")).slice(0,3);
@@ -401,16 +406,18 @@ test("reusable apps retain local aliases, parameter overrides and code linkage a
   const replay=join(folder,"应用回放.json");
   writeFileSync(replay,JSON.stringify(JSON.parse(readFileSync(ops,"utf8")).slice(-3)));
   const checks=invoke("replay",path,"--rev",created.revision,"--ops",replay);
-  assert.deepEqual(checks.scriptTrials.map(t=>t.checkedSteps),[1,1,1]);
+  assert.deepEqual(reportRows(checks.scriptTrials).map(t=>t.checkedSteps),[1,1,1]);
   const receipt=await runDiskTool("apply",{arguments:{operationId:"copy",baseRevision:created.revision,operations:[
     {op:"instantiateApp",id:"second",newId:"fourth",parameters:{step:4},x:944,y:88},
     {op:"previewScript",id:"fourth",watch:["fourth"],steps:[{event:"press",expect:{state:{count:4}}}]}
   ]}},input);
   const after=(await readProjectInput(await receipt.output!.bytes())).document;
   assert.equal(after.order.length,9);
-  assert.equal(receipt.report.results[1].frames[0].watch.fourth.text,"登记 4 件");
-  assert.equal(after.objects.fourth.label,"登记 {param.step} 件");
-  assert.equal(after.objects.fourth.interaction!.aliases!.output.id,receipt.report.results[0].mapping[linked.mapping.result]);
+  const [createdCopy,preview]=reportRows(receipt.report.results),[frame]=reportRows(preview.frames);
+  assert(isRecord(frame.watch)&&isRecord(frame.watch.fourth)&&isRecord(createdCopy.mapping));
+  assert.equal(frame.watch.fourth.text,"登记 4 件");
+  assert.equal(expectObject(after.objects.fourth,"shape").label,"登记 {param.step} 件");
+  assert.equal(after.objects.fourth.interaction!.aliases!.output.id,createdCopy.mapping[linked.mapping.result]);
   assert.deepEqual(readFileSync(path),input);
 });
 
@@ -433,12 +440,14 @@ test("runtime example runs on the native disk bridge and Python CLI with identic
   const [trial]=replay.scriptTrials;
   assert.equal(trial.plannedWrites,1);assert.equal(trial.writes,0);assert.equal(trial.frames[3].watch.record.text,"未提交");
   const directory=await runDiskTool("tools",{},new Uint8Array());
+  assert(isRecord(directory.report.scriptCommands));
   assert.ok(directory.report.scriptCommands["app.replay"]);
   const native=await runDiskTool("apply",{arguments:{operationId:"test",baseRevision:created.revision,
     operations:JSON.parse(readFileSync(testFile,"utf8"))}},input);
   assert.equal(native.output,undefined);assert.equal(native.report.changed,false);
-  assert.deepEqual(native.report.results[0].frames,trial.frames);
-  assert.equal(native.report.results[0].plannedWrites,trial.plannedWrites);
+  const [nativeTrial]=reportRows(native.report.results);
+  assert.deepEqual(nativeTrial.frames,trial.frames);
+  assert.equal(nativeTrial.plannedWrites,trial.plannedWrites);
   const checks=join(folder,"checks.json");
   const operations=JSON.parse(readFileSync(testFile,"utf8"));
   delete operations[0].watch;operations[0].checksOnly=true;
@@ -446,8 +455,9 @@ test("runtime example runs on the native disk bridge and Python CLI with identic
   const compact=invoke("replay",path,"--ops",checks);
   assert.deepEqual(compact.scriptTrials,[{id:"counter",added:0,updated:0,removed:0,writes:0,checkedSteps:5,plannedWrites:1}]);
   const result=await runDiskTool("apply",{arguments:{operationId:"checks",baseRevision:created.revision,operations}},input);
-  assert.equal(result.output,undefined);assert.equal(result.report.results[0].checkedSteps,5);
-  assert.ok(!("frames" in result.report.results[0]));
+  const [checked]=reportRows(result.report.results);
+  assert.equal(result.output,undefined);assert.equal(checked.checkedSteps,5);
+  assert.ok(!("frames" in checked));
   assert.match(execute("replay",path,"--rev","old","--ops",testFile).stderr,/STALE/);
   assert.match(execute("replay",path,"--ops",ops).stderr,/previewScript/);
   assert.equal(invoke("verify",path).revision,created.revision);
@@ -607,13 +617,14 @@ test("the linked plan keeps ordinary notes, labels and stable calendar keys sepa
   const created = cli("new", file, "--ops", join(examples, "linked-plan.json"), "--check");
   assert.ok(created.verified && !created.audit.incomplete);
   const linked = cli("inspect", file, "--kind", "taskLink", "--rev", created.revision);
-  assert.deepEqual(linked.entries.map(row => row.host).sort(), ["calendar", "gantt", "mindmap", "shape"]);
+  const links = reportRows(linked.entries);
+  assert.deepEqual(links.map(row => row.host).sort(), ["calendar", "gantt", "mindmap", "shape"]);
   const first = calendar("--month", "2026-12", "--limit", "1");
   assert.equal(first.total, 2);
   assert.equal(first.nextOffset, 1);
   const day = first.days[0], task = day.tasks[0];
   assert.ok(task.linkId && task.key);
-  assert.ok(linked.entries.every(row => row.linkId === task.linkId && row.progress === 60));
+  assert.ok(links.every(row => row.linkId === task.linkId && row.progress === 60));
   assert.equal(calendar("--offset", "1").days[1].entries, "复盘书市");
   assert.equal(calendar("--month", "2026-11").total, 0);
   for (const flags of [["--month", "2026-12"], ["--calendar", "plan"], ["--calendar", "month", "--month", "2026-13"]])
@@ -633,10 +644,10 @@ test("the linked plan keeps ordinary notes, labels and stable calendar keys sepa
   assert.equal(trial.results[0].count, 2);
   const saved = apply(steps[2], trial.revision);
   assert.equal(cli("verify", file).revision, saved.revision);
-  const rows = cli("inspect", file, "--kind", "ganttTask").entries;
+  const rows = reportRows(cli("inspect", file, "--kind", "ganttTask").entries);
   assert.deepEqual(rows.map(row => row.date), ["2026-12-12", "2026-12-17", "2026-12-18"]);
   assert.equal(rows[2].endDate, "2026-12-20");
-  assert.ok(cli("inspect", file, "--kind", "taskLink").entries.every(row =>
+  assert.ok(reportRows(cli("inspect", file, "--kind", "taskLink").entries).every(row =>
     row.linkId === task.linkId && row.date === "2026-12-12" && row.endDate === "2026-12-16"));
   const days = calendar().days;
   assert.deepEqual(days[0], {date:"2026-12-10", entries:"✓ 🔵 核对名单", holiday:"筹备会", tasks:[]});
@@ -732,13 +743,13 @@ test("the skill creates an editable review board and queries effective branch st
   assert.match(outline.stdout,/\[ \] 更新手册/);
   assert.doesNotMatch(outline.stdout,/重开工程/);
   const status=invoke("inspect",file,"--kind","topic","--query","验收","--rev",created.revision);
-  assert.deepEqual(status.entries.map(({topicId,completed})=>[topicId,completed]),[["qa",true]]);
+  assert.deepEqual(reportRows(status.entries).map(({topicId,completed})=>[topicId,completed]),[["qa",true]]);
   assert.equal(invoke("inspect",file,"--id","link").objects[0].object.strokeWidth,0);
   const edit=join(folder,"edit.json");
   writeFileSync(edit,JSON.stringify([{op:"setTopicCompletion",id:"review",topicId:"qa",completed:false}]));
   const reopened=invoke("apply",file,"--rev",status.revision,"--ops",edit);
   assert.equal(invoke("verify",file).revision,reopened.revision);
-  assert.ok(invoke("inspect",file,"--kind","topic").entries.every(row=>!row.completed));
+  assert.ok(reportRows(invoke("inspect",file,"--kind","topic").entries).every(row=>!row.completed));
   const invalid=join(folder,"invalid.mgcanvas");
   assert.notEqual(run("mgcanvas.py","--repo",join(examples,"../../.."),"new",invalid,"--ops",edit).status,0);
   assert.ok(!existsSync(invalid));
@@ -765,6 +776,7 @@ test("the source CLI creates and verifies a Gantt plan and reads dependency IDs 
 test("desktop disk tools expose the same card and completion operations and reopen the skill example",async()=>{
   const operations=JSON.parse(readFileSync(join(examples,"review-ops.json"),"utf8"));
   const {report}=await runDiskTool("tools",{},new Uint8Array());
+  assert(isRecord(report.operations)&&isRecord(report.operationDetails));
   for(const op of ["card","setTopicCompletion"])assert.ok(Object.hasOwn(report.operations,op)&&Object.hasOwn(report.operationDetails,op));
   const fresh=await runDiskTool("new",{},new Uint8Array());
   const {output}=await runDiskTool("apply",{arguments:{baseRevision:"test",operationId:"review",operations}},await fresh.output!.bytes());

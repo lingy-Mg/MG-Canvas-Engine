@@ -1,6 +1,6 @@
 import {tr} from "./i18n.ts";
 import {fontChoice} from "../platform/text-metrics.ts";
-import {standardFill,type Component} from "../features/components.ts";
+import {isComponent,standardFill,type Component} from "../features/components.ts";
 import {contrastInk,paintWithContrast} from "../platform/theme.ts";
 import {commandKind,controlField,controlLabel,controlSource,enabled,parameterLabel,readField,statusNames} from "../features/interaction-values.ts";
 import {choices,lookup} from "../features/interaction-edits.ts";
@@ -45,7 +45,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
   if(item.fontFamily&&item.fontFamily!=="system")root.style.setProperty("--component-font",fontChoice(item.fontFamily).stack);
   else root.style.removeProperty("--component-font");
   const {editor:e}=host,{id}=item,projected=actions.runtime?.projection(id);
-  const c=projected?.interaction??item.interaction,{kind,settings:p}=c,read=lookup(e.doc);
+  const c=projected&&isComponent(projected)?projected.interaction:item.interaction,{kind,settings:p}=c,read=lookup(e.doc);
   const label=parameterLabel(item.label,c);
   const get=projected?(key:string)=>key===id?projected:read(key):read;
   const source=controlSource(id,c),field=controlField(c),raw=readField(get,source,field),value=raw??"";

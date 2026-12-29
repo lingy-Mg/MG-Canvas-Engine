@@ -1,3 +1,4 @@
+import {blobBytes} from "../platform/blob.ts";
 import {tr} from "./i18n.ts";
 import type {BoardDocument} from "../core/document.ts";
 import type {NativeWrite} from "./native-clipboard.ts";
@@ -45,7 +46,7 @@ function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSi
   };
   if(source.original){
     const {meta,bytes}=fragment.assets[0],mime=meta.mime;
-    const blob=Promise.resolve(new Blob([bytes],{type:mime}));
+    const blob=Promise.resolve(new Blob([blobBytes(bytes)],{type:mime}));
     // A custom web format keeps the encoded bytes even when the browser
     // sanitizes its matching standard image representation.
     const images:Record<string,Promise<Blob>>={};

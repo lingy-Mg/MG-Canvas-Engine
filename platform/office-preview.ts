@@ -1,3 +1,4 @@
+import {blobBytes} from "./blob.ts";
 import {textRows,normalizeBreaks,graphemePrefix} from "../features/text-layout.ts";
 import type {PreviewFormat} from "../features/file-preview.ts";
 import {inspectImage} from "../features/image-assets.ts";
@@ -140,7 +141,7 @@ export async function officePages(format:OfficeFormat,bytes:Uint8Array,signal:Ab
     appendGrid(pages,format.toUpperCase(),delimitedRows(source,format==="csv"?",":"\t"));
     return pages;
   }
-  return withOfficeParts(new Blob([bytes as Uint8Array<ArrayBuffer>]),async parts=>{
+  return withOfficeParts(new Blob([blobBytes(bytes)]),async parts=>{
     const main=relatedPart(await parts.read("_rels/.rels"),"","officeDocument")??
       {docx:"word/document.xml",xlsx:"xl/workbook.xml",pptx:"ppt/presentation.xml"}[format];
     const root=await parts.read(main);

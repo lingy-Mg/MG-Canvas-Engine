@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {expectObject} from "./fixtures/board-object.ts";
 import {readFileSync} from "node:fs";
 import {transactionFor,lookup} from "../features/interaction-edits.ts";
 import {watchRules} from "../features/interaction-rules.ts";
@@ -79,7 +80,7 @@ test("shared linked boards reject stale reads, keep an uninterrupted local chain
   host.local();const snapshot=wire(host.snapshot()),remote=session(openSnapshot(snapshot));
   const guest=new GuestBoard(remote,1,snapshot.seq,true);
   const write=(e:EditorSession,id:string,label:string)=>assert(e.commitEdit({label:"写入",patches:[
-    {op:"putObject",value:{...e.doc.objects[id],label}}]},e.generation));
+    {op:"putObject",value:{...expectObject(e.doc.objects[id],"shape"),label}}]},e.generation));
   write(remote.editor,b,"用旧值计算");
   const stale=guest.local()!;
   write(main.editor,a,"已改规则来源");const update=host.local()!;
@@ -230,7 +231,7 @@ test("a bounded WAN pipeline publishes consecutive edits without waiting for eac
   assert.deepEqual(proposals.map(p=>p.after),[undefined,1,2,3,4,5]);
   const history=remote.editor.history;
   const replies=proposals.map(p=>accept(host,p));
-  assert.equal(main.editor.doc.objects[a.id].label,"第6次");
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"第6次");
   assert.throws(()=>guest.receive(replies[1]));
   const last=guest.receive(replies[0]).next!;
   assert.equal(last.after,6);
@@ -238,10 +239,10 @@ test("a bounded WAN pipeline publishes consecutive edits without waiting for eac
   for(const ack of replies.slice(1))assert.deepEqual(guest.receive(ack),{conflict:false,next:undefined});
   assert.equal(guest.waiting,false);
   assert.equal(remote.editor.history,history);
-  assert.equal(main.editor.doc.objects[a.id].label,"第9次");
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"第9次");
   same();
   remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
-  assert.equal(main.editor.doc.objects[a.id].label,"第8次");
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"第8次");
 });
 
 test("other authors can interleave a chain, and a broken dependency cannot overwrite a conflict",()=>{
@@ -267,8 +268,8 @@ test("other authors can interleave a chain, and a broken dependency cannot overw
   assert.deepEqual(next!.delta.put.map(row=>row.id),[b.id]);
   assert.equal(next!.after,undefined);
   guest.receive(accept(host,next!));same();
-  assert.equal(main.editor.doc.objects[a.id].label,"主持人抢先");
-  assert.equal(main.editor.doc.objects[b.id].label,"独立");
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"主持人抢先");
+  assert.equal(expectObject(main.editor.doc.objects[b.id],"shape").label,"独立");
 });
 
 test("foreign edits during flight are integrated before the next unsent edit, including appends and undo",()=>{
@@ -292,7 +293,7 @@ test("foreign edits during flight are integrated before the next unsent edit, in
   guest.receive(accept(host,next));same();
   assert.deepEqual(main.editor.doc.order.slice(-2),[other.id,added.id]);
   remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
-  assert.equal(remote.editor.doc.objects[b.id].label,"外部");
+  assert.equal(expectObject(remote.editor.doc.objects[b.id],"shape").label,"外部");
 });
 
 test("unrelated movement is visible while local edits await confirmation and survives local undo",()=>{
@@ -306,8 +307,8 @@ test("unrelated movement is visible while local edits await confirmation and sur
   const moved=host.local()!;
   assert.equal(moved.kind,"commit");
   guest.receive(wire(compactChange(before,moved)));
-  assert.deepEqual(remote.editor.doc.objects[b.id].at,at);
-  assert.equal(remote.editor.doc.objects[a.id].label,"二");
+  assert.deepEqual(expectObject(remote.editor.doc.objects[b.id],"shape").at,at);
+  assert.equal(expectObject(remote.editor.doc.objects[a.id],"shape").label,"二");
   setFlowNodeLabel(remote.editor,a.id,"三");
   const third=guest.local()!;
   assert.equal(third.after,second.ticket);
@@ -315,7 +316,7 @@ test("unrelated movement is visible while local edits await confirmation and sur
   same();
   for(let i=0;i<3;i++){
     remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
-    assert.deepEqual(remote.editor.doc.objects[b.id].at,at);
+    assert.deepEqual(expectObject(remote.editor.doc.objects[b.id],"shape").at,at);
   }
 });
 
@@ -360,7 +361,7 @@ test("compact absolute moves retain immutable trees, validate coordinates, and s
   modern.receive(wire(compactChange(before,decision)));
   legacy.receive(wire(decision));
   sender.receive({kind:"ack",seq:1,ticket:edit.ticket!});
-  assert.equal(b.editor.doc.objects["m-9"].topics,previous.topics);
+  assert.equal(expectObject(b.editor.doc.objects["m-9"],"mindmap").topics,previous.topics);
   for(const board of [a,b,c])assert.deepEqual(wire(board.editor.doc),wire(main.editor.doc));
 });
 
@@ -369,7 +370,7 @@ test("image probes and compact acknowledgments preserve bytes through save, undo
   const {editor}=remote,vault=remote.vault();
   const bytes=Uint8Array.from(Buffer.from(png,"base64"));
   await importStandalone({editor,vault,expected:editor.generation,at:origin,
-    read:async()=>bytes,decode:async(_bytes,{width,height})=>({width,height,handle:0}),release:()=>{}});
+    read:async()=>bytes,decode:async(_bytes,{width,height})=>({width,height,handle:0}),dispose:()=>{}});
   const edit=wire(guest.local()!);
   await probeChange(edit,async assets=>assert.deepEqual(assets[0].bytes,bytes));
   const result=host.receive(1,edit,true);
@@ -399,13 +400,13 @@ test("an unrelated concurrent edit survives local undo and redo on both sides",(
   assert.deepEqual(guest.receive(wire(next)),{conflict:false,next:undefined});
   same();assert.equal(view.generation,generation);assert.equal(view.selection,a.id);assert.equal(view.camera.zoom,2);
   view.undo();
-  assert.equal(view.doc.objects[a.id].label,a.label);
-  assert.equal(view.doc.objects[b.id].label,"主持人");
+  assert.equal(expectObject(view.doc.objects[a.id],"shape").label,a.label);
+  assert.equal(expectObject(view.doc.objects[b.id],"shape").label,"主持人");
   guest.receive(wire(host.receive(1,wire(guest.local()!))));same();
   view.redo();guest.receive(wire(host.receive(1,wire(guest.local()!))));same();
   main.editor.undo();
-  assert.equal(main.editor.doc.objects[a.id].label,"成员");
-  assert.equal(main.editor.doc.objects[b.id].label,b.label);
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"成员");
+  assert.equal(expectObject(main.editor.doc.objects[b.id],"shape").label,b.label);
   guest.receive(wire(host.local()!));same();
 });
 
@@ -432,14 +433,14 @@ test("a long undo and redo chain keeps subsequent remote changes on every step",
   }
   for(let i=6;i>=0;i--){
     remote.editor.undo();edit();
-    assert.equal(remote.editor.doc.objects[a.id].label,"本地"+i);
-    assert.equal(remote.editor.doc.objects[b.id].label,"外部2");
+    assert.equal(expectObject(remote.editor.doc.objects[a.id],"shape").label,"本地"+i);
+    assert.equal(expectObject(remote.editor.doc.objects[b.id],"shape").label,"外部2");
   }
   setFlowNodeLabel(main.editor,b.id,"继续修改");guest.receive(wire(host.local()!));
   for(let i=1;i<8;i++){
     remote.editor.redo();edit();
-    assert.equal(remote.editor.doc.objects[a.id].label,"本地"+i);
-    assert.equal(remote.editor.doc.objects[b.id].label,"继续修改");
+    assert.equal(expectObject(remote.editor.doc.objects[a.id],"shape").label,"本地"+i);
+    assert.equal(expectObject(remote.editor.doc.objects[b.id],"shape").label,"继续修改");
   }
 });
 
@@ -480,8 +481,8 @@ test("same-object races report a conflict and preserve later independent edits",
   const {next,conflict}=guest.receive(rejected);
   assert.ok(conflict&&next);assert.equal(next.delta.put.length,1);
   guest.receive(wire(host.receive(1,wire(next))));same();
-  assert.equal(main.editor.doc.objects[b.id].label,"后续输入");
-  assert.equal(main.editor.doc.objects[a.id].label,"先提交");
+  assert.equal(expectObject(main.editor.doc.objects[b.id],"shape").label,"后续输入");
+  assert.equal(expectObject(main.editor.doc.objects[a.id],"shape").label,"先提交");
   assert.throws(()=>guest.receive({kind:"reject",seq:99}));
 });
 
@@ -498,7 +499,7 @@ test("invalid references, duplicate IDs and broken resource bytes cannot partial
   guest.receive(wire(host.receive(1,wire(valid))));same();
   const vault=remote.vault(),editor=remote.editor;
   await importStandalone({editor,vault,expected:editor.generation,at:origin,
-    read:async()=>Uint8Array.from(Buffer.from(png,"base64")),decode:async(_bytes,{width,height})=>({width,height,handle:0}),release:()=>{}});
+    read:async()=>Uint8Array.from(Buffer.from(png,"base64")),decode:async(_bytes,{width,height})=>({width,height,handle:0}),dispose:()=>{}});
   const image=guest.local()!;
   const id=image.delta.assets[0].id;
   const bad=wire(image);bad.files[id]="AAAA";

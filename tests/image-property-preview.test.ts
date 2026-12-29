@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {isImageAsset} from "../core/document.ts";
 import {readFileSync} from "node:fs";
 import type {BoardDocument,ImageObject} from "../core/document.ts";
 import {boxBounds} from "../core/geometry.ts";
@@ -16,7 +17,7 @@ function setup(override:Partial<ImageObject>={}){
   const parsed=decodeProject(file),id="qa-picture";
   const item={...parsed.document.objects[id],...override} as ImageObject;
   const doc:BoardDocument={...parsed.document,objects:{...parsed.document.objects,[id]:item}};
-  const editor=new EditorSession(doc);editor.select(id);
+  const editor=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}});editor.select(id);
   return {editor,item:editor.doc.objects[id] as ImageObject,vault:new AssetVault(parsed.assets)};
 }
 
@@ -56,7 +57,8 @@ test("current, original, and unlocked image proportions follow the explicit driv
   assert.deepEqual(planned({...item.at,imageNaturalRatio:true,ratioDriver:"height"}),{...item,width:90});
   const moved=planned({x:0,y:-24,imageRotation:0});assert.deepEqual(moved,{...item,at:{x:0,y:-24},rotation:0});
   assert.equal(planImageTransform(e.doc,item,{...item.at,width:112,height:56,lockRatio:true})?.size,0);
-  assert.equal(imageCompanion(item,e.doc.assets[item.assetId],"height",56,false),112);
+  const asset=e.doc.assets[item.assetId];assert(isImageAsset(asset));
+  assert.equal(imageCompanion(item,asset,"height",56,false),112);
   const unlock={...item.at,width:144,height:61,lockRatio:false,imageRotation:Math.PI/6};
   const unlocked=planned(unlock);
   assert(e.transformSelection(unlock));
@@ -97,7 +99,7 @@ test("editing an embedded image preserves native v1–v5 envelopes, pressure, cu
   const groupBoard:BoardDocument={...groups,flowGroups:{...groups.flowGroups!,baseVersion:4},assets:base.document.assets,order:[...groups.order,...curve.document.order],
     objects:{...groups.objects,...curve.document.objects}};
   for(const doc of [base.document,pressure,line.document,curve.document,groupBoard]){
-    const e=new EditorSession(doc),item=e.doc.objects["qa-picture"] as ImageObject,vault=new AssetVault(base.assets);
+    const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),item=e.doc.objects["qa-picture"] as ImageObject,vault=new AssetVault(base.assets);
     const old=encodeProject(e.doc,vault),input={...item.at,width:144,imageRotation:.5};e.select(item.id);
     assert.equal(planImageTransform(e.doc,item,input)?.size,1);assert.equal(encodeProject(e.doc,vault),old);
     assert(e.transformSelection(input));const saved=encodeProject(e.doc,vault),actual=JSON.parse(saved),expected=JSON.parse(old);
