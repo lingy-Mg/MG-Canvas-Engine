@@ -22,6 +22,10 @@ pub struct PinRegion {
 pub struct PinSpec {
     pub id: String,
     pub mode: String,
+    #[serde(default = "default_side")]
+    pub side: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
     pub region: PinRegion,
     pub x: i32,
     pub y: i32,
@@ -35,6 +39,10 @@ pub struct PinSpec {
     pub pass_through: bool,
 }
 
+fn default_side() -> String {
+    "right".into()
+}
+
 impl PinSpec {
     pub fn validate(&self) -> Result<(), String> {
         if self.id.len() != 36
@@ -43,6 +51,11 @@ impl PinSpec {
                 _ => b.is_ascii_hexdigit(),
             })
             || !matches!(self.mode.as_str(), "top" | "desk" | "edge")
+            || !matches!(self.side.as_str(), "left" | "right" | "top" | "bottom")
+            || self
+                .display
+                .as_ref()
+                .is_some_and(|id| id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()))
             || (self.collapsed && self.mode != "edge")
         {
             return Err("无法识别固定窗口或固定方式。".into());
@@ -225,6 +238,8 @@ mod tests {
         PinSpec {
             id: format!("{id:08x}-2e06-4bb4-94ab-b36022cba23b"),
             mode: "top".to_owned(),
+            side: default_side(),
+            display: None,
             region: PinRegion {
                 x: -10.5,
                 y: 145.0,
@@ -242,6 +257,20 @@ mod tests {
     }
 
     #[test]
+    fn old_pins_use_right_and_unknown_placement_is_rejected() {
+        let mut raw = serde_json::to_value(pin(1)).unwrap();
+        raw.as_object_mut().unwrap().remove("side");
+        let mut saved: PinSpec = serde_json::from_value(raw).unwrap();
+        assert_eq!(saved.side, "right");
+        assert!(saved.validate().is_ok());
+        saved.side = "center".into();
+        assert!(saved.validate().is_err());
+        saved.side = "left".into();
+        saved.display = Some("unknown".into());
+        assert!(saved.validate().is_err());
+    }
+
+    #[test]
     fn one_owner_per_path_and_changes_survive_a_cold_restart() {
         let dir = tempfile::tempdir().unwrap();
         let load = || PinStore::load(Some(dir.path().join("pins.json")));
@@ -254,6 +283,8 @@ mod tests {
         assert!(store.upsert(&b, pin(1)).is_err());
         let mut updated = pin(2);
         updated.mode = "edge".to_owned();
+        updated.side = "bottom".into();
+        updated.display = Some("ab".repeat(32));
         updated.collapsed = true;
         updated.pass_through = true;
         store.upsert(&a, updated.clone()).unwrap();

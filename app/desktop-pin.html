@@ -9,6 +9,14 @@
 <body>
   <main id="area">
     <div id="sheet" tabindex="0"><img draggable="false" alt=""><canvas></canvas><div id="outline" hidden></div></div>
+    <div id="pin-actions" hidden>
+      <button id="pin-toggle" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M8 3v7l-3 3v2h14v-2l-3-3V3ZM12 15v6"/></svg>
+      </button>
+      <button id="pin-close" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
   </main>
   <button id="tab" hidden>
     <img src="./brand-icon.png" alt="" draggable="false">
@@ -20,6 +28,13 @@
       <option value="top" data-en="Always on top">悬浮置顶</option>
       <option value="desk" data-en="On desktop">桌面常驻</option>
       <option value="edge" data-en="Edge tab">贴边收起</option>
+    </select>
+    <select id="edge-screen" hidden></select>
+    <select id="edge-side" hidden>
+      <option value="left" data-en="Left edge">左侧</option>
+      <option value="right" data-en="Right edge">右侧</option>
+      <option value="top" data-en="Top edge">顶部</option>
+      <option value="bottom" data-en="Bottom edge">底部</option>
     </select>
     <button id="fold" data-en="Collapse">收起</button>
     <button id="help" data-en="Shortcuts  ?">快捷键　?</button>

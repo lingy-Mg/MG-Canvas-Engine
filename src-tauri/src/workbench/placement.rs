@@ -94,7 +94,7 @@ struct Screen {
 }
 
 #[cfg(windows)]
-fn display_id(name: &str) -> String {
+pub(crate) fn display_id(name: &str) -> String {
     // Windows can reassign DISPLAY1/2 on reconnect. Prefer the monitor interface
     // and keep only an opaque key in WebView storage.
     let adapter: Vec<_> = name.encode_utf16().chain([0]).collect();

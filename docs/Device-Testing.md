@@ -48,7 +48,7 @@ $mg = Join-Path $install.InstallLocation.Trim('"') 'mgcanvas.exe'
 
 ## 桌面前端与安装包
 
-验证 Windows 固定区域时，先执行 `npm run desktop:assets`。以下命令依次覆盖编辑事务、Chrome 中的跨窗口交互与重绘、Win32 窗口和存储、独立实例 WebView2 登录恢复。最后一步使用测试注册表项和临时画板，同时核对主窗口「始终置顶」开关、窗口位置尺寸与桌面嵌入状态。实际注销登录、实体笔、不同缩放的多屏热插拔需另行验收。
+验证 Windows 固定区域时，先执行 `npm run desktop:assets`。以下命令依次覆盖编辑事务、Chrome 中的跨窗口交互与重绘、Win32 窗口和存储、独立实例 WebView2 登录恢复。最后一步使用测试注册表项和临时画板，同时核对主窗口「始终置顶」开关、窗口位置尺寸、桌面嵌入状态、小窗悬停时的图钉和取消固定，以及跨屏切换和四边贴靠。实际注销登录、实体笔、不同缩放的多屏热插拔需另行验收。
 
 ```powershell
 node --test tests/desktop-pin-edit.test.ts tests/workspace-mode.test.ts tests/shortcuts.test.ts

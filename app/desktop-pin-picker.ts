@@ -1,6 +1,6 @@
 import {clientToScreen,screenToWorld,worldToScreen,type Camera,type Point,type Rect} from "../core/geometry.ts";
 import {adjustCrop,cropHandles,span,type CropAction} from "../features/print-crop.ts";
-import type {PinMode,PinRegion,PinSpec} from "./desktop-pin-types.ts";
+import type {PinDisplay,PinMode,PinRegion,PinSide,PinSpec} from "./desktop-pin-types.ts";
 import {tr} from "./i18n.ts";
 
 type Options={
@@ -9,7 +9,8 @@ type Options={
   needsSave?:()=>boolean;
   list:()=>readonly PinSpec[];
   locate:(id:string)=>void;
-  create:(region:PinRegion,mode:PinMode)=>Promise<void>;
+  displays:()=>Promise<PinDisplay[]>;
+  create:(region:PinRegion,mode:PinMode,side?:PinSide,display?:string)=>Promise<void>;
   update:(pin:PinSpec)=>Promise<void>;
   remove:(id:string)=>Promise<void>;
   login:(enable?:boolean)=>Promise<boolean>;
@@ -147,6 +148,7 @@ export function desktopPinPicker(options:Options){
             <span class="pin-icon" aria-hidden="true"></span>
             <strong>${label}</strong><small>${description}</small></button>`).join("")}
         </div>
+        <div id="desktop-pin-placement" class="pin-edge" hidden></div>
         <div class="workspace-dialog-actions">
           <button type="button" class="button" id="desktop-pin-selection">${tr("使用当前选区")}</button>
           <button type="button" class="button" id="desktop-pin-draw"><svg class="ui-icon" aria-hidden="true"><use href="#glyph-select"/></svg>${tr("框选区域")}</button>
@@ -161,13 +163,51 @@ export function desktopPinPicker(options:Options){
     const selected=dialog.querySelector<HTMLButtonElement>("#desktop-pin-selection")!,draw=dialog.querySelector<HTMLButtonElement>("#desktop-pin-draw")!;
     const choices=dialog.querySelectorAll<HTMLButtonElement>(".pin-modes button"),login=dialog.querySelector("input")!;
     const section=dialog.querySelector("section")!,list=dialog.querySelector<HTMLElement>(".pin-list")!;
+    const placement=dialog.querySelector<HTMLElement>("#desktop-pin-placement")!;
     const selection=options.selection();
     selected.hidden=!selection;
     selected.classList.toggle("primary",!!selection&&useSelection);
     draw.classList.toggle("primary",!selection||!useSelection);
+    type Placement=Pick<PinSpec,"side"|"display">;
+    const draft:Placement={side:"right"};
+    let screens:PinDisplay[]|undefined,loading:Promise<PinDisplay[]>|undefined;
+    function edgeControls(group:HTMLElement,settings:Placement,change:(value:Placement)=>void){
+      group.innerHTML=`<label>${tr("显示器")}<select data-action="display"></select></label>
+        <label>${tr("贴边方向")}<select data-action="side">
+          <option value="left">${tr("左侧")}</option><option value="right">${tr("右侧")}</option>
+          <option value="top">${tr("顶部")}</option><option value="bottom">${tr("底部")}</option>
+        </select></label>`;
+      const [display,side]=group.querySelectorAll("select");
+      side.value=settings.side??"right";
+      side.onchange=()=>change({side:side.value as PinSide});
+      display.onchange=()=>change({display:display.value||undefined});
+      display.add(new Option(tr("当前屏幕"),""));
+      function fill(items:PinDisplay[]){
+        for(const m of items){
+          const label=m.name+(m.primary?" · "+tr("主屏幕"):"")+" · "+m.width+" × "+m.height;
+          display.add(new Option(label,m.id));
+        }
+        if(settings.display&&!items.some(m=>m.id===settings.display)){
+          const missing=new Option(tr("上次的显示器未连接"),settings.display);
+          missing.disabled=true;display.add(missing);
+        }
+        display.value=settings.display??"";
+        display.disabled=!items.length;
+      }
+      // Share one enumeration between the draft and all existing edge pins.
+      // Reopening the panel picks up displays attached since the last visit.
+      if(screens)fill(screens);
+      else{
+        display.disabled=true;
+        loading??=options.displays().then(items=>screens=items).catch(error=>{loading=undefined;fail(error);return [];});
+        void loading.then(items=>{if(current()&&dialog.contains(display))fill(items);});
+      }
+    }
     function choose(value:PinMode){
       mode=value;
       for(const b of choices)b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
+      placement.hidden=mode!=="edge";
+      if(!placement.hidden&&!placement.childElementCount)edgeControls(placement,draft,value=>Object.assign(draft,value));
     }
     choose(mode);
     for(const button of choices)button.onclick=()=>choose(button.dataset.mode as PinMode);
@@ -186,7 +226,7 @@ export function desktopPinPicker(options:Options){
       const pins=options.list();
       // A native drag can send many geometry changes. Keep focused controls
       // intact and only rebuild when their displayed state changed.
-      const key=JSON.stringify(pins.map(({id,mode,region,transparent,passThrough})=>[id,mode,region,transparent,passThrough]));
+      const key=JSON.stringify(pins.map(({id,mode,region,side,display,transparent,passThrough})=>[id,mode,region,side,display,transparent,passThrough]));
       if(rendered===key)return;
       rendered=key;section.hidden=!pins.length;
       const previous=active instanceof HTMLElement?active.closest<HTMLElement>(".pin-row"):undefined;
@@ -199,6 +239,7 @@ export function desktopPinPicker(options:Options){
         row.innerHTML=`<div class="pin-summary"><strong>${label}</strong><small></small></div>
           <button class="button" type="button" data-action="locate"><svg class="ui-icon" aria-hidden="true"><use href="#glyph-locate"/></svg>${tr("定位")}</button>
           <select data-action="mode" aria-label="${tr("固定方式")}">${pinModes().map(({mode,label})=>`<option value="${mode}">${label}</option>`).join("")}</select>
+          ${pin.mode==="edge"?'<div class="pin-edge"></div>':""}
           <div class="pin-options">
             <label><input type="checkbox" data-action="transparent">${tr("透明背景")}</label>
             <label><input type="checkbox" data-action="pass">${tr("鼠标穿透")}</label>
@@ -211,6 +252,7 @@ export function desktopPinPicker(options:Options){
           const latest=options.list().find(p=>p.id===pin.id);
           if(latest)await options.update({...latest,...change});
         });
+        if(pin.mode==="edge")edgeControls(row.querySelector<HTMLElement>(".pin-edge")!,pin,update);
         const locate=row.querySelector<HTMLButtonElement>('[data-action="locate"]')!;
         locate.title=tr("在画板中定位 ")+label;
         locate.onclick=()=>{if(current()){finish();options.locate(pin.id);}};
@@ -252,12 +294,15 @@ export function desktopPinPicker(options:Options){
       dialog.showModal();render();
       (useSelection&&selection?selected:draw).focus({preventScroll:true});
     }
+    function create(region:PinRegion){
+      void run(()=>mode==="edge"?options.create(region,mode,draft.side,draft.display):options.create(region,mode),true);
+    }
     login.onchange=()=>void changeLogin(login.checked);
-    selected.onclick=()=>{if(selection)void run(()=>options.create(pinRegion(selection,8),mode),true);};
+    selected.onclick=()=>{if(selection)create(pinRegion(selection,8));};
     draw.onclick=()=>{
       if(!current()){finish();return;}
       dialog.close();
-      closeCrop=selectRegion(options,region=>{show();void run(()=>options.create(region,mode),true);},show);
+      closeCrop=selectRegion(options,region=>{show();create(region);},show);
     };
     dialog.querySelector<HTMLButtonElement>(".pin-close")!.onclick=finish;
     dialog.onclose=()=>{if(!dialog.open&&!closeCrop)finish();};

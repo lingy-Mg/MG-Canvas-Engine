@@ -13329,12 +13329,12 @@ function bindWorkbenchCommands(){
       });
       pinPicker=desktopPinPicker({...pins,root,canvas,signal:lifetime.signal,
         needsSave:()=>!desktopFileId&&!desktopEncrypted,
-        async create(region,mode){
+        async create(region,mode,side,display){
           const generation=editor.generation;
           if(!desktopEncrypted&&!desktopFileId&&!await saveToProjectFile("choose"))
             throw new Error(desktopSaveError||tr("请先保存画板，再固定到桌面。"));
           if(lifetime.signal.aborted||editor.generation!==generation)throw new Error(tr("画板已切换。"));
-          await pins!.create(region,mode);
+          await pins!.create(region,mode,side,display);
         },
         camera:()=>{zoomMotion.cancel();return editor.camera;},generation:()=>editor.generation,
         selection:()=>projector.selectedBounds(editor.selectedIds,displayPatch()),

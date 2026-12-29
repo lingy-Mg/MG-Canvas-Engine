@@ -8,7 +8,7 @@ import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import type {AttachmentFiles} from "./attachment-files.ts";
 import {desktopProjectPreferences} from "./desktop-bridge.ts";
 import {pinBounds,pinDraft,pinDraw,pinMove,pinPoint,pinSize,pinTap,samePinScene,type PinDraft} from "./desktop-pin-edit.ts";
-import type {PinMode,PinRegion,PinRequest,PinResponse,PinSpec} from "./desktop-pin-types.ts";
+import type {PinDisplay,PinMode,PinRegion,PinRequest,PinResponse,PinSide,PinSpec} from "./desktop-pin-types.ts";
 import {FilePreviews} from "./file-previews.ts";
 import {englishMode,subscribeLanguage,tr} from "./i18n.ts";
 import {ImageCache} from "./image-cache.ts";
@@ -127,6 +127,7 @@ export function desktopPins(host:Host){
     return run;
   }
   const command=<T=unknown>(action:string,extra?:object)=>invoke<T>("desktop_pins",{action,fileId,...extra});
+  const displays=()=>command<PinDisplay[]>("displays");
   const active=(p:Pin)=>pins.get(p.spec.id)===p&&!signal.aborted&&!encrypted;
   function config(p:Pin){
     const {baseWidth,color}=host.brush();
@@ -218,6 +219,14 @@ export function desktopPins(host:Host){
       case "remove":return remove(id);
       case "fold":return update({...p.spec,collapsed:!p.spec.collapsed});
       case "mode":return update({...p.spec,mode:m.mode,collapsed:m.mode==="edge"});
+      case "displays":{
+        const items=await displays();
+        if(active(p))send(p,{kind:"displays",items});
+        return;
+      }
+      case "place":
+        if(p.spec.mode==="edge")return update({...p.spec,side:m.side,display:m.display});
+        return;
       case "cancel":p.draft=undefined;return;
     }
     if(!host.ready()||p.spec.passThrough||p.spec.collapsed)throw new Error(tr("请先在原画板完成当前操作。"));
@@ -248,13 +257,13 @@ export function desktopPins(host:Host){
       send(p,{kind:"edit",text:p.draft.text});
     }
   }
-  function create(region:PinRegion,mode:PinMode){
+  function create(region:PinRegion,mode:PinMode,side?:PinSide,display?:string){
     const token=epoch;
     return enqueue(async()=>{
       if(token!==epoch)throw changed();
       if(encrypted)throw new Error(tr("加密画板不支持固定到桌面。"));
       if(!fileId)throw new Error(tr("请先保存画板，再固定到桌面。"));
-      await spawn({id:pinId(),region,mode,collapsed:mode==="edge",transparent:false,passThrough:false,x:0,y:0,width:0,height:0},false);
+      await spawn({id:pinId(),region,mode,side,display,collapsed:mode==="edge",transparent:false,passThrough:false,x:0,y:0,width:0,height:0},false);
     });
   }
   function refresh(){
@@ -264,7 +273,7 @@ export function desktopPins(host:Host){
   const unsubscribe=subscribeLanguage(refresh);
   signal.addEventListener("abort",()=>{unsubscribe();bind(undefined,false,true);},{once:true});
   return {
-    bind,refresh,changed:()=>renderer?.request(),create,remove,update,
+    bind,refresh,changed:()=>renderer?.request(),create,remove,update,displays,
     locate(id:string){
       const p=pins.get(id);
       if(p&&active(p))host.focus(pinBounds(p.spec.region));

@@ -739,6 +739,87 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
                         {detail:"full"})).structuredContent.objects.filter(obj=>obj.kind==="ink").length""")
 
+                def hover_pin_actions(child):
+                    # Use only this WebView's pointer. Playwright's visibility
+                    # matcher alone considers a fully transparent button visible.
+                    def controls(visible):
+                        child.wait_for_function("""visible => ['pin-toggle', 'pin-close'].every(id =>
+                            document.getElementById(id)?.checkVisibility({
+                                checkOpacity: true, checkVisibilityCSS: true
+                            }) === visible)""", arg=visible, timeout=5000)
+
+                    child.mouse.move(-10, -10)
+                    controls(False)
+                    child.locator("#sheet").hover()
+                    controls(True)
+
+                def toggle_pin(child, attached):
+                    hover_pin_actions(child)
+                    button = child.locator("#pin-toggle")
+                    expect(button).to_have_attribute("aria-pressed", "false")
+                    for mode, pressed in (("top", "true"), ("desk", "false")):
+                        child.locator("#sheet").hover()
+                        button.click()
+                        expect(button).to_have_attribute("aria-pressed", pressed)
+                        expect(child.locator("#mode")).to_have_value(mode)
+                        if attached:
+                            wait_for(lambda: bool(attached()) == (mode == "desk"))
+                        assert not visible_workbenches(running.pid)
+
+                def check_edge_screens(edge, owner):
+                    displays = owner.evaluate("""() => __TAURI_INTERNALS__.invoke('desktop_pins',{action:'displays'})""")
+                    assert displays
+                    # Match only the collapsed handle of this isolated process.
+                    user = ctypes.WinDLL("user32", use_last_error=True)
+                    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+                    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+                    user.GetDpiForWindow.argtypes = user.IsWindowVisible.argtypes = [wintypes.HWND]
+                    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+                    user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+                    user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+
+                    def on_screen(d, horizontal):
+                        found = []
+                        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+                        def match(hwnd, _):
+                            pid = wintypes.DWORD()
+                            user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                            if pid.value != running.pid or not user.IsWindowVisible(hwnd):
+                                return True
+                            title = ctypes.create_unicode_buffer(100)
+                            user.GetWindowTextW(hwnd, title, 100)
+                            if title.value != "图个明白 · 钉到桌面":
+                                return True
+                            r = wintypes.RECT()
+                            user.GetWindowRect(hwnd, ctypes.byref(r))
+                            w, h = (88, 38) if horizontal else (38, 88)
+                            dpi = user.GetDpiForWindow(hwnd)
+                            if ((w*dpi+48)//96, (h*dpi+48)//96) == (r.right-r.left,r.bottom-r.top):
+                                found.append(d["x"] <= r.left < r.right <= d["x"]+d["width"] and
+                                             d["y"] <= r.top < r.bottom <= d["y"]+d["height"])
+                            return True
+                        before = user.SetThreadDpiAwarenessContext(-4)
+                        try:
+                            user.EnumWindows(match, 0)
+                        finally:
+                            if before:
+                                user.SetThreadDpiAwarenessContext(before)
+                        return found == [True]
+
+                    for i, side in enumerate(("left","top","right","bottom")):
+                        d = displays[i%len(displays)]
+                        edge.locator("#tab").click(button="right")
+                        screen = edge.locator("#edge-screen")
+                        expect(screen.locator("option")).to_have_count(len(displays))
+                        screen.select_option(d["id"])
+                        edge.wait_for_function("""id=>document.querySelector('#edge-screen').value===id""",arg=d["id"])
+                        edge.locator("#edge-side").select_option(side)
+                        expect(edge.locator("#tab")).to_have_attribute("data-side",side)
+                        edge.locator("#fold").click()
+                        expect(edge.locator("#tab")).to_be_visible()
+                        wait_for(lambda: on_screen(d,side in ("top","bottom")))
+                    print("Verified edge placement on",len(displays),"display(s), all four sides.")
+
                 def check_owner_topmost(owner, child, attached):
                     # Only inspect the owner revealed by F4. Use the page's
                     # title-bar control, never global mouse or focus changes.
@@ -825,6 +906,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 edge.keyboard.press("Escape")
                 expect(edge.locator("#tab")).to_be_visible()
                 assert not edge.locator("#sheet img").get_attribute("src")
+                check_edge_screens(edge, main)
                 draw_from_pin(children["top"], main)
                 assert launch("--desktop-pins").wait(timeout=15) == 0
                 assert not visible_workbenches(running.pid)
@@ -844,9 +926,22 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 title(other, "工程乙")
                 assert not visible_workbenches(running.pid)
                 attached = verify_desktop_pin_host(running.pid, children["desk"])
+                toggle_pin(children["desk"], attached)
                 draw_from_pin(children["desk"], other, attached)
                 assert not ink_count(main)
                 pins(2)
+                # Removing the last pin reveals its owner and leaves the
+                # other board's two pins running and restorable.
+                desk = children["desk"]
+                hover_pin_actions(desk)
+                with desk.expect_event("close"):
+                    desk.locator("#pin-close").click()
+                wait_for(lambda: len(visible_workbenches(running.pid)) == 1)
+                assert not other.is_closed() and not main.is_closed()
+                assert not children["top"].is_closed() and not children["edge"].is_closed()
+                saved = json.loads(settings_file.with_name("desktop-pins.json").read_text(encoding="utf-8"))
+                assert list(saved) == ["\\\\?\\" + str(first.resolve())], saved
+                assert sorted(p["mode"] for p in next(iter(saved.values()))) == ["edge", "top"]
                 change(main, "pinStartAtLogin", False)
                 tray_action(running.pid, "退出图个明白", "工作台使用中")
                 assert running.wait(timeout=15) == 0
@@ -858,7 +953,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 assert running.wait(timeout=15) == 0
                 assert launch("--desktop-pins").wait(timeout=15) == 0
                 print("Verified isolated login, missing files, duplicate launches, two hidden boards, three pins,"
-                      " owner topmost on/off, pen input, undo, close-to-hide and tray quit.")
+                      " hover, toggle, unpin, owner topmost on/off, pen input, undo, close-to-hide and tray quit.")
                 return
             if placement_only:
                 def geometry(page, restore=None):

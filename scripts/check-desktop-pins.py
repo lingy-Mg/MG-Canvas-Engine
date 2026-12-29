@@ -37,6 +37,10 @@ def mount(context):
       window.desktopPinTest=async args=>{
         pinJobs.push(args);
         const {action,pin,id}=args;
+        if(action==="displays")return [
+          {id:"screen-1",name:"DISPLAY1",primary:true,x:0,y:0,width:1920,height:1080},
+          {id:"screen-2",name:"DISPLAY2",primary:false,x:-1440,y:-387,width:1440,height:2560}
+        ];
         if(action==="list")return Array.from(pins.values());
         if(action==="create"||action==="update"){
           pins.set(pin.id,pin);
@@ -110,24 +114,64 @@ def check_picker(browser):
 
         # The owner can still locate a transparent, click-through window.
         # Give the second region the same dimensions to distinguish by position.
-        open_panel(page).locator("#desktop-pin-draw").click()
+        panel = open_panel(page)
+        assert not page.evaluate('pinJobs.some(j=>j.action==="displays")')
+        panel.locator('[data-mode="edge"]').press("Enter")
+        draft = panel.locator("#desktop-pin-placement")
+        draft_screen = draft.locator('[data-action="display"]')
+        draft_edge = draft.locator('[data-action="side"]')
+        expect(draft_screen.locator("option")).to_have_count(3)
+        expect(draft_screen.locator("option").nth(1)).to_contain_text("DISPLAY1 · 主屏幕")
+        expect(draft_screen.locator("option").nth(2)).to_contain_text("DISPLAY2 · 1440 × 2560")
+        expect(draft_screen).to_have_value("")
+        expect(draft_edge).to_have_value("right")
+        first, second = draft_screen.evaluate("s=>Array.from(s.options, o=>o.value).slice(1)")
+        assert (first, second) == ("screen-1", "screen-2")
+        draft_screen.select_option(second)
+        draft_edge.select_option("top")
+        panel.locator('[data-mode="top"]').click()
+        expect(draft).to_be_hidden()
+        panel.locator('[data-mode="edge"]').click()
+        expect(draft_screen).to_have_value(second)
+        expect(draft_edge).to_have_value("top")
+        assert page.evaluate('pinJobs.filter(j=>j.action==="displays").length') == 1
+        panel.locator("#desktop-pin-draw").click()
         drag(page, (365, 290), (185, 145))
         area.locator(".primary").click()
         expect(panel).to_be_hidden()
+        created = page.evaluate('pinJobs.filter(j=>j.action==="create").at(-1).pin')
+        assert (created["mode"], created["display"], created["side"]) == ("edge", second, "top")
         panel = open_panel(page)
         rows = panel.locator(".pin-row")
         expect(rows).to_have_count(2)
         assert panel.evaluate("node=>node.scrollWidth<=node.clientWidth")
         target = rows.last
+        monitor = target.locator('[data-action="display"]')
+        edge = target.locator('[data-action="side"]')
+        expect(rows.first.locator(".pin-edge")).to_have_count(0)
+        expect(monitor).to_have_value(second)
+        expect(edge).to_have_value("top")
+        monitor.focus()
+        monitor.select_option(first)
+        expect(monitor).to_be_focused()
+        for side in ("left", "bottom", "right"):
+            edge.focus()
+            edge.select_option(side)
+            expect(edge).to_be_focused()
+            expect(monitor).to_have_value(first)
+            latest = page.evaluate('pinJobs.filter(j=>j.action==="update").at(-1).pin')
+            assert (latest["id"], latest["display"], latest["side"]) == (created["id"], first, side)
+        assert page.evaluate('pinJobs.filter(j=>j.action==="displays").length') == 2
         for flag in ("transparent", "pass"):
             box = target.locator(f'[data-action="{flag}"]')
             box.press("Space")
             expect(box).to_be_checked()
             expect(box).to_be_focused()
-        mode = target.locator("select")
+        mode = target.locator('[data-action="mode"]')
         mode.focus()
         mode.select_option("desk")
         expect(mode).to_be_focused()
+        expect(target.locator(".pin-edge")).to_have_count(0)
         expect(target.locator("input:checked")).to_have_count(2)
         saved = page.evaluate('pinJobs.filter(j=>j.action==="update").at(-1).pin')
         assert saved["mode"] == "desk" and saved["passThrough"] and saved["transparent"]
@@ -141,7 +185,7 @@ def check_picker(browser):
             expect(page.locator("#canvas")).to_be_focused()
             offsets.append(invoke(page, "call", name="canvas_read")["viewport"]["offset"]["x"])
         assert offsets[0] < offsets[1], offsets
-        assert page.evaluate('pinJobs.filter(j=>j.action==="update").length') == 3
+        assert page.evaluate('pinJobs.filter(j=>j.action==="update").length') == 7
         open_panel(page)
         expect(target.locator("input:checked")).to_have_count(2)
         target.locator('[data-action="remove"]').press("Enter")
@@ -334,8 +378,24 @@ def check_sync(browser):
         assert frames[other["channel"]] == initial[other["channel"]], (initial, frames)
         print("Frames in 1.2 s idle: 0. Frames after edits (active / unrelated):",
               frames[job["channel"]] - initial[job["channel"]], "/ 0")
-        secondary.locator("#sheet").click(button="right")
-        secondary.locator("#unpin").click()
+        secondary.bring_to_front()
+        secondary.mouse.move(-10,-10)
+        toggle = secondary.locator("#pin-toggle")
+        close = secondary.locator("#pin-close")
+        expect(toggle).to_be_hidden()
+        expect(close).to_be_hidden()
+        secondary.locator("#sheet").hover()
+        expect(toggle).to_be_visible()
+        expect(close).to_be_visible()
+        for mode in ("desk","top"):
+            toggle.click()
+            expect(secondary.locator("#mode")).to_have_value(mode)
+            expect(toggle).to_have_attribute("aria-pressed",str(mode=="top").lower())
+        secondary.mouse.move(-10,-10)
+        expect(toggle).to_be_hidden()
+        expect(close).to_be_hidden()
+        secondary.locator("#sheet").hover()
+        close.click()
         page.wait_for_function("id=>pinJobs.some(j=>j.action==='remove'&&j.id===id)", arg=other["pin"]["id"])
         secondary.close()
         sheet.click(button="right")
@@ -344,6 +404,19 @@ def check_sync(browser):
         expect(child.locator("#tab")).to_have_accessible_name("展开 · 换书日")
         assert child.locator("#tab img").evaluate("img=>img.naturalWidth>0")
         expect(image).to_be_hidden()
+        expect(child.locator("#pin-close")).to_be_hidden()
+        child.locator("#tab").click(button="right")
+        expect(image).to_be_visible()
+        monitor = child.locator("#edge-screen")
+        expect(monitor.locator("option")).to_have_count(2)
+        monitor.select_option("screen-2")
+        page.wait_for_function("pinJobs.filter(j=>j.action==='update').at(-1)?.pin.display==='screen-2'")
+        child.locator("#edge-side").select_option("bottom")
+        expect(child.locator("#tab")).to_have_attribute("data-side","bottom")
+        child.locator("#fold").click()
+        expect(child.locator("#tab")).to_be_visible()
+        saved = page.evaluate("pinJobs.filter(j=>j.action==='update').at(-1).pin")
+        assert saved["side"] == "bottom" and saved["display"] == "screen-2" and saved["collapsed"]
         child.locator("#tab").click()
         expect(image).to_be_visible()
         sheet.click(button="right")
@@ -355,7 +428,7 @@ def check_sync(browser):
         panel.locator(".pin-login input").uncheck()
         row = panel.locator(".pin-row")
         for mode in ("desk", "edge", "top"):
-            row.locator("select").select_option(mode)
+            row.locator('[data-action="mode"]').select_option(mode)
             page.wait_for_function("m=>pinJobs.filter(j=>j.action==='update').at(-1)?.pin.mode===m", arg=mode)
         for flag in ("transparent", "pass"):
             box = row.locator(f'[data-action="{flag}"]')

@@ -43,48 +43,123 @@ pub fn clear(app: &AppHandle, owner: &str) {
     }
 }
 
-fn fit_window(owner: &WebviewWindow, pin: &mut PinSpec, n: usize) -> Result<(), String> {
+// Windows adapter numbers are useful labels, but may change when a monitor
+// is reconnected. Use the same opaque device key as the workspace placement.
+#[derive(serde::Serialize)]
+struct PinDisplay {
+    id: String,
+    name: String,
+    primary: bool,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    #[serde(skip)]
+    work: (i32, i32, u32, u32),
+    #[serde(skip)]
+    scale: f64,
+}
+
+fn displays(owner: &WebviewWindow) -> Result<Vec<PinDisplay>, String> {
+    let primary = owner.primary_monitor().ok().flatten();
     let monitors = owner.available_monitors().map_err(|e| e.to_string())?;
-    let primary = owner
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| owner.primary_monitor().ok().flatten());
-    let existing = pin.width != 0 && pin.height != 0;
-    let target = monitors
+    let mut items = Vec::new();
+    for (i, m) in monitors.iter().enumerate() {
+        let work = m.work_area();
+        if work.size.width == 0 || work.size.height == 0 {
+            continue;
+        }
+        let raw = m.name().map(String::as_str).unwrap_or_default();
+        let mut id = crate::workbench::placement::display_id(raw);
+        if raw.is_empty() || items.iter().any(|s: &PinDisplay| s.id == id) {
+            id = crate::workbench::placement::display_id(&format!("screen-{i}"));
+        }
+        let label = raw
+            .rsplit('\\')
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("DISPLAY{}", i + 1));
+        items.push(PinDisplay {
+            id,
+            name: label,
+            primary: primary
+                .as_ref()
+                .is_some_and(|p| p.position() == m.position()),
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+            work: (
+                work.position.x,
+                work.position.y,
+                work.size.width,
+                work.size.height,
+            ),
+            scale: m.scale_factor(),
+        });
+    }
+    if items.is_empty() {
+        return Err("无法定位显示器。".into());
+    }
+    Ok(items)
+}
+
+fn screen_for<'a>(screens: &'a [PinDisplay], pin: &PinSpec) -> Option<&'a PinDisplay> {
+    let overlap = |a: i32, b: u32, x: i32, n: u32| {
+        let (a, x) = (i64::from(a), i64::from(x));
+        ((a + i64::from(b)).min(x + i64::from(n)) - a.max(x)).max(0)
+    };
+    screens
         .iter()
-        .find(|m| {
-            let r = m.work_area();
-            let x = i64::from(pin.x) - i64::from(r.position.x);
-            let y = i64::from(pin.y) - i64::from(r.position.y);
-            existing
-                && x >= 0
-                && y >= 0
-                && x < i64::from(r.size.width)
-                && y < i64::from(r.size.height)
+        .filter_map(|s| {
+            let area =
+                overlap(pin.x, pin.width, s.x, s.width) * overlap(pin.y, pin.height, s.y, s.height);
+            (area > 0).then_some((area, s))
         })
-        .or(primary.as_ref())
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, s)| s)
+}
+
+fn fit_window(
+    screens: &[PinDisplay],
+    current: Option<(i32, i32)>,
+    pin: &mut PinSpec,
+    n: usize,
+) -> Result<(), String> {
+    let existing = pin.width > 0 && pin.height > 0;
+    let source = screen_for(screens, pin);
+    let requested = pin
+        .display
+        .as_ref()
+        .and_then(|id| screens.iter().find(|s| &s.id == id));
+    let target = requested
+        .or(source)
+        .or_else(|| screens.iter().find(|m| Some((m.x, m.y)) == current))
+        .or_else(|| screens.iter().find(|m| m.primary))
+        .or_else(|| screens.first())
         .ok_or("无法定位显示器。")?;
-    let work = target.work_area();
-    let scale = target.scale_factor();
+    let (left, top, width, height) = target.work;
+    let scale = target.scale;
     if !existing {
         let zoom = (400. / pin.region.width).min(350. / pin.region.height);
         pin.width = ((pin.region.width * zoom).max(260.) * scale).round() as u32;
         pin.height = ((pin.region.height * zoom).max(128.) * scale).round() as u32;
         let offset = ((24 + (n % 8) * 26) as f64 * scale) as i32;
-        pin.x = work.position.x + work.size.width as i32 - pin.width as i32 - offset;
-        pin.y = work.position.y + offset;
+        pin.x = left + width as i32 - pin.width as i32 - offset;
+        pin.y = top + offset;
+    } else if let Some(src) = source.filter(|s| s.id != target.id) {
+        let ratio = scale / src.scale;
+        pin.width = (pin.width as f64 * ratio).round() as u32;
+        pin.height = (pin.height as f64 * ratio).round() as u32;
+        pin.x = left + ((pin.x - src.work.0) as f64 * ratio).round() as i32;
+        pin.y = top + ((pin.y - src.work.1) as f64 * ratio).round() as i32;
     }
-    pin.width = pin.width.max((216. * scale) as u32).min(work.size.width);
-    pin.height = pin.height.max((124. * scale) as u32).min(work.size.height);
-    pin.x = pin.x.clamp(
-        work.position.x,
-        work.position.x + (work.size.width - pin.width) as i32,
-    );
-    pin.y = pin.y.clamp(
-        work.position.y,
-        work.position.y + (work.size.height - pin.height) as i32,
-    );
+    pin.width = pin.width.max((216. * scale) as u32).min(width);
+    pin.height = pin.height.max((124. * scale) as u32).min(height);
+    pin.x = pin.x.clamp(left, left + (width - pin.width) as i32);
+    pin.y = pin.y.clamp(top, top + (height - pin.height) as i32);
+    pin.display = (pin.mode == "edge").then(|| target.id.clone());
     Ok(())
 }
 
@@ -147,6 +222,7 @@ async fn configure(
     window: &WebviewWindow,
     mut pin: PinSpec,
     action: &str,
+    screens: Vec<PinDisplay>,
 ) -> Result<PinSpec, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let w = window.clone();
@@ -159,7 +235,25 @@ async fn configure(
                     w.show().map_err(|e| e.to_string())?;
                 }
                 if !geometry {
-                    shell::apply(&w, &pin.mode, pin.collapsed, pin.pass_through)?;
+                    let normal = if !screens.is_empty() {
+                        // Native drag events are debounced. Read the actual rectangle
+                        // before transferring a newly moved pin to another screen.
+                        if let Some((x, y, width, height)) = shell::normal_rect(&w) {
+                            (pin.x, pin.y, pin.width, pin.height) = (x, y, width, height);
+                        }
+                        fit_window(&screens, None, &mut pin, 0)?;
+                        Some((pin.x, pin.y, pin.width, pin.height))
+                    } else {
+                        None
+                    };
+                    shell::apply(
+                        &w,
+                        &pin.mode,
+                        pin.collapsed,
+                        pin.pass_through,
+                        &pin.side,
+                        normal,
+                    )?;
                 }
                 if let Some((x, y, width, height)) = shell::normal_rect(&w) {
                     if width >= 120 && height >= 120 {
@@ -208,6 +302,9 @@ pub async fn desktop_pins(
     let owner = app
         .get_webview_window(webview.label())
         .ok_or("工作台已关闭。")?;
+    if action == "displays" {
+        return Ok(json!(displays(&owner)?));
+    }
     if action == "clear" {
         clear(app, webview.label());
         return Ok(Value::Null);
@@ -280,19 +377,31 @@ pub async fn desktop_pins(
         "restore" | "geometry" => old.unwrap().clone(),
         _ => return Err("未知固定窗口操作。".into()),
     };
+    if next.mode != "edge" {
+        next.display = None;
+    }
     next.validate()?;
     let creating = matches!(action.as_str(), "create" | "restore");
     let w = if creating {
         if current.is_some() {
             return Err("固定窗口已存在。".into());
         }
-        fit_window(&owner, &mut next, records.len())?;
+        let current = owner
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| (m.position().x, m.position().y));
+        fit_window(&displays(&owner)?, current, &mut next, records.len())?;
         build(&owner, &name, channel.ok_or("缺少窗口通道。")?, &next)?
     } else {
         current.ok_or("窗口已关闭。")?
     };
+    let relocate = action == "update"
+        && next.mode == "edge"
+        && old.is_some_and(|p| p.mode != "edge" || p.display != next.display);
+    let screens = if relocate { displays(&owner)? } else { vec![] };
     let result = async {
-        let actual = configure(&w, next, &action).await?;
+        let actual = configure(&w, next, &action, screens).await?;
         if old != Some(&actual) {
             persist(app, path, &actual.id, Some(actual.clone())).await?;
         }
@@ -303,7 +412,12 @@ pub async fn desktop_pins(
         if creating {
             destroy(w);
         } else if let Some(prior) = old {
-            let _ = configure(&w, prior.clone(), "update").await;
+            let screens = if relocate {
+                displays(&owner).unwrap_or_default()
+            } else {
+                vec![]
+            };
+            let _ = configure(&w, prior.clone(), "update", screens).await;
         }
     }
     result
@@ -312,6 +426,46 @@ pub async fn desktop_pins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_screen_keeps_logical_size_and_uses_the_selected_work_area() {
+        let screen = |x, y, width, height, scale| PinDisplay {
+            id: format!("{:064x}", x as u32),
+            name: String::new(),
+            primary: x == 0,
+            x,
+            y,
+            width,
+            height,
+            work: (x, y, width, height - 48),
+            scale,
+        };
+        let screens = [
+            screen(0, 0, 3440, 1440, 1.),
+            screen(-2560, 0, 2560, 1440, 1.5),
+            screen(3440, -387, 1440, 2560, 1.),
+        ];
+        let mut pin: PinSpec = serde_json::from_value(json!({
+            "id":"9083cd1f-8515-4e11-a2b8-d50004ec1343","mode":"edge","collapsed":true,
+            "x":100,"y":200,"width":400,"height":300,"region":{"x":0,"y":0,"width":400,"height":300}
+        }))
+        .unwrap();
+        pin.display = Some(screens[1].id.clone());
+        fit_window(&screens, None, &mut pin, 0).unwrap();
+        assert_eq!(
+            (pin.x, pin.y, pin.width, pin.height),
+            (-2410, 300, 600, 450)
+        );
+        pin.display = Some(screens[2].id.clone());
+        fit_window(&screens, None, &mut pin, 0).unwrap();
+        assert_eq!(
+            (pin.x, pin.y, pin.width, pin.height),
+            (3540, -187, 400, 300)
+        );
+        fit_window(&screens[..1], None, &mut pin, 0).unwrap();
+        assert_eq!(pin.display.as_ref(), Some(&screens[0].id));
+        assert_eq!((pin.x, pin.y), (3040, 0));
+    }
+
     #[test]
     fn isolated_pin_windows_only_accept_the_local_viewer() {
         let accepts = |s| pin_page(&tauri::Url::parse(s).unwrap());

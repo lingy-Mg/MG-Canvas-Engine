@@ -21,14 +21,52 @@ use windows_sys::{
 };
 
 const REFLOW: u32 = WM_APP + 0x4D2;
-const TAB_WIDTH: i32 = 38;
-const TAB_HEIGHT: i32 = 88;
+const TAB_THICKNESS: i32 = 38;
+const TAB_LENGTH: i32 = 88;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Side {
+    fn parse(value: &str) -> Self {
+        match value {
+            "left" => Self::Left,
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            _ => Self::Right,
+        }
+    }
+
+    fn horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+
+    // Exchange the axes for horizontal tabs. The gap search can then use
+    // one set of signed coordinates for all four sides, even left of (0,0).
+    fn axes(self, r: RECT) -> RECT {
+        if self.horizontal() {
+            RECT {
+                left: r.top,
+                right: r.bottom,
+                top: r.left,
+                bottom: r.right,
+            }
+        } else {
+            r
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Top,
     Desk,
-    Edge { collapsed: bool },
+    Edge { side: Side, collapsed: bool },
 }
 
 impl Mode {
@@ -38,6 +76,22 @@ impl Mode {
 }
 
 type Bounds = (i32, i32, u32, u32);
+
+fn target((left, top, width, height): Bounds) -> Result<RECT, String> {
+    let end = |start: i32, size: u32| {
+        i32::try_from(size)
+            .ok()
+            .filter(|n| *n > 0)
+            .and_then(|n| start.checked_add(n))
+            .ok_or("固定窗口的屏幕位置或尺寸无效。")
+    };
+    Ok(RECT {
+        left,
+        top,
+        right: end(left, width)?,
+        bottom: end(top, height)?,
+    })
+}
 
 fn bounds(r: RECT) -> Bounds {
     (
@@ -73,25 +127,40 @@ fn px(value: i32, dpi: u32) -> i32 {
 }
 
 fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
-    let small = mode == Mode::Edge { collapsed: true };
-    let width = if small {
-        px(TAB_WIDTH, dpi)
-    } else {
-        normal.right - normal.left
-    };
-    let height = if small {
-        px(TAB_HEIGHT, dpi)
-    } else {
-        normal.bottom - normal.top
+    let (width, height) = match mode {
+        Mode::Edge {
+            side,
+            collapsed: true,
+        } => {
+            let (short, long) = (px(TAB_THICKNESS, dpi), px(TAB_LENGTH, dpi));
+            if side.horizontal() {
+                (long, short)
+            } else {
+                (short, long)
+            }
+        }
+        _ => (normal.right - normal.left, normal.bottom - normal.top),
     };
     let width = width.min(area.right - area.left);
     let height = height.min(area.bottom - area.top);
-    let left = if mode.movable() {
-        normal.left.clamp(area.left, area.right - width)
-    } else {
-        area.right - width
+    let left = match mode {
+        Mode::Edge {
+            side: Side::Left, ..
+        } => area.left,
+        Mode::Edge {
+            side: Side::Right, ..
+        } => area.right - width,
+        _ => normal.left.clamp(area.left, area.right - width),
     };
-    let top = normal.top.clamp(area.top, area.bottom - height);
+    let top = match mode {
+        Mode::Edge {
+            side: Side::Top, ..
+        } => area.top,
+        Mode::Edge {
+            side: Side::Bottom, ..
+        } => area.bottom - height,
+        _ => normal.top.clamp(area.top, area.bottom - height),
+    };
     RECT {
         left,
         top,
@@ -101,13 +170,22 @@ fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
 }
 
 // A desktop may have pins from several workbenches. Prefer the nearest
-// available vertical gap, moving one column inward only when necessary.
-fn edge_slot(preferred: RECT, area: RECT, occupied: &mut [RECT], gap: i32) -> RECT {
+// gap along the edge, moving one column or row inward only when necessary.
+fn edge_slot(side: Side, preferred: RECT, area: RECT, occupied: &mut [RECT], gap: i32) -> RECT {
+    let (preferred, area) = (side.axes(preferred), side.axes(area));
+    for r in occupied.iter_mut() {
+        *r = side.axes(*r);
+    }
     let width = preferred.right - preferred.left;
     let height = preferred.bottom - preferred.top;
     occupied.sort_unstable_by_key(|r| r.top);
     let mut left = preferred.left;
-    while left >= area.left {
+    let step = if matches!(side, Side::Top | Side::Left) {
+        width + gap
+    } else {
+        -width - gap
+    };
+    while left >= area.left && left + width <= area.right {
         let right = left + width;
         let mut nearest = None;
         let mut consider = |start: i32, end: i32| {
@@ -129,16 +207,16 @@ fn edge_slot(preferred: RECT, area: RECT, occupied: &mut [RECT], gap: i32) -> RE
         }
         consider(start, area.bottom);
         if let Some(top) = nearest {
-            return RECT {
+            return side.axes(RECT {
                 left,
                 right,
                 top,
                 bottom: top + height,
-            };
+            });
         }
-        left -= width + gap;
+        left += step;
     }
-    preferred
+    side.axes(preferred)
 }
 
 // Inspect only this UI thread's other collapsed pins on placement, so closed
@@ -155,7 +233,14 @@ fn other_tabs(hwnd: HWND) -> Vec<RECT> {
             && unsafe { GetWindowSubclass(other, Some(message), 0, &mut data) } != 0
         {
             let pin = unsafe { retain(data) };
-            if matches!(pin.mode.get(), Mode::Edge { collapsed: true }) && !pin.changing.get() {
+            if matches!(
+                pin.mode.get(),
+                Mode::Edge {
+                    collapsed: true,
+                    ..
+                }
+            ) && !pin.changing.get()
+            {
                 if let Some(rect) = rectangle(other) {
                     tabs.rects.push(rect);
                 }
@@ -336,9 +421,26 @@ impl Pin {
         let normal = self.normal.get();
         let info = monitor(normal)?;
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
-        let rect = fit(normal, info.rcWork, mode, dpi);
-        let rect = if matches!(mode, Mode::Edge { collapsed: true }) {
-            edge_slot(rect, info.rcWork, &mut other_tabs(self.hwnd), px(4, dpi))
+        self.position(mode, normal, info.rcWork, dpi)?;
+        // A synchronous WM_DPICHANGED during SetWindowPos is inside the
+        // reentrancy guard. Use the destination DPI once the HWND is there.
+        // The caller already supplied physical expanded bounds, so do not
+        // rescale those on top of Windows' own adjustment.
+        let actual = unsafe { GetDpiForWindow(self.hwnd) };
+        if actual != dpi && actual != 0 {
+            self.position(mode, normal, info.rcWork, actual)?;
+        }
+        Ok(())
+    }
+
+    fn position(&self, mode: Mode, normal: RECT, area: RECT, dpi: u32) -> Result<(), String> {
+        let rect = fit(normal, area, mode, dpi);
+        let rect = if let Mode::Edge {
+            side,
+            collapsed: true,
+        } = mode
+        {
+            edge_slot(side, rect, area, &mut other_tabs(self.hwnd), px(4, dpi))
         } else {
             rect
         };
@@ -376,12 +478,23 @@ impl Pin {
     }
 
     fn change(&self, mode: Mode) -> Result<(), String> {
+        self.change_to(mode, None)
+    }
+
+    fn change_to(&self, mode: Mode, normal: Option<Bounds>) -> Result<(), String> {
+        let normal = normal.map(target).transpose()?;
         if self.changing.replace(true) {
             return Err("正在调整固定窗口。".into());
         }
         let before = self.mode.get();
+        let original = self.normal.get();
+        if let Some(normal) = normal {
+            self.normal.set(normal);
+        }
         let result = self.place(mode);
         if result.is_err() {
+            self.mode.set(before);
+            self.normal.set(original);
             let _ = self.place(before);
         }
         self.changing.set(false);
@@ -494,11 +607,16 @@ pub fn apply(
     mode: &str,
     collapsed: bool,
     pass_through: bool,
+    side: &str,
+    normal: Option<(i32, i32, u32, u32)>,
 ) -> Result<(), String> {
     let mode = match mode {
         "top" => Mode::Top,
         "desk" => Mode::Desk,
-        "edge" => Mode::Edge { collapsed },
+        "edge" => Mode::Edge {
+            side: Side::parse(side),
+            collapsed,
+        },
         _ => return Err("未知的桌面固定方式。".into()),
     };
     let (hwnd, pin) = lookup(window)?;
@@ -506,9 +624,18 @@ pub fn apply(
         Some(pin) => pin,
         None => Pin::attach(hwnd)?,
     };
-    pin.change(mode)?;
+    pin.change_to(mode, normal)?;
     // Keep the handle reachable even if the expanded panel ignores clicks.
-    pin.set_click_through(pass_through && mode != Mode::Edge { collapsed: true });
+    pin.set_click_through(
+        pass_through
+            && !matches!(
+                mode,
+                Mode::Edge {
+                    collapsed: true,
+                    ..
+                }
+            ),
+    );
     Ok(())
 }
 
@@ -543,11 +670,30 @@ mod tests {
         bottom: 570,
     };
 
+    fn edge(side: Side, collapsed: bool) -> Mode {
+        Mode::Edge { side, collapsed }
+    }
+
     #[test]
     fn collapse_on_second_screen_restores_expanded_width_and_free_position() {
-        let edge = |collapsed| bounds(fit(NORMAL, MONITOR, Mode::Edge { collapsed }, 144));
-        assert_eq!(edge(true), (-57, 320, 57, 132));
-        assert_eq!(edge(false), (-420, 320, 420, 250));
+        for (side, handle, expanded) in [
+            ("", (-57, 320, 57, 132), (-420, 320, 420, 250)),
+            ("right", (-57, 320, 57, 132), (-420, 320, 420, 250)),
+            ("left", (-1920, 320, 57, 132), (-1920, 320, 420, 250)),
+            ("top", (-810, -200, 132, 57), (-810, -200, 420, 250)),
+            ("bottom", (-810, 783, 132, 57), (-810, 590, 420, 250)),
+        ] {
+            let at = |collapsed| {
+                bounds(fit(
+                    NORMAL,
+                    MONITOR,
+                    edge(Side::parse(side), collapsed),
+                    144,
+                ))
+            };
+            assert_eq!(at(true), handle);
+            assert_eq!(at(false), expanded);
+        }
         assert_eq!(bounds(fit(NORMAL, MONITOR, Mode::Top, 144)), bounds(NORMAL));
         assert_eq!(
             bounds(fit(NORMAL, MONITOR, Mode::Desk, 144)),
@@ -568,7 +714,7 @@ mod tests {
             (10, 20, 260, 150)
         );
         assert_eq!(
-            bounds(fit(NORMAL, area, Mode::Edge { collapsed: true }, 192)),
+            bounds(fit(NORMAL, area, edge(Side::Right, true), 192)),
             (194, 20, 76, 150)
         );
     }
@@ -603,17 +749,66 @@ mod tests {
             ..tab
         };
         assert_eq!(
-            bounds(edge_slot(tab, area, &mut [other_monitor], 4)),
+            bounds(edge_slot(Side::Right, tab, area, &mut [other_monitor], 4)),
             bounds(tab)
         );
         assert_eq!(
-            bounds(edge_slot(tab, area, &mut [next, tab], 4)),
+            bounds(edge_slot(Side::Right, tab, area, &mut [next, tab], 4)),
             bounds(prev)
         );
         assert_eq!(
-            bounds(edge_slot(tab, area, &mut [next, tab, prev], 4)),
+            bounds(edge_slot(Side::Right, tab, area, &mut [next, tab, prev], 4)),
             (-100, -8, 38, 88)
         );
+        let mut left = [tab, next, prev].map(|r| RECT {
+            left: area.left,
+            right: area.left + 38,
+            ..r
+        });
+        assert_eq!(
+            bounds(edge_slot(Side::Left, left[0], area, &mut left, 4)),
+            (-178, -8, 38, 88)
+        );
+    }
+
+    #[test]
+    fn horizontal_tabs_skip_corner_handles_and_flow_inward_above_the_primary_monitor() {
+        let area = target((-700, -400, 272, 150)).unwrap();
+        let corner = target((-700, -400, 38, 88)).unwrap();
+        let first = target((-700, -400, 88, 38)).unwrap();
+        assert_eq!(
+            bounds(edge_slot(Side::Top, first, area, &mut [corner], 4)),
+            (-658, -400, 88, 38)
+        );
+        for (side, y, next_y) in [(Side::Top, -400, -358), (Side::Bottom, -288, -330)] {
+            let mut occupied = [-700, -608, -516].map(|x| target((x, y, 88, 38)).unwrap());
+            let tab = occupied[1];
+            assert_eq!(
+                bounds(edge_slot(side, tab, area, &mut occupied, 4)),
+                (-608, next_y, 88, 38)
+            );
+        }
+    }
+
+    #[test]
+    fn physical_monitor_transfer_only_rescales_the_handle_and_rejects_invalid_bounds() {
+        let area = target((-1920, -1080, 1920, 1080)).unwrap();
+        let rect = target((-1320, -540, 630, 375)).unwrap();
+        let handle = edge(Side::Bottom, true);
+        assert_eq!(bounds(fit(rect, area, handle, 96)), (-1320, -38, 88, 38));
+        assert_eq!(bounds(fit(rect, area, handle, 192)), (-1320, -76, 176, 76));
+        assert_eq!(
+            bounds(fit(rect, area, edge(Side::Bottom, false), 192)),
+            (-1320, -375, 630, 375)
+        );
+        assert_eq!(bounds(fit(rect, area, Mode::Top, 192)), bounds(rect));
+        for invalid in [
+            (0, 0, 0, 10),
+            (0, 0, 10, u32::MAX),
+            (i32::MAX - 2, 0, 5, 10),
+        ] {
+            assert!(target(invalid).is_err());
+        }
     }
 
     fn hidden_window() -> HWND {
@@ -642,7 +837,7 @@ mod tests {
         let a = Pin::attach(hidden_window()).unwrap();
         let b = Pin::attach(hidden_window()).unwrap();
         let free = bounds(b.normal.get());
-        let collapsed = Mode::Edge { collapsed: true };
+        let collapsed = edge(Side::Right, true);
         a.change(collapsed).unwrap();
         b.change(collapsed).unwrap();
         let first = rectangle(a.hwnd).unwrap();
@@ -652,13 +847,36 @@ mod tests {
         );
         b.change(collapsed).unwrap();
         assert_eq!(bounds(rectangle(b.hwnd).unwrap()), bounds(second));
-        a.change(Mode::Edge { collapsed: false }).unwrap();
+        a.change(edge(Side::Right, false)).unwrap();
         b.change(collapsed).unwrap();
         assert_eq!(bounds(rectangle(b.hwnd).unwrap()), bounds(first));
         assert_eq!(bounds(b.normal.get()), free);
         unsafe {
             DestroyWindow(a.hwnd);
             DestroyWindow(b.hwnd);
+        }
+    }
+
+    #[test]
+    fn changing_sides_keeps_the_requested_normal_bounds_and_invalid_transfer_rolls_back() {
+        let pin = Pin::attach(hidden_window()).unwrap();
+        let original = bounds(pin.normal.get());
+        let requested = (original.0 + 10, original.1 + 15, original.2, original.3);
+        pin.change_to(edge(Side::Left, true), Some(requested))
+            .unwrap();
+        pin.change(edge(Side::Top, true)).unwrap();
+        let handle = bounds(rectangle(pin.hwnd).unwrap());
+        assert!(handle.2 > handle.3);
+        assert_eq!(bounds(pin.normal.get()), requested);
+        assert!(pin
+            .change_to(edge(Side::Right, false), Some((i32::MAX, 0, 50, 50)))
+            .is_err());
+        assert!(pin.mode.get() == edge(Side::Top, true));
+        assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), handle);
+        pin.change(edge(Side::Bottom, false)).unwrap();
+        assert_eq!(bounds(pin.normal.get()), requested);
+        unsafe {
+            DestroyWindow(pin.hwnd);
         }
     }
 
@@ -681,10 +899,10 @@ mod tests {
         pin.set_click_through(false);
         assert_eq!(ex() & (WS_EX_TRANSPARENT | WS_EX_LAYERED), 0);
         for collapsed in [true, true, false, false, true] {
-            pin.change(Mode::Edge { collapsed }).unwrap();
+            pin.change(edge(Side::Right, collapsed)).unwrap();
             let width = bounds(rectangle(hwnd).unwrap()).2;
             let expected = if collapsed {
-                px(TAB_WIDTH, unsafe { GetDpiForWindow(hwnd) }) as u32
+                px(TAB_THICKNESS, unsafe { GetDpiForWindow(hwnd) }) as u32
             } else {
                 saved.2
             };

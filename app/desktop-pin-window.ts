@@ -1,4 +1,4 @@
-import type {PinMode,PinRequest,PinResponse,PinSample} from "./desktop-pin-types.ts";
+import type {PinMode,PinRequest,PinResponse,PinSample,PinSide} from "./desktop-pin-types.ts";
 
 // No workbench or native API is loaded in a pin. Only completed gestures
 // cross the channel. The ink preview stays on this window's own 2D surface.
@@ -10,6 +10,9 @@ function mount(channel:BroadcastChannel){
   const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=sheet.querySelector("img")!,canvas=document.querySelector("canvas")!;
   const tab=$("tab"),menu=$<HTMLDialogElement>("menu"),keys=$<HTMLDialogElement>("keys"),edit=$<HTMLDialogElement>("edit");
   const field=document.querySelector("textarea")!,alert=edit.querySelector("output")!,save=$<HTMLButtonElement>("save");
+  const actions=$("pin-actions"),toggle=$("pin-toggle"),close=$("pin-close");
+  const screen=$<HTMLSelectElement>("edge-screen"),side=$<HTMLSelectElement>("edge-side");
+  let menuAfterExpand=false;
   const status=$("status"),mode=$<HTMLSelectElement>("mode"),context=canvas.getContext("2d")!;
   const send=(request:PinRequest)=>channel.postMessage(request);
   const tools={v:["选择","Select"],p:["手写","Pen"],e:["擦笔迹","Erase ink"],t:["便签","Note"],r:["矩形","Rectangle"],l:["直线","Line"]};
@@ -59,16 +62,42 @@ function mount(channel:BroadcastChannel){
     tab.title=label("展开 · ","Expand · ")+title;
     tab.setAttribute("aria-label",tab.title);
     tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
+    tab.dataset.side=side.value=pin.side??"right";
+    actions.hidden=pin.collapsed||pin.passThrough;
+    const top=pin.mode==="top";
+    toggle.setAttribute("aria-pressed",String(top));
+    toggle.setAttribute("aria-label",label("悬浮置顶","Always on top"));
+    toggle.title=top?label("切换为桌面常驻（Win+D 查看）","Move to desktop (Win+D to show)"):label("切换为悬浮置顶","Keep above other windows");
+    close.title=label("取消固定并关闭小窗","Unpin and close this window");
+    close.setAttribute("aria-label",close.title);
+    screen.hidden=side.hidden=pin.mode!=="edge";
+    screen.setAttribute("aria-label",label("显示器","Display"));
+    side.setAttribute("aria-label",label("贴边方向","Screen edge"));
+    screen.value=pin.display??"";
     area.classList.toggle("clear",pin.transparent);
     mode.value=pin.mode;mode.setAttribute("aria-label",label("固定方式","Pin mode"));
     field.setAttribute("aria-label",label("编辑文字","Edit text"));
     $("fold").hidden=pin.mode!=="edge";
     if(pin.collapsed){menu.close();keys.close();pending.clear();cancel();canvas.width=canvas.height=0;img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;}
-    else layout();
+    else{
+      layout();
+      if(menuAfterExpand){menuAfterExpand=false;openMenu();}
+    }
   }
   channel.onmessage=({data}:{data:PinResponse})=>{
     switch(data.kind){
       case "config":configure(data);break;
+      case "displays":{
+        if(!menu.open||config?.pin.mode!=="edge")break;
+        screen.replaceChildren(...data.items.map((d,i)=>{
+          const number=d.name.match(/\d+$/)?.[0]??String(i+1);
+          const name=label("屏幕 ","Display ")+number+(d.primary?label(" · 主屏"," · Main"):"");
+          return new Option(name+"  "+d.width+" × "+d.height,d.id);
+        }));
+        if(config.pin.display)screen.value=config.pin.display;
+        screen.disabled=!data.items.length;
+        break;
+      }
       case "outline":{
         if(gesture?.request!==data.request)break;
         const {x,y,width,height}=data.rect;
@@ -101,7 +130,23 @@ function mount(channel:BroadcastChannel){
     }
   };
   const command=(action:"focus"|"fold"|"remove")=>{menu.close();send({action});};
-  $("unpin").onclick=()=>command("remove");
+  function openMenu(){
+    cancel();
+    if(config?.pin.mode==="edge"){
+      screen.disabled=true;
+      send({action:"displays"});
+    }
+    menu.showModal();
+  }
+  actions.onpointerdown=e=>{e.stopPropagation();area.classList.remove("keyboard");};
+  actions.addEventListener("focusout",e=>{if(!actions.contains(e.relatedTarget as Node|null))area.classList.remove("keyboard");});
+  toggle.onclick=()=>{
+    if(config)send({action:"mode",mode:config.pin.mode==="top"?"desk":"top"});
+  };
+  close.onclick=$("unpin").onclick=()=>command("remove");
+  screen.onchange=side.onchange=()=>{
+    send({action:"place",side:side.value as PinSide,display:screen.value||config?.pin.display});
+  };
   $("back").onclick=()=>command("focus");
   $("fold").onclick=tab.onclick=()=>command("fold");
   mode.onchange=()=>{menu.close();send({action:"mode",mode:mode.value as PinMode});};
@@ -123,8 +168,8 @@ function mount(channel:BroadcastChannel){
   window.oncontextmenu=e=>{
     if(edit.open)return;
     e.preventDefault();
-    if(!tab.hidden){command("fold");return;}
-    if(!menu.open&&!keys.open){cancel();menu.showModal();}
+    if(!tab.hidden){menuAfterExpand=true;command("fold");return;}
+    if(!menu.open&&!keys.open)openMenu();
   };
   window.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229)return;
@@ -136,6 +181,13 @@ function mount(channel:BroadcastChannel){
     const key=e.key.toLowerCase();
     if(key==="f4"&&!e.altKey){e.preventDefault();command("focus");return;}
     if(!tab.hidden)return;
+    if(key==="tab"&&!actions.hidden){
+      area.classList.add("keyboard");
+      if(!actions.contains(document.activeElement)){
+        e.preventDefault();(e.shiftKey?close:toggle).focus();
+      }
+      return;
+    }
     if(e.ctrlKey&&(key==="z"||key==="y")){e.preventDefault();cancel();send({action:key==="y"||e.shiftKey?"redo":"undo"});return;}
     if(e.altKey||e.metaKey||e.ctrlKey)return;
     if(key==="escape"){
@@ -220,7 +272,7 @@ function mount(channel:BroadcastChannel){
   };
   area.ondblclick=e=>{if(frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
   area.onpointercancel=area.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancel();};
-  window.onblur=()=>{if(gesture)cancel();};
+  window.onblur=()=>{area.classList.remove("keyboard");if(gesture)cancel();};
   window.addEventListener("pagehide",()=>{channel.close();URL.revokeObjectURL(url);},{once:true});
   size("ready");
 }
