@@ -36,16 +36,8 @@ const explanations=new Map([
   ["invalid rectangular card style","卡片类型或样式无效"],["invalid flow label size","标签字号无效"],
 ]);
 
-// Keep valid public numbers, custom names and high water marks, including
-// deleted types. Never guess a reference from a label or a neighbouring row.
-function withNumbers(doc:BoardDocument,value:unknown,report:Report){
-  if(value===undefined)return doc;
-  const original={...doc,scriptObjects:value} as BoardDocument;
-  try{if(validScriptIdentities(original))return readHistoryInput(original);}
-  catch{/* A legacy type may have no public number prefix. Rebuild below. */}
-  const book=isRecord(value)?value:{};
-  const last:Record<string,number>={},ids:Record<string,string>={},names:Record<string,string>={};
-  const seen=new Set<string>();
+function readCounters(book:Row){
+  const last:Record<string,number>={};
   let problem="";
   if(isRecord(book.last))for(const [type,n] of Object.entries(book.last)){
     if(typeof n==="number"&&validScriptIdentities({...empty,scriptObjects:{last:{[type]:n},ids:{}}}))last[type]=n;
@@ -56,13 +48,33 @@ function withNumbers(doc:BoardDocument,value:unknown,report:Report){
     }
   }
   if(!isRecord(book.last)||!isRecord(book.ids))problem="编程对象编号表缺少有效的编号或计数记录";
+  return {last,problem};
+}
+
+function existingNumber(type:string,id:unknown){
+  if(typeof id!=="string")return;
+  const prefix=type==="Web"&&id.startsWith("附件")?"附件":type;
+  const n=Number(id.slice(prefix.length));
+  if(Number.isSafeInteger(n)&&n>0&&id===prefix+String(n).padStart(2,"0"))return {id,n,prefix};
+}
+
+// Keep valid public numbers, custom names and high water marks, including
+// deleted types. Never guess a reference from a label or a neighbouring row.
+function withNumbers(doc:BoardDocument,value:unknown,report:Report){
+  if(value===undefined)return doc;
+  const original={...doc,scriptObjects:value} as BoardDocument;
+  try{if(validScriptIdentities(original))return readHistoryInput(original);}
+  catch{/* A legacy type may have no public number prefix. Rebuild below. */}
+  const book=isRecord(value)?value:{};
+  const ids:Record<string,string>={},names:Record<string,string>={};
+  const seen=new Set<string>();
+  let {last,problem}=readCounters(book);
   for(const {type,key,item} of scriptMembers(doc)){
     if(typeof type!=="string"){report("scriptObjects","旧对象类型无法安全编号，已隔离编号表");return doc;}
-    const id=isRecord(book.ids)?book.ids[key]:undefined;
+    const prior=existingNumber(type,isRecord(book.ids)?book.ids[key]:undefined);
     const name=isRecord(book.names)?book.names[key]:undefined;
-    const prefix=type==="Web"&&typeof id==="string"&&id.startsWith("附件")?"附件":type;
-    const n=typeof id==="string"?Number(id.slice(prefix.length)):NaN;
-    if(typeof id==="string"&&Number.isSafeInteger(n)&&n>0&&id===prefix+String(n).padStart(2,"0")&&!seen.has(id)){
+    if(prior&&!seen.has(prior.id)){
+      const {id,n,prefix}=prior;
       ids[key]=id;seen.add(id);
       if(!problem&&n>(last[prefix]??0))problem="「"+prefix+"」的最大编号缺失或小于已用编号";
       last[prefix]=Math.max(last[prefix]??0,n);
@@ -198,24 +210,26 @@ function issueOwner(objects:Record<string,Row>,error:ValidationIssue){
   return validateDocument(isolated).some(i=>i.path===error.path&&i.message===error.message)?id:parent;
 }
 
+function repairTopic(topics:Row,key:string,error:ValidationIssue){
+  const path=key.slice(7),topicId=ownerOf(topics,path,error.message==="unsupported field");
+  const topic=topicId&&topics[topicId];
+  if(!topicId||!isRecord(topic))return false;
+  const field=path.slice(topicId.length+1);
+  if(field&&Object.hasOwn(topic,field)){delete topic[field];return true;}
+  if(error.message==="invalid branch side"||error.message.startsWith("side applies")){
+    delete topic.side;return true;
+  }
+  if(error.message==="invalid topic"&&typeof topic.text==="string"&&Array.isArray(topic.childIds)){
+    topic.id=topicId;
+    if(typeof topic.collapsed!=="boolean")topic.collapsed=false;
+    return true;
+  }
+  return false;
+}
+
 function repairField(row:Row,key:string,error:ValidationIssue,assets:BoardDocument["assets"]){
   if(error.message==="unsupported field"&&Object.hasOwn(row,key)){delete row[key];return true;}
-  if(key.startsWith("topics.")&&isRecord(row.topics)){
-    const path=key.slice(7),topicId=ownerOf(row.topics,path,error.message==="unsupported field");
-    const topic=topicId&&row.topics[topicId];
-    if(!topicId||!isRecord(topic))return false;
-    const field=path.slice(topicId.length+1);
-    if(field&&Object.hasOwn(topic,field)){delete topic[field];return true;}
-    if(error.message==="invalid branch side"||error.message.startsWith("side applies")){
-      delete topic.side;return true;
-    }
-    if(error.message==="invalid topic"&&typeof topic.text==="string"&&Array.isArray(topic.childIds)){
-      topic.id=topicId;
-      if(typeof topic.collapsed!=="boolean")topic.collapsed=false;
-      return true;
-    }
-    return false;
-  }
+  if(key.startsWith("topics.")&&isRecord(row.topics))return repairTopic(row.topics,key,error);
   if(key==="content.media"&&isRecord(row.content)&&Array.isArray(row.content.media)){
     const media=row.content.media.filter(item=>{
       if(!isRecord(item)||!isId(item.assetId)||!validAttachmentName(item.name))return false;
@@ -294,6 +308,228 @@ function isolateCycles(objects:Record<string,Row>,replace:(id:string,reason:stri
   }
 }
 
+function tryOriginal(source:Row,report:Report){
+  try{return readHistoryInput(source);}
+  catch(error){if(!(error instanceof DocumentValidationError))report("$","无法直接读取旧文档，已分项校验");}
+  // A numbering bug must not touch a valid legacy board, even when its
+  // original schema is newer than the minimum required by its contents.
+  if("scriptObjects" in source){
+    const {scriptObjects,...rest}=source;
+    try{
+      const body=readHistoryInput(rest);
+      return withNumbers(body,scriptObjects,report);
+    }catch{/* Independent damage requires field-level recovery below. */}
+  }
+}
+
+function recoverObjects(originals:Row,assets:BoardDocument["assets"],report:Report){
+  const objects:Record<string,Row>={};
+  const renamed=new Map<string,string>(),positions=new Map<string,number>(),substituted=new Set<string>();
+  let serial=0;
+  const replace=(id:string,reason:string)=>{
+    if(substituted.has(id))return;
+    substituted.add(id);
+    objects[id]=placeholder(objects[id],id,positions.get(id)!);
+    report("objects."+id,reason,id,true);
+  };
+  for(const [key,raw] of Object.entries(originals)){
+    let id=key;
+    if(!isId(id)){
+      do{id="rescued-"+(++serial);}while(Object.hasOwn(originals,id)||Object.hasOwn(assets,id));
+      renamed.set(key,id);report("objects."+key,"对象键无效，已重新分配",id);
+    }
+    const index=positions.size;
+    positions.set(id,index);
+    if(!isRecord(raw)){
+      objects[id]=typeof raw==="string"?{text:raw}:{};
+      replace(id,"对象数据无法读取");continue;
+    }
+    objects[id]=raw;
+    if(raw.id!==id){raw.id=id;report("objects."+id+".id","已将对象 ID 与对象键对齐",id);}
+    if(typeof raw.kind==="string"&&boxes.has(raw.kind)){
+      const defaults:Row={at:position(raw,index),width:220,height:100,rotation:0};
+      for(const key of Object.keys(defaults)){
+        if(key==="at"?isPoint(raw.at):key==="rotation"?Number.isFinite(raw.rotation):positive(raw[key]))continue;
+        raw[key]=defaults[key];report("objects."+id+"."+key,"几何数据无效，已使用可编辑的尺寸或位置",id);
+      }
+    }
+  }
+  return {objects,renamed,positions,substituted,replace};
+}
+
+function recoverOrder(source:Row,data:ReturnType<typeof recoverObjects>,report:Report){
+  const {objects,renamed,positions}=data;
+  const ordered=new Set<string>();
+  if(Array.isArray(source.order))for(const key of source.order){
+    const id=renamed.get(key)??key;
+    if(!isId(id)||!Object.hasOwn(objects,id)||ordered.has(id)){report("order","已移除重复或不存在的对象引用");continue;}
+    ordered.add(id);
+  }
+  if(ordered.size!==positions.size){
+    report("order","已按对象清单补回缺少的图层顺序");
+    for(const id of positions.keys())ordered.add(id);
+  }
+  return ordered;
+}
+
+function recoverMetadata(source:Row,assets:BoardDocument["assets"],report:Report){
+  const meta:Row={};
+  for(const key of Object.keys(source)){
+    if(key==="componentDefinitions"){
+      const valid=keepDefinitions(source[key],assets,report);
+      if(valid)meta[key]=valid;
+    }else if(key==="scriptLibrary"){
+      if(validScriptLibrary(source[key]))meta[key]=source[key];
+      else{
+        report(key,"代码库格式异常，已保留可独立校验的模块");
+        if(isRecord(source[key])){
+          const keep=Object.entries(source[key]).filter(([name,text])=>validScriptLibrary({[name]:text})).slice(0,64);
+          if(keep.length)meta[key]=Object.fromEntries(keep);
+        }
+      }
+    }else if(key==="automation")meta[key]=source[key];
+    else if(!["schemaVersion","id","theme","assets","objects","order","scriptObjects","flowGroups","layerLocks"].includes(key))
+      report(key,"不支持的画板字段，已隔离");
+  }
+  return meta;
+}
+
+function prepareRecovery(source:Row,missing:ReadonlySet<string>,report:Report){
+  const assets=readAssets(source.assets,missing,report);
+  const data=recoverObjects(source.objects as Row,assets,report);
+  const ordered=recoverOrder(source,data,report);
+  const order=[...ordered];
+  const id=isId(source.id)?source.id:allocateId("rescued-board"),theme=typeof source.theme==="string"?source.theme:"paper";
+  if(id!==source.id)report("id","画板 ID 无效");
+  if(theme!==source.theme)report("theme","画板主题无效");
+  const meta=recoverMetadata(source,assets,report);
+  const groups=isRecord(source.flowGroups)&&isRecord(source.flowGroups.members)?source.flowGroups.members:undefined;
+  if("flowGroups" in source&&(!groups||!Object.keys(groups).length))report("flowGroups","分组表无效");
+  const locks=isRecord(source.layerLocks)&&Array.isArray(source.layerLocks.ids)?source.layerLocks.ids:[];
+  if("layerLocks" in source&&!locks.length)report("layerLocks","锁定列表无效");
+  const {objects,substituted,replace}=data;
+  const typed=objects as unknown as Record<string,BoardObject>;
+  return {source,assets,objects,substituted,replace,ordered,order,id,theme,meta,groups,locks,typed,report,
+    pruned:false,retriedAutomation:false};
+}
+type Recovery=ReturnType<typeof prepareRecovery>;
+
+function recoveryCandidate(state:Recovery){
+  const {source,locks,ordered,substituted,report,typed,groups,id,theme,assets,order,meta}=state;
+  const retained=[...new Set(locks.filter(key=>isId(key)&&ordered.has(key)&&!substituted.has(key)))];
+  if(retained.length!==locks.length)report("layerLocks.ids","已解除无效或占位对象的锁定");
+  const derived=contentVersion(Object.values(typed));
+  const originalBase=isRecord(source.flowGroups)?source.flowGroups.baseVersion:
+    isRecord(source.layerLocks)?source.layerLocks.baseVersion:source.schemaVersion;
+  const version=derived===1&&originalBase===2?2:derived;
+  const layout=organization(version,typed,groups as GroupMembers|undefined,retained);
+  if(layout.schemaVersion!==source.schemaVersion)report("schemaVersion","已按保留的内容重建内部版本");
+  for(const key of ["flowGroups","layerLocks"]){
+    const value=source[key];
+    if(isRecord(value)&&(value.baseVersion!==version||Object.keys(value).length!==2))
+      report(key,"已按现有对象修复分组或锁定信息");
+  }
+  return {id,theme,objects:typed,assets,order,...meta,...layout};
+}
+
+function recoverTasks(state:Recovery){
+  if(!state.pruned){pruneLinks(state.typed);state.pruned=true;return;}
+  for(const row of Object.values(state.objects))if(Array.isArray(row.taskLinks)){
+    if(row.kind==="calendar"||row.kind==="shape")row.taskLinks=row.taskLinks.map(({group,...item})=>item);
+    else delete row.taskLinks;
+  }
+}
+
+function limitGeometry(state:Recovery,message:string){
+  const {objects,order,replace}=state;
+  let ink=0,vertices=0;
+  for(const id of order){
+    const row=objects[id];
+    if(row.kind==="ink"&&Array.isArray(row.samples)&&(ink+=row.samples.length)>MAX_BOARD_INK_SAMPLES||
+       row.kind==="path"&&Array.isArray(row.vertices)&&(vertices+=row.vertices.length)>MAX_BOARD_PATH_VERTICES)replace(id,message);
+  }
+}
+
+function limitInteractions(state:Recovery){
+  const {typed,objects,order,report}=state;
+  let controls=0,size=0;
+  const encoder=new TextEncoder();
+  for(const id of order){
+    const config=typed[id].interaction;
+    if(!config)continue;
+    const actions=[config,...config.hotspots??[]];
+    const bytes=actions.reduce((n,action)=>n+(action.script?encoder.encode(action.script).length:0),0);
+    if(controls+actions.length>10000||size+bytes>2*1024*1024){
+      delete objects[id].interaction;
+      report("objects."+id+".interaction","联动超出画板容量，已隔离该配置",id);
+    }else{controls+=actions.length;size+=bytes;}
+  }
+}
+
+function collectRepairs(state:Recovery,candidate:BoardDocument,errors:readonly ValidationIssue[]){
+  const {objects,replace,report,meta}=state;
+  const rows=new Map<string,ValidationIssue[]>();
+  for(const error of errors){
+    const {path,message}=error;
+    if(message==="cyclic connector binding"){isolateCycles(objects,replace);continue;}
+    const owner=path.startsWith("objects.")&&issueOwner(objects,error);
+    if(owner){
+      const batch=rows.get(owner)??[];
+      batch.push(error);rows.set(owner,batch);continue;
+    }
+    report(path,message);
+    if(path.startsWith("flowGroups"))state.groups=undefined;
+    else if(path.startsWith("componentDefinitions"))delete meta.componentDefinitions;
+    else if(path==="automation"&&!state.retriedAutomation){
+      state.retriedAutomation=true;
+      const keep=keepAutomation(meta.automation,candidate);
+      if(keep)meta.automation=keep;else delete meta.automation;
+    }else if(path==="taskLinks"){
+      recoverTasks(state);
+    }else if(path==="objects")limitGeometry(state,message);
+    else if(path==="schemaVersion"&&!rows.size)limitInteractions(state);
+    else delete meta[path];
+  }
+  return rows;
+}
+
+function repairFields(state:Recovery,id:string,batch:ValidationIssue[]){
+  const {objects,assets,substituted,report}=state,row=objects[id];
+  let changed=false;
+  for(const error of batch){
+    const key=error.path.slice(9+id.length);
+    if(row.kind==="connector"&&(key==="from"||key==="to")){
+      const end=row[key];
+      if(isRecord(end)&&end.kind==="anchor"&&isId(end.objectId)&&substituted.has(end.objectId)){
+        row[key]={kind:"anchor",objectId:end.objectId,relative:{x:.5,y:.5}};
+        report(error.path,"原绑定位置失效，已将端点连接到对应的占位标记",id);
+        changed=true;continue;
+      }
+    }
+    if(key&&repairField(row,key,error,assets)){
+      report(error.path,error.message,id);changed=true;
+    }
+  }
+  return changed;
+}
+
+function repairRows(state:Recovery,rows:Map<string,ValidationIssue[]>,pass:number){
+  const {objects,substituted,replace,report}=state;
+  for(const [id,batch] of rows){
+    const row=objects[id];
+    if(substituted.has(id))continue;
+    // Invalid nodes temporarily invalidate their ports. Give them a
+    // chance to recover before touching any dependent line.
+    if(pass<4&&row.kind==="connector"&&batch.every(e=>e.path.endsWith(".from")||e.path.endsWith(".to"))&&
+        [row.from,row.to].some(end=>isRecord(end)&&isId(end.objectId)&&rows.has(end.objectId)&&objects[end.objectId].kind!=="connector"))continue;
+    const changed=repairFields(state,id,batch);
+    if(!changed&&pass<3&&repairStyle(row)){
+      report(batch[0].path,batch[0].message,id);continue;
+    }
+    if(!changed||pass>=4)replace(id,batch[0].message);
+  }
+}
+
 /** Last resort for an owned recovery copy. Never used by the normal reader
  * or encoder. All retries operate on batches, not one full scan per object. */
 export function rescueDocument(input:unknown,missing:ReadonlySet<string>=new Set()):
@@ -310,103 +546,14 @@ export function rescueDocument(input:unknown,missing:ReadonlySet<string>=new Set
   try{
     const source=structuredClone(input);
     if(!missing.size){
-      try{return {document:readHistoryInput(source),issues};}
-      catch(error){if(!(error instanceof DocumentValidationError))report("$","无法直接读取旧文档，已分项校验");}
-      // A numbering bug must not touch a valid legacy board, even when its
-      // original schema is newer than the minimum required by its contents.
-      if("scriptObjects" in source){
-        const {scriptObjects,...rest}=source;
-        try{
-          const body=readHistoryInput(rest);
-          return {document:withNumbers(body,scriptObjects,report),issues};
-        }catch{/* Independent damage requires field-level recovery below. */}
-      }
+      const document=tryOriginal(source,report);
+      if(document)return {document,issues};
     }
-    const assets=readAssets(source.assets,missing,report);
-    const objects:Record<string,Row>={},originals=source.objects as Row;
-    const renamed=new Map<string,string>(),positions=new Map<string,number>(),substituted=new Set<string>();
-    let serial=0;
-    const replace=(id:string,reason:string)=>{
-      if(substituted.has(id))return;
-      substituted.add(id);
-      objects[id]=placeholder(objects[id],id,positions.get(id)!);
-      report("objects."+id,reason,id,true);
-    };
-    for(const [key,raw] of Object.entries(originals)){
-      let id=key;
-      if(!isId(id)){
-        do{id="rescued-"+(++serial);}while(Object.hasOwn(originals,id)||Object.hasOwn(assets,id));
-        renamed.set(key,id);report("objects."+key,"对象键无效，已重新分配",id);
-      }
-      const index=positions.size;
-      positions.set(id,index);
-      if(!isRecord(raw)){
-        objects[id]=typeof raw==="string"?{text:raw}:{};
-        replace(id,"对象数据无法读取");continue;
-      }
-      objects[id]=raw;
-      if(raw.id!==id){raw.id=id;report("objects."+id+".id","已将对象 ID 与对象键对齐",id);}
-      if(typeof raw.kind==="string"&&boxes.has(raw.kind)){
-        const defaults:Row={at:position(raw,index),width:220,height:100,rotation:0};
-        for(const key of Object.keys(defaults)){
-          if(key==="at"?isPoint(raw.at):key==="rotation"?Number.isFinite(raw.rotation):positive(raw[key]))continue;
-          raw[key]=defaults[key];report("objects."+id+"."+key,"几何数据无效，已使用可编辑的尺寸或位置",id);
-        }
-      }
-    }
-    const ordered=new Set<string>();
-    if(Array.isArray(source.order))for(const key of source.order){
-      const id=renamed.get(key)??key;
-      if(!isId(id)||!Object.hasOwn(objects,id)||ordered.has(id)){report("order","已移除重复或不存在的对象引用");continue;}
-      ordered.add(id);
-    }
-    if(ordered.size!==positions.size){
-      report("order","已按对象清单补回缺少的图层顺序");
-      for(const id of positions.keys())ordered.add(id);
-    }
-    const order=[...ordered];
-    const id=isId(source.id)?source.id:allocateId("rescued-board"),theme=typeof source.theme==="string"?source.theme:"paper";
-    if(id!==source.id)report("id","画板 ID 无效");
-    if(theme!==source.theme)report("theme","画板主题无效");
-    const meta:Row={};
-    for(const key of Object.keys(source)){
-      if(key==="componentDefinitions"){
-        const valid=keepDefinitions(source[key],assets,report);
-        if(valid)meta[key]=valid;
-      }else if(key==="scriptLibrary"){
-        if(validScriptLibrary(source[key]))meta[key]=source[key];
-        else{
-          report(key,"代码库格式异常，已保留可独立校验的模块");
-          if(isRecord(source[key])){
-            const keep=Object.entries(source[key]).filter(([name,text])=>validScriptLibrary({[name]:text})).slice(0,64);
-            if(keep.length)meta[key]=Object.fromEntries(keep);
-          }
-        }
-      }else if(key==="automation")meta[key]=source[key];
-      else if(!["schemaVersion","id","theme","assets","objects","order","scriptObjects","flowGroups","layerLocks"].includes(key))
-        report(key,"不支持的画板字段，已隔离");
-    }
-    let groups=isRecord(source.flowGroups)&&isRecord(source.flowGroups.members)?source.flowGroups.members:undefined;
-    if("flowGroups" in source&&(!groups||!Object.keys(groups).length))report("flowGroups","分组表无效");
-    const locks=isRecord(source.layerLocks)&&Array.isArray(source.layerLocks.ids)?source.layerLocks.ids:[];
-    if("layerLocks" in source&&!locks.length)report("layerLocks","锁定列表无效");
-    const typed=objects as unknown as Record<string,BoardObject>;
-    let pruned=false,isolated=false,retriedAutomation=false;
+    const state=prepareRecovery(source,missing,report);
+    const {objects,order,replace}=state;
+    let isolated=false;
     for(let pass=0;pass<8;pass++){
-      const retained=[...new Set(locks.filter(key=>isId(key)&&ordered.has(key)&&!substituted.has(key)))];
-      if(retained.length!==locks.length)report("layerLocks.ids","已解除无效或占位对象的锁定");
-      const derived=contentVersion(Object.values(typed));
-      const originalBase=isRecord(source.flowGroups)?source.flowGroups.baseVersion:
-        isRecord(source.layerLocks)?source.layerLocks.baseVersion:source.schemaVersion;
-      const version=derived===1&&originalBase===2?2:derived;
-      const layout=organization(version,typed,groups as GroupMembers|undefined,retained);
-      if(layout.schemaVersion!==source.schemaVersion)report("schemaVersion","已按保留的内容重建内部版本");
-      for(const key of ["flowGroups","layerLocks"]){
-        const value=source[key];
-        if(isRecord(value)&&(value.baseVersion!==version||Object.keys(value).length!==2))
-          report(key,"已按现有对象修复分组或锁定信息");
-      }
-      const candidate={id,theme,objects,assets,order,...meta,...layout};
+      const candidate=recoveryCandidate(state);
       let errors:readonly ValidationIssue[];
       try{
         const document=readHistoryInput(candidate);
@@ -425,77 +572,8 @@ export function rescueDocument(input:unknown,missing:ReadonlySet<string>=new Set
         }
         errors=error.issues;
       }
-      const rows=new Map<string,ValidationIssue[]>();
-      for(const error of errors){
-        const {path,message}=error;
-        if(message==="cyclic connector binding"){isolateCycles(objects,replace);continue;}
-        const owner=path.startsWith("objects.")&&issueOwner(objects,error);
-        if(owner){
-          const batch=rows.get(owner)??[];
-          batch.push(error);rows.set(owner,batch);continue;
-        }
-        report(path,message);
-        if(path.startsWith("flowGroups"))groups=undefined;
-        else if(path.startsWith("componentDefinitions"))delete meta.componentDefinitions;
-        else if(path==="automation"&&!retriedAutomation){
-          retriedAutomation=true;
-          const keep=keepAutomation(meta.automation,candidate as unknown as BoardDocument);
-          if(keep)meta.automation=keep;else delete meta.automation;
-        }else if(path==="taskLinks"){
-          if(!pruned){pruneLinks(typed);pruned=true;}
-          else for(const row of Object.values(objects))if(Array.isArray(row.taskLinks)){
-            if(row.kind==="calendar"||row.kind==="shape")row.taskLinks=row.taskLinks.map(({group,...item})=>item);
-            else delete row.taskLinks;
-          }
-        }else if(path==="objects"){
-          let ink=0,vertices=0;
-          for(const id of order){
-            const row=objects[id];
-            if(row.kind==="ink"&&Array.isArray(row.samples)&&(ink+=row.samples.length)>MAX_BOARD_INK_SAMPLES||
-               row.kind==="path"&&Array.isArray(row.vertices)&&(vertices+=row.vertices.length)>MAX_BOARD_PATH_VERTICES)replace(id,message);
-          }
-        }else if(path==="schemaVersion"&&!rows.size){
-          let controls=0,size=0;
-          const encoder=new TextEncoder();
-          for(const id of order){
-            const config=typed[id].interaction;
-            if(!config)continue;
-            const actions=[config,...config.hotspots??[]];
-            const bytes=actions.reduce((n,action)=>n+(action.script?encoder.encode(action.script).length:0),0);
-            if(controls+actions.length>10000||size+bytes>2*1024*1024){
-              delete objects[id].interaction;
-              report("objects."+id+".interaction","联动超出画板容量，已隔离该配置",id);
-            }else{controls+=actions.length;size+=bytes;}
-          }
-        }else delete meta[path];
-      }
-      for(const [id,batch] of rows){
-        const row=objects[id];
-        if(substituted.has(id))continue;
-        // Invalid nodes temporarily invalidate their ports. Give them a
-        // chance to recover before touching any dependent line.
-        if(pass<4&&row.kind==="connector"&&batch.every(e=>e.path.endsWith(".from")||e.path.endsWith(".to"))&&
-            [row.from,row.to].some(end=>isRecord(end)&&isId(end.objectId)&&rows.has(end.objectId)&&objects[end.objectId].kind!=="connector"))continue;
-        let changed=false;
-        for(const error of batch){
-          const key=error.path.slice(9+id.length);
-          if(row.kind==="connector"&&(key==="from"||key==="to")){
-            const end=row[key];
-            if(isRecord(end)&&end.kind==="anchor"&&isId(end.objectId)&&substituted.has(end.objectId)){
-              row[key]={kind:"anchor",objectId:end.objectId,relative:{x:.5,y:.5}};
-              report(error.path,"原绑定位置失效，已将端点连接到对应的占位标记",id);
-              changed=true;continue;
-            }
-          }
-          if(key&&repairField(row,key,error,assets)){
-            report(error.path,error.message,id);changed=true;
-          }
-        }
-        if(!changed&&pass<3&&repairStyle(row)){
-          report(batch[0].path,batch[0].message,id);continue;
-        }
-        if(!changed||pass>=4)replace(id,batch[0].message);
-      }
+      const rows=collectRepairs(state,candidate,errors);
+      repairRows(state,rows,pass);
     }
   }catch{/* An unreadable input must never become an empty replacement. */}
   return;

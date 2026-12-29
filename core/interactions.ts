@@ -63,8 +63,8 @@ export type Interaction=Readonly<{
 }>;
 const row=(x:unknown,keys:readonly string[]):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x)&&
   (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null)&&Object.keys(x).every(k=>keys.includes(k)&&Reflect.get(x,k)!==undefined);
-const string=(v:unknown,limit=12000)=>typeof v==="string"&&v.length<=limit;
-const listed=(choices:readonly string[],v:unknown)=>typeof v==="string"&&choices.includes(v);
+const string=(v:unknown,limit=12000):v is string=>typeof v==="string"&&v.length<=limit;
+const listed=<T extends string>(choices:readonly T[],v:unknown):v is T=>typeof v==="string"&&choices.some(value=>value===v);
 function reference(r:unknown):r is Reference{
   if(!row(r,["id","topicId","row","col","lost"])||!isId(r.id)||"lost" in r&&r.lost!==true)return false;
   if("topicId" in r)return isId(r.topicId)&&!("row" in r||"col" in r);
@@ -92,11 +92,9 @@ function effect(e:unknown){
     (!("op" in e)||listed(comparisons,e.op))&&(!("from" in e)||listed(["next","old"],e.from))&&(!("click" in e)||e.click===true)&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
-export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","parameterLabels","parts","definition","template","settings"])||
-     x.version!==1&&x.version!==2||!listed(interactionKinds,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
-     "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
-     "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+
+type ControlData=Record<string,unknown>;
+function validBindings(x:ControlData){
   if("links" in x||"outputs" in x||"retain" in x){
     if(x.version!==2)return false;
     if("links" in x){
@@ -113,34 +111,51 @@ export function validInteraction(x:unknown):x is Interaction{
     if("outputs" in x&&(!x.retain||!x.outputs||typeof x.outputs!=="object"||Array.isArray(x.outputs)||
       Object.keys(x.outputs).length>64||!Object.entries(x.outputs).every(([key,r])=>isId(key)&&reference(r))))return false;
   }
+  return true;
+}
+
+function validHotspots(x:ControlData){
   if("hotspots" in x){
     const more=x.hotspots;
     if(x.kind!=="hotspot"||!Array.isArray(more)||!more.length||more.length>127||
       !more.every(c=>c&&typeof c==="object"&&!("hotspots" in c)&&c.kind==="hotspot"&&c.sourceTopic&&validInteraction(c))||
       new Set([x.sourceTopic,...more.map(c=>c.sourceTopic)]).size!==more.length+1)return false;
   }
-  if("settings" in x){
-    const p=x.settings;
-    if(!p||typeof p!=="object"||Array.isArray(p)||Object.entries(p).some(([key,v])=>{
-      if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
-      if(["required","readOnly","hide","guardAuto","hideLabel"].includes(key))return v!==true;
-      if(key==="feedback")return x.kind==="hotspot"||!listed(feedbackStates,v);
-      if(key==="feedbackText")return x.kind==="hotspot"||!string(v,160);
-      if(key==="size")return x.kind==="hotspot"||!listed(["small","large"],v);
-      if(key==="icon")return !listed(["button","form"],x.kind)||!listed(controlIcons,v);
-      if(key==="liveInput")return v!==true||!listed(["text","textarea","variable"],x.kind);
-      if(key==="layout")return !listed(["radio","multi"],x.kind)||!listed(["row","column","grid"],v);
-      if(key==="fieldStyle")return !listed(fieldsWithCaption,v)||!listed(styledFields,Reflect.get(p,"variant"));
-      if(key==="variant"&&x.kind==="gantt")return v!=="default"&&v!=="compact";
-      if(key==="variant")return x.kind==="hotspot"||v!=="default"&&!listed(componentVariants[x.kind as ControlKind],v);
-      if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
-      if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));
-      if(key==="columns")return !Array.isArray(v)||v.length>3||!v.every(s=>["owner","priority","tags"].includes(s));
-      if(key==="statusLabels"||key==="statusColors")return !Array.isArray(v)||v.length!==4||!v.every(s=>string(s,24)&&(key==="statusLabels"||/^#[0-9a-f]{6}$/i.test(s)));
-      if(["labels","match"].includes(key))return !Array.isArray(v)||v.length>256||!v.every(s=>string(s,160));
-      return true;
-    }))return false;
-  }
+  return true;
+}
+
+function validSettings(x:ControlData,kind:Interaction["kind"]){
+  const p=x.settings;
+  if(!p||typeof p!=="object"||Array.isArray(p))return false;
+  return !Object.entries(p).some(([key,v])=>{
+    if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
+    if(["required","readOnly","hide","guardAuto","hideLabel"].includes(key))return v!==true;
+    if(key==="feedback")return kind==="hotspot"||!listed(feedbackStates,v);
+    if(key==="feedbackText")return kind==="hotspot"||!string(v,160);
+    if(key==="size")return kind==="hotspot"||!listed(["small","large"],v);
+    if(key==="icon")return !listed(["button","form"],kind)||!listed(controlIcons,v);
+    if(key==="liveInput")return v!==true||!listed(["text","textarea","variable"],kind);
+    if(key==="layout")return !listed(["radio","multi"],kind)||!listed(["row","column","grid"],v);
+    if(key==="fieldStyle")return !listed(fieldsWithCaption,v)||!listed(styledFields,Reflect.get(p,"variant"));
+    if(key==="variant"){
+      if(kind==="gantt")return v!=="default"&&v!=="compact";
+      return kind==="hotspot"||v!=="default"&&!listed(componentVariants[kind],v);
+    }
+    if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
+    return !validListSetting(key,v,x.aliases);
+  });
+}
+
+function validListSetting(key:string,v:unknown,aliases:unknown){
+  if(!Array.isArray(v))return false;
+  if(key==="branches")return v.length<=32&&v.every(s=>isId(s)&&!!aliases&&Object.hasOwn(aliases,s));
+  if(key==="columns")return v.length<=3&&v.every(s=>["owner","priority","tags"].includes(s));
+  if(key==="statusLabels"||key==="statusColors")return v.length===4&&v.every(s=>string(s,24)&&(key==="statusLabels"||/^#[0-9a-f]{6}$/i.test(s)));
+  if(["labels","match"].includes(key))return v.length<=256&&v.every(s=>string(s,160));
+  return false;
+}
+
+function validComponentData(x:ControlData){
   if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target&&x.version!==2))return false;
   if("parts" in x&&(!Array.isArray(x.parts)||x.parts.length>999||!x.parts.length||
     !x.parts.every(r=>reference(r)&&row(r,["id","lost"]))||new Set(x.parts.map(r=>r.id)).size!==x.parts.length))return false;
@@ -149,6 +164,10 @@ export function validInteraction(x:unknown):x is Interaction{
     const t=x.template;
     if(!row(t,["id","name","version"])||!isId(t.id)||!string(t.name,100)||!t.name||typeof t.version!=="number"||!Number.isSafeInteger(t.version)||t.version<1)return false;
   }
+  return true;
+}
+
+function validParameters(x:ControlData){
   if("parameters" in x){
     const p=x.parameters;
     if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).length>32||
@@ -159,6 +178,10 @@ export function validInteraction(x:unknown):x is Interaction{
     if(!labels||typeof labels!=="object"||Array.isArray(labels)||Object.entries(labels).some(([key,value])=>
       !Object.hasOwn(x.parameters??{},key)||typeof value!=="string"||!value.trim()||value.length>64))return false;
   }
+  return true;
+}
+
+function validControlValues(x:ControlData){
   if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
   if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
   if(Array.isArray(x.effects)){
@@ -173,6 +196,15 @@ export function validInteraction(x:unknown):x is Interaction{
   }
   return ["min","max","step"].every(k=>!(k in x)||Number.isFinite(x[k]))&&
     (typeof x.step!=="number"||x.step>0)&&(typeof x.min!=="number"||typeof x.max!=="number"||x.min<=x.max);
+}
+
+export function validInteraction(x:unknown):x is Interaction{
+  if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","parameterLabels","parts","definition","template","settings"])||
+     x.version!==1&&x.version!==2||!listed(interactionKinds,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
+     "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
+     "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script).length>16384))return false;
+  return validBindings(x)&&validHotspots(x)&&(!("settings" in x)||validSettings(x,x.kind))&&
+    validComponentData(x)&&validParameters(x)&&validControlValues(x);
 }
 
 /** Rewire explicit references, including those hidden inside named script inputs. */

@@ -1,5 +1,6 @@
 import { DocumentValidationError, FILE_ASSET_MIME, isId, isMindLayout, isRecord, MIND_LAYOUTS, excludeReferencedAssets, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
 import type { BoardDocument, BoardObject, GroupMembers, MindMap, Topic } from "../core/document.ts";
+import type { GanttObject as CanvasGantt } from "../core/gantt.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { dissolvedMembers, expandGroupSelection, flowGroupOf, groupedMembers, groupUnit, insideGroup } from "../core/flow-groups.ts";
 import {similarity} from "../core/similarity.ts";
@@ -144,8 +145,12 @@ const structureFields = {
   setTopicCompletion:["id","topicId","completed","group"],
   addDownstream:["id","nodeId","connectorId","group"],
 };
+type OperationInput = Record<string,unknown>;
+type OperationName = keyof typeof operationFields;
+type InteractionName = keyof typeof interactionFields;
+type PutObject = (value:BoardObject)=>void;
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|keyof typeof interactionFields|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|InteractionName|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
 export function scriptTrials(results:readonly OperationResult[]=[]){
   const trials=results.filter(r=>r.op==="previewScript");
   if(!trials.length)return {};
@@ -180,101 +185,78 @@ function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   while(exists(id))id=allocateId(prefix);
   return id;
 }
-function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOperation,op:Record<string,unknown>,
-    put:(value:BoardObject)=>void,removeTopicLinks:(next:MindMap)=>void):Record<string,unknown> {
-  const id=string(op.id,"object ID"),item=objectById(doc,id);
-  if(!item)reject("NOT_FOUND","Unknown object: " + id);
-  const hidden=editor.hiddenIdsFor(doc);
-  if(editor.isLocked(id)||hidden.has(id))reject("CONFLICT","The target is locked or hidden: " + id);
-  if(name==="addDownstream"){
-    if(item.kind!=="shape")reject("INVALID","Downstream source must be a shape");
-    const occupiedId=(candidate:string)=>Object.hasOwn(doc.objects,candidate)||Object.hasOwn(doc.assets,candidate)
-      ||Object.hasOwn(doc.flowGroups?.members??{},candidate);
-    const nodeId=newId(op.nodeId,"node",occupiedId);
-    const connectorId=newId(op.connectorId,"line",candidate=>candidate===nodeId||occupiedId(candidate));
-    const scene=new SceneProjection(doc);
-    scene.setHidden(hidden);
-    const plan=planDownstream(doc,item,area=>scene.query(area).some(group=>doc.objects[group.id].kind!=="connector"),nodeId,connectorId);
-    if(!plan)reject("CONFLICT","No legal downstream position was found");
-    put(plan.node);put(plan.line);
-    return {id,nodeId,connectorId,at:plan.node.at,from:plan.line.from,to:plan.line.to};
+
+function planTaskLink(editor:EditorSession,doc:BoardDocument,item:BoardObject,hidden:ReadonlySet<string>,op:OperationInput,put:PutObject){
+  const id=item.id;
+  const key=string(op.key,"key"),from={id,key},action=op.action;
+  if(!taskHost(item))reject("INVALID","Not a native task source");
+  const value=requireTask(item,key);
+  let edit:Transaction;
+  if(action==="detach"){
+    keys(op,["op","id","key","action"]);
+    if(!memberOf(item,key)?.group)reject("INVALID","Not a linked task");
+    edit=detachTask(doc,from);
+  }else if(action==="complete"){
+    keys(op,["op","id","key","action","completed"]);
+    if(typeof op.completed!=="boolean")reject("INVALID","Expected completed");
+    edit=reviseTask(doc,from,{...value,progress:op.completed?100:0});
+  }else{
+    const target=string(op.targetId,"targetId");
+    if(!objectById(doc,target))reject("NOT_FOUND","Unknown target");
+    if(flowGroupOf(doc,target)||hidden.has(target)||editor.isLocked(target))reject("CONFLICT","Target must be visible, unlocked and ungrouped");
+    const allowed=["op","id","key","action","targetId"];
+    if(action==="calendar"){
+      keys(op,[...allowed,"day"]);
+      edit=bindTask(doc,from,{kind:"calendar",id:target,day:string(op.day,"day")});
+    }else if(action==="gantt"){
+      keys(op,allowed);
+      edit=bindTask(doc,from,{kind:"gantt",id:target});
+    }else if(action==="bind"&&(op.keep==="source"||op.keep==="target")){
+      keys(op,[...allowed,"targetKey","keep"]);
+      edit=bindTask(doc,from,{kind:"existing",id:target,key:string(op.targetKey,"targetKey"),keep:op.keep});
+    }else reject("INVALID","Specify calendar, gantt, complete, detach or bind with keep:source|target");
   }
-  if(name==="taskLink"){
-    const key=string(op.key,"key"),from={id,key},action=op.action;
-    if(!taskHost(item))reject("INVALID","Not a native task source");
-    const value=requireTask(item,key);
-    let edit:Transaction;
-    if(action==="detach"){
-      keys(op,["op","id","key","action"]);
-      if(!memberOf(item,key)?.group)reject("INVALID","Not a linked task");
-      edit=detachTask(doc,from);
-    }else if(action==="complete"){
-      keys(op,["op","id","key","action","completed"]);
-      if(typeof op.completed!=="boolean")reject("INVALID","Expected completed");
-      edit=reviseTask(doc,from,{...value,progress:op.completed?100:0});
-    }else{
-      const target=string(op.targetId,"targetId");
-      if(!objectById(doc,target))reject("NOT_FOUND","Unknown target");
-      if(flowGroupOf(doc,target)||hidden.has(target)||editor.isLocked(target))reject("CONFLICT","Target must be visible, unlocked and ungrouped");
-      const allowed=["op","id","key","action","targetId"];
-      if(action==="calendar"){
-        keys(op,[...allowed,"day"]);
-        edit=bindTask(doc,from,{kind:"calendar",id:target,day:string(op.day,"day")});
-      }else if(action==="gantt"){
-        keys(op,allowed);
-        edit=bindTask(doc,from,{kind:"gantt",id:target});
-      }else if(action==="bind"&&(op.keep==="source"||op.keep==="target")){
-        keys(op,[...allowed,"targetKey","keep"]);
-        edit=bindTask(doc,from,{kind:"existing",id:target,key:string(op.targetKey,"targetKey"),keep:op.keep});
-      }else reject("INVALID","Specify calendar, gantt, complete, detach or bind with keep:source|target");
-    }
-    for(const patch of edit.patches)if(patch.op==="putObject")put(patch.value);
-    return {id,key,action};
-  }
-  if(name==="ganttTask"||name==="resolveGanttDependencies"){
-    if(item.kind!=="gantt")reject("INVALID","Expected a canvas Gantt chart: "+id);
-    if(name==="ganttTask"){
-      const taskId=string(op.taskId,"taskId"),fields=record(op.fields),tasks=item.tasks.slice();
-      const i=tasks.findIndex(t=>t.id===taskId);
-      if(i<0)reject("NOT_FOUND","Unknown task in this chart: "+taskId);
-      keys(fields,["text","date","endDate","owner","progress","predecessors"]);
-      const next:Record<string,unknown>={...tasks[i],...fields};
-      for(const key of ["date","endDate","owner","progress","predecessors"])if(next[key]===null)delete next[key];
-      if(fields.date===null&&fields.endDate===undefined)delete next.endDate;
-      tasks[i]=next as typeof tasks[number];
-      put({...item,tasks});
-      return {id,taskId};
-    }
-    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
-    const dates=resolveDependencies(item),changes=[];
+  for(const patch of edit.patches)if(patch.op==="putObject")put(patch.value);
+  return {id,key,action};
+}
+
+function planGanttTask(item:CanvasGantt,op:OperationInput,put:PutObject){
+  const taskId=string(op.taskId,"taskId"),fields=record(op.fields),tasks=item.tasks.slice();
+  const i=tasks.findIndex(t=>t.id===taskId);
+  if(i<0)reject("NOT_FOUND","Unknown task in this chart: "+taskId);
+  keys(fields,["text","date","endDate","owner","progress","predecessors"]);
+  const next:Record<string,unknown>={...tasks[i],...fields};
+  for(const key of ["date","endDate","owner","progress","predecessors"])if(next[key]===null)delete next[key];
+  if(fields.date===null&&fields.endDate===undefined)delete next.endDate;
+  tasks[i]=next as typeof tasks[number];
+  put({...item,tasks});
+  return {id:item.id,taskId};
+}
+
+function planDependencies(item:MindMap|CanvasGantt,preview:unknown,put:PutObject){
+  if(typeof preview!=="boolean")reject("INVALID","Expected preview to be true or false");
+  const dates=resolveDependencies(item),changes=[];
+  if(item.kind==="gantt"){
     for(const {id:taskId,date,endDate} of item.tasks){
       const after=dates.get(taskId);
       if(after)changes.push({taskId,before:{date,endDate},after});
       if(changes.length===100)break;
     }
-    if(!op.preview&&dates.size)put({...item,tasks:item.tasks.map(t=>dates.has(t.id)?datedTask(t,dates.get(t.id)!):t)});
-    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
-  }
-  if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
-  if(name==="setMapLayout"){
-    const laidOut=isMindLayout(op.layout)&&withMindLayout(item,op.layout);
-    if(!laidOut)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
-    const next=op.density===undefined?laidOut:withMindDensity(laidOut,op.density);
-    if(!next)reject("INVALID","Expected compact, default or loose density on a directional mind map");
-    if(next!==item)put(next);
-    return {id,layout:next.layout,...(op.density===undefined?{}:{density:mindDensity(next)}),changed:next!==item};
-  }
-  if(name==="resolveTopicDependencies"){
-    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
-    const dates=resolveDependencies(item),changes=[];
+    if(!preview&&dates.size)put({...item,tasks:item.tasks.map(t=>dates.has(t.id)?datedTask(t,dates.get(t.id)!):t)});
+  }else{
     for(const [topicId,after] of dates){
       const {date,endDate}=item.topics[topicId];
       changes.push({topicId,before:{date,endDate},after});
       if(changes.length===100)break;
     }
-    if(!op.preview&&dates.size)put(withSchedule(item,dates)!);
-    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
+    if(!preview&&dates.size)put(withSchedule(item,dates)!);
   }
+  return {id:item.id,preview,changed:!preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
+}
+
+function planTopic(item:MindMap,name:"setTopicCompletion"|"addTopic"|"deleteTopic"|"setBranchSide",op:OperationInput,
+    put:PutObject,removeTopicLinks:(next:MindMap)=>void){
+  const id=item.id;
   const topicId=string(op.topicId,"topicId");
   if(!Object.hasOwn(item.topics,topicId))reject("NOT_FOUND","Unknown topic in this map: " + topicId);
   if(name==="setTopicCompletion"){
@@ -305,6 +287,43 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   const next=withBranchSide(item,topicId,op.side)??item;
   if(next!==item)put(next);
   return {id,topicId,layout:next.layout,side:topSide(next,topicId),changed:next!==item};
+}
+
+function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOperation,op:OperationInput,
+    put:PutObject,removeTopicLinks:(next:MindMap)=>void):Record<string,unknown> {
+  const id=string(op.id,"object ID"),item=objectById(doc,id);
+  if(!item)reject("NOT_FOUND","Unknown object: " + id);
+  const hidden=editor.hiddenIdsFor(doc);
+  if(editor.isLocked(id)||hidden.has(id))reject("CONFLICT","The target is locked or hidden: " + id);
+  if(name==="addDownstream"){
+    if(item.kind!=="shape")reject("INVALID","Downstream source must be a shape");
+    const occupiedId=(candidate:string)=>Object.hasOwn(doc.objects,candidate)||Object.hasOwn(doc.assets,candidate)
+      ||Object.hasOwn(doc.flowGroups?.members??{},candidate);
+    const nodeId=newId(op.nodeId,"node",occupiedId);
+    const connectorId=newId(op.connectorId,"line",candidate=>candidate===nodeId||occupiedId(candidate));
+    const scene=new SceneProjection(doc);
+    scene.setHidden(hidden);
+    const plan=planDownstream(doc,item,area=>scene.query(area).some(group=>doc.objects[group.id].kind!=="connector"),nodeId,connectorId);
+    if(!plan)reject("CONFLICT","No legal downstream position was found");
+    put(plan.node);put(plan.line);
+    return {id,nodeId,connectorId,at:plan.node.at,from:plan.line.from,to:plan.line.to};
+  }
+  if(name==="taskLink")return planTaskLink(editor,doc,item,hidden,op,put);
+  if(name==="ganttTask"||name==="resolveGanttDependencies"){
+    if(item.kind!=="gantt")reject("INVALID","Expected a canvas Gantt chart: "+id);
+    return name==="ganttTask"?planGanttTask(item,op,put):planDependencies(item,op.preview,put);
+  }
+  if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
+  if(name==="setMapLayout"){
+    const laidOut=isMindLayout(op.layout)&&withMindLayout(item,op.layout);
+    if(!laidOut)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
+    const next=op.density===undefined?laidOut:withMindDensity(laidOut,op.density);
+    if(!next)reject("INVALID","Expected compact, default or loose density on a directional mind map");
+    if(next!==item)put(next);
+    return {id,layout:next.layout,...(op.density===undefined?{}:{density:mindDensity(next)}),changed:next!==item};
+  }
+  if(name==="resolveTopicDependencies")return planDependencies(item,op.preview,put);
+  return planTopic(item,name,op,put,removeTopicLinks);
 }
 const arrangeArguments={
   command:{type:"string",enum:arrangeCommands},
@@ -418,6 +437,150 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
   if (plan.state === "refused") reject("CONFLICT",plan.message);
   return plan.state === "planned" ? plan.nodes : [];
 }
+
+function hasOperation<T extends object>(fields:T,name:string):name is keyof T & string {
+  return Object.hasOwn(fields,name);
+}
+
+function checkProgrammingDisabled(name:OperationName,op:OperationInput){
+  const library=["defineComponent","renameComponent","removeComponent","inspectComponents","insertComponent"].includes(name);
+  const gantt=name==="control"&&isRecord(op.config)&&op.config.kind==="gantt";
+  if(Object.hasOwn(interactionFields,name)&&!library&&!gantt||
+      name==="create"&&isRecord(op.value)&&isRecord(op.value.interaction)&&op.value.interaction.kind!=="gantt"||
+      name==="update"&&isRecord(op.fields)&&"interaction" in op.fields)
+    reject("UNSUPPORTED","已关闭「原型设计」，请在设置 → 创作与输入中开启");
+}
+
+function loadedCommands(){
+  if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
+  return interactionCommands;
+}
+
+function attachmentPage(op:OperationInput,report:ReturnType<typeof import("./interaction-commands.ts").inspectAttachments>){
+  const {attachments,members,linked,sourceId}=report;
+  const child=op.child===undefined?undefined:string(op.child,"child ID");
+  if(child!==undefined&&!isId(child))reject("INVALID","Expected a child object ID");
+  const {offset=0,limit=16}=op;
+  if(typeof offset!=="number"||!Number.isSafeInteger(offset)||offset<0||
+    typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)
+    reject("INVALID","Expected a nonnegative offset and a limit of 1–100");
+  const rows=child===undefined?attachments:attachments.filter(row=>row.child===child);
+  return {linked,...(linked?{sourceId}:{}),memberCount:members.length,matches:rows.length,
+    attachments:rows.slice(offset,offset+limit),...(offset+limit<rows.length?{nextOffset:offset+limit}:{})};
+}
+
+function planNewGroup(current:BoardDocument,rows:GroupMembers,groupId:string,op:OperationInput){
+  newId(groupId,"group",key=>Object.hasOwn(rows,key)||!!objectById(current,key)||Object.hasOwn(current.assets,key));
+  if(!Array.isArray(op.members)||op.members.length<2||new Set(op.members).size!==op.members.length)
+    reject("INVALID","Expected at least two distinct sibling IDs");
+  const members=op.members.map(key=>string(key,"member ID")),parent=flowGroupOf(current,members[0]);
+  for(const key of members){
+    const item=objectById(current,key);
+    if(!item&&!Object.hasOwn(rows,key))reject("NOT_FOUND","Unknown object or subgroup: "+key);
+    if(item?.kind==="section"||item?.kind==="connector"&&(item.from.kind!=="free"||item.to.kind!=="free"))
+      reject("INVALID","Sections and bound lines cannot be explicit members");
+    if(flowGroupOf(current,key)!==parent)reject("CONFLICT","Group members must have the same direct parent");
+  }
+  return groupedMembers(current,groupId,members,parent);
+}
+
+function planGroupTransform(editor:EditorSession,current:BoardDocument,groupId:string,op:OperationInput){
+  const {scale=1,degrees=0,dx=0,dy=0}=op,ids=groupUnit(current,groupId),hidden=editor.hiddenIdsFor(current);
+  const geometry=new GroupGeometry(current,ids);
+  if(typeof scale!=="number"||!Number.isFinite(scale)||scale<geometry.min||scale>geometry.max||
+    typeof degrees!=="number"||!Number.isFinite(degrees)||!Number.isSafeInteger(dx)||!Number.isSafeInteger(dy))
+    reject("INVALID","Invalid group scale, degrees or translation");
+  const rotation=degrees%360*Math.PI/180;
+  const affected=rotation||scale!==1?[...ids,...geometry.related]:ids;
+  if(editor.anyLocked(affected)||affected.some(id=>hidden.has(id)))reject("CONFLICT","Group or related line is locked or hidden");
+  const delta={x:dx as number,y:dy as number};
+  let changed;
+  if(rotation||scale!==1){
+    const box=new SceneProjection(current).selectedBounds(ids);
+    if(!box)reject("CONFLICT","Group has no measurable bounds");
+    const pivot={x:(box.min.x+box.max.x)/2,y:(box.min.y+box.max.y)/2};
+    changed=geometry.apply(similarity({x:pivot.x+delta.x,y:pivot.y+delta.y},rotation,scale,pivot));
+    if(!changed)reject("CONFLICT","Group geometry cannot be transformed");
+  }else changed=moveObjects(planMove(current,ids),delta);
+  return changed;
+}
+
+function planCard(op:OperationInput,occupiedBoardId:(id:string)=>boolean){
+  const {kind,x,y,width,fill,text}=op;
+  if(kind!=="sticky"&&kind!=="markdown"&&kind!=="calculator"&&kind!=="todo")reject("INVALID","Expected card kind sticky, markdown, calculator or todo");
+  const title=op.title;
+  if(title!==undefined&&(kind!=="calculator"&&kind!=="todo"||typeof title!=="string"||title.length>MAX_CARD_TITLE||/[\r\n]/.test(title)))
+    reject("INVALID","Expected a single-line card title up to "+MAX_CARD_TITLE+" characters");
+  if(typeof text!=="string"||!Number.isSafeInteger(x)||!Number.isSafeInteger(y))reject("INVALID","Expected card text and integer x and y");
+  if(width!==undefined&&(typeof width!=="number"||!Number.isSafeInteger(width)||width<minimumCardWidth(kind)))
+    reject("INVALID","Minimum card width is "+minimumCardWidth(kind));
+  if(fill!==undefined&&(typeof fill!=="string"||!(/^#[0-9a-f]{6}$/i.test(fill)||kind==="sticky"&&fill==="transparent")))
+    reject("INVALID","Expected #RRGGBB or transparent for a sticky");
+  const id=newId(string(op.id,"card ID"),"card",occupiedBoardId);
+  const base=newCard(kind,{x:x as number,y:y as number},text,fill,width);
+  if(kind==="todo"&&!todosFit(base.label))reject("INVALID","Todo list exceeds 12000 characters");
+  return {...base,id,content:typeof title==="string"?{...base.content,title}:base.content};
+}
+
+function planMindMap(editor:EditorSession,current:BoardDocument,op:OperationInput){
+  const id=newId(op.id,"map",key=>Object.hasOwn(current.objects,key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
+  if(!Number.isSafeInteger(op.x)||!Number.isSafeInteger(op.y))reject("INVALID","Expected integer world coordinates x and y");
+  const rootId=newId(op.rootId,"topic",()=>false);
+  let map=newMindDraft(editor,{x:op.x as number,y:op.y as number},id,rootId).map;
+  if(op.layout!==undefined)map=withMindLayout(map,op.layout)??reject("INVALID","Unknown mind map layout");
+  if(op.density!==undefined)map=withMindDensity(map,op.density)??reject("INVALID","Expected compact, default or loose density on a directional mind map");
+  const markdown=string(op.markdown,"Markdown outline");
+  if(markdown.length>100000)reject("TOO_LARGE","Markdown exceeds 100000 characters");
+  const imported=withTopicRows(map,markdownOutline(markdown));
+  if(!imported)reject("INVALID","Markdown contains no topics");
+  return imported;
+}
+
+function planMoveTopic(current:BoardDocument,op:OperationInput,put:PutObject){
+  const map = objectById(current,string(op.id,"map ID"));
+  const topicId = string(op.topicId,"topicId"), target = string(op.targetId,"targetId");
+  if (map?.kind !== "mindmap" || !Object.hasOwn(map.topics,topicId) || !Object.hasOwn(map.topics,target))
+    reject("NOT_FOUND","Both topic IDs must exist in the specified mind map");
+  const {place,side} = op;
+  if (place !== "child" && place !== "before" && place !== "after") reject("INVALID","Expected place child, before or after");
+  if (side !== undefined && side !== "left" && side !== "right") reject("INVALID","Expected side left or right");
+  const next = planTopicMove(map,topicId,{target,place,side});
+  if (!next) reject("INVALID","Cannot move the root, target itself or its descendants, or place a sibling of the root");
+  if (next !== map) put(next);
+}
+
+function planUpdate(current:BoardObject,name:"topic"|"update",op:OperationInput,put:PutObject){
+  const fields = record(op.fields);
+  if(Object.hasOwn(fields,"taskLinks"))reject("INVALID","Use taskLink to change native task bindings");
+  if(Object.hasOwn(fields,"interaction"))reject("INVALID","Configure an existing control using configureInteraction or configureScript");
+  if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
+  if (name === "topic") {
+    const topicId = string(op.topicId, "topicId");
+    if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
+    checkBranchLayout(fields.branchStructure);
+    const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
+    if(fields.date===null){
+      delete topic.date;
+      if(fields.endDate===undefined)delete topic.endDate;
+    }
+    if(fields.endDate===null)delete topic.endDate;
+    if(fields.task===null)delete topic.task;
+    if(fields.note===null)delete topic.note;
+    put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
+  } else {
+    if(current.kind==="calendar"&&Object.hasOwn(fields,"holidays")){
+      const {holidays,...other}=fields;
+      const calendar=editHolidays(current,record(holidays));
+      put({...calendar,...other} as BoardObject);
+      return;
+    }
+    if(current.kind==="mindmap")checkMapLayouts(fields);
+    const next={...current,...fields};
+    if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
+    put(next as BoardObject);
+  }
+}
+
 /** Native planning for a script only accepts operations constructed by the host.
  * Staged changes are private until the caller confirms the complete transaction. */
 export function planBoardOperations(editor:EditorSession,prior:Transaction,operations:readonly unknown[],base=editor.history):Transaction{
@@ -476,219 +639,196 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   }
   const occupiedBoardId=(key:string)=>objects.has(key)||Object.hasOwn(doc.assets,key)||
     assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key);
-  function planOperation(raw:unknown,index:number){
-    const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
-    if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
-    keys(op, ["op", ...operationFields[name]]);
-    if(!editor.programmingEnabled){
-      const library=["defineComponent","renameComponent","removeComponent","inspectComponents","insertComponent"].includes(name);
-      const gantt=name==="control"&&isRecord(op.config)&&op.config.kind==="gantt";
-      if(Object.hasOwn(interactionFields,name)&&!library&&!gantt||
-          name==="create"&&isRecord(op.value)&&isRecord(op.value.interaction)&&op.value.interaction.kind!=="gantt"||
-          name==="update"&&isRecord(op.fields)&&"interaction" in op.fields)
-        reject("UNSUPPORTED","已关闭「原型设计」，请在设置 → 创作与输入中开启");
+
+  function requireCurrentGroup(name:OperationName,op:OperationInput){
+    const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
+    // Read-only trials may follow an instantiation before its group IDs are known.
+    if(group!==op.group&&!(name==="previewScript"&&op.group===undefined))
+      reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
+  }
+
+  function applyChanges(changes:readonly Patch[]){
+    for(const change of changes){
+      if(change.op==="putObject")put(change.value);
+      else patches.push(change);
     }
-    if(["setVariables","setProgram","setJSModule","inspectAutomation","previewAutomation","runAutomation"].includes(name)){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const {changes,report,web}=interactionCommands.automationCommand(current,op,id=>!hidden.has(id)&&!editor.isLocked(id));
-      if(web?.length)throw Error("网页操作需要在工作台运行，可先使用 previewAutomation 预演");
-      for(const patch of changes)if(patch.op==="putObject")put(patch.value);else patches.push(patch);
-      results.push({index,op:name,...report});
+  }
+
+  function accessibleObjects(){
+    const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+    const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+    return {current,available};
+  }
+
+  function planAutomation(name:InteractionName,op:OperationInput,index:number){
+    const tools=loadedCommands();
+    const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+    const {changes,report,web}=tools.automationCommand(current,op,id=>!hidden.has(id)&&!editor.isLocked(id));
+    if(web?.length)throw Error("网页操作需要在工作台运行，可先使用 previewAutomation 预演");
+    applyChanges(changes);
+    results.push({index,op:name,...report});
+  }
+
+  function planComponent(name:InteractionName,op:OperationInput,index:number){
+    const tools=loadedCommands(),{current,available}=accessibleObjects();
+    const base={index,op:name};
+    if(name==="inspectProgram"){
+      results.push({...base,...tools.inspectProgram(current,string(op.id,"component ID"),op,available)});
       return;
     }
-    if(name==="renameComponent"||name==="upgradePrograms"||name==="inspectProgram"||name==="inspectComponents"||name==="setEvent"||name==="setParameters"||
-       name==="defineComponent"||name==="updateComponent"||name==="removeComponent"||name==="detachComponent"){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      const tools=interactionCommands,current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
-      const base={index,op:name};
-      if(name==="inspectProgram"){
-        results.push({...base,...tools.inspectProgram(current,string(op.id,"component ID"),op,available)});
-        return;
-      }
-      if(name==="inspectComponents"){
-        results.push({...base,...tools.inspectComponents(current,op,available)});
-        return;
-      }
-      const id=op.id!==undefined?string(op.id,"component ID"):"";
-      const key=op.name!==undefined?string(op.name,"component name"):"";
-      const changes=name==="upgradePrograms"?tools.upgradeLegacyPrograms(current,available):name==="defineComponent"?tools.defineComponent(current,id,key,available,op.members,op.labels,op.generic):
-        name==="renameComponent"?tools.renameComponent(current,key,string(op.newName,"new component name"),available):
-        name==="updateComponent"?tools.updateComponent(current,key,string(op.source,"component source"),available):
-        name==="detachComponent"?tools.detachComponent(current,id,available):
-        name==="removeComponent"?tools.removeComponent(current,key):tools.editProgram(current,id,op,available);
-      for(const change of changes){
-        if(change.op==="putObject")put(change.value);
-        else patches.push(change);
-      }
-      results.push({...base,...(id?{id}:{}),...(key?{name:key}:{}),changed:changes.length});
+    if(name==="inspectComponents"){
+      results.push({...base,...tools.inspectComponents(current,op,available)});
       return;
     }
-    if(name==="setModule"||name==="removeModule"||name==="inspectLibrary"||
-       name==="layoutApps"||name==="inspectApp"||name==="syncAppParameters"||name==="inspectAttachments"||name==="editAttachment"){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
-      const base={index,op:name};
-      if(name==="setModule"||name==="removeModule"){
-        const key=string(op.name,"module name");
-        const source=name==="setModule"?string(op.source,"module source"):null;
-        const tx=interactionCommands.libraryPlan(current,key,source,available);
-        patches.push(...tx.patches);
-        results.push({...base,name:key,changed:!!tx.patches.length});
-      }else if(name==="inspectLibrary"){
-        results.push({...base,...interactionCommands.inspectLibrary(current,op,available)});
-      }else if(name==="layoutApps"){
-        const {objects:moved,frames:_,...plan}=interactionCommands.layoutApps(current,op,available);
-        for(const item of moved)put(item);
-        results.push({...base,...plan,moved:moved.length});
+    const id=op.id!==undefined?string(op.id,"component ID"):"";
+    const key=op.name!==undefined?string(op.name,"component name"):"";
+    const changes=name==="upgradePrograms"?tools.upgradeLegacyPrograms(current,available):name==="defineComponent"?tools.defineComponent(current,id,key,available,op.members,op.labels,op.generic):
+      name==="renameComponent"?tools.renameComponent(current,key,string(op.newName,"new component name"),available):
+      name==="updateComponent"?tools.updateComponent(current,key,string(op.source,"component source"),available):
+      name==="detachComponent"?tools.detachComponent(current,id,available):
+      name==="removeComponent"?tools.removeComponent(current,key):tools.editProgram(current,id,op,available);
+    applyChanges(changes);
+    results.push({...base,...(id?{id}:{}),...(key?{name:key}:{}),changed:changes.length});
+  }
+
+  function planLibrary(name:InteractionName,op:OperationInput,index:number){
+    const tools=loadedCommands(),{current,available}=accessibleObjects();
+    const base={index,op:name};
+    if(name==="setModule"||name==="removeModule"){
+      const key=string(op.name,"module name");
+      const source=name==="setModule"?string(op.source,"module source"):null;
+      const tx=tools.libraryPlan(current,key,source,available);
+      patches.push(...tx.patches);
+      results.push({...base,name:key,changed:!!tx.patches.length});
+    }else if(name==="inspectLibrary"){
+      results.push({...base,...tools.inspectLibrary(current,op,available)});
+    }else if(name==="layoutApps"){
+      const {objects:moved,frames:_,...plan}=tools.layoutApps(current,op,available);
+      for(const item of moved)put(item);
+      results.push({...base,...plan,moved:moved.length});
+    }else{
+      const id=string(op.id,"application ID");
+      if(!available(id))reject("CONFLICT","Expected an accessible application");
+      if(name==="inspectApp")results.push({...base,...tools.inspectApp(current,id,op,available)});
+      else if(name==="inspectAttachments"){
+        results.push({...base,id,...attachmentPage(op,tools.inspectAttachments(current,id,available))});
+      }else if(name==="editAttachment"){
+        const {patches:changes,line,child,parent}=tools.editAttachment(current,op,available);
+        for(const change of changes)put(change.value);
+        results.push({...base,id,child,parent,line,updated:changes.length});
       }else{
-        const id=string(op.id,"application ID");
-        if(!available(id))reject("CONFLICT","Expected an accessible application");
-        if(name==="inspectApp")results.push({...base,...interactionCommands.inspectApp(current,id,op,available)});
-        else if(name==="inspectAttachments"){
-          const {attachments,members,linked,sourceId}=interactionCommands.inspectAttachments(current,id,available);
-          const child=op.child===undefined?undefined:string(op.child,"child ID");
-          if(child!==undefined&&!isId(child))reject("INVALID","Expected a child object ID");
-          const {offset=0,limit=16}=op;
-          if(typeof offset!=="number"||!Number.isSafeInteger(offset)||offset<0||
-            typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)
-            reject("INVALID","Expected a nonnegative offset and a limit of 1–100");
-          const rows=child===undefined?attachments:attachments.filter(row=>row.child===child);
-          results.push({...base,id,linked,...(linked?{sourceId}:{}),memberCount:members.length,matches:rows.length,
-            attachments:rows.slice(offset,offset+limit),...(offset+limit<rows.length?{nextOffset:offset+limit}:{})});
-        }else if(name==="editAttachment"){
-          const {patches:changes,line,child,parent}=interactionCommands.editAttachment(current,op,available);
-          for(const change of changes)put(change.value);
-          results.push({...base,id,child,parent,line,updated:changes.length});
-        }else{
-          if(op.repairTypes!==undefined&&typeof op.repairTypes!=="boolean")reject("INVALID","repairTypes must be boolean");
-          const repair=op.repairTypes?interactionCommands.repairParameterTypes(current,id,available):undefined;
-          const changes=repair?.patches??interactionCommands.syncAppParameters(current,id,available);
-          for(const change of changes){
-            if(change.op!=="putObject")reject("INVALID","Expected parameter changes only");
-            put(change.value);
-          }
-          results.push({...base,id,updated:changes.length,...(repair?{backups:repair.backups}:{})});
+        if(op.repairTypes!==undefined&&typeof op.repairTypes!=="boolean")reject("INVALID","repairTypes must be boolean");
+        const repair=op.repairTypes?tools.repairParameterTypes(current,id,available):undefined;
+        const changes=repair?.patches??tools.syncAppParameters(current,id,available);
+        for(const change of changes){
+          if(change.op!=="putObject")reject("INVALID","Expected parameter changes only");
+          put(change.value);
         }
+        results.push({...base,id,updated:changes.length,...(repair?{backups:repair.backups}:{})});
       }
-      return;
     }
-    if(name==="insertComponent"){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
-      const {id,objects:added,mapping,groups,x,y,automationPatches}=interactionCommands.insertComponent(current,op,available);
-      if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
-      const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(String(op.newId)));
-      for(const item of added)put(item);
-      if(groupIds.length)setGroups({...current.flowGroups?.members,...groups});
-      patches.push(...automationPatches??[]);
-      results.push({index,op:name,name:op.name,id,newId:op.newId,linked:op.linked===true,mapping,groupIds,...(group?{group}:{}),x,y});
-      return;
+  }
+
+  function applyCopy(existing:GroupMembers,copy:string,plan:ReturnType<typeof import("./interaction-commands.ts").instantiateApp>){
+    const {objects:added,groups,mapping,automationPatches}=plan;
+    if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
+    const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
+    for(const item of added)put(item);
+    if(groupIds.length)setGroups({...existing,...groups});
+    patches.push(...automationPatches??[]);
+    return {mapping,groupIds,...(group?{group}:{})};
+  }
+
+  function planInsertComponent(op:OperationInput,index:number){
+    const tools=loadedCommands(),{current,available}=accessibleObjects();
+    const plan=tools.insertComponent(current,op,available);
+    const {id,x,y}=plan;
+    const report=applyCopy(current.flowGroups?.members??{},String(op.newId),plan);
+    results.push({index,op:"insertComponent",name:op.name,id,newId:op.newId,linked:op.linked===true,...report,x,y});
+  }
+
+  function planInstantiateApp(op:OperationInput,index:number){
+    const tools=loadedCommands();
+    let current=stagedDocument();
+    const hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
+    const id=string(op.id,"application ID"),copy=string(op.newId,"new application ID");
+    const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
+    if(!isId(id)||!Object.hasOwn(current.objects,id))reject("NOT_FOUND","Unknown application ID: "+id);
+    if(!available(id))reject("CONFLICT","Source application is locked or hidden");
+    newId(copy,"application",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(existing,key));
+    if((op.x===undefined)!==(op.y===undefined))reject("INVALID","Supply both x and y, or omit both for automatic placement");
+    if(op.avoid!==undefined&&typeof op.avoid!=="boolean")reject("INVALID","avoid must be boolean");
+    const auto=op.x===undefined;
+    if(auto&&op.avoid===false)reject("INVALID","Explicit x and y required for avoid:false");
+    if(!auto&&!op.avoid&&(op.direction!==undefined||op.gap!==undefined))reject("INVALID","Set avoid:true for gap or direction with explicit coordinates");
+    // Legacy callers requested a live link to a button. Promote on explicit
+    // opt-in so even old batches now get a durable board-owned definition.
+    if(op.linked===true&&!current.objects[id].interaction?.definition){
+      let n=1;
+      while(current.componentDefinitions?.["组件"+n])n++;
+      const changes=tools.defineComponent(current,id,"组件"+n,available,op.members);
+      applyChanges(changes);
+      current=stagedDocument();
     }
-    if(name==="instantiateApp"){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      let current=stagedDocument();
-      const hidden=editor.hiddenIdsFor(current),existing=current.flowGroups?.members??{};
-      const id=string(op.id,"application ID"),copy=string(op.newId,"new application ID");
-      const available=(key:string)=>!!objectById(current,key)&&!hidden.has(key)&&!editor.isLocked(key);
-      if(!isId(id)||!Object.hasOwn(current.objects,id))reject("NOT_FOUND","Unknown application ID: "+id);
-      if(!available(id))reject("CONFLICT","Source application is locked or hidden");
-      newId(copy,"application",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(existing,key));
-      if((op.x===undefined)!==(op.y===undefined))reject("INVALID","Supply both x and y, or omit both for automatic placement");
-      if(op.avoid!==undefined&&typeof op.avoid!=="boolean")reject("INVALID","avoid must be boolean");
-      const auto=op.x===undefined;
-      if(auto&&op.avoid===false)reject("INVALID","Explicit x and y required for avoid:false");
-      if(!auto&&!op.avoid&&(op.direction!==undefined||op.gap!==undefined))reject("INVALID","Set avoid:true for gap or direction with explicit coordinates");
-      // Legacy callers requested a live link to a button. Promote on explicit
-      // opt-in so even old batches now get a durable board-owned definition.
-      if(op.linked===true&&!current.objects[id].interaction?.definition){
-        let n=1;
-        while(current.componentDefinitions?.["组件"+n])n++;
-        const changes=interactionCommands.defineComponent(current,id,"组件"+n,available,op.members);
-        for(const change of changes)if(change.op==="putObject")put(change.value);else patches.push(change);
-        current=stagedDocument();
-      }
-      const position=auto||op.avoid?interactionCommands.placeApp(current,op,available):undefined;
-      const {objects:added,groups,mapping,automationPatches}=interactionCommands.instantiateApp(current,{...op,...position},available);
-      if((copiedObjects+=added.length)>1000)reject("TOO_LARGE","A batch supports up to 1000 copied application objects");
-      const groupIds=Object.keys(groups),group=groupIds.find(key=>groups[key].includes(copy));
-      for(const item of added)put(item);
-      if(groupIds.length)setGroups({...existing,...groups});
-      patches.push(...automationPatches??[]);
-      results.push({index,op:name,id,newId:copy,linked:op.linked===true,...(op.linked?{definition:current.objects[id].interaction?.definition}:{}),mapping,groupIds,...(group?{group}:{}),...position});
-      return;
+    const position=auto||op.avoid?tools.placeApp(current,op,available):undefined;
+    const report=applyCopy(existing,copy,tools.instantiateApp(current,{...op,...position},available));
+    results.push({index,op:"instantiateApp",id,newId:copy,linked:op.linked===true,
+      ...(op.linked?{definition:current.objects[id].interaction?.definition}:{}),...report,...position});
+  }
+
+  function planControl(name:InteractionName,op:OperationInput,index:number){
+    requireCurrentGroup(name,op);
+    const tools=loadedCommands();
+    if(name==="previewScript"&&Array.isArray(op.steps)&&(replaySteps+=op.steps.length)>128)
+      reject("TOO_LARGE","A batch supports up to 128 replay steps. Split the trials.");
+    const {current,available}=accessibleObjects();
+    if(name==="control")newId(string(op.id,"id"),"control",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
+    const result=tools.interactionOperation(current,op,put,available,
+      (prior,ops)=>planBoardOperations(editor,prior,ops,staged),tx=>dispatch(staged,tx).changeSet);
+    if(name==="previewScript"&&"frames" in result&&
+      (replayBytes+=new TextEncoder().encode(JSON.stringify(result.frames)).length)>512*1024)
+      reject("TOO_LARGE","Replay output exceeds 512 KiB. Reduce steps or watch fewer objects.");
+    results.push({index,op:name,...result});
+  }
+
+  function planInteraction(name:InteractionName,op:OperationInput,index:number){
+    switch(name){
+      case "setVariables": case "setProgram": case "setJSModule":
+      case "inspectAutomation": case "previewAutomation": case "runAutomation":
+        return planAutomation(name,op,index);
+      case "renameComponent": case "upgradePrograms": case "inspectProgram": case "inspectComponents":
+      case "setEvent": case "setParameters": case "defineComponent": case "updateComponent":
+      case "removeComponent": case "detachComponent":
+        return planComponent(name,op,index);
+      case "setModule": case "removeModule": case "inspectLibrary": case "layoutApps":
+      case "inspectApp": case "syncAppParameters": case "inspectAttachments": case "editAttachment":
+        return planLibrary(name,op,index);
+      case "insertComponent": return planInsertComponent(op,index);
+      case "instantiateApp": return planInstantiateApp(op,index);
+      default: return planControl(name,op,index);
     }
-    if(Object.hasOwn(interactionFields,name)||["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
-      const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
-      // Read-only trials may follow an instantiation before its group IDs are known.
-      if(group!==op.group&&!(name==="previewScript"&&op.group===undefined))
-        reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
-    }
-    if(Object.hasOwn(interactionFields,name)){
-      if(!interactionCommands)reject("INVALID","Interaction tools have not loaded");
-      if(name==="previewScript"&&Array.isArray(op.steps)&&(replaySteps+=op.steps.length)>128)
-        reject("TOO_LARGE","A batch supports up to 128 replay steps. Split the trials.");
-      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
-      if(name==="control")newId(string(op.id,"id"),"control",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
-      const result=interactionCommands.interactionOperation(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id),
-        (prior,ops)=>planBoardOperations(editor,prior,ops,staged),tx=>dispatch(staged,tx).changeSet);
-      if(name==="previewScript"&&"frames" in result&&
-        (replayBytes+=new TextEncoder().encode(JSON.stringify(result.frames)).length)>512*1024)
-        reject("TOO_LARGE","Replay output exceeds 512 KiB. Reduce steps or watch fewer objects.");
-      results.push({index,op:name as keyof typeof interactionFields,...result});
-      return;
-    }
-    if(name==="groupObjects"||name==="ungroup"||name==="transformGroup"){
-      const current=stagedDocument(),rows=current.flowGroups?.members??{},groupId=string(op.groupId,"group ID");
-      if(name==="groupObjects"){
-        newId(groupId,"group",key=>Object.hasOwn(rows,key)||!!objectById(current,key)||Object.hasOwn(current.assets,key));
-        if(!Array.isArray(op.members)||op.members.length<2||new Set(op.members).size!==op.members.length)
-          reject("INVALID","Expected at least two distinct sibling IDs");
-        const members=op.members.map(key=>string(key,"member ID")),parent=flowGroupOf(current,members[0]);
-        for(const key of members){
-          const item=objectById(current,key);
-          if(!item&&!Object.hasOwn(rows,key))reject("NOT_FOUND","Unknown object or subgroup: "+key);
-          if(item?.kind==="section"||item?.kind==="connector"&&(item.from.kind!=="free"||item.to.kind!=="free"))
-            reject("INVALID","Sections and bound lines cannot be explicit members");
-          if(flowGroupOf(current,key)!==parent)reject("CONFLICT","Group members must have the same direct parent");
-        }
-        setGroups(groupedMembers(current,groupId,members,parent));return;
-      }
-      if(!Object.hasOwn(rows,groupId))reject("NOT_FOUND","Unknown group: "+groupId);
-      if(name==="ungroup"){
-        setGroups(dissolvedMembers(current,[groupId]));return;
-      }
-      const {scale=1,degrees=0,dx=0,dy=0}=op,ids=groupUnit(current,groupId),hidden=editor.hiddenIdsFor(current);
-      const geometry=new GroupGeometry(current,ids);
-      if(typeof scale!=="number"||!Number.isFinite(scale)||scale<geometry.min||scale>geometry.max||
-        typeof degrees!=="number"||!Number.isFinite(degrees)||!Number.isSafeInteger(dx)||!Number.isSafeInteger(dy))
-        reject("INVALID","Invalid group scale, degrees or translation");
-      const rotation=degrees%360*Math.PI/180;
-      const affected=rotation||scale!==1?[...ids,...geometry.related]:ids;
-      if(editor.anyLocked(affected)||affected.some(id=>hidden.has(id)))reject("CONFLICT","Group or related line is locked or hidden");
-      const delta={x:dx as number,y:dy as number};
-      let changed;
-      if(rotation||scale!==1){
-        const box=new SceneProjection(current).selectedBounds(ids);
-        if(!box)reject("CONFLICT","Group has no measurable bounds");
-        const pivot={x:(box.min.x+box.max.x)/2,y:(box.min.y+box.max.y)/2};
-        changed=geometry.apply(similarity({x:pivot.x+delta.x,y:pivot.y+delta.y},rotation,scale,pivot));
-        if(!changed)reject("CONFLICT","Group geometry cannot be transformed");
-      }else changed=moveObjects(planMove(current,ids),delta);
-      for(const item of changed.values())put(item);
-      results.push({index,op:name,groupId,changedIds:[...changed.keys()]});return;
-    }
-    if(name==="setLocked"||name==="setGroupLocked"){
-      if(operationCount!==1||typeof op.locked!=="boolean")reject("INVALID","Submit "+name+" alone with a boolean locked");
-      const group=name==="setGroupLocked"?string(op.groupId,"group ID"):undefined;
-      if(group!==undefined&&!Object.hasOwn(doc.flowGroups?.members??{},group))reject("NOT_FOUND","Unknown group: "+group);
-      const ids=group===undefined?selectedObjectIds(doc,op).ids:groupUnit(doc,group),next=new Set(doc.layerLocks?.ids);
-      for(const id of ids)if(op.locked)next.add(id);else next.delete(id);
-      patches.push({op:"setLocks",ids:[...next]});return;
-    }
+  }
+
+  function planGroup(name:"groupObjects"|"ungroup"|"transformGroup",op:OperationInput,index:number){
+    const current=stagedDocument(),rows=current.flowGroups?.members??{},groupId=string(op.groupId,"group ID");
+    if(name==="groupObjects")return setGroups(planNewGroup(current,rows,groupId,op));
+    if(!Object.hasOwn(rows,groupId))reject("NOT_FOUND","Unknown group: "+groupId);
+    if(name==="ungroup")return setGroups(dissolvedMembers(current,[groupId]));
+    const changed=planGroupTransform(editor,current,groupId,op);
+    for(const item of changed.values())put(item);
+    results.push({index,op:name,groupId,changedIds:[...changed.keys()]});
+  }
+
+  function planLocks(name:"setLocked"|"setGroupLocked",op:OperationInput){
+    if(operationCount!==1||typeof op.locked!=="boolean")reject("INVALID","Submit "+name+" alone with a boolean locked");
+    const group=name==="setGroupLocked"?string(op.groupId,"group ID"):undefined;
+    if(group!==undefined&&!Object.hasOwn(doc.flowGroups?.members??{},group))reject("NOT_FOUND","Unknown group: "+group);
+    const ids=group===undefined?selectedObjectIds(doc,op).ids:groupUnit(doc,group),next=new Set(doc.layerLocks?.ids);
+    for(const id of ids)if(op.locked)next.add(id);else next.delete(id);
+    patches.push({op:"setLocks",ids:[...next]});
+  }
+
+  function planInsert(name:"table"|"card"|"flowchart"|"mindmap",op:OperationInput,index:number){
     if(name==="table"){
       const id=newId(string(op.id,"table ID"),"table",occupiedBoardId);
       const table=reportTable(id,op);
@@ -697,22 +837,9 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       return;
     }
     if(name==="card"){
-      const {kind,x,y,width,fill,text}=op;
-      if(kind!=="sticky"&&kind!=="markdown"&&kind!=="calculator"&&kind!=="todo")reject("INVALID","Expected card kind sticky, markdown, calculator or todo");
-      const title=op.title;
-      if(title!==undefined&&(kind!=="calculator"&&kind!=="todo"||typeof title!=="string"||title.length>MAX_CARD_TITLE||/[\r\n]/.test(title)))
-        reject("INVALID","Expected a single-line card title up to "+MAX_CARD_TITLE+" characters");
-      if(typeof text!=="string"||!Number.isSafeInteger(x)||!Number.isSafeInteger(y))reject("INVALID","Expected card text and integer x and y");
-      if(width!==undefined&&(typeof width!=="number"||!Number.isSafeInteger(width)||width<minimumCardWidth(kind)))
-        reject("INVALID","Minimum card width is "+minimumCardWidth(kind));
-      if(fill!==undefined&&(typeof fill!=="string"||!(/^#[0-9a-f]{6}$/i.test(fill)||kind==="sticky"&&fill==="transparent")))
-        reject("INVALID","Expected #RRGGBB or transparent for a sticky");
-      const id=newId(string(op.id,"card ID"),"card",occupiedBoardId);
-      const base=newCard(kind,{x:x as number,y:y as number},text,fill,width);
-      if(kind==="todo"&&!todosFit(base.label))reject("INVALID","Todo list exceeds 12000 characters");
-      const card={...base,id,content:typeof title==="string"?{...base.content,title}:base.content};
+      const card=planCard(op,occupiedBoardId);
       put(card);
-      results.push({index,op:name,id,width:card.width,height:card.height});
+      results.push({index,op:name,id:card.id,width:card.width,height:card.height});
       return;
     }
     if(name==="flowchart"){
@@ -720,87 +847,48 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       for(const generated of plan.operations)planOperation(generated,index);
       results.push({index,op:name,...plan.report});return;
     }
-    if(name==="mindmap"){
-      const current=stagedDocument();
-      const id=newId(op.id,"map",key=>Object.hasOwn(current.objects,key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
-      if(!Number.isSafeInteger(op.x)||!Number.isSafeInteger(op.y))reject("INVALID","Expected integer world coordinates x and y");
-      const rootId=newId(op.rootId,"topic",()=>false);
-      let map=newMindDraft(editor,{x:op.x as number,y:op.y as number},id,rootId).map;
-      if(op.layout!==undefined)map=withMindLayout(map,op.layout)??reject("INVALID","Unknown mind map layout");
-      if(op.density!==undefined)map=withMindDensity(map,op.density)??reject("INVALID","Expected compact, default or loose density on a directional mind map");
-      const markdown=string(op.markdown,"Markdown outline");
-      if(markdown.length>100000)reject("TOO_LARGE","Markdown exceeds 100000 characters");
-      const imported=withTopicRows(map,markdownOutline(markdown));
-      if(!imported)reject("INVALID","Markdown contains no topics");
-      put(imported);results.push({index,op:name,id,rootId,...(op.density===undefined?{}:{density:mindDensity(imported)})});return;
+    const map=planMindMap(editor,stagedDocument(),op);
+    put(map);
+    results.push({index,op:name,id:map.id,rootId:map.rootId,...(op.density===undefined?{}:{density:mindDensity(map)})});
+  }
+
+  function addAsset(name:"addImage"|"addAttachment",op:OperationInput,index:number,value:OperationInput){
+    const assetId = string(op.assetId, "assetId"), local = assetFiles?.get(index);
+    const image=name==="addImage",limit=image?Math.min(remainingBytes,MAX_IMAGE_BYTES):remainingBytes;
+    if (value.assetId!==assetId||(image?value.kind!=="image"&&value.kind!=="shape":value.kind!=="attachment"||!validAttachmentName(value.name)))
+      reject("INVALID","Expected a matching assetId and "+(image?"image or shape":"attachment with a valid filename"));
+    if(Object.hasOwn(doc.assets,assetId)||assets.some(item=>item.meta.id===assetId))reject("CONFLICT","Asset already exists: "+assetId);
+    const data=local!==undefined?"":op.base64;
+    if(typeof data!=="string"||data.length>Math.ceil(limit/3)*4)reject("INVALID","Invalid or oversized Base64 asset");
+    const bytes=local??(typeof Uint8Array.fromBase64==="function"?Uint8Array.fromBase64(data):Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
+    if(bytes.length>limit)reject("TOO_LARGE","Asset exceeds the image or batch limit");
+    remainingBytes-=bytes.length;
+    let meta:AssetPayload["meta"];
+    if(image){
+      const {width,height,mime}=inspectImage(bytes);
+      meta={id:assetId,pixelWidth:width,pixelHeight:height,mime};
+    }else{
+      meta={id:assetId,mime:FILE_ASSET_MIME,byteLength:bytes.length};
+      value={...fileFrame(value.name as string,bytes.length),...value};
     }
-    if (Object.hasOwn(structureFields,name)) {
-      const opName=name as StructureOperation,current=stagedDocument();
-      const result=planStructure(editor,current,opName,op,put,next=>
-        applyEndpointPatches(removedTopicEndpointPatches(current,next,detachEdgesOnRemove&&editor.deleteConnectedLines)));
-      results.push({index,op:opName,...result});
-      return;
-    }
-    if (name === "arrange") {
-      const {plan,result}=planIdArrangement(editor,stagedDocument(),op);
-      if(plan.kind==="order")patches.push({op:"setOrder",ids:plan.order});
-      if(plan.kind==="move")for(const item of plan.objects.values())put(item);
-      results.push({index,op:name,...result});
-      return;
-    }
-    if (name === "layoutFlow") {
-      for (const node of planSelectedFlow(editor,stagedDocument(),op)) put(node);
-      return;
-    }
-    if (name === "moveTopic") {
-      const map = objectById(stagedDocument(),string(op.id,"map ID"));
-      const topicId = string(op.topicId,"topicId"), target = string(op.targetId,"targetId");
-      if (map?.kind !== "mindmap" || !Object.hasOwn(map.topics,topicId) || !Object.hasOwn(map.topics,target))
-        reject("NOT_FOUND","Both topic IDs must exist in the specified mind map");
-      const {place,side} = op;
-      if (place !== "child" && place !== "before" && place !== "after") reject("INVALID","Expected place child, before or after");
-      if (side !== undefined && side !== "left" && side !== "right") reject("INVALID","Expected side left or right");
-      const next = planTopicMove(map,topicId,{target,place,side});
-      if (!next) reject("INVALID","Cannot move the root, target itself or its descendants, or place a sibling of the root");
-      if (next !== map) put(next);
-      return;
-    }
-    if (name === "create" || name === "addImage" || name === "addAttachment") {
-      let value = record(op.value);
-      if(value.kind==="mindmap")checkMapLayouts(value);
-      if(Object.hasOwn(value,"taskLinks"))reject("INVALID","Use taskLink to link native tasks");
-      if(Object.hasOwn(value,"interaction"))reject("INVALID","Create standalone controls using control and bind tables with mapRecords");
-      const id = string(value.id, "object ID");
-      if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
-      if (name !== "create") {
-        const assetId = string(op.assetId, "assetId"), local = assetFiles?.get(index);
-        const image=name==="addImage",limit=image?Math.min(remainingBytes,MAX_IMAGE_BYTES):remainingBytes;
-        if (value.assetId!==assetId||(image?value.kind!=="image"&&value.kind!=="shape":value.kind!=="attachment"||!validAttachmentName(value.name)))
-          reject("INVALID","Expected a matching assetId and "+(image?"image or shape":"attachment with a valid filename"));
-        if(Object.hasOwn(doc.assets,assetId)||assets.some(item=>item.meta.id===assetId))reject("CONFLICT","Asset already exists: "+assetId);
-        const data=local!==undefined?"":op.base64;
-        if(typeof data!=="string"||data.length>Math.ceil(limit/3)*4)reject("INVALID","Invalid or oversized Base64 asset");
-        const bytes=local??(typeof Uint8Array.fromBase64==="function"?Uint8Array.fromBase64(data):Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
-        if(bytes.length>limit)reject("TOO_LARGE","Asset exceeds the image or batch limit");
-        remainingBytes-=bytes.length;
-        let meta:AssetPayload["meta"];
-        if(image){
-          const {width,height,mime}=inspectImage(bytes);
-          meta={id:assetId,pixelWidth:width,pixelHeight:height,mime};
-        }else{
-          meta={id:assetId,mime:FILE_ASSET_MIME,byteLength:bytes.length};
-          value={...fileFrame(value.name as string,bytes.length),...value};
-        }
-        assets.push({meta,bytes});patches.push({op:"putAsset",value:meta});
-      }
-      put(value as BoardObject); return;
-    }
-    if (name === "order") {
-      if (!Array.isArray(op.ids)) reject("INVALID", "Expected order.ids");
-      patches.push({op:"setOrder", ids:op.ids}); return;
-    }
-    if (name === "groups") { setGroups(record(op.members) as GroupMembers);return; }
-    if (name === "theme") { patches.push({op:"setTheme", theme:string(op.theme,"theme")}); return; }
+    assets.push({meta,bytes});patches.push({op:"putAsset",value:meta});
+    return value;
+  }
+
+  function planCreate(name:"create"|"addImage"|"addAttachment",op:OperationInput,index:number){
+    let value = record(op.value);
+    if(value.kind==="mindmap")checkMapLayouts(value);
+    if(Object.hasOwn(value,"taskLinks"))reject("INVALID","Use taskLink to link native tasks");
+    if(Object.hasOwn(value,"interaction"))reject("INVALID","Create standalone controls using control and bind tables with mapRecords");
+    const id = string(value.id, "object ID");
+    if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
+    if(name!=="create")value=addAsset(name,op,index,value);
+    put(value as BoardObject);
+  }
+
+  function planEdit(name:"moveTopic"|"remove"|"fitTableRows"|"cell"|"topic"|"update",op:OperationInput,index:number){
+    requireCurrentGroup(name,op);
+    if(name==="moveTopic")return planMoveTopic(stagedDocument(),op,put);
     const id = string(op.id, "object ID"), current = objects.get(id);
     if (!current) reject("NOT_FOUND", "Unknown object: " + id);
     if(editor.isLocked(id)||editor.isHidden(id))reject("CONFLICT","The target is locked or hidden: "+id);
@@ -829,36 +917,47 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(next!==current)put(next);
       return;
     }
-    const fields = record(op.fields);
-    if(Object.hasOwn(fields,"taskLinks"))reject("INVALID","Use taskLink to change native task bindings");
-    if(Object.hasOwn(fields,"interaction"))reject("INVALID","Configure an existing control using configureInteraction or configureScript");
-    if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
-    if (name === "topic") {
-      const topicId = string(op.topicId, "topicId");
-      if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
-      checkBranchLayout(fields.branchStructure);
-      const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
-      if(fields.date===null){
-        delete topic.date;
-        if(fields.endDate===undefined)delete topic.endDate;
-      }
-      if(fields.endDate===null)delete topic.endDate;
-      if(fields.task===null)delete topic.task;
-      if(fields.note===null)delete topic.note;
-      put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
-    } else {
-      if(current.kind==="calendar"&&Object.hasOwn(fields,"holidays")){
-        const {holidays,...other}=fields;
-        const calendar=editHolidays(current,record(holidays));
-        put({...calendar,...other} as BoardObject);
-        return;
-      }
-      if(current.kind==="mindmap")checkMapLayouts(fields);
-      const next={...current,...fields};
-      if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
-      put(next as BoardObject);
-    }
+    planUpdate(current,name,op,put);
   }
+
+  function planOperation(raw:unknown,index:number):void {
+    const op=record(raw),name=string(op.op,"op");
+    if(!hasOperation(operationFields,name))reject("INVALID","Unknown operation: " + name);
+    keys(op, ["op", ...operationFields[name]]);
+    if(!editor.programmingEnabled)checkProgrammingDisabled(name,op);
+    if(hasOperation(interactionFields,name))return planInteraction(name,op,index);
+    if(hasOperation(structureFields,name)){
+      requireCurrentGroup(name,op);
+      const current=stagedDocument();
+      const result=planStructure(editor,current,name,op,put,next=>
+        applyEndpointPatches(removedTopicEndpointPatches(current,next,detachEdgesOnRemove&&editor.deleteConnectedLines)));
+      results.push({index,op:name,...result});
+      return;
+    }
+    if(name==="groupObjects"||name==="ungroup"||name==="transformGroup")return planGroup(name,op,index);
+    if(name==="setLocked"||name==="setGroupLocked")return planLocks(name,op);
+    if(name==="table"||name==="card"||name==="flowchart"||name==="mindmap")return planInsert(name,op,index);
+    if(name==="create"||name==="addImage"||name==="addAttachment")return planCreate(name,op,index);
+    if (name === "arrange") {
+      const {plan,result}=planIdArrangement(editor,stagedDocument(),op);
+      if(plan.kind==="order")patches.push({op:"setOrder",ids:plan.order});
+      if(plan.kind==="move")for(const item of plan.objects.values())put(item);
+      results.push({index,op:name,...result});
+      return;
+    }
+    if (name === "layoutFlow") {
+      for (const node of planSelectedFlow(editor,stagedDocument(),op)) put(node);
+      return;
+    }
+    if (name === "order") {
+      if (!Array.isArray(op.ids)) reject("INVALID", "Expected order.ids");
+      patches.push({op:"setOrder", ids:op.ids}); return;
+    }
+    if (name === "groups") { setGroups(record(op.members) as GroupMembers);return; }
+    if (name === "theme") { patches.push({op:"setTheme", theme:string(op.theme,"theme")}); return; }
+    planEdit(name,op,index);
+  }
+
   for(const [index,raw] of input.entries()){
     try{
       planOperation(raw,index);

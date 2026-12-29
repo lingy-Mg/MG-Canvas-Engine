@@ -1,5 +1,5 @@
 import {isId} from "./id.ts";
-import type {BoardDocument} from "./document.ts";
+import type {BoardDocument,GroupMembers} from "./document.ts";
 import type {Patch} from "./history.ts";
 
 /** Persisted configuration only. No execution contexts, caches or runtime handles. */
@@ -81,6 +81,10 @@ export function validAutomation(doc:BoardDocument){
   if(!record(a)||!only(a,["nodes","globals","program","modules","origin"])||
     "origin" in a&&!isId(a.origin)||"nodes" in a&&!record(a.nodes)||"globals" in a&&!validValues(a.globals)||
     "program" in a&&!validProgram(a.program)||"modules" in a&&!modules(a.modules))return false;
+  return validScopes(doc,a);
+}
+
+function validScopes(doc:BoardDocument,a:Automation){
   const parents=new Map<string,string>();
   for(const [id,node] of Object.entries(a.nodes??{})){
     if(!isId(id)||!validNode(node))return false;
@@ -113,15 +117,18 @@ export function automationNode(doc:BoardDocument,id:string|null):AutomationNode{
   return {...(a?.globals?{data:a.globals}:{}),...(a?.program?{program:a.program}:{}),...(a?.modules?{modules:a.modules}:{})};
 }
 
-/** data and defaults merge by key. Supplying null explicitly clears a field.
- * A reset starts from the owner's defaults, replacing them if provided. Empty program/binding values are
- * removed rather than persisted as null. */
-export function automationPatches(doc:BoardDocument,id:string|null,changes:AutomationChange):Patch[]{
+function checkChange(doc:BoardDocument,id:string|null,changes:AutomationChange){
   if(id!==null&&(!isId(id)||!targetExists(doc,id)))throw new Error("找不到变量所属的对象或分组");
   if(!record(changes)||!only(changes,["data","defaults","program","bindings","modules","reset"])||
     changes.reset!==undefined&&typeof changes.reset!=="boolean")throw new Error("变量更新参数无效");
   if(id===null&&("defaults" in changes||"bindings" in changes)||id!==null&&"modules" in changes)
     throw new Error("共享模块属于画板，默认值与属性绑定属于对象或分组");
+}
+/** data and defaults merge by key. Supplying null explicitly clears a field.
+ * A reset starts from the owner's defaults, replacing them if provided. Empty program/binding values are
+ * removed rather than persisted as null. */
+export function automationPatches(doc:BoardDocument,id:string|null,changes:AutomationChange):Patch[]{
+  checkChange(doc,id,changes);
   const prior=automationNode(doc,id),next={...prior};
   if(changes.defaults!==undefined){
     if(changes.defaults===null)delete next.defaults;
@@ -141,6 +148,70 @@ export function automationPatches(doc:BoardDocument,id:string|null,changes:Autom
   if(changes.modules===null)delete next.modules;else if(changes.modules!==undefined)next.modules=changes.modules;
   if(!validNode(next,id===null))throw new Error("程序、变量、模块或绑定无效");
   return [{op:"setAutomation",id,value:Object.keys(next).length?next:null}];
+}
+
+type Nodes=Record<string,AutomationNode>;
+type BoardProgram={program?:Program};
+
+function retainGroups(oldGroups:GroupMembers,nodes:Nodes,top:BoardProgram,removed:Set<string>,real:(id:string)=>boolean){
+  const parents=new Map<string,string>(),needed=new Set<string>();
+  for(const [id,row] of Object.entries(oldGroups))for(const child of row)parents.set(child,id);
+  const note=(id:string|null)=>{
+    for(let key=id;key&&!needed.has(key);key=parents.get(key)??null)needed.add(key);
+  };
+  for(const [id,node] of Object.entries(nodes)){
+    note(id);
+    for(const ref of Object.values(node.program?.refs??{}))note(ref);
+    for(const binding of Object.values(node.bindings??{}))note(binding.owner);
+  }
+  for(const ref of Object.values(top.program?.refs??{}))note(ref);
+  const retained=new Map<string,string>();
+  for(const [owner,node] of Object.entries(nodes))for(const child of node.members??[])retained.set(child,owner);
+  for(const [id,children] of Object.entries(oldGroups)){
+    if(real(id))continue;
+    if(!needed.has(id)){removed.add(id);continue;}
+    const scope=parents.get(id),members=new Set<string>();
+    for(const child of children){
+      const logical=retained.get(child);
+      if(!logical)members.add(child);
+      else if(nodes[logical]?.scope===id)members.add(logical);
+    }
+    if(!members.size){removed.add(id);continue;}
+    nodes[id]=Object.freeze({...nodes[id],members:Object.freeze([...members]),...(scope?{scope}:{})});
+  }
+}
+
+function removeScopes(nodes:Nodes,top:BoardProgram,removed:Set<string>){
+  for(const id of removed)delete nodes[id];
+  let pruned=true;
+  while(pruned){
+    pruned=false;
+    for(const [id,node] of Object.entries(nodes)){
+      if(!node.members)continue;
+      const members=node.members.filter(key=>!removed.has(key));
+      if(!members.length){
+        delete nodes[id];removed.add(id);pruned=true;
+      }else if(members.length!==node.members.length)nodes[id]=Object.freeze({...node,members:Object.freeze(members)});
+    }
+  }
+  const unlink=(p:Program):Program=>{
+    const old=p.refs;
+    if(!old||!Object.values(old).some(id=>id&&removed.has(id)))return p;
+    const refs=Object.fromEntries(Object.entries(old).map(([k,v])=>[k,v&&removed.has(v)?null:v]));
+    return Object.freeze({...p,refs:Object.freeze(refs)});
+  };
+  if(top.program)top.program=unlink(top.program);
+  for(const [id,node] of Object.entries(nodes)){
+    const p=node.program&&unlink(node.program);
+    const next={...node};
+    if(p)next.program=p;
+    if(node.scope&&removed.has(node.scope))delete next.scope;
+    if(node.bindings&&Object.values(node.bindings).some(b=>b.owner&&removed.has(b.owner))){
+      next.bindings=Object.freeze(Object.fromEntries(Object.entries(node.bindings).map(([k,b])=>
+        [k,b.owner&&removed.has(b.owner)?Object.freeze({...b,owner:""}):b])));
+    }
+    if(next.scope!==node.scope||next.bindings!==node.bindings||p!==node.program)nodes[id]=Object.freeze(next);
+  }
 }
 
 /** Apply all program edits against the final set of objects/groups. An ungroup
@@ -165,64 +236,9 @@ export function maintainAutomation(before:BoardDocument,after:BoardDocument,chan
   const real=(id:string)=>Object.hasOwn(after.objects,id)||Object.hasOwn(after.flowGroups?.members??{},id);
   if(before.order!==after.order)for(const id of before.order)if(!real(id))removed.add(id);
   if(before.flowGroups?.members!==after.flowGroups?.members&&before.flowGroups){
-    const oldGroups=before.flowGroups.members,parents=new Map<string,string>(),needed=new Set<string>();
-    for(const [id,row] of Object.entries(oldGroups))for(const child of row)parents.set(child,id);
-    const note=(id:string|null)=>{
-      for(let key=id;key&&!needed.has(key);key=parents.get(key)??null)needed.add(key);
-    };
-    for(const [id,node] of Object.entries(nodes)){
-      note(id);
-      for(const ref of Object.values(node.program?.refs??{}))note(ref);
-      for(const binding of Object.values(node.bindings??{}))note(binding.owner);
-    }
-    for(const ref of Object.values(top.program?.refs??{}))note(ref);
-    const retained=new Map<string,string>();
-    for(const [owner,node] of Object.entries(nodes))for(const child of node.members??[])retained.set(child,owner);
-    for(const [id,children] of Object.entries(oldGroups)){
-      if(real(id))continue;
-      if(!needed.has(id)){removed.add(id);continue;}
-      const scope=parents.get(id),members=new Set<string>();
-      for(const child of children){
-        const logical=retained.get(child);
-        if(!logical)members.add(child);
-        else if(nodes[logical]?.scope===id)members.add(logical);
-      }
-      if(!members.size){removed.add(id);continue;}
-      nodes[id]=Object.freeze({...nodes[id],members:Object.freeze([...members]),...(scope?{scope}:{})});
-    }
+    retainGroups(before.flowGroups.members,nodes,top,removed,real);
   }
-  if(removed.size){
-    for(const id of removed)delete nodes[id];
-    let pruned=true;
-    while(pruned){
-      pruned=false;
-      for(const [id,node] of Object.entries(nodes)){
-        if(!node.members)continue;
-        const members=node.members.filter(key=>!removed.has(key));
-        if(!members.length){
-          delete nodes[id];removed.add(id);pruned=true;
-        }else if(members.length!==node.members.length)nodes[id]=Object.freeze({...node,members:Object.freeze(members)});
-      }
-    }
-    const unlink=(p:Program):Program=>{
-      const old=p.refs;
-      if(!old||!Object.values(old).some(id=>id&&removed.has(id)))return p;
-      const refs=Object.fromEntries(Object.entries(old).map(([k,v])=>[k,v&&removed.has(v)?null:v]));
-      return Object.freeze({...p,refs:Object.freeze(refs)});
-    };
-    if(top.program)top.program=unlink(top.program);
-    for(const [id,node] of Object.entries(nodes)){
-      const p=node.program&&unlink(node.program);
-      const next={...node};
-      if(p)next.program=p;
-      if(node.scope&&removed.has(node.scope))delete next.scope;
-      if(node.bindings&&Object.values(node.bindings).some(b=>b.owner&&removed.has(b.owner))){
-        next.bindings=Object.freeze(Object.fromEntries(Object.entries(node.bindings).map(([k,b])=>
-          [k,b.owner&&removed.has(b.owner)?Object.freeze({...b,owner:""}):b])));
-      }
-      if(next.scope!==node.scope||next.bindings!==node.bindings||p!==node.program)nodes[id]=Object.freeze(next);
-    }
-  }
+  if(removed.size)removeScopes(nodes,top,removed);
   const a={...top,...(Object.keys(nodes).length?{nodes:Object.freeze(nodes)}:{})};
   if(!Object.keys(a).length){const {automation,...rest}=after;return rest;}
   return {...after,automation:Object.freeze(a)};

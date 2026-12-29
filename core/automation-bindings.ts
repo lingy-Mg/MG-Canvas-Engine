@@ -1,6 +1,6 @@
 import type {BoardDocument,BoardObject} from "./document.ts";
 import {objectFields,setFields} from "./automation-fields.ts";
-import {automationNode,automationPatches,type AutomationPatch,type Variable} from "./automation.ts";
+import {automationNode,automationPatches,type AutomationNode,type AutomationPatch,type Variable} from "./automation.ts";
 import type {Patch,Transaction} from "./history.ts";
 
 type Owner=string|null;
@@ -21,13 +21,7 @@ export function bindingValue(value:unknown,prior:Variable|undefined):Variable{
   throw Error("绑定的属性值不可用");
 }
 
-/** A manual object edit participates in exactly one propagation pass. Never
- * call dispatch recursively. Explicit program writes have already propagated
- * their own variables and take precedence. Return the original fast-path
- * transaction unless a bound field actually changed. */
-export function syncManualBindings(doc:BoardDocument,tx:Transaction):Transaction{
-  const nodes=doc.automation?.nodes;
-  if(!nodes||!tx.patches.some(p=>p.op==="putObject"&&nodes[p.value?.id]?.bindings))return tx;
+function manualEdits(doc:BoardDocument,tx:Transaction,nodes:Readonly<Record<string,AutomationNode>>){
   const edits=new Map<string,BoardObject>(),removed=new Set<string>(),explicit=new Map<Owner,AutomationPatch>();
   for(const p of tx.patches){
     if(p.op==="putObject")edits.set(p.value.id,p.value);
@@ -50,6 +44,17 @@ export function syncManualBindings(doc:BoardDocument,tx:Transaction):Transaction
       if(update!==old){data[key]=update;changes.set(owner,data);}
     }
   }
+  return {changes,edits,removed,explicit};
+}
+
+/** A manual object edit participates in exactly one propagation pass. Never
+ * call dispatch recursively. Explicit program writes have already propagated
+ * their own variables and take precedence. Return the original fast-path
+ * transaction unless a bound field actually changed. */
+export function syncManualBindings(doc:BoardDocument,tx:Transaction):Transaction{
+  const nodes=doc.automation?.nodes;
+  if(!nodes||!tx.patches.some(p=>p.op==="putObject"&&nodes[p.value?.id]?.bindings))return tx;
+  const {changes,edits,removed,explicit}=manualEdits(doc,tx,nodes);
   if(!changes.size)return tx;
   const patches:Patch[]=[...tx.patches];
   for(const [id,data] of changes)patches.push(...automationPatches(doc,id,{data}));

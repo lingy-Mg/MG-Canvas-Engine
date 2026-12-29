@@ -21,6 +21,16 @@ export function memberOf(o:BoardObject,key:string){
 export const samePoint=(a:TaskPoint,b:TaskPoint)=>a.id===b.id&&a.key===b.key;
 export const taskFields=["text","progress","date","endDate","owner"] as const;
 
+function validLocalTask(row:TaskMember,calendar:boolean){
+  if(Object.keys(row).some(k=>!["key","group","text","date","endDate","progress","owner"].includes(k))||
+    !validDateRange(row.date,row.endDate)||"date" in row&&!row.date||"endDate" in row&&!row.endDate||
+    "owner" in row&&(typeof row.owner!=="string"||row.owner.length>64||!row.owner.trim()||/[\n\r\t]/.test(row.owner))||
+    typeof row.progress!=="number"||!Number.isInteger(row.progress)||row.progress<0||row.progress>100)return false;
+  if(calendar){
+    if(!row.date||typeof row.text!=="string"||!row.text.trim()||row.text.length>2000)return false;
+  }else if(row.key!==flowKey||"text" in row)return false;
+  return true;
+}
 export function validTaskMembers(o:BoardObject){
   const list=o.taskLinks;
   if(!taskHost(o)||!Array.isArray(list)||!list.length||list.length>10000)return false;
@@ -34,15 +44,7 @@ export function validTaskMembers(o:BoardObject){
     }
     if(o.kind==="mindmap"||o.kind==="gantt"){
       if(!row.group||Object.keys(row).some(k=>k!=="key"&&k!=="group"))return false;
-    }else{
-      if(Object.keys(row).some(k=>!["key","group","text","date","endDate","progress","owner"].includes(k))||
-        !validDateRange(row.date,row.endDate)||"date" in row&&!row.date||"endDate" in row&&!row.endDate||
-        "owner" in row&&(typeof row.owner!=="string"||row.owner.length>64||!row.owner.trim()||/[\n\r\t]/.test(row.owner))||
-        !Number.isInteger(row.progress)||row.progress<0||row.progress>100)return false;
-      if(o.kind==="calendar"){
-        if(!row.date||typeof row.text!=="string"||!row.text.trim()||row.text.length>2000)return false;
-      }else if(row.key!==flowKey||"text" in row)return false;
-    }
+    }else if(!validLocalTask(row,o.kind==="calendar"))return false;
   }
   return true;
 }
@@ -157,8 +159,7 @@ function reader(o:BoardObject){
 }
 type Reader=ReturnType<typeof reader>;
 
-/** Multiple peers may write the same host. Read one snapshot and copy its rows only once. */
-function writeValues(o:BoardObject,changes:Map<string,TaskValue>,source:Reader):BoardObject{
+function filterTaskChanges(o:BoardObject,changes:Map<string,TaskValue>,source:Reader){
   for(const [key,value] of changes){
     const old=source.value(key),{text,progress}=value;
     if(!old)throw new Error("任务已经移除");
@@ -167,6 +168,10 @@ function writeValues(o:BoardObject,changes:Map<string,TaskValue>,source:Reader):
     if(o.kind==="calendar"&&!value.date)throw new Error("已绑定日历，请保留开始日期或先解除绑定");
     if(taskFields.every(field=>old[field]===value[field]))changes.delete(key);
   }
+}
+/** Multiple peers may write the same host. Read one snapshot and copy its rows only once. */
+function writeValues(o:BoardObject,changes:Map<string,TaskValue>,source:Reader):BoardObject{
+  filterTaskChanges(o,changes,source);
   if(!changes.size)return o;
   if(o.kind==="mindmap"||o.kind==="gantt"){
     const {children,positions,progress}=source.tree!;

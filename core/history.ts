@@ -168,63 +168,76 @@ function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObjec
   return Object.freeze({...freezeData(structuredClone(fields)),cells:rows});
 }
 
-export function dispatch(state: History, transaction: Transaction, syncBindings=true): HistoryResult {
-  if (!transaction.patches.length) return { state, changeSet: unchanged };
-  if(syncBindings&&state.doc.automation?.nodes){
-    try{transaction=syncManualBindings(state.doc,transaction);}
-    catch(err){throw new DocumentValidationError([{path:"automation",message:err instanceof Error?err.message:"属性绑定无效"}]);}
-  }
-  const only=transaction.patches.length===1&&transaction.patches[0];
-  if(only&&only.op==="setTheme"){
+function recordChange(state:History,label:string,next:BoardDocument,changeSet:ChangeSet,geometry=false):HistoryResult{
+  const past=appendCapped(state.past,frame(label,state.doc,changeSet,geometry));
+  return {state:asState(next,state.revision+1,past,[]),changeSet};
+}
+
+function orderDispatch(state:History,label:string,ids:readonly Id[]):HistoryResult|undefined{
+  // A permutation cannot change object, binding or asset validity. Own the
+  // array and leave malformed input to the full validator for diagnostics.
+  const order=[...ids],prior=state.doc.order;
+  if(order.length!==prior.length)return;
+  if(order.every((id,i)=>prior[i]===id))return {state,changeSet:unchanged};
+  const unique=new Set(order);
+  if(unique.size!==prior.length||!prior.every(id=>unique.has(id)))return;
+  const next=Object.freeze(maintainScriptObjects(state.doc,{...state.doc,order:Object.freeze(order)},new Map()));
+  checkedDocuments.set(next,"published");
+  const changeSet=Object.freeze({...unchanged,orderChanged:true,
+    ...(next.scriptObjects!==state.doc.scriptObjects?{scriptObjectsChanged:true}:{})});
+  return recordChange(state,label,next,changeSet);
+}
+
+function metadataDispatch(state:History,label:string,only:Patch):HistoryResult|undefined{
+  if(only.op==="setTheme"){
     const next=validatedTheme(state.doc,only.theme);
     if(next===state.doc)return {state,changeSet:unchanged};
     if(next){
       const changeSet=Object.freeze({...unchanged,themeChanged:true});
-      const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
-      return {state:asState(next,state.revision+1,past,[]),changeSet};
+      return recordChange(state,label,next,changeSet);
     }
   }
-  if(only&&only.op==="setScriptName"&&isValidatedHistoryDocument(state.doc)){
+  if(only.op==="setScriptName"&&isValidatedHistoryDocument(state.doc)){
     const doc=state.doc;
     if((doc.scriptObjects?.names?.[only.key]??"")===only.name)return {state,changeSet:unchanged};
     const next=Object.freeze(maintainScriptObjects(doc,doc,new Map([[only.key,only.name]])));
     checkedDocuments.set(next,"published");
     reuseConnections(doc,next);reuseGroupIndex(doc,next);
     const changeSet=freezeData({...unchanged,updated:[only.key.split("/",1)[0]],scriptObjectsChanged:true});
-    const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
-    return {state:asState(next,state.revision+1,past,[]),changeSet};
+    return recordChange(state,label,next,changeSet);
   }
-  if(only&&only.op==="setOrder"&&isValidatedHistoryDocument(state.doc)&&Array.isArray(only.ids)){
-    // A permutation cannot change object, binding or asset validity. Own the
-    // array and leave malformed input to the full validator for diagnostics.
-    const order=[...only.ids],prior=state.doc.order;
-    if(order.length===prior.length){
-      if(order.every((id,i)=>prior[i]===id))return {state,changeSet:unchanged};
-      const ids=new Set(order);
-      if(ids.size===prior.length&&prior.every(id=>ids.has(id))){
-        const next=Object.freeze(maintainScriptObjects(state.doc,{...state.doc,order:Object.freeze(order)},new Map()));
-        checkedDocuments.set(next,"published");
-        const changeSet=Object.freeze({...unchanged,orderChanged:true,
-          ...(next.scriptObjects!==state.doc.scriptObjects?{scriptObjectsChanged:true}:{})});
-        const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
-        return {state:asState(next,state.revision+1,past,[]),changeSet};
-      }
-    }
-  }
-  const organized=only&&(only.op==="setFlowGroups"||only.op==="setLocks")&&validatedOrganization(state.doc,only);
+  if(only.op==="setOrder"&&isValidatedHistoryDocument(state.doc)&&Array.isArray(only.ids))return orderDispatch(state,label,only.ids);
+  const organized=(only.op==="setFlowGroups"||only.op==="setLocks")&&validatedOrganization(state.doc,only);
   if(organized){
     const changeSet=diffDocuments(state.doc,organized);
     if(!hasChanges(changeSet))return {state,changeSet:unchanged};
-    const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
-    return {state:asState(organized,state.revision+1,past,[]),changeSet};
+    return recordChange(state,label,organized,changeSet);
   }
-  const fast=geometryDispatch(state,transaction);
-  if(fast)return fast;
-  const { doc } = state;
-  if(doc.schemaVersion<13&&(doc.schemaVersion>=9||only&&only.op==="putObject"&&only.value?.kind==="mindmap")){
-    const result=taskDispatch(state,transaction);
-    if(result)return result;
+}
+
+type PutObject=Extract<Patch,{op:"putObject"}>;
+function copyObject(doc:BoardDocument,patch:PutObject,previous:BoardObject|undefined){
+  const id=patch.value.id;
+  if(patch.value.kind==="table"&&Array.isArray(patch.value.cells)){
+    const original=objectById(doc,id);
+    if(original?.kind==="table")return copyTable(original,patch.value);
   }
+  let copy = structuredClone(patch.value);
+  // A committed edit stays recorded even if a later edit restores all visible properties.
+  // Removing an adjacent node can detach a binding without the user editing the line.
+  if (copy.kind === "connector" && previous?.kind === "connector") {
+    if (previous.unedited && !("unedited" in copy)) copy = { ...copy, unedited:true };
+    if (copy.unedited === true && (!previous.unedited || (!patch.automaticDetach && !patch.automaticRoute && !equal(previous, copy)))) {
+      const { unedited, ...edited } = copy;
+      copy = edited;
+    }
+  }
+  // Preserve immutable tree identity when only its group transform changes.
+  return freezeData(copy.kind === "mindmap" && previous?.kind === "mindmap" &&
+    equal(copy.topics,previous.topics) ? { ...copy, topics:previous.topics } : copy);
+}
+
+function applyPatches(doc:BoardDocument,patches:readonly Patch[]){
   let objects: Record<Id, BoardObject> | undefined;
   let assets: Record<Id, BoardAsset> | undefined;
   let order = doc.order;
@@ -239,33 +252,13 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
   const objectsForWrite = (): Record<Id, BoardObject> => objects ??= Object.assign(Object.create(null), doc.objects);
   const assetsForWrite = (): Record<Id, BoardAsset> => assets ??= Object.assign(Object.create(null), doc.assets);
-  for (const patch of transaction.patches) {
+  for (const patch of patches) {
     switch (patch.op) {
       case "putObject": {
         const next = objectsForWrite();
         const id = patch.value.id;
         if (!has(next, id)) appendedToOrder.add(id);
-        const previous = has(next,id) ? next[id] : undefined;
-        if(patch.value.kind==="table"&&Array.isArray(patch.value.cells)){
-          const original=objectById(doc,id);
-          if(original?.kind==="table"){
-            next[id]=copyTable(original,patch.value);
-            break;
-          }
-        }
-        let copy = structuredClone(patch.value);
-        // A committed edit stays recorded even if a later edit restores all visible properties.
-        // Removing an adjacent node can detach a binding without the user editing the line.
-        if (copy.kind === "connector" && previous?.kind === "connector") {
-          if (previous.unedited && !("unedited" in copy)) copy = { ...copy, unedited:true };
-          if (copy.unedited === true && (!previous.unedited || (!patch.automaticDetach && !patch.automaticRoute && !equal(previous, copy)))) {
-            const { unedited, ...edited } = copy;
-            copy = edited;
-          }
-        }
-        // Preserve immutable tree identity when only its group transform changes.
-        next[id] = freezeData(copy.kind === "mindmap" && previous?.kind === "mindmap" &&
-          equal(copy.topics,previous.topics) ? { ...copy, topics:previous.topics } : copy);
+        next[id]=copyObject(doc,patch,next[id]);
         break;
       }
       case "removeObject": {
@@ -316,25 +309,36 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
         throw new Error("unsupported patch");
     }
   }
-  if (removedFromOrder.size || appendedToOrder.size) {
+  if(removedFromOrder.size||appendedToOrder.size){
     // An explicit order is a new starting sequence. Leave duplicates for the final validator.
     const nextOrder = removedFromOrder.size ? order.filter(id => !removedFromOrder.has(id)) : [...order];
     for (const id of appendedToOrder) nextOrder.push(id);
     order = nextOrder;
   }
-  if(objects&&doc.schemaVersion>=13){
+  return {objects,assets,theme,order,definitions,library,renames,programs,members,explicitGroups,removed};
+}
+type Draft=ReturnType<typeof applyPatches>;
+
+function prepareObjects(doc:BoardDocument,objects:Record<Id,BoardObject>,removed:boolean){
+  if(doc.schemaVersion>=13){
     try{syncTaskLinks(objects,doc.objects);}
     catch(error){throw new DocumentValidationError([{path:"taskLinks",message:error instanceof Error?error.message:"任务绑定无效"}]);}
     for(const obj of Object.values(objects))if(!Object.isFrozen(obj))freezeData(obj);
   }
-  if(removed&&objects){
+  if(removed){
     for(const item of Object.values(objects)){
       if(item.kind!=="path"||!Array.isArray(item.wireframe?.contents))continue;
-      const contents=item.wireframe.contents.filter(id=>has(objects!,id));
+      const contents=item.wireframe.contents.filter(id=>has(objects,id));
       if(contents.length!==item.wireframe.contents.length)
         objects[item.id]=freezeData({...item,wireframe:{...item.wireframe,contents}});
     }
   }
+}
+
+function draftDocument(doc:BoardDocument,draft:Draft){
+  const {objects,assets,theme,order,definitions,library,programs,explicitGroups,removed}=draft;
+  let {members}=draft;
+  if(objects)prepareObjects(doc,objects,removed);
   const finalObjects=objects??doc.objects;
   if(removed&&members&&!explicitGroups)members=pruneGroups(members,finalObjects);
   const previous=baseSchema(doc);
@@ -358,6 +362,12 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
   };
   if(programs.length||removed||explicitGroups)next=maintainAutomation(doc,next,programs,freezeData);
   assertDocument(next); // Preserve atomicity: publish nothing until the entire result validates.
+  return next;
+}
+
+function finishDraft(doc:BoardDocument,transaction:Transaction,draft:Draft){
+  const {objects,renames,programs,order}=draft;
+  let next=draftDocument(doc,draft);
   let losses:Set<Id>|undefined;
   if(objects&&next.schemaVersion>=9){
     const bound=stabilize(objects,doc.objects,id=>(losses??=new Set()).add(id));
@@ -376,16 +386,37 @@ export function dispatch(state: History, transaction: Transaction, syncBindings=
     return old&&item&&(scriptType(old)!==scriptType(item)||
       item.kind==="mindmap"&&old.kind==="mindmap"&&item.topics!==old.topics);
   }))next=maintainScriptObjects(doc,next,renames);
-  else if(scriptObjects)next={...next,scriptObjects};
+  else if(doc.scriptObjects)next={...next,scriptObjects:doc.scriptObjects};
   if(next.automation!==doc.automation)markAutomationChecked(next);
   checkedDocuments.set(next,"published");
+  return {next,losses};
+}
+
+export function dispatch(state: History, transaction: Transaction, syncBindings=true): HistoryResult {
+  if (!transaction.patches.length) return { state, changeSet: unchanged };
+  if(syncBindings&&state.doc.automation?.nodes){
+    try{transaction=syncManualBindings(state.doc,transaction);}
+    catch(err){throw new DocumentValidationError([{path:"automation",message:err instanceof Error?err.message:"属性绑定无效"}]);}
+  }
+  const only=transaction.patches.length===1&&transaction.patches[0];
+  if(only){
+    const result=metadataDispatch(state,transaction.label,only);
+    if(result)return result;
+  }
+  const fast=geometryDispatch(state,transaction);
+  if(fast)return fast;
+  const { doc } = state;
+  if(doc.schemaVersion<13&&(doc.schemaVersion>=9||only&&only.op==="putObject"&&only.value?.kind==="mindmap")){
+    const result=taskDispatch(state,transaction);
+    if(result)return result;
+  }
+  const {next,losses}=finishDraft(doc,transaction,applyPatches(doc,transaction.patches));
   const changeSet = diffDocuments(doc, next);
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
-  return {
-    state: asState(Object.freeze(next), state.revision + 1, appendCapped(state.past, frame(transaction.label, doc, changeSet)), []),
-    changeSet,...(losses?{lostBindings:[...losses]}:{}),
-  };
+  const result=recordChange(state,transaction.label,Object.freeze(next),changeSet);
+  return losses?{...result,lostBindings:[...losses]}:result;
 }
+
 /** A single map replacement can remove any number of topics. Inspect the final
  * transaction so moves between maps and shared component images stay live.
  * Undo snapshots keep the prior asset table and bytes. */
@@ -408,6 +439,40 @@ function releaseTopicImages(before:BoardDocument,next:BoardDocument,patches:read
   return {...next,assets:Object.freeze(assets)};
 }
 
+type Item<K extends BoardObject["kind"]>=Extract<BoardObject,{kind:K}>;
+function tableEdit(prior:Item<"table">,input:Item<"table">){
+  const {cells,...meta}=input,{cells:old,...priorMeta}=prior;
+  if(!Array.isArray(cells)||cells.length!==old.length||Object.keys(meta).length!==Object.keys(priorMeta).length||
+    !Object.keys(meta).every(key=>has(priorMeta,key)&&Reflect.get(meta,key)===Reflect.get(priorMeta,key)))return;
+  // Only immutable rows of this exact document are trusted. Axis or binding
+  // changes, unlike a text edit, need the full reference stabilization pass.
+  let changed=false;
+  for(let i=0;i<cells.length;i++){
+    const row=cells[i];
+    if(row===old[i])continue;
+    if(!validTableCells([row])||row.length!==old[i].length)return;
+    if(!equal(row,old[i]))changed=true;
+  }
+  return changed?copyTable(prior,input,true):prior;
+}
+
+function labelEdit(doc:BoardDocument,prior:BoardObject,input:BoardObject){
+  if(doc.schemaVersion<9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
+      input.kind==="shape"&&(input.assetId||input.content?.media||prior.kind==="shape"&&(prior.assetId||prior.content?.media)))return;
+  const copy=structuredClone(input);
+  if(copy.interaction&&prior.interaction){
+    const {task:_,value:__,...definition}=copy.interaction;
+    const {task:_task,value:_value,...previous}=prior.interaction;
+    if(!equal(definition,previous))return;
+  }
+  if(scriptType(copy)!==scriptType(prior)||!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
+    copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
+    Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;
+  const id=input.id;
+  assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?contentVersion([copy]):1});
+  return equal(copy,prior)?prior:freezeData(copy);
+}
+
 /** An isolated label or task update cannot change document membership, schema,
  * aggregate script quota, assets, ports or bounds. Validate changed labels against
  * the same document validator, without traversing unrelated trees and tables. */
@@ -421,19 +486,9 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
     if(!prior||seen.has(id))return;
     seen.add(id);
     if(input.kind==="table"&&prior.kind==="table"){
-      const {cells,...meta}=input,{cells:old,...priorMeta}=prior;
-      if(!Array.isArray(cells)||cells.length!==old.length||Object.keys(meta).length!==Object.keys(priorMeta).length||
-        !Object.keys(meta).every(key=>has(priorMeta,key)&&Reflect.get(meta,key)===Reflect.get(priorMeta,key)))return;
-      // Only immutable rows of this exact document are trusted. Axis or binding
-      // changes, unlike a text edit, need the full reference stabilization pass.
-      let changed=false;
-      for(let i=0;i<cells.length;i++){
-        const row=cells[i];
-        if(row===old[i])continue;
-        if(!validTableCells([row])||row.length!==old[i].length)return;
-        if(!equal(row,old[i]))changed=true;
-      }
-      if(changed)edits.push(copyTable(prior,input,true));
+      const table=tableEdit(prior,input);
+      if(!table)return;
+      if(table!==prior)edits.push(table);
       continue;
     }
     if(input.kind==="mindmap"&&prior.kind==="mindmap"){
@@ -442,19 +497,9 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
       if(map!==prior){edits.push(map);maps.push(id);}
       continue;
     }
-    if(doc.schemaVersion<9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
-        input.kind==="shape"&&(input.assetId||input.content?.media||prior.kind==="shape"&&(prior.assetId||prior.content?.media)))return;
-    const copy=structuredClone(input);
-    if(copy.interaction&&prior.interaction){
-      const {task:_,value:__,...definition}=copy.interaction;
-      const {task:_task,value:_value,...previous}=prior.interaction;
-      if(!equal(definition,previous))return;
-    }
-    if(scriptType(copy)!==scriptType(prior)||!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
-      copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
-      Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;
-    assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?contentVersion([copy]):1});
-    if(!equal(copy,prior))edits.push(freezeData(copy));
+    const label=labelEdit(doc,prior,input);
+    if(!label)return;
+    if(label!==prior)edits.push(label);
   }
   if(!edits.length)return {state,changeSet:unchanged};
   const next=withGeometry(doc,edits),links=new Set<Id>();
@@ -462,8 +507,7 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
   for(const link of links)for(const other of incidentConnectorIds(doc,link))links.add(other);
   reuseConnections(doc,next);checkedDocuments.set(next,"published");
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:edits.map(item=>item.id),invalidatedMaps:maps,invalidatedConnectors:[...links]});
-  const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
-  return {state:asState(next,state.revision+1,past,[]),changeSet};
+  return recordChange(state,transaction.label,next,changeSet);
 }
 /** Only the top undo/redo target needs to be ready. Keep the original base of
  * the remaining stack so multiple incoming changes cost one rebase per side. */
@@ -534,14 +578,15 @@ const shapeSizes=new Set(["cornerRadius","strokeWidth","labelFontSize","content"
   lineSizes=new Set(["strokeWidth","labelFontSize"]),textSizes=new Set(["fontSize"]),
   pathSizes=new Set(["vertices","curves","strokeWidth"]),tableSizes=new Set(["style","cells"]);
 const strokeInRange=(value:number|undefined,min:number,max:number)=>typeof value==="number"&&value>=min&&value<=max;
+function shapeScale(before:Item<"shape">,next:Item<"shape">){
+  if(!Number.isFinite(next.cornerRadius)||next.cornerRadius<0||
+    ("strokeWidth" in next&&!strokeInRange(next.strokeWidth,0,MAX_SHAPE_STROKE))||
+    ("labelFontSize" in next&&(before.content||!validFlowLabelSize(next.labelFontSize))))return;
+  if(before.content?!validCardStyle(next.content)||before.content.kind!==next.content.kind:"content" in next)return;
+  return shapeSizes;
+}
 function scaledFields(before:BoardObject,next:BoardObject){
-  if(next.kind==="shape"&&before.kind==="shape"){
-    if(!Number.isFinite(next.cornerRadius)||next.cornerRadius<0||
-      ("strokeWidth" in next&&!strokeInRange(next.strokeWidth,0,MAX_SHAPE_STROKE))||
-      ("labelFontSize" in next&&(before.content||!validFlowLabelSize(next.labelFontSize))))return;
-    if(before.content?!validCardStyle(next.content)||before.content.kind!==next.content.kind:"content" in next)return;
-    return shapeSizes;
-  }
+  if(next.kind==="shape"&&before.kind==="shape")return shapeScale(before,next);
   if(next.kind==="connector"&&(!("labelFontSize" in next)||validFlowLabelSize(next.labelFontSize))&&
     (!("strokeWidth" in next)||strokeInRange(next.strokeWidth,.25,MAX_CONNECTOR_STROKE)))return lineSizes;
   if(next.kind==="text"&&Number.isFinite(next.fontSize)&&next.fontSize>0)return textSizes;
@@ -597,7 +642,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   if(!result)return;
   const {doc,changeSet}=result;
   if(doc===state.doc)return {state,changeSet};
-  return {state:asState(doc,state.revision+1,appendCapped(state.past,frame(transaction.label,state.doc,changeSet,true)),[]),changeSet};
+  return recordChange(state,transaction.label,doc,changeSet,true);
 }
 
 /** Only an origin can change in this batch. Read every other property from
@@ -624,7 +669,92 @@ export function* prepareShapeMoves(state:History,label:string,
   checkedDocuments.set(next,"published");
   yield;
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()]});
-  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(label,doc,changeSet,true)),[]),changeSet};
+  return recordChange(state,label,next,changeSet,true);
+}
+
+// Undefined requests full validation. Returning the prior immutable object
+// signals a validated edit with no change.
+function mapGeometry(old:Item<"mindmap">,candidate:Item<"mindmap">){
+  if(!isPoint(candidate.origin)||!onGrid(candidate.origin))return;
+  const origin={x:candidate.origin.x,y:candidate.origin.y};
+  if("boardTransform" in candidate&&!validBoardTransform(candidate.boardTransform))return;
+  if(equal(origin,old.origin)&&equal(candidate.boardTransform,old.boardTransform))return old;
+  const {boardTransform,...rest}=old;
+  return Object.freeze({...rest,origin:Object.freeze(origin),
+    ...(candidate.boardTransform?{boardTransform:Object.freeze({...candidate.boardTransform})}:{})});
+}
+
+function pathGeometry(old:Item<"path">,candidate:Item<"path">,scaled:boolean){
+  if(!validPathGeometry(candidate)||!hasIntegerGeometry(candidate))return;
+  if(scaled)return equal(candidate,old)?old:freezeData(structuredClone(candidate));
+  return equal(candidate.at,old.at)?old:Object.freeze({...old,at:Object.freeze({...candidate.at})});
+}
+
+function connectorGeometry(doc:BoardDocument,old:Item<"connector">,candidate:Item<"connector">,patch:PutObject){
+  // Keep topology and targets identical. Ink and path anchors carry a
+  // local offset that turns with the stroke even on a crossing connector.
+  if(!Array.isArray(candidate.waypoints)||candidate.waypoints.length!==old.waypoints.length)return;
+  for(const side of ["from","to"] as const){
+    const prior=old[side],end=candidate[side];
+    if(end===prior)continue;
+    if(!isRecord(end))return;
+    if(prior.kind==="anchor"&&prior.relative&&doc.flowGroups){
+      const target=doc.objects[prior.objectId];
+      if(end.kind!=="anchor"||end.objectId!==prior.objectId||Object.keys(end).length!==3||!isPoint(end.relative)||
+        target.kind!=="ink"&&target.kind!=="path")return;
+    }else if(prior.kind!=="free"||end.kind!=="free"||Object.keys(end).length!==2||
+       !isPoint(end.point)||!onGrid(end.point))return;
+  }
+  for(const point of candidate.waypoints)if(!isPoint(point)||!onGrid(point))return;
+  if(equal(old,candidate))return old;
+  const {unedited,...edited}=candidate;
+  const value=unedited&&!patch.automaticDetach&&!patch.automaticRoute?edited:candidate;
+  return freezeData(structuredClone(value));
+}
+
+function inkGeometry(old:Item<"ink">,candidate:Item<"ink">){
+  // A completed stroke keeps its sample count, so board-wide resource totals stay valid.
+  // Structural edits fall back to the document validator.
+  if(!isPoint(candidate.at)||!validInkGeometry(candidate)||!hasIntegerGeometry(candidate)||candidate.samples.length!==old.samples.length)return;
+  const at=equal(candidate.at,old.at)?old.at:Object.freeze({x:candidate.at.x,y:candidate.at.y});
+  const samples=equal(candidate.samples,old.samples)?old.samples:freezeData(structuredClone(candidate.samples));
+  if(at===old.at&&samples===old.samples&&candidate.color===old.color&&candidate.baseWidth===old.baseWidth)return old;
+  return Object.freeze({...old,at,samples,color:candidate.color,baseWidth:candidate.baseWidth});
+}
+
+function geometryEdit(doc:BoardDocument,old:BoardObject,candidate:BoardObject,scaled:boolean,patch:PutObject):BoardObject|undefined{
+  if(old.kind==="mindmap"&&candidate.kind==="mindmap")return mapGeometry(old,candidate);
+  if(old.kind==="path"&&candidate.kind==="path")return pathGeometry(old,candidate,scaled);
+  if(old.kind==="connector"&&candidate.kind==="connector")return connectorGeometry(doc,old,candidate,patch);
+  if(old.kind==="ink"&&candidate.kind==="ink")return inkGeometry(old,candidate);
+  if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
+  if(old.kind==="section"&&!validSectionBox(candidate))return;
+  const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
+  if(scaled){
+    if(equal(old,candidate))return old;
+    return old.kind==="table"&&candidate.kind==="table"?copyTable(old,candidate):freezeData(structuredClone(candidate));
+  }
+  if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))return old;
+  return Object.freeze(old.kind==="section"?{...old,at:Object.freeze(at),width,height}:
+    {...old,at:Object.freeze(at),width,height,rotation});
+}
+
+function affectedConnectors(doc:BoardDocument,next:BoardDocument,updates:Map<Id,BoardObject>){
+  const lookup=incident(doc);
+  const connectors=new Set<Id>();
+  for(const [id,item] of updates){
+    if(item.kind==="connector")connectors.add(id);
+    for(const other of lookup.get(id)??[])connectors.add(other);
+  }
+  for(const id of connectors){
+    for(const other of lookup.get(id)??[])connectors.add(other);
+    const item=next.objects[id];
+    if(item?.kind!=="connector")return;
+    const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
+    if(from&&!isPoint(from)||to&&!isPoint(to))return;
+    if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
+  }
+  return connectors;
 }
 
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
@@ -643,84 +773,14 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
       if(!fields||!sameExceptGeometry(old,candidate,fields))return;
     }
     seen.add(id);
-    if(old.kind==="mindmap"&&candidate.kind==="mindmap"){
-      if(!isPoint(candidate.origin)||!onGrid(candidate.origin))return;
-      const origin={x:candidate.origin.x,y:candidate.origin.y};
-      if("boardTransform" in candidate&&!validBoardTransform(candidate.boardTransform))return;
-      if(equal(origin,old.origin)&&equal(candidate.boardTransform,old.boardTransform))continue;
-      const {boardTransform,...rest}=old;
-      updates.set(id,Object.freeze({...rest,origin:Object.freeze(origin),
-        ...(candidate.boardTransform?{boardTransform:Object.freeze({...candidate.boardTransform})}:{})}));
-      continue;
-    }
-    if(old.kind==="path"&&candidate.kind==="path"){
-      if(!validPathGeometry(candidate)||!hasIntegerGeometry(candidate))return;
-      if(scaled){
-        if(!equal(candidate,old))updates.set(id,freezeData(structuredClone(candidate)));
-      }else if(!equal(candidate.at,old.at))updates.set(id,Object.freeze({...old,at:Object.freeze({...candidate.at})}));
-      continue;
-    }
-    if(old.kind==="connector"&&candidate.kind==="connector"){
-      // Keep topology and targets identical. Ink and path anchors carry a
-      // local offset that turns with the stroke even on a crossing connector.
-      if(!Array.isArray(candidate.waypoints)||candidate.waypoints.length!==old.waypoints.length)return;
-      for(const side of ["from","to"] as const){
-        const prior=old[side],end=candidate[side];
-        if(end===prior)continue;
-        if(!isRecord(end))return;
-        if(prior.kind==="anchor"&&prior.relative&&doc.flowGroups){
-          const target=doc.objects[prior.objectId];
-          if(end.kind!=="anchor"||end.objectId!==prior.objectId||Object.keys(end).length!==3||!isPoint(end.relative)||
-            target.kind!=="ink"&&target.kind!=="path")return;
-        }else if(prior.kind!=="free"||end.kind!=="free"||Object.keys(end).length!==2||
-           !isPoint(end.point)||!onGrid(end.point))return;
-      }
-      for(const point of candidate.waypoints)if(!isPoint(point)||!onGrid(point))return;
-      if(!equal(old,candidate)){
-        const {unedited,...edited}=candidate;
-        const value=unedited&&!patch.automaticDetach&&!patch.automaticRoute?edited:candidate;
-        updates.set(id,freezeData(structuredClone(value)));
-      }
-      continue;
-    }
-    if(old.kind==="ink"&&candidate.kind==="ink"){
-      // A completed stroke keeps its sample count, so board-wide resource totals stay valid.
-      // Structural edits fall back to the document validator.
-      if(!isPoint(candidate.at)||!validInkGeometry(candidate)||!hasIntegerGeometry(candidate)||candidate.samples.length!==old.samples.length)return;
-      const at=equal(candidate.at,old.at)?old.at:Object.freeze({x:candidate.at.x,y:candidate.at.y});
-      const samples=equal(candidate.samples,old.samples)?old.samples:freezeData(structuredClone(candidate.samples));
-      if(at===old.at&&samples===old.samples&&candidate.color===old.color&&candidate.baseWidth===old.baseWidth)continue;
-      updates.set(id,Object.freeze({...old,at,samples,color:candidate.color,baseWidth:candidate.baseWidth}));
-      continue;
-    }
-    if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
-    if(old.kind==="section"&&!validSectionBox(candidate))return;
-    const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
-    if(scaled){
-      if(!equal(old,candidate))updates.set(id,old.kind==="table"&&candidate.kind==="table"?
-        copyTable(old,candidate):freezeData(structuredClone(candidate)));
-      continue;
-    }
-    if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
-    updates.set(id,Object.freeze(old.kind==="section"?{...old,at:Object.freeze(at),width,height}:
-      {...old,at:Object.freeze(at),width,height,rotation}));
+    const value=geometryEdit(doc,old,candidate,scaled,patch);
+    if(!value)return;
+    if(value!==old)updates.set(id,value);
   }
   if(!updates.size)return {doc,changeSet:unchanged};
   const next=withGeometry(doc,updates.values());
-  const lookup=incident(doc);
-  const connectors=new Set<Id>();
-  for(const [id,item] of updates){
-    if(item.kind==="connector")connectors.add(id);
-    for(const other of lookup.get(id)??[])connectors.add(other);
-  }
-  for(const id of connectors){
-    for(const other of lookup.get(id)??[])connectors.add(other);
-    const item=next.objects[id];
-    if(item?.kind!=="connector")return;
-    const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
-    if(from&&!isPoint(from)||to&&!isPoint(to))return;
-    if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
-  }
+  const connectors=affectedConnectors(doc,next,updates);
+  if(!connectors)return;
   reuseConnections(doc,next);
   checkedDocuments.set(next,"published");
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
@@ -747,31 +807,13 @@ function dimsChanged(before: BoardObject | undefined, after: BoardObject | undef
   return before.width!==after.width||before.height!==after.height||before.rotation!==after.rotation||
     before.kind==="shape"&&after.kind==="shape"&&(before.shape!==after.shape||before.imageSettings?.only!==after.imageSettings?.only);
 }
-/** Authoritative general diff for structural and non-geometry commands. */
-export function diffDocuments(before: BoardDocument, after: BoardDocument): ChangeSet {
-  const added: Id[] = [];
-  const updated: Id[] = [];
-  const removed: Id[] = [];
-  const invalidatedMaps = new Set<Id>();
-  const invalidatedConnectors = new Set<Id>();
-  const movedAnchors = new Set<Id>();
-  const allIds = before.objects===after.objects?[]:before.order===after.order?before.order:new Set([...before.order, ...after.order]);
-  for (const id of allIds) {
-    const old = objectById(before, id);
-    const next = objectById(after, id);
-    if (equal(old, next)) continue;
-    if (old && next) updated.push(id);
-    else if (old) removed.push(id);
-    else added.push(id);
-    if (dimsChanged(old, next)) movedAnchors.add(id);
-    if (old?.kind === "connector" || next?.kind === "connector") invalidatedConnectors.add(id);
-    if (old?.kind === "mindmap" || next?.kind === "mindmap") {
-      if (old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
-          old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
-          !equal(old.density,next.density) || old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
-      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
-    }
-  }
+function layoutChanged(old:BoardObject|undefined,next:BoardObject|undefined){
+  return old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
+    old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
+    !equal(old.density,next.density) || old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics);
+}
+
+function collectMetadataEdits(before:BoardDocument,after:BoardDocument,updated:Id[]){
   if(before.automation?.nodes!==after.automation?.nodes){
     const a=before.automation?.nodes,b=after.automation?.nodes,touched=new Set(updated);
     for(const id of [...Object.keys(a??{}),...Object.keys(b??{})]){
@@ -790,16 +832,47 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       }
     }
   }
+}
+
+function diffObjects(before:BoardDocument,after:BoardDocument){
+  const added: Id[] = [];
+  const updated: Id[] = [];
+  const removed: Id[] = [];
+  const invalidatedMaps = new Set<Id>();
+  const invalidatedConnectors = new Set<Id>();
+  const movedAnchors = new Set<Id>();
+  const allIds = before.objects===after.objects?[]:before.order===after.order?before.order:new Set([...before.order, ...after.order]);
+  for (const id of allIds) {
+    const old = objectById(before, id);
+    const next = objectById(after, id);
+    if (equal(old, next)) continue;
+    if (old && next) updated.push(id);
+    else if (old) removed.push(id);
+    else added.push(id);
+    if (dimsChanged(old, next)) movedAnchors.add(id);
+    if (old?.kind === "connector" || next?.kind === "connector") invalidatedConnectors.add(id);
+    if (old?.kind === "mindmap" || next?.kind === "mindmap") {
+      if(layoutChanged(old,next))invalidatedMaps.add(id);
+      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
+    }
+  }
+  collectMetadataEdits(before,after,updated);
   if (movedAnchors.size||invalidatedConnectors.size) {
     for (const doc of [before, after]) {
       for(const id of movedAnchors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
       for(const id of invalidatedConnectors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
     }
   }
+  return {added,updated,removed,invalidatedMaps:[...invalidatedMaps],invalidatedConnectors:[...invalidatedConnectors]};
+}
+
+/** Authoritative general diff for structural and non-geometry commands. */
+export function diffDocuments(before: BoardDocument, after: BoardDocument): ChangeSet {
+  const objects=diffObjects(before,after);
   const assetsChanged = before.assets===after.assets?[]:[...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>
     !equal(has(before.assets, id) ? before.assets[id] : undefined, has(after.assets, id) ? after.assets[id] : undefined));
   return freezeData({
-    added, updated, removed, invalidatedMaps: [...invalidatedMaps], invalidatedConnectors: [...invalidatedConnectors],
+    ...objects,
     ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
     ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
     ...(!equal(before.scriptObjects,after.scriptObjects)?{scriptObjectsChanged:true}:{}),

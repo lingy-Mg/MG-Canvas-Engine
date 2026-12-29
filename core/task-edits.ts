@@ -14,6 +14,16 @@ function sameExcept(a:Record<string,unknown>,b:Record<string,unknown>,allow:(key
     Object.keys(b).every(key=>allow(key)||has(a,key));
 }
 
+function validTopicEdit(old:Topic,next:Topic,extended:boolean){
+  if(!isRecord(next)||!sameExcept(old,next,k=>mutable.has(k)))return false;
+  const {completed,date,endDate,work}=next;
+  if(old.work!==work&&(!extended||!validWork(work))||has(next,"work")&&work===undefined)return false;
+  if(completed===true&&old.task?.progress!==undefined)return false;
+  if(has(next,"completed")&&typeof completed!=="boolean"||has(next,"date")&&calendarDay(date)===undefined||
+     has(next,"endDate")&&(endDate===undefined||!validDateRange(date,endDate)))return false;
+  return true;
+}
+
 /** Reconstruct from owned immutable data, copying only validated scalar changes.
  * Unknown fields, membership changes and edits to tree structure use full validation. */
 export function taskEdit(before:MindMap,input:MindMap,extended=false):MindMap|undefined{
@@ -26,12 +36,8 @@ export function taskEdit(before:MindMap,input:MindMap,extended=false):MindMap|un
     const old=before.topics[id],next=rows[id];
     if(!has(before.topics,id))return;
     if(old===next)continue;
-    if(!isRecord(next)||!sameExcept(old,next,k=>mutable.has(k)))return;
+    if(!validTopicEdit(old,next,extended))return;
     const {completed,date,endDate,work}=next;
-    if(old.work!==work&&(!extended||!validWork(work))||has(next,"work")&&work===undefined)return;
-    if(completed===true&&old.task?.progress!==undefined)return;
-    if(has(next,"completed")&&typeof completed!=="boolean"||has(next,"date")&&calendarDay(date)===undefined||
-       has(next,"endDate")&&(endDate===undefined||!validDateRange(date,endDate)))return;
     if(old.completed===completed&&old.date===date&&old.endDate===endDate&&old.work===work)continue;
     const {completed:_done,date:_start,endDate:_end,...base}=old;
     (result??={...before.topics})[id]=Object.freeze({...base,...(completed===undefined?{}:{completed}),
