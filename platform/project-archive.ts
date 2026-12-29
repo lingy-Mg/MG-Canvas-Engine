@@ -340,21 +340,7 @@ async function manifestContents(parts:Parts,name:string,signal?:AbortSignal){
   if(!board)throw invalid();
   return new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_PROJECT_CHARS,signal));
 }
-function readCandidate(parts:Parts,name:string,options:OpenOptions):Promise<Candidate<ValidatedProjectPackage>>;
-function readCandidate(parts:Parts,name:string,options:CheckOptions):Promise<Candidate>;
-async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOptions):Promise<Candidate>{
-  const {loadResources=true,signal,preview,originalsChecked=false,verify,cache}=options;
-  const text=await manifestContents(parts,name,signal);
-  if(verify&&verify.text!==text)throw invalid();
-  const data:unknown=JSON.parse(text);
-  if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
-  const snapshot=options.internal?undefined:readHistoryInput(data.document);
-  const document=snapshot??readTransientDocument(data.document),names=readProjectNames(data);
-  if(verify&&!verify.assets){
-    if(parts.size!==1)throw invalid();
-    return {project:{document,assets:[],...names},count:1};
-  }
-  const current=name===MANIFEST||name===HISTORY[0];
+function manifestEntries(parts:Parts,current:boolean,document:BoardDocument,data:Record<string,unknown>){
   const metas=Object.values(document.assets);
   const paths=data.assetEntries;
   if(current){
@@ -376,7 +362,7 @@ async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOp
   }else if(!isRecord(paths)||Object.entries(paths).some(([id,path])=>!Object.hasOwn(document.assets,id)||
       typeof path!=="string"||!currentAsset.test(path)&&!olderAsset.test(path)))throw invalid();
   let total=0;
-  const entries=metas.map(meta=>{
+  return metas.map(meta=>{
     const path=isRecord(paths)&&Object.hasOwn(paths,meta.id)?paths[meta.id]:entryName(meta.id);
     const part=typeof path==="string"?parts.get(path):undefined;
     if(!part)throw invalid();
@@ -384,6 +370,24 @@ async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOp
     if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
     return {meta,part};
   });
+}
+
+function readCandidate(parts:Parts,name:string,options:OpenOptions):Promise<Candidate<ValidatedProjectPackage>>;
+function readCandidate(parts:Parts,name:string,options:CheckOptions):Promise<Candidate>;
+async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOptions):Promise<Candidate>{
+  const {loadResources=true,signal,preview,originalsChecked=false,verify,cache}=options;
+  const text=await manifestContents(parts,name,signal);
+  if(verify&&verify.text!==text)throw invalid();
+  const data:unknown=JSON.parse(text);
+  if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
+  const snapshot=options.internal?undefined:readHistoryInput(data.document);
+  const document=snapshot??readTransientDocument(data.document),names=readProjectNames(data);
+  if(verify&&!verify.assets){
+    if(parts.size!==1)throw invalid();
+    return {project:{document,assets:[],...names},count:1};
+  }
+  const current=name===MANIFEST||name===HISTORY[0];
+  const entries=manifestEntries(parts,current,document,data);
   if(snapshot)preview?.(snapshot,names.view);
   const assets:AssetPayload[]=[];
   if(loadResources)for(const {meta,part} of entries){
@@ -405,23 +409,10 @@ async function readCandidate(parts:Parts,name:string,options:OpenOptions|CheckOp
     savedAt:timestamp(data.savedAt),count:current?Number(data.historyCount??1):1};
 }
 
-// Only the interactive open path may reconstruct a copy. Never use this for
-// verification, a write receipt, automatic refresh or a background backup.
-async function rescueManifest(parts:Parts,name:string,signal?:AbortSignal):Promise<ValidatedProjectPackage|undefined>{
-  const entry=parts.get(name);
-  if(!entry)return;
-  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(entry,MAX_PROJECT_CHARS,signal));
-  const parsed=parseDamagedJson(text),data=parsed?.value;
-  if(!parsed||!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)return;
-  const index=HISTORY.indexOf(name),paths=data.assetEntries;
-  if(index>0?!isRecord(paths):paths!==undefined)return;
-  let saved=rescueDocument(data.document);
-  if(!saved)return;
-  const issues:RescueIssue[]=[...parsed.issues];
-  if(index>0)issues.push({path:name,reason:"没有完整可用的版本，已从较早版本恢复可读取的内容。"});
+async function recoverEntries(parts:Parts,paths:unknown,document:BoardDocument,issues:RescueIssue[],signal?:AbortSignal){
   const missing=new Set<Id>(),available=new Map<Id,Uint8Array>();
   let total=0;
-  const metas=Object.values(saved.document.assets);
+  const metas=Object.values(document.assets);
   if(metas.length>=MAX_ARCHIVE_ENTRIES)return;
   for(const meta of metas){
     signal?.throwIfAborted();
@@ -442,6 +433,26 @@ async function rescueManifest(parts:Parts,name:string,signal?:AbortSignal):Promi
       issues.push({path,reason:error instanceof Error?error.message:"资源校验失败。"});
     }
   }
+  return {missing,available};
+}
+
+// Only the interactive open path may reconstruct a copy. Never use this for
+// verification, a write receipt, automatic refresh or a background backup.
+async function rescueManifest(parts:Parts,name:string,signal?:AbortSignal):Promise<ValidatedProjectPackage|undefined>{
+  const entry=parts.get(name);
+  if(!entry)return;
+  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(entry,MAX_PROJECT_CHARS,signal));
+  const parsed=parseDamagedJson(text),data=parsed?.value;
+  if(!parsed||!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)return;
+  const index=HISTORY.indexOf(name),paths=data.assetEntries;
+  if(index>0?!isRecord(paths):paths!==undefined)return;
+  let saved=rescueDocument(data.document);
+  if(!saved)return;
+  const issues:RescueIssue[]=[...parsed.issues];
+  if(index>0)issues.push({path:name,reason:"没有完整可用的版本，已从较早版本恢复可读取的内容。"});
+  const recovered=await recoverEntries(parts,paths,saved.document,issues,signal);
+  if(!recovered)return;
+  const {missing,available}=recovered;
   if(missing.size)saved=rescueDocument(data.document,missing);
   if(!saved)return;
   const document=readHistoryInput(saved.document),assets:AssetPayload[]=[];

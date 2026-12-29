@@ -330,7 +330,10 @@ export class GuestBoard {
     }else return invalid();
     if(first)this.sent.shift();
     if(this.sent.length)return {conflict:false};
-    let sent=this.rejected[0]??first?.doc;
+    return this.reconcile(first?.doc);
+  }
+  private reconcile(first:BoardDocument|undefined){
+    let sent=this.rejected[0]??first;
     let conflict=!!this.rejected.length;
     let visible=this.confirmed as ValidatedDocument;
     // Retry independent follow-up operations separately. A second edit to a

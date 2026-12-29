@@ -44,16 +44,22 @@ function packMapStyle(map:MindMap):MindMap{
   if(spacing===undefined&&scale===undefined&&skin===undefined&&branchColors===undefined)return map;
   return {...base,theme:stylePrefix+JSON.stringify([theme??null,spacing??null,scale??null,skin??null,...(branchColors?[branchColors]:[])])};
 }
-function unpackMapStyle(map:MindMap):MindMap{
-  if(!map.theme?.startsWith(stylePrefix)||map.spacing!==undefined||map.scale!==undefined||map.skin!==undefined||map.branchColors!==undefined)return map;
+function packedMapStyle(map:MindMap){
+  if(!map.theme?.startsWith(stylePrefix)||map.spacing!==undefined||map.scale!==undefined||map.skin!==undefined||map.branchColors!==undefined)return;
   let token:unknown;
-  try{token=JSON.parse(map.theme.slice(stylePrefix.length));}catch{return map;}
-  if(!Array.isArray(token)||(token.length!==4&&token.length!==5))return map;
+  try{token=JSON.parse(map.theme.slice(stylePrefix.length));}catch{return;}
+  if(!Array.isArray(token)||(token.length!==4&&token.length!==5))return;
   const [theme,spacing,scale,skin,branchColors]=token;
-  if(branchColors!==undefined&&!isBranchColors(branchColors,map.topics[map.rootId].childIds.length))return map;
-  if(spacing===null&&scale===null&&skin===null&&branchColors===undefined)return map;
+  if(branchColors!==undefined&&!isBranchColors(branchColors,map.topics[map.rootId].childIds.length))return;
+  if(spacing===null&&scale===null&&skin===null&&branchColors===undefined)return;
   if(theme!==null&&typeof theme!=="string"||spacing!==null&&!(typeof spacing==="number"&&spacing>=4&&spacing<=80)||
-    scale!==null&&!(typeof scale==="number"&&scale>=.5&&scale<=2)||skin!==null&&!["rounded","square","capsule"].includes(skin))return map;
+    scale!==null&&!(typeof scale==="number"&&scale>=.5&&scale<=2)||skin!==null&&!["rounded","square","capsule"].includes(skin))return;
+  return {theme,spacing,scale,skin,branchColors};
+}
+function unpackMapStyle(map:MindMap):MindMap{
+  const style=packedMapStyle(map);
+  if(!style)return map;
+  const {theme,spacing,scale,skin,branchColors}=style;
   const {theme:_packed,...base}=map;
   return {...base,...(theme===null?{}:{theme}),...(spacing===null?{}:{spacing}),...(scale===null?{}:{scale}),...(skin===null?{}:{skin}),
     ...(branchColors===undefined?{}:{branchColors})};
@@ -316,11 +322,8 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
   const mindDensities:Record<Id,MindDensitySettings>=Object.create(null);
-  // v9 requires a v9 reader. Keep columns with their topics so references resolve
-  // before the compatibility fields of older projects are unpacked.
-  const document=projectObjects(doc,object=>{
-    let item=object;
-    // Older readers reject unknown object fields even in v9+ documents.
+  // Older readers reject unknown object fields even in v9+ documents.
+  function packObjectFields(item:BoardObject):BoardObject{
     if(item.kind==="path"&&item.wireframe){
       const {wireframe,...base}=item;
       wireframes[item.id]=wireframe;item=base;
@@ -347,7 +350,9 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
       const {density,...base}=item;
       mindDensities[item.id]=density;item=base;
     }
-    if(doc.schemaVersion>=9)return item;
+    return item;
+  }
+  function packFlowFields(item:BoardObject):BoardObject{
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
@@ -357,21 +362,30 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
     if((item.kind==="shape"||item.kind==="connector")&&item.note!==undefined){
       const {note,...rest}=item;flowNotes[item.id]=note;item=rest;
     }
-    if(item.kind==="mindmap"){
-      if(item.structureOptions!==undefined){
-        const {structureOptions,...base}=item;
-        mindStructureOptions[item.id]=structureOptions;item=base;
-      }
-      if(item.fishboneDirection!==undefined){
-        const {fishboneDirection,...base}=item;
-        fishboneDirections[item.id]=fishboneDirection;item=base;
-      }
-      if(isStructuredMindLayout(item.layout)){
-        mindLayouts[item.id]=item.layout;
-        item={...item,layout:legacyMindLayout};
-      }
-      return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicBranchStructures,topicBranchSides,topicNotes,topicAlignments);
+    return item;
+  }
+  function packLegacyMap(item:MindMap){
+    if(item.structureOptions!==undefined){
+      const {structureOptions,...base}=item;
+      mindStructureOptions[item.id]=structureOptions;item=base;
     }
+    if(item.fishboneDirection!==undefined){
+      const {fishboneDirection,...base}=item;
+      fishboneDirections[item.id]=fishboneDirection;item=base;
+    }
+    if(isStructuredMindLayout(item.layout)){
+      mindLayouts[item.id]=item.layout;
+      item={...item,layout:legacyMindLayout};
+    }
+    return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicEndDates,topicTasks,topicBranchStructures,topicBranchSides,topicNotes,topicAlignments);
+  }
+  // v9 requires a v9 reader. Keep columns with their topics so references resolve
+  // before the compatibility fields of older projects are unpacked.
+  const document=projectObjects(doc,object=>{
+    let item=packObjectFields(object);
+    if(doc.schemaVersion>=9)return item;
+    item=packFlowFields(item);
+    if(item.kind==="mindmap")return packLegacyMap(item);
     if(item.kind==="shape"){
       if(item.nodeStyle!==undefined){
         const {nodeStyle,...base}=item;
@@ -400,28 +414,13 @@ function serializeSnapshot(source:BoardDocument,captured:ReadonlyMap<Id,Uint8Arr
     }
     return item;
   });
-  const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
-    ...(Object.keys(connectorStyles).length?{connectorStyles}:{}),
-    ...(Object.keys(outlinePatterns).length?{outlinePatterns}:{}),
-    ...(Object.keys(wireframes).length?{wireframes}:{}),
-    ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
-    ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
-    ...(Object.keys(flowNodeStyles).length?{flowNodeStyles}:{}),
-    ...(Object.keys(flowImages).length?{flowImages}:{}),
-    ...(Object.keys(topicImages).length?{topicImages}:{}),
-    ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
-    ...(Object.keys(topicDates).length?{topicDates}:{}),
-    ...(Object.keys(topicTasks).length?{topicTasks}:{}),
-    ...(Object.keys(topicEndDates).length?{topicEndDates}:{}),
-    ...(Object.keys(topicBranchStructures).length?{topicBranchStructures}:{}),
-    ...(Object.keys(topicBranchSides).length?{topicBranchSides}:{}),
-    ...(Object.keys(topicAlignments).length?{topicAlignments}:{}),
-    ...(Object.keys(topicNotes).length?{topicNotes}:{}),...(Object.keys(flowNotes).length?{flowNotes}:{}),
-    ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
-    ...(Object.keys(mindStructureOptions).length?{mindStructureOptions}:{}),
-    ...(Object.keys(mindDensities).length?{mindDensities}:{}),
-    ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
-    ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
+  // Keep v1 field order stable while omitting empty compatibility columns.
+  const columns={flowLabelSizes,connectorStyles,outlinePatterns,wireframes,flowLabelWeights,flowLabelDirections,
+    flowNodeStyles,flowImages,topicImages,topicCompletions,mindLayouts,topicDates,topicTasks,topicEndDates,
+    topicBranchStructures,topicBranchSides,topicAlignments,topicNotes,flowNotes,fishboneDirections,
+    mindStructureOptions,mindDensities,uneditedConnectors,shadowlessImages,portCurves,autoFrom,autoTo};
+  const populated=Object.entries(columns).filter(([,value])=>Array.isArray(value)?value.length:Object.keys(value).length);
+  const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...Object.fromEntries(populated)});
   if(!fitsProjectBytes(result))throw new Error("项目过大。");
   return result;
 }
@@ -448,34 +447,33 @@ export function decodeProject(json:string):ProjectPackage {
 // Also used after isolating damaged v1 records. Keep the exact same legacy
 // field ordering and reference checks in both readers.
 export function readLegacyDocument(data:Record<string,unknown>):BoardDocument {
-  const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
-    "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
-    "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const weighted=unpackFlowLabelWeights(unpacked,"flowLabelWeights" in data?data.flowLabelWeights:undefined);
-  const directed=unpackFlowLabelDirections(weighted,"flowLabelDirections" in data?data.flowLabelDirections:undefined);
-  const nodes=unpackFlowNodeStyles(directed,"flowNodeStyles" in data?data.flowNodeStyles:undefined);
-  const layouts=unpackMindLayouts(nodes,"mindLayouts" in data?data.mindLayouts:undefined);
-  const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
-  const structures=unpackMapOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined,"structureOptions",isMindStructureOptions);
-  const styles=unpackMapOptions(structures,"mindDensities" in data?data.mindDensities:undefined,"density",isMindDensitySettings);
-  const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",(value,topic)=>typeof value==="boolean"&&(!value||!topic.task?.progress),"工程中的脑图完成记录无效。");
-  const dated=unpackTopicField(completed,"topicDates" in data?data.topicDates:undefined,"date",value=>calendarDay(value)!==undefined,"工程中的脑图日期无效。");
-  const ranged=unpackTopicField(dated,"topicEndDates" in data?data.topicEndDates:undefined,"endDate",(value,topic)=>validDateRange(topic.date,value),"工程中的脑图结束日期无效。");
-  const tasks=unpackTopicField(ranged,"topicTasks" in data?data.topicTasks:undefined,"task",validTask,"工程中的甘特图任务无效。");
+  const unpacked=readProjectDocument(data.document,data.uneditedConnectors,
+    data.shadowlessImages,data.portCurves,
+    data.autoFrom,data.autoTo,data.flowLabelSizes);
+  const weighted=unpackFlowLabelWeights(unpacked,data.flowLabelWeights);
+  const directed=unpackFlowLabelDirections(weighted,data.flowLabelDirections);
+  const nodes=unpackFlowNodeStyles(directed,data.flowNodeStyles);
+  const layouts=unpackMindLayouts(nodes,data.mindLayouts);
+  const fishbone=unpackFishboneDirections(layouts,data.fishboneDirections);
+  const structures=unpackMapOptions(fishbone,data.mindStructureOptions,"structureOptions",isMindStructureOptions);
+  const styles=unpackMapOptions(structures,data.mindDensities,"density",isMindDensitySettings);
+  const completed=unpackTopicField(styles,data.topicCompletions,"completed",(value,topic)=>typeof value==="boolean"&&(!value||!topic.task?.progress),"工程中的脑图完成记录无效。");
+  const dated=unpackTopicField(completed,data.topicDates,"date",value=>calendarDay(value)!==undefined,"工程中的脑图日期无效。");
+  const ranged=unpackTopicField(dated,data.topicEndDates,"endDate",(value,topic)=>validDateRange(topic.date,value),"工程中的脑图结束日期无效。");
+  const tasks=unpackTopicField(ranged,data.topicTasks,"task",validTask,"工程中的甘特图任务无效。");
   if("topicTasks" in data)assertDocument(tasks);
   if("topicStructureData" in data)throw new Error("不支持此工程中的脑图表格数据。");
-  const branches=unpackTopicField(tasks,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
-  const sided=unpackTopicField(branches,"topicBranchSides" in data?data.topicBranchSides:undefined,"side",value=>value==="left"||value==="right","工程中的子分支方向无效。");
+  const branches=unpackTopicField(tasks,data.topicBranchStructures,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
+  const sided=unpackTopicField(branches,data.topicBranchSides,"side",value=>value==="left"||value==="right","工程中的子分支方向无效。");
   if("topicBranchSides" in data)assertDocument(sided);
-  const noted=unpackTopicField(sided,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");
-  const aligned=unpackTopicField(noted,"topicAlignments" in data?data.topicAlignments:undefined,"align",isTextAlign,"工程中的主题文字对齐无效。");
-  const pictured=unpackTopicField(aligned,"topicImages" in data?data.topicImages:undefined,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
-  const shapes=unpackFlowImages(pictured,"flowImages" in data?data.flowImages:undefined);
-  const outlines=unpackOutlinePatterns(shapes,"outlinePatterns" in data?data.outlinePatterns:undefined);
-  const frames=unpackWireframes(outlines,"wireframes" in data?data.wireframes:undefined);
-  const lines=unpackConnectorStyles(frames,"connectorStyles" in data?data.connectorStyles:undefined);
-  const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
-  return doc;
+  const noted=unpackTopicField(sided,data.topicNotes,"note",validElementNote,"工程中的主题备注无效。");
+  const aligned=unpackTopicField(noted,data.topicAlignments,"align",isTextAlign,"工程中的主题文字对齐无效。");
+  const pictured=unpackTopicField(aligned,data.topicImages,"image",value=>isTopicImage(value,aligned.assets),"工程中的脑图图片或资源引用无效。");
+  const shapes=unpackFlowImages(pictured,data.flowImages);
+  const outlines=unpackOutlinePatterns(shapes,data.outlinePatterns);
+  const frames=unpackWireframes(outlines,data.wireframes);
+  const lines=unpackConnectorStyles(frames,data.connectorStyles);
+  return unpackFlowNotes(lines,data.flowNotes);
 }
 function unpackFlowImages(doc:BoardDocument,stored:unknown):BoardDocument{
   if(stored===undefined)return doc;

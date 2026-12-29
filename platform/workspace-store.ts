@@ -45,6 +45,12 @@ export interface WorkspaceStore {
 // a key with its source, another path, or the next generation of that source.
 const branch=(entry:string,token:string)=>entry+"\0rescue:"+token;
 
+function validMindTarget(t:Record<string,unknown>){
+  if(!isId(t.mapId))return false;
+  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)&&(t.side===undefined||t.side==="left"||t.side==="right")||
+    t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
+    t.kind==="map"&&isPoint(t.at)&&onGrid(t.at)&&(t.layout===undefined||isMindLayout(t.layout));
+}
 function validTarget(t:unknown):t is DraftTarget {
   if(!isRecord(t)||!isId(t.id))return false;
   if(t.kind==="label")return true;
@@ -55,10 +61,13 @@ function validTarget(t:unknown):t is DraftTarget {
   if(t.kind==="cell")return Number.isSafeInteger(t.row)&&Number(t.row)>=0&&Number.isSafeInteger(t.col)&&Number(t.col)>=0&&
     (t.style===undefined||validCellStyle(t.style));
   if(t.kind==="text")return t.at===undefined||isPoint(t.at)&&onGrid(t.at);
-  if(!isId(t.mapId))return false;
-  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)&&(t.side===undefined||t.side==="left"||t.side==="right")||
-    t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
-    t.kind==="map"&&isPoint(t.at)&&onGrid(t.at)&&(t.layout===undefined||isMindLayout(t.layout));
+  return validMindTarget(t);
+}
+function checkDraft(draft:unknown){
+  if(draft!==undefined&&(!isRecord(draft)||!validTarget(draft.target)||typeof draft.value!=="string"||
+    draft.target.kind==="calendar"&&(draft.value.length>MAX_DAY_TEXT||draft.value.includes("\r"))||
+    !Number.isSafeInteger(draft.start)||!Number.isSafeInteger(draft.end)||Number(draft.start)<0||
+    Number(draft.end)<Number(draft.start)||Number(draft.end)>draft.value.length))throw new Error("文字草稿无效。");
 }
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||value.androidBoardId!==undefined&&!isId(value.androidBoardId)||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
@@ -68,11 +77,7 @@ export function checkedHead(value:unknown):WorkspaceHead {
     value.androidOrigin!==undefined&&!validOrigin(value.androidOrigin)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
     value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
-  const draft=value.draft;
-  if(draft!==undefined&&(!isRecord(draft)||!validTarget(draft.target)||typeof draft.value!=="string"||
-    draft.target.kind==="calendar"&&(draft.value.length>MAX_DAY_TEXT||draft.value.includes("\r"))||
-    !Number.isSafeInteger(draft.start)||!Number.isSafeInteger(draft.end)||Number(draft.start)<0||
-    Number(draft.end)<Number(draft.start)||Number(draft.end)>draft.value.length))throw new Error("文字草稿无效。");
+  checkDraft(value.draft);
   const head=value as WorkspaceHead;
   return head.names===undefined?head:{...head,names:readProjectNames(head.names)};
 }
@@ -321,6 +326,29 @@ export function pairedWorkspace(entry:string,locks:LockManager,primary:Workspace
   const lock="mg-canvas:workspace-pair:"+entry;
   let switched=false,source:string|null=null;
   const peek=async(store:WorkspaceStore)=>store.peek?store.peek():(await store.read())?.head;
+  const writeReserve:WorkspaceStore["write"]=async(base,head,frame,changes)=>{
+    if(primary){
+      const token=await peek(primary).then(h=>h?.token??null,()=>source);
+      if(token!==null&&token!==source)return false;
+    }
+    try{return await reserve.write(base,{...head,standbyFor:source},frame,changes);}
+    catch(error){
+      if(!primary)throw error;
+      // A second outage may fill the reserve after the primary recovers.
+      // Rejoin only after verifying both the complete original and the
+      // reserve CAS token. A damaged primary never reaches this path.
+      let anchor:WorkspaceData|undefined;
+      try{anchor=await primary.read();}catch{throw error;}
+      if((anchor?.head.token??null)!==source)throw error;
+      const prior=await peek(reserve);
+      if(!prior||prior.token!==base||prior.standbyFor!==source)return false;
+      // Persist the exact reserve generation included in the new primary.
+      // The reserve may still be full for several saves or across a restart.
+      const rejoined={token:prior.token,source};
+      if(!await primary.write(source,{...head,rejoined},frame,{document:true,assets:true}))return false;
+      switched=false;return true;
+    }
+  };
   return {
     close(){primary?.close?.();reserve.close?.();},
     onReserve:()=>switched,
@@ -359,29 +387,7 @@ export function pairedWorkspace(entry:string,locks:LockManager,primary:Workspace
       switched=false;return saved;
     }),
     write:(base,head,frame,changes)=>locks.request(lock,async()=>{
-      if(switched){
-        if(primary){
-          const token=await peek(primary).then(h=>h?.token??null,()=>source);
-          if(token!==null&&token!==source)return false;
-        }
-        try{return await reserve.write(base,{...head,standbyFor:source},frame,changes);}
-        catch(error){
-          if(!primary)throw error;
-          // A second outage may fill the reserve after the primary recovers.
-          // Rejoin only after verifying both the complete original and the
-          // reserve CAS token. A damaged primary never reaches this path.
-          let anchor:WorkspaceData|undefined;
-          try{anchor=await primary.read();}catch{throw error;}
-          if((anchor?.head.token??null)!==source)throw error;
-          const prior=await peek(reserve);
-          if(!prior||prior.token!==base||prior.standbyFor!==source)return false;
-          // Persist the exact reserve generation included in the new primary.
-          // The reserve may still be full for several saves or across a restart.
-          const rejoined={token:prior.token,source};
-          if(!await primary.write(source,{...head,rejoined},frame,{document:true,assets:true}))return false;
-          switched=false;return true;
-        }
-      }
+      if(switched)return writeReserve(base,head,frame,changes);
       if(!primary)throw new Error("上次使用的本地现场暂时不可用。");
       let prior:WorkspaceHead|undefined,readable=true;
       try{prior=await peek(reserve);}catch{readable=false;}

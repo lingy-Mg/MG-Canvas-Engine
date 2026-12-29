@@ -26,36 +26,9 @@ function salvageSyntax(text:string,issues:RescueIssue[]){
     if(issues.length>=512)throw bad();
     issues.push({path:path||"$",reason:reason+"（第 "+(offset+1)+" 个字符）"});
   };
-  function part(start:number,end:number,path:string,level:number):unknown{
-    while(start<end&&/[ \r\n\t]/.test(text[start]))start++;
-    while(end>start&&/[ \r\n\t]/.test(text[end-1]))end--;
-    if(level)try{return JSON.parse(text.slice(start,end));}catch{/* Try its children only. */}
-    if(level>16)throw bad();
-    const list=text[start]==="[";
-    if(!(list&&text[end-1]==="]"||text[start]==="{"&&text[end-1]==="}")){
-      if(!level)throw bad();
-      report(path,start,"JSON 值无法解析");
-      return null;
-    }
-    const object:Row=Object.create(null),array:unknown[]=[],stack:string[]=[];
-    function child(from:number,to:number,field:string){
-      const first=issues.length;
-      try{return part(from,to,field,level+1);}
-      catch(error){
-        // The parent scanner established a whole record boundary. A bad
-        // member separator in this row does not invalidate its neighbours.
-        if(!["objects","assets","document.objects","document.assets"].includes(path))throw error;
-        report(field,from,"此条记录的 JSON 结构无效");
-        return null;
-      }finally{
-        // Capture the exact dictionary key here. IDs may contain dots, so
-        // splitting the error path afterwards can mark a different object.
-        if(!list&&(path==="objects"||path==="document.objects")){
-          const id=field.slice(path.length+1);
-          if(isId(id))for(let i=first;i<issues.length;i++)issues[i].objectId=id;
-        }
-      }
-    }
+  // Pass one complete field at a time, without buffering all offsets in large boards.
+  function scan(start:number,end:number,list:boolean,visit:(begin:number,end:number,colon:number)=>void){
+    const stack:string[]=[];
     let begin=start+1,colon=-1;
     for(let i=begin;i<end;i++){
       const c=text[i];
@@ -78,6 +51,42 @@ function salvageSyntax(text:string,issues:RescueIssue[]){
         colon=i;
       }
       if(c!==","&&i!==end-1)continue;
+      visit(begin,i,colon);
+      begin=i+1;colon=-1;
+    }
+    if(stack.length)throw bad();
+  }
+  function part(start:number,end:number,path:string,level:number):unknown{
+    while(start<end&&/[ \r\n\t]/.test(text[start]))start++;
+    while(end>start&&/[ \r\n\t]/.test(text[end-1]))end--;
+    if(level)try{return JSON.parse(text.slice(start,end));}catch{/* Try its children only. */}
+    if(level>16)throw bad();
+    const list=text[start]==="[";
+    if(!(list&&text[end-1]==="]"||text[start]==="{"&&text[end-1]==="}")){
+      if(!level)throw bad();
+      report(path,start,"JSON 值无法解析");
+      return null;
+    }
+    const object:Row=Object.create(null),array:unknown[]=[];
+    function child(from:number,to:number,field:string){
+      const first=issues.length;
+      try{return part(from,to,field,level+1);}
+      catch(error){
+        // The parent scanner established a whole record boundary. A bad
+        // member separator in this row does not invalidate its neighbours.
+        if(!["objects","assets","document.objects","document.assets"].includes(path))throw error;
+        report(field,from,"此条记录的 JSON 结构无效");
+        return null;
+      }finally{
+        // Capture the exact dictionary key here. IDs may contain dots, so
+        // splitting the error path afterwards can mark a different object.
+        if(!list&&(path==="objects"||path==="document.objects")){
+          const id=field.slice(path.length+1);
+          if(isId(id))for(let i=first;i<issues.length;i++)issues[i].objectId=id;
+        }
+      }
+    }
+    scan(start,end,list,(begin,i,colon)=>{
       if(i===end-1&&!text.slice(begin,i).trim()){
         if(begin>start+1)report(path,begin-1,"已忽略多余的尾逗号");
       }else if(list){
@@ -93,9 +102,7 @@ function salvageSyntax(text:string,issues:RescueIssue[]){
           object[key]=child(colon+1,i,path?path+"."+key:key);
         }
       }
-      begin=i+1;colon=-1;
-    }
-    if(stack.length)throw bad();
+    });
     return list?array:object;
   }
   return part(0,text.length,"",0);
@@ -168,14 +175,11 @@ function recoverAssets(data:Row,raw:Row,editable:boolean,issues:RescueIssue[]){
 const bookFields=["scriptObjects","scriptLibrary","automation","componentDefinitions"];
 const editableFields=new Set(["format","version","title","fileName","view","id","theme","baseVersion",
   "objects","groups","lockedIds","assets",...bookFields]);
-function editableInput(data:Row,issues:RescueIssue[],paths:Map<string,string>):Row|undefined{
-  if(!Array.isArray(data.objects)||!data.objects.some(row=>isRecord(row)&&(isId(row.id)||typeof row.kind==="string")))return;
+function expandRows(rows:readonly unknown[],issues:RescueIssue[],paths:Map<string,string>){
   const objects:Row=Object.create(null),order:string[]=[],expanded:BoardObject[]=[];
-  const reserved=new Set(data.objects.map(row=>isRecord(row)?row.id:undefined));
-  for(const key of Object.keys(data))if(!editableFields.has(key))
-    issues.push({path:key,reason:"易读工程没有这个字段，已忽略。"});
+  const reserved=new Set(rows.map(row=>isRecord(row)?row.id:undefined));
   let serial=0;
-  for(const [index,row] of data.objects.entries()){
+  for(const [index,row] of rows.entries()){
     const path="objects["+index+"]";
     const original=isRecord(row)?row.id:undefined;
     let id:string;
@@ -194,6 +198,14 @@ function editableInput(data:Row,issues:RescueIssue[],paths:Map<string,string>):R
       objects[id]={...row,id};
     }
   }
+  return {objects,order,expanded};
+}
+
+function editableInput(data:Row,issues:RescueIssue[],paths:Map<string,string>):Row|undefined{
+  if(!Array.isArray(data.objects)||!data.objects.some(row=>isRecord(row)&&(isId(row.id)||typeof row.kind==="string")))return;
+  for(const key of Object.keys(data))if(!editableFields.has(key))
+    issues.push({path:key,reason:"易读工程没有这个字段，已忽略。"});
+  const {objects,order,expanded}=expandRows(data.objects,issues,paths);
   if(Array.isArray(data.assets))for(const [index,row] of data.assets.entries())
     if(isRecord(row)&&isId(row.id))paths.set("assets."+row.id,"assets["+index+"]");
   const derived=contentVersion(expanded),base=data.baseVersion===2&&derived===1?2:derived;
@@ -289,6 +301,18 @@ function legacyFields(data:Row,document:BoardDocument,issues:RescueIssue[]){
   return result;
 }
 
+function noteEditableIssues(input:Row,document:BoardDocument,paths:Map<string,string>,issues:RescueIssue[]){
+  // readDocument can migrate fractional geometry from old raw snapshots.
+  // In an editable file it was an error, so record the migrated rows too.
+  if(!issues.length)for(const issue of validateDocument(input))
+    issues.push({path:originalPath(issue.path,paths),reason:issue.message});
+  if(!issues.length)return;
+  for(const issue of issues){
+    const index=/^objects\[(\d+)\]/.exec(issue.path);
+    if(index&&!issue.objectId)issue.objectId=document.order[Number(index[1])];
+  }
+}
+
 /** Editor-only salvage. Callers must retain the source and open a detached
  * copy. All accepted documents and original bytes pass the regular checks. */
 export function rescueJsonProject(text:string):ProjectPackage|undefined{
@@ -324,15 +348,8 @@ export function rescueJsonProject(text:string):ProjectPackage|undefined{
     const names=readProjectNames(data);
     for(const key of ["title","fileName","view"] as const)
       if(key in data&&!names[key])issues.push({path:key,reason:"已忽略无效的工程信息。"});
-    // readDocument can migrate fractional geometry from old raw snapshots.
-    // In an editable file it was an error, so record the migrated rows too.
-    if(editable&&!issues.length)for(const issue of validateDocument(input))
-      issues.push({path:originalPath(issue.path,paths),reason:issue.message});
+    if(editable)noteEditableIssues(input,document,paths,issues);
     if(!issues.length)return;
-    if(editable)for(const issue of issues){
-      const index=/^objects\[(\d+)\]/.exec(issue.path);
-      if(index&&!issue.objectId)issue.objectId=document.order[Number(index[1])];
-    }
     const payload:AssetPayload[]=[];
     for(const [id,meta] of Object.entries(document.assets)){
       const original=bytes.get(id);

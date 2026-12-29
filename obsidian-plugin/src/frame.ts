@@ -213,14 +213,7 @@ export class BoardFrame {
       this.loaded = true;
       opts.onReady?.(msg.recovered===true);
     } else if (!opts.preview && !this.initial && msg.type === "restore-copy" && (this.loaded || msg.automatic===true)) {
-      if (Object.prototype.toString.call(msg.data)!=="[object ArrayBuffer]" ||
-          !msg.data.byteLength || msg.data.byteLength>MAX_PROJECT_ARCHIVE_BYTES) {
-        if(msg.automatic===true)this.fail("恢复副本无效，原件未改动。");
-        else opts.onError?.("恢复副本无效，原件未改动。");
-        return;
-      }
-      if(msg.automatic===true)this.win.clearTimeout(this.startup);
-      opts.onRestoreCopy?.(msg.data,msg.automatic===true,msg.automatic===true?rescueReport(msg.rescueIssues):undefined);
+      this.restoreCopy(msg);
     } else if (msg.type === "error") {
       const pending = msg.id != null && this.take(msg.id);
       if (pending) pending.reject(new Error(msg.message));
@@ -229,42 +222,59 @@ export class BoardFrame {
     } else if (this.loaded && msg.type === "open" && typeof msg.link === "string") {
       if (!opts.preview || !msg.link) opts.onOpen?.(msg.link);
     } else if (this.loaded && !opts.preview) {
-      switch (msg.type) {
-        case "preference": opts.onPreference?.(msg); break;
-        case "theme":
-          if(msg.theme==="system"||msg.theme==="light"||msg.theme==="dark")opts.onTheme?.(msg.theme);
-          break;
-        case "mode":
-          if (msg.mode === "lite" || msg.mode === "pro") opts.onMode?.(msg.mode);
-          break;
-        case "changed":
-          if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
-          break;
-        case "save": opts.onSave?.(); break;
-        case "announcement-link":
-          if (typeof msg.resource === "string" && Object.hasOwn(projectLinks,msg.resource))
-            this.win.open(projectLinks[msg.resource],"_blank","noopener,noreferrer");
-          break;
-        case "shortcut": void this.shortcut(msg).catch(error => opts.onError?.(String(error))); break;
-        case "snapshot": {
-          const pending = this.take(msg.id);
-          if (!pending) break;
-          if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
-              Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength)
-            pending.reject(new Error("画板快照无效。"));
-          else {
-            this.captures.set(msg.data,msg.id);
-            pending.resolve({revision:msg.revision, data:msg.data});
-          }
-          break;
+      this.receiveEdit(msg);
+    }
+  }
+
+  private restoreCopy(msg: Extract<FromBoard, {type:"restore-copy"}>) {
+    const opts = this.options;
+    if (Object.prototype.toString.call(msg.data)!=="[object ArrayBuffer]" ||
+        !msg.data.byteLength || msg.data.byteLength>MAX_PROJECT_ARCHIVE_BYTES) {
+      if(msg.automatic===true)this.fail("恢复副本无效，原件未改动。");
+      else opts.onError?.("恢复副本无效，原件未改动。");
+      return;
+    }
+    if(msg.automatic===true)this.win.clearTimeout(this.startup);
+    opts.onRestoreCopy?.(msg.data,msg.automatic===true,msg.automatic===true?rescueReport(msg.rescueIssues):undefined);
+  }
+
+  private receiveEdit(msg: FromBoard) {
+    const opts = this.options;
+    switch (msg.type) {
+      case "preference": opts.onPreference?.(msg); break;
+      case "theme":
+        if(msg.theme==="system"||msg.theme==="light"||msg.theme==="dark")opts.onTheme?.(msg.theme);
+        break;
+      case "mode":
+        if (msg.mode === "lite" || msg.mode === "pro") opts.onMode?.(msg.mode);
+        break;
+      case "changed":
+        if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
+        break;
+      case "save": opts.onSave?.(); break;
+      case "announcement-link":
+        if (typeof msg.resource === "string" && Object.hasOwn(projectLinks,msg.resource))
+          this.win.open(projectLinks[msg.resource],"_blank","noopener,noreferrer");
+        break;
+      case "shortcut": void this.shortcut(msg).catch(error => opts.onError?.(String(error))); break;
+      case "snapshot": {
+        const pending = this.take(msg.id);
+        if (!pending) break;
+        if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
+            Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength)
+          pending.reject(new Error("画板快照无效。"));
+        else {
+          this.captures.set(msg.data,msg.id);
+          pending.resolve({revision:msg.revision, data:msg.data});
         }
-        case "markdown":
-          if (this.exporting && typeof msg.title === "string" && typeof msg.text === "string") {
-            this.exporting = false;
-            opts.onMarkdown?.(msg.title, msg.text);
-          }
-          break;
+        break;
       }
+      case "markdown":
+        if (this.exporting && typeof msg.title === "string" && typeof msg.text === "string") {
+          this.exporting = false;
+          opts.onMarkdown?.(msg.title, msg.text);
+        }
+        break;
     }
   }
 

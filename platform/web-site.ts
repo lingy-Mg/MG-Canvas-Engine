@@ -1,4 +1,4 @@
-import {parse} from "acorn";
+import {parse,type AnyNode,type Identifier} from "acorn";
 import {encodeBase64} from "./project.ts";
 import {htmlPath} from "../core/web.ts";
 
@@ -39,6 +39,17 @@ export function moduleSource(source:string,base:string){
   // comments, strings or a project-defined local named "location".
   let shadowed=false;
   const locations:{start:number;end:number;text:string}[]=[];
+  function noteLocation(node:Identifier,parent?:AnyNode){
+    if(!parent)return;
+    if(parent.type==="MemberExpression"&&parent.property===node&&!parent.computed)return;
+    if(parent.type==="Property"&&parent.key===node&&!parent.computed&&!parent.shorthand)return;
+    if("id" in parent&&parent.id===node||"params" in parent&&parent.params.includes(node)||
+       "local" in parent&&parent.local===node||"shorthand" in parent&&parent.shorthand||
+       parent.type==="AssignmentPattern"||parent.type==="RestElement"){shadowed=true;return;}
+    if(parent.type==="MemberExpression"&&parent.object===node||parent.type==="AssignmentExpression"||
+       parent.type==="NewExpression"||parent.type==="CallExpression")
+      locations.push({start:node.start,end:node.end,text:"globalThis.__mgWebLocation"});
+  }
   function walk(node:any,parent?:any){
     if(!node||typeof node!=="object")return;
     if(node.type==="MemberExpression"&&!node.computed&&node.property.name==="location"&&
@@ -46,15 +57,7 @@ export function moduleSource(source:string,base:string){
       edits.push({start:node.start,end:node.end,text:"globalThis.__mgWebLocation"});
       return;
     }
-    if(node.type==="Identifier"&&node.name==="location"){
-      if(parent?.type==="MemberExpression"&&parent.property===node&&!parent.computed)return;
-      if(parent?.type==="Property"&&parent.key===node&&!parent.computed&&!parent.shorthand)return;
-      if(parent?.id===node||parent?.params?.includes(node)||parent?.local===node||parent?.shorthand||
-          parent?.type==="AssignmentPattern"||parent?.type==="RestElement"){shadowed=true;return;}
-      if(parent?.type==="MemberExpression"&&parent.object===node||parent?.type==="AssignmentExpression"||
-         parent?.type==="NewExpression"||parent?.type==="CallExpression")
-        locations.push({start:node.start,end:node.end,text:"globalThis.__mgWebLocation"});
-    }
+    if(node.type==="Identifier"&&node.name==="location"){noteLocation(node,parent);return;}
     if(node.type==="MemberExpression"&&node.object?.type==="MetaProperty"&&node.object.meta.name==="import"&&node.property.name==="url"){
       edits.push({start:node.start,end:node.end,text:JSON.stringify(base)});
       return;
@@ -252,7 +255,7 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
     return css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|@import\s+["']([^"']+)["']/gi,
       (_match,a,b,c,d)=> (d?"@import ":"")+"url("+JSON.stringify(asset((a??b??c??d).trim(),from))+")");
   }
-  for(const node of doc.querySelectorAll("*")){
+  function rewriteElement(node:Element){
     for(const attr of node.getAttributeNames())if(attr.startsWith("on")){
       if(token)node.setAttribute(attr,moduleSource(node.getAttribute(attr)!,base));
       else node.removeAttribute(attr);
@@ -269,6 +272,7 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
     if(node.localName==="script"&&!node.hasAttribute("src")&&/^(?:module|(?:text|application)\/(?:java|ecma)script)?$/i.test(node.getAttribute("type")??""))
       node.textContent=moduleSource(node.textContent??"",base);
   }
+  for(const node of doc.querySelectorAll("*"))rewriteElement(node);
   const policy=doc.createElement("meta");
   policy.httpEquiv="Content-Security-Policy";
   const scripts=token?"'unsafe-inline' data: blob:":"'none'";

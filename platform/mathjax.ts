@@ -25,6 +25,28 @@ const adaptor=liteAdaptor();
 RegisterHTMLHandler(adaptor);
 export type FormulaFont=SvgFontExtensionData<SvgCharOptions,SvgDelimiterData>;
 
+function svgTransform(node:LiteElement,root:LiteElement,x:number,y:number,sx:number,sy:number,clip:MathShape["clip"]){
+  const a=node.attributes;
+  let rotation:MathShape["rotation"];
+  for(const [,op,values] of (a.transform??"").matchAll(/(\w+)\(([^)]*)\)/g)){
+    const [u,v,w]=values.trim().split(/[ ,]+/).map(Number);
+    if(op==="translate"){x+=u*sx;y+=(v??0)*sy;}
+    else if(op==="scale"){sx*=u;sy*=v??u;}
+    else if(op==="rotate"&&node.kind==="path"&&[u,v,w].every(Number.isFinite))rotation=[u,v,w];
+    else throw Error();
+  }
+  // MathJax stretches arrow shafts and long equals signs inside a cropped SVG.
+  if(node.kind==="svg"&&node!==root){
+    const [left,top,w,h]=a.viewBox.split(" ").map(Number);
+    const dx=Number(a.x),dy=Number(a.y);
+    if(clip||w!==Number(a.width)||h!==Number(a.height)||w<=0||h<=0)throw Error();
+    clip=[x+sx*(dx+(sx<0?w:0)),y+sy*(dy+(sy<0?h:0)),Math.abs(w*sx),Math.abs(h*sy)];
+    x+=sx*(dx-left);y+=sy*(dy-top);
+  }
+  if(![x,y,sx,sy].every(Number.isFinite))throw Error();
+  return {x,y,sx,sy,rotation,clip};
+}
+
 export function createTypesetter(extensions:readonly string[],fonts:readonly FormulaFont[]=[]):Typesetter{
   const output=new SVG({fontCache:"none",fontData:OfflineFont,linebreaks:{inline:false}});
   for(const font of fonts)output.addExtension(font);
@@ -42,25 +64,9 @@ export function createTypesetter(extensions:readonly string[],fonts:readonly For
     const shapes:MathShape[]=[];
     // Retain plain geometry and solid colors only. Never copy author-supplied
     // markup, CSS, links or paint-server references into the editor or exports.
-    function collect(node:LiteElement,x=0,y=0,sx=1,sy=1,color?:string,clip?:MathShape["clip"]){
+    function collect(node:LiteElement,tx=0,ty=0,scaleX=1,scaleY=1,color?:string,crop?:MathShape["clip"]){
       const a=node.attributes;
-      let rotation:MathShape["rotation"];
-      for(const [,op,values] of (a.transform??"").matchAll(/(\w+)\(([^)]*)\)/g)){
-        const [u,v,w]=values.trim().split(/[ ,]+/).map(Number);
-        if(op==="translate"){x+=u*sx;y+=(v??0)*sy;}
-        else if(op==="scale"){sx*=u;sy*=v??u;}
-        else if(op==="rotate"&&node.kind==="path"&&[u,v,w].every(Number.isFinite))rotation=[u,v,w];
-        else throw Error();
-      }
-      // MathJax stretches arrow shafts and long equals signs inside a cropped SVG.
-      if(node.kind==="svg"&&node!==svg){
-        const [left,top,w,h]=a.viewBox.split(" ").map(Number);
-        const dx=Number(a.x),dy=Number(a.y);
-        if(clip||w!==Number(a.width)||h!==Number(a.height)||w<=0||h<=0)throw Error();
-        clip=[x+sx*(dx+(sx<0?w:0)),y+sy*(dy+(sy<0?h:0)),Math.abs(w*sx),Math.abs(h*sy)];
-        x+=sx*(dx-left);y+=sy*(dy-top);
-      }
-      if(![x,y,sx,sy].every(Number.isFinite))throw Error();
+      const {x,y,sx,sy,rotation,clip}=svgTransform(node,svg,tx,ty,scaleX,scaleY,crop);
       const ink=a.fill==="none"||node.kind==="line"?a.stroke:a.fill;
       if(ink&&ink!=="currentColor"&&ink!=="none"){
         if(!/^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|[a-z]{1,24})$/i.test(ink))throw Error();

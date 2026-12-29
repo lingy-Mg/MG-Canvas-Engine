@@ -16,9 +16,7 @@ export async function runDiskBatch(document:BoardDocument,assets:readonly AssetP
   return {editor,vault,changed,results};
 }
 
-// Reopen the serialized artifact before publication. Keep original text and media out of tool output.
-export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault,results?:Parameters<typeof interactionSummary>[0]){
-  const {document,assets}=await readProjectInput(input);
+function checkSerializedObjects(document:BoardDocument,expected:BoardDocument){
   if(JSON.stringify(document.automation)!==JSON.stringify(expected.automation))
     reject("INVALID","Programs or variables changed during serialization");
   if(JSON.stringify(document.componentDefinitions)!==JSON.stringify(expected.componentDefinitions))
@@ -47,6 +45,13 @@ export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocumen
       reject("INVALID","Cell text changed during serialization: "+id);
     checkedCells+=item.cells.length*item.cells[0].length;
   }
+  return {checkedCells,controls,scripts,links};
+}
+
+// Reopen the serialized artifact before publication. Keep original text and media out of tool output.
+export async function checkCreatedBoard(input:ProjectInput,expected:BoardDocument,vault:AssetVault,results?:Parameters<typeof interactionSummary>[0]){
+  const {document,assets}=await readProjectInput(input);
+  const {checkedCells,controls,scripts,links}=checkSerializedObjects(document,expected);
   if(assets.length!==Object.keys(expected.assets).length)reject("INVALID","Asset count changed during serialization");
   for(const {meta,bytes} of assets){
     const source=vault.get(meta.id);
