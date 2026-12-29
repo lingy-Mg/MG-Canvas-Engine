@@ -20,7 +20,7 @@ export const geometryArrangeGroups=localized(()=>([
 
 const topicAlignments=localized(()=>(topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}))));
 type TopicAlignCommand=typeof topicAlignments[number]["command"];
-export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section"|"separate";
+export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"board-find"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section"|"separate";
 type Item={command:DesktopMenuCommand;label:string;disabled:boolean;pressed?:boolean};
 type Section={title?:string;hint?:string;layout?:"layers"|"align";items:Item[]};
 export type DesktopMenuKind="edit"|"arrange";
@@ -60,6 +60,7 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
       ]},
       {items:[
         {command:"select-all",label:cells?tr("选择整表"):tr("全选可见对象"),disabled:!!only&&!only.has("select-all")||!editor.doc.order.some(id=>!editor.isHidden(id))},
+        {command:"board-find",label:tr("查找画板"),disabled:false},
         {command:"copy-board-markdown",label:tr("复制整板为 Markdown"),disabled:!editor.doc.order.length},
       ]},
     ];

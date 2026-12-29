@@ -96,6 +96,7 @@ test("Mac exposes sharing in Lite and Pro, including the default name and manage
   const ui=new WorkspaceUI("mac");
   assert.ok(ui.mac&&ui.projectFiles&&!ui.windows);
   assert.equal(liteCommand("desktop-share"),true);
+  assert.equal(liteCommand("board-find"),true);
   const pages=settingsFor("mac");
   assert.deepEqual([...visibleSettings(pages,"share","").items],["name"]);
   assert.deepEqual([...visibleSettings(pages,undefined,"管理共享").items],["name"]);

@@ -544,6 +544,18 @@ export class EditorSession {
     if(this.keep(ids)||reset){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();}
   }
   selectAll():void {this.selectObjects(this.groupScope?groupUnit(this.doc,this.groupScope):this.doc.order);}
+  /** Restore a local navigation bookmark without replaying a sequence of selection events. */
+  selectionBookmark(){
+    const {generation,doc,editingGroup,visibilityRevision,lockRevision,readOnly}=this;
+    const ids=this.picked,direct=this.directMember,topics=this.topicRanges;
+    return ()=>{
+      if(this.busy||this.generation!==generation||this.doc!==doc||this.groupScope!==editingGroup||
+        this.visibilityRevision!==visibilityRevision||this.lockRevision!==lockRevision||this.readOnly!==readOnly)return false;
+      this.directMember=direct;this.groupCache=undefined;
+      this.topicRanges=new Map([...topics].map(([id,range])=>[id,new Set(range)]));
+      this.keep(ids);this.emit();return true;
+    };
+  }
   setTool(tool: Tool): void { this.cancel(); this.tool = tool; this.emit(); }
   setCamera(camera: Camera): void {
     if(camera.zoom===this.camera.zoom&&camera.offset.x===this.camera.offset.x&&camera.offset.y===this.camera.offset.y)return;

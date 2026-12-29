@@ -5,7 +5,7 @@ import {allocateId} from "../core/id.ts";
 import {isImageAsset} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {screenToWorld} from "../core/geometry.ts";
-import type {Point} from "../core/geometry.ts";
+import type {Camera,Point} from "../core/geometry.ts";
 import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange,readShareAccess} from "../platform/shared-board.ts";
 import type {Ack,Decision,Proposal,ShareAccess,SharedEditor,Snapshot} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,withinInboxLimit} from "../platform/share-stream.ts";
@@ -45,6 +45,7 @@ type Hooks=SharedEditor&{
   webJoin?:WebJoin;
   files:FilePreviews;
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
+  boardCamera:()=>Camera;
   copyLink:(link:string)=>Promise<void>;saveBeforeJoin:()=>Promise<boolean>;
   blocked:()=>boolean;blank:()=>boolean;adopt:(project:ProjectPackage)=>void;
   setReadOnly:(value:boolean)=>void;
@@ -484,7 +485,8 @@ export function attachSharing(hooks:Hooks){
     const events=new AbortController();
     const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
       files:new ShareFileScroll(hooks.files,events.signal),
-      views:watchViews({editor,canvas,signal:events.signal,blocked:hooks.blocked,leave:id=>control("stop",id),
+      views:watchViews({editor,canvas,signal:events.signal,boardCamera:hooks.boardCamera,
+        blocked:()=>!!ui.boardSearch.read()||hooks.blocked(),leave:id=>control("stop",id),
         render:value=>screens.set(value),send:async(member,recipients,sample)=>{
           const data=JSON.stringify([member,...sample]);
           try{
@@ -572,7 +574,7 @@ export function attachSharing(hooks:Hooks){
   function sample(time:number){
     pointerFrame=0;
     const r=room,member=view.read().me;
-    if(!r?.streams.size||member===undefined||!mouse)return;
+    if(!r?.streams.size||member===undefined||!mouse||ui.boardSearch.read())return;
     if(time-lastSample<14){schedulePointer();return;}
     lastSample=time;
     const bounds=canvas.getBoundingClientRect();

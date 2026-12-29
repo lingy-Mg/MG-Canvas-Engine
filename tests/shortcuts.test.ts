@@ -104,6 +104,23 @@ test("Ctrl+Enter on either keyboard toggles completion only in the mind map",()=
     assert.equal(shortcuts.match(key("Enter",{code}),scope.mind),"mind-sibling");
   }
 });
+test("find in board and find in outline keep separate bindings on all workbenches",()=>{
+  for(const platform of ["desktop","mac","web","offline","native","android"] as const){
+    const shortcuts=new Shortcuts(platform,platform==="mac");
+    const find=key("f",platform==="mac"?{metaKey:true}:{ctrlKey:true});
+    for(const context of [scope.canvas,scope.shape,scope.mind,scope.cells,scope.multiple,scope.attachment]){
+      assert.equal(shortcuts.match(find,context),"board-find");
+    }
+    assert.equal(shortcuts.match(find,scope.outline),"outline-find");
+    assert.equal(shortcuts.match(find,scope.path),undefined);
+    assert.equal(shortcuts.match({...find,isComposing:true}),undefined);
+    assert.equal(shortcuts.lookup("Ctrl+G"),"group");
+    const restored=new Shortcuts(platform,false,'{"fit":["Ctrl+F"]}');
+    assert.equal(restored.lookup("Ctrl+F"),"fit");
+    assert.equal(restored.binding("board-find"),undefined);
+    assert.equal(restored.lookup("Ctrl+F",scope.outline),"outline-find");
+  }
+});
 test("changing shared keys respects the current editor and retains unrelated aliases",()=>{
   const defaults=new Shortcuts("desktop");
   assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
@@ -120,7 +137,7 @@ test("changing shared keys respects the current editor and retains unrelated ali
   for(const [key,id] of [["Ctrl+C","copy"],["Ctrl+X","cut"],["Ctrl+V","paste"],["Delete","delete"]]){
     assert.equal(defaults.lookup(key,scope.outline),id);
   }
-  assert.equal(defaults.lookup("Ctrl+F",scope.mind),undefined);
+  assert.equal(defaults.lookup("Ctrl+F",scope.mind),"board-find");
   assert.equal(defaults.withKeys("outline-find",["F3"]).lookup("F3",scope.outline),"outline-find");
   assert.equal(defaults.lookup("Tab",scope.shape),"downstream");
   assert.equal(defaults.lookup("Tab",scope.cells),"cell-next");

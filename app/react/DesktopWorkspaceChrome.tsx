@@ -6,6 +6,7 @@ import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
+import {BoardFindButton} from "./BoardSearch.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
 import {alternateCopyButtons,type DesktopFilePage} from "./workspace-ui.ts";
 
@@ -54,7 +55,7 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
             return <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
               disabled={disabled||!!menu.blocked} aria-keyshortcuts={binding?.keys}
               aria-pressed={pressed} title={layout==="align"&&shortcut?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
-              <span className="desktop-action-glyph"><HeaderGlyph name={command==="lock"&&label.startsWith(tr("解锁"))?"unlock":command}/></span>
+              <span className="desktop-action-glyph"><HeaderGlyph name={command==="board-find"?"search":command==="lock"&&label.startsWith(tr("解锁"))?"unlock":command}/></span>
               <span>{label}</span>
               {layout!=="align"&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
             </button>;
@@ -341,6 +342,7 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
         <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
+        {ui.android&&<BoardFindButton/>}
         {!ui.projectFiles&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
         {(ui.projectFiles||ui.android||ui.webGuest)&&<ShareButton/>}

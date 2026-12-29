@@ -1,6 +1,7 @@
 import {tr} from "../i18n.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
+import {BoardFindButton} from "./BoardSearch.tsx";
 
 function CanvasPanelToggle(){
   // The outline owns this command while it covers the canvas.
@@ -34,6 +35,7 @@ export function NativeCanvasControls({floatingSettings=true,obsidian=false,phone
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
     {!floatingSettings&&!phone&&<div data-canvas-top className="canvas-panel-toggle"><CanvasPanelToggle/></div>}
+    {!ui.android&&<BoardFindButton/>}
     {!ui.android&&<CanvasNavigation/>}
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label={tr("画布设置")}>
       {obsidian?<Control as="button" id="toggle-layers" type="button" className="workspace-command" title={tr("图层")}

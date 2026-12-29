@@ -42,7 +42,7 @@ Windows 版可按画板设置密码。[工作台](../app/board-security.ts)负�
 
 同一脑图主题表最多复用最近四组布局参数。撤销到较早的参数时重新计算布局，派生图元随对应布局释放。[脑图布局](../features/mindmap-layout.ts) · [场景图元](../scene/board.ts)
 
-[查找当前画板的设计提案](Board-Search-Design.md)说明搜索范围、预览与选择的区别、返回原处和保存视图的边界。可用[四张示例画板](prototypes/board-search.html)试查同名主题、跨图任务、文档与表格和密集展位。
+[查找当前画板](Editing.md#查找当前画板)由 `features/board-search.ts` 分批遍历文档，`app/react/BoardSearch.tsx` 在打开期间持有查询和结果。工作台通过 `app/board-search-controller.ts` 管理视图与返回点，`app/board-search-target.ts` 从场景排版取得目标区域，`app/board-search-marks.ts` 在独立反馈层绘制。确认前保存、恢复与共享采用 `boardCamera()` 提供的原视图。换板或关闭查找后不复用查询。见[交互与验收](Board-Search-Design.md)。
 
 历史已校验的脑图只改完成标记、起止日期时，按已拥有的主题重建变化行，保持其他行和连线索引。向左、向右与双向布局在行高、父项尺寸和枝线端口都不变时复用枝线和未变主题。折行、混合结构及无法证明等价的修改仍按完整路径处理。运行 `node --expose-gc scripts/bench-task-completion.ts 200` 分开测量任务变换、提交和场景更新，输出 P50、P95 毫秒，不含实际绘制。
 

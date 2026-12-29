@@ -21,7 +21,7 @@ function setup(){
 test("desktop menus leave zoom and history to their dedicated controls and respect the current selection",()=>{
   const {editor,items}=setup();
   const empty=items();
-  assert.deepEqual([...empty.values()].filter(item=>!item.disabled).map(item=>item.command),["paste","select-all","copy-board-markdown"]);
+  assert.deepEqual([...empty.values()].filter(item=>!item.disabled).map(item=>item.command),["paste","select-all","board-find","copy-board-markdown"]);
   for(const id of ["undo","redo","fit","zoom-in","zoom-out","zoom-reset"])assert(!Array.from<string>(empty.keys()).includes(id));
   editor.select("shape-start");
   assert(!items().get("copy")!.disabled);

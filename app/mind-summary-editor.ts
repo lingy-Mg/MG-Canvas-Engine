@@ -66,6 +66,14 @@ export class MindSummaryEditor {
   get canUndo(){return !!this.past.length;}
   get canRedo(){return !!this.future.length;}
   get active(){return !!this.selection;}
+  focusSummary(id:Id,summaryId:Id){
+    const map=getMap(this.editor,id),summary=map?.summaries?.find(row=>row.id===summaryId);
+    if(map&&summary)this.select({map,summary,generation:this.editor.generation});
+  }
+  bookmark(){
+    const selection=this.selection,view=this.previousView;
+    return ()=>{if(selection&&this.current(selection))this.select(selection,false,view);};
+  }
   get decor(){return this.draft??this.hover;}
   private editable(map:MindMap){
     const e=this.editor;

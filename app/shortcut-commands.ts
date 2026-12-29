@@ -33,6 +33,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["shape-solid",tr("直线")],["shape-dashed",tr("虚线")],["shape-outline",tr("虚线边框")],
   ],tools);
   add(tr("编辑"),[
+    ["board-find",tr("查找画板"),"Ctrl+F"],
     ["undo",tr("撤销"),"Ctrl+Z",all],["redo",tr("重做"),"Ctrl+Y Ctrl+Shift+Z",all],
     ["cut",tr("剪切"),"Ctrl+X",board|outline],["copy",tr("复制"),"Ctrl+C",board|outline],["paste",tr("粘贴"),"Ctrl+V",board|outline],
     ["duplicate",tr("创建副本"),"Ctrl+D"],["delete",tr("删除选区或清空单元格"),"Delete Backspace",board|outline],

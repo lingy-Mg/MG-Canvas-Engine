@@ -19,6 +19,7 @@ import type {MindOutlineView} from "../mind-outline-editor.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
 import type {PracticeStep} from "../book-swap-practice.ts";
 import type {DesktopMenu} from "../desktop-menus.ts";
+import type {BoardSearchView,BoardSearchReturn} from "./BoardSearch.tsx";
 
 // Both browser file menus expose the same set of versioned local copies.
 export const alternateCopyButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth","open-tenth","open-eleventh"] as const;
@@ -118,6 +119,9 @@ export class WorkspaceUI {
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly isolation=new ViewState<{path:readonly string[];back:(level?:number)=>void}|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
+  readonly boardSearch=new ViewState<BoardSearchView|undefined>(undefined);
+  readonly boardSearchReturn=new ViewState<BoardSearchReturn|undefined>(undefined);
+  focusBoardSearch?:()=>void;
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
   readonly chartTask=new ViewState<GanttTaskProps|undefined>(undefined);

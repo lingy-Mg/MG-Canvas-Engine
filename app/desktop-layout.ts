@@ -41,7 +41,7 @@ function registry(){
     ["zen",tr("禅模式"),"zen"],["fullscreen",tr("切换全屏"),"fullscreen"],["settings",tr("设置"),"settings"],
   ]);
   add(tr("画布"),[
-    ["properties",tr("属性面板"),"properties"],["fit",tr("适配画布"),"fit"],
+    ["properties",tr("属性面板"),"properties"],["board-find",tr("查找画板"),"search"],["fit",tr("适配画布"),"fit"],
     ["zoom-out",tr("缩小"),"minus"],["zoom-reset",tr("缩放比例，恢复 100%"),"ratio"],["zoom-in",tr("放大"),"plus"],
     ["announcement",tr("公告"),"megaphone"],["undo",tr("撤销"),"undo"],["redo",tr("重做"),"redo"],
     ["theme",tr("切换明暗模式"),"sun"],["customize",tr("自定义界面"),"sliders"],
@@ -89,7 +89,7 @@ export function defaultLayout():DesktopLayout{
     zones:{
       menuLeft:["home","file","edit","arrange","export","filename","status"],
       menuRight:[offline?"toggle-layers":"share","zen","fullscreen","settings"],
-      topLeft:[],topRight:["properties","fit","zoom-out","zoom-reset","zoom-in"],
+      topLeft:[],topRight:["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"],
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],
     },

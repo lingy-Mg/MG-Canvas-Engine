@@ -9,6 +9,7 @@ import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {QuickSettings} from "./QuickSettings.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
+import {BoardSearch} from "./BoardSearch.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {DockDialog} from "./DockSettings.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
@@ -149,6 +150,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <MindOutlineWorkbench desktop={desktop&&!phone}/>
         <InlineElementNote/>
         <MindQuickPanel desktop={desktop}/>
+        <BoardSearch/>
       </CanvasViewport>
     </div>
     <Control as="input" id="image-picker" type="file" accept={imageFileTypes} hidden/>

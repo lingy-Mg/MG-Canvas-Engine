@@ -65,7 +65,7 @@ test("the seven zones contain one copy of each persistent control, and the movab
   assert.equal(layout.labels,false);
   assert.equal(layout.keys,false);
   assert.deepEqual(layout.panels,{components:"left",properties:"right",hideComponents:false,hideProperties:false});
-  assert.deepEqual(layout.zones.topRight,["properties","fit","zoom-out","zoom-reset","zoom-in"]);
+  assert.deepEqual(layout.zones.topRight,["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"]);
   assert.deepEqual(layout.zones.bottomLeft,["announcement","undo","redo"]);
   assert.deepEqual(layout.zones.bottomRight,["theme"]);
   assert.deepEqual(layout.hidden,["tool-multi"]);

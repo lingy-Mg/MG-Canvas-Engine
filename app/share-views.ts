@@ -83,14 +83,14 @@ export function linkViews(people:Member[],actor:number,action:unknown,target:unk
 }
 
 type ViewHooks={
-  editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
+  editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;boardCamera:()=>Camera;
   blocked:()=>boolean;leave:(id:number)=>void;render:(views:Screens)=>void;
   send:(member:number,recipients:number[],sample:Sight)=>Promise<void>;
 };
 
 /** Roster summaries are infrequent. Only the presenter-to-viewer path needs
  * frame-rate updates, and a stationary camera doesn't send a heartbeat. */
-export function watchViews({editor,canvas,signal,blocked,leave,render,send}:ViewHooks){
+export function watchViews({editor,canvas,signal,boardCamera,blocked,leave,render,send}:ViewHooks){
   let me:number|undefined,people:Member[]=[],following:number|undefined,setting=false;
   const screens=new Map<number,Sight>(),summaries=new Map<number,number>();
   const early=new Map<number,Sight>();
@@ -171,7 +171,9 @@ export function watchViews({editor,canvas,signal,blocked,leave,render,send}:View
     distribute(me);
   }
   function capture(){
-    last=editor.camera;
+    // Temporary find and text-edit cameras are local. Remember the published
+    // one so confirming an already-previewed position still sends a sample.
+    last=boardCamera();
     if(me===undefined)return;
     const next=sight(last,canvas.clientWidth,canvas.clientHeight);
     if(!validSight(next))return;

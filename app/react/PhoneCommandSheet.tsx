@@ -53,6 +53,7 @@ function PhoneEdit(){
       <PhoneAction command="undo" label={tr("撤销")} icon="undo"/>
       <PhoneAction command="redo" label={tr("重做")} icon="redo"/>
     </div>
+    <PhoneAction command="board-find" label={tr("查找画板")} icon="search"/>
     <PhoneAction command="tool-multi" label={tr("多选")} icon="select"/>
     <PhoneAction command="phone-object-actions" label={tr("所选对象的操作")} icon="sliders"/>
     <PhoneAction command="tool-element-notes" label={tr("备注")} icon="note"/>

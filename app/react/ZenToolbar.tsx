@@ -72,6 +72,7 @@ function Toolbar({desktop}:{desktop:boolean}){
       {tools.filter(item=>!lite||liteCommand("tool-"+item.id)).map(item=><Action key={item.id} command={"tool-"+item.id} label={item.label} icon={item.icon}
         active={item===tool} menu/>)}
       <ZenActions menu/>
+      <Action command="board-find" label={tr("查找画板")} icon="search" menu/>
       <Action command="save" label={tr("保存")} icon="save" menu busy={saving["aria-busy"]===true}/>
     </div>
     <ZenActions/>

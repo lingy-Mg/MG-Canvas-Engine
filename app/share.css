@@ -124,7 +124,8 @@
 .share-view-only{display:flex;color:var(--accent-ink)}
 #workspace[data-share-read-only] :is(.tool-strip,#desktop-history,#phone-history,#selection-actions,#topic-quick-add,#zen-tool-picker,
   #empty-board-hint,[data-desktop-menu],#tool-interactions,#mind-quick-panel){display:none!important}
-#workspace[data-share-read-only] ~ #phone-menu :is(.phone-edit-section,[data-command=tool-image]),
+#workspace[data-share-read-only] ~ #phone-menu .phone-edit-section>:not([data-command=board-find]),
+#workspace[data-share-read-only] ~ #phone-menu [data-command=tool-image],
 #workspace[data-share-read-only] :is([data-workbench-command=tool-image],[data-workbench-command=mind-import-file]){display:none!important}
 .share-read-only-hint{display:flex;align-items:center;gap:6px;position:absolute;z-index:5;left:50%;transform:translateX(-50%);
   bottom:calc(var(--space) + env(safe-area-inset-bottom,0px));pointer-events:none;white-space:nowrap;font-size:13px;

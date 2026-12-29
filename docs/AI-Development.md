@@ -22,6 +22,7 @@ npm run preview -- --file "docs/fixtures/Book-Swap.mgcanvas"
 
 | 任务或现象 | 先看这里，再查调用处 | 回归入口 |
 | --- | --- | --- |
+| Ctrl+F 查找画板、临时展开、高亮、定位和返回 | `features/board-search.ts`、`app/react/BoardSearch.tsx`、`app/board-search-controller.ts`、`app/board-search-target.ts` 和 `app/editor-runtime.ts`。用[书市交接](fixtures/Book-Handover.mgcanvas)查「书券」 | `board-search`、`board-search-navigation`、`board-search-target`、`shortcuts`，构建后运行 `python -B -X utf8 scripts/check-board-search-browser.py` |
 | 顶栏、底栏、轻量或专业、菜单与窄屏 | `app/main.tsx` → `app/react/WorkspaceApp.tsx`、`DesktopWorkspaceChrome.tsx`、`ToolDock.tsx`。检查 `app/workspace-mode.ts` 与 `app/react/workspace-ui.ts` | `workspace-mode`、`workspace-design`、`desktop-layout`、`context-menu` |
 | 设置、快捷键、中文和英文、按钮停靠 | `app/settings-catalog.ts`、`app/canvas-preferences.ts`、`app/react/QuickSettings.tsx`、`SettingsPanel.tsx`。文案查 `app/english.ts` 和 `scripts/build-language.mjs`，[切换语言](Localization.md) | `settings-catalog`、`shortcuts`、`dock-preferences`、`language` |
 | 焦点、输入法、框选、拖动、自动避让、缩放 | `app/editor-runtime.ts` 查实际事件 → `session/editor.ts`、`session/resize.ts`、`session/drag-alignment.ts`、`features/avoidance.ts`。看预览和取消路径 | `session`、`drag-alignment`、`avoidance`、`canvas-navigation`、`node-edit-view` |

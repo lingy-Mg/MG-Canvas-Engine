@@ -85,6 +85,8 @@ import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeOb
 import {SmoothZoom} from "./smooth-zoom.ts";
 import {bindMotionPreference,motionAllowed} from "./motion-preference.ts";
 import {CameraResolution} from "./camera-resolution.ts";
+import {boardSearch} from "./board-search-controller.ts";
+import type {SearchHit} from "../features/board-search.ts";
 import {dragDamage,sameDragSelection} from "./drag-damage.ts";
 import {MotionCost} from "./motion-cost.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
@@ -539,6 +541,7 @@ let committingTopic:MindMap|undefined;
 const cameraResolution=new CameraResolution();
 const motionCost=new MotionCost();
 let width=0,height=0,ratio=1,displayRatio=1;
+let boardFind:ReturnType<typeof boardSearch>|undefined;
 let fitPending=true,pendingView:ProjectNames["view"],openingView:ProjectNames["view"];
 type WorkspacePanel="layers";
 const compactPanels=window.matchMedia?.("(max-width: 760px)");
@@ -2993,6 +2996,7 @@ cleanups.push(editor.listen((change,origin)=>{
   previousTopics=editor.selectedTopics;
   previousVisibility=editor.visibilityRevision;
   previousLocks=editor.lockRevision;previousDoc=editor.doc; previousSelection=editor.selectedIds;
+  boardFind?.sync();
   invalidate();
 
   function syncAttachedContent(){
@@ -3102,7 +3106,7 @@ function updateScene(){
   projector.setHidden(interactionMask??editor.hiddenIds);
   const raw=picturePreview??paths.preview??editor.preview;
   const preview=avoidance&&raw&&raw===editor.preview?avoidance.preview(raw,performance.now(),!!motionAllowed(),visibleWorld(editor.camera)):raw;
-  const revealed=taskLinks.pick.revealed??mind.revealed;
+  const revealed=taskLinks.pick.revealed??boardFind?.revealed??mind.revealed;
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
   if(changed||scenePatchDirty||scenePreview!==preview||lastSceneDraft!==mindDraft||lastRevealed!==revealed){
@@ -3344,7 +3348,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const paintedImages=new Set<Id>();
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
-    const flowDecor=taskLinks.pick.active?undefined:flowFeedback(),passive=passiveFlow();
+    const flowDecor=taskLinks.pick.active||boardFind?.active?undefined:flowFeedback(),passive=passiveFlow();
     const outlined=outlinedSelection();
     const {mindDecor,resize,guides}=frameHandles();
     const camera=editor.camera,old=priorPaint;
@@ -3353,7 +3357,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const moving=stable&&cameraChanged;
     const fileView={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
     syncFileViewport();
-    const summaryDecor=summaries.decor;
+    const summaryDecor=boardFind?.active?undefined:summaries.decor;
     const simpleContent=canReuseContent();
     const {dragSurface,canDamage}=damageCapabilities();
     const staticImages=canRepairImages();
@@ -3619,7 +3623,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
       const copying=editor.draggingCopies&&Boolean(editor.preview);
       // Keep the last stroke or connector available for copy and undo while drawing.
-      const selected=taskLinks.pick.active||inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
+      const selected=taskLinks.pick.active||boardFind?.active||inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
       const nodeEditing=!!textOverlay.nodeBox;
       const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId,nodeEditing}:
         textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card),nodeEditing}:undefined;
@@ -3634,9 +3638,9 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
 
     function frameHandles(){
-      const topics=picturePreview||taskLinks.pick.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
+      const topics=picturePreview||taskLinks.pick.active||boardFind?.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
       const mindDecor=motion.topics.decorate(topics,Number.isFinite(timestamp)?timestamp:traceStart,!!motionAllowed());
-      const resize=taskLinks.pick.active||downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
+      const resize=taskLinks.pick.active||boardFind?.active||downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
       const guides=displayedGuides();
       if(frameSnapHint&&editor.preview){
         const caption=editor.draggingObjects?dragSnapHint():resize?resizeHint(resize):"";
@@ -3706,6 +3710,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
 
     function paintMovingViewport(){
+      // Clearing a query often jumps straight back to an exact, cached overview.
+      if(whole)return;
       if(!content&&(large||movingFiles||cacheView)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
         // One high-resolution document can cost more to repaint than many simple shapes.
         // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
@@ -3844,7 +3850,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       return view.draw(painted,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
         mindDecor,resize,ink.preview,paths.decor(),guides,motion.active?motion.paint:undefined,{isolation,content,objects,zooming,damage,selectionCamera,summary:summaryDecor,
           measurements:guides?.some(g=>g.kind!=="alignment")?measurementSpace():undefined,
-          calendarCell:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
+          calendarCell:boardFind?.active?undefined:nodeTap?.note?.target?calendarCell(nodeTap.note.item,nodeTap.note.target):
             calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):ganttSelection.current?.box,
           outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     }
@@ -3859,7 +3865,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,costlyView,drawnSelection:selected,guides,
         missing:!content&&!objects&&(!damage||imageRepair)?missing:undefined,
         topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
-        snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
+        snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview||boardFind?.active?snapshot:whole,
         width,height,ratio,theme:activeTheme,assets:paintedImages,canDamage:!scaledPreview&&dragSurface&&!content&&!(resize?.kind==="group"&&resize.rotation),
         clean:cleanViewport()};
     }
@@ -3895,6 +3901,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       pointerFeedback.draw(outline,passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio,nodeFeedback());
       hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
       placeOverlay(hoveringConnection);
+      boardFind?.draw(width,height);
       if(!content&&canvasCodeCopiesActive())canvasCodeCopies.place(inScope(displayed),camera,width,height,activeTheme,
         region=>projector.query(region,scenePatch));
       else canvasCodeCopies.clear();
@@ -4353,7 +4360,7 @@ function size(initial?:{width:number;height:number}){
     const shift={x:(w-width)/2,y:(h-height)/2};
     width=w;height=h;ratio=displayRatio=dpr;
     view.size(w,h,dpr);
-    if(resized&&!fitPending)editor.pan(shift);
+    if(resized&&!fitPending){if(!boardFind?.resize(shift))editor.pan(shift);}
     else invalidate();
   }
   // An opened board may arrive while the canvas is hidden. Consume its fit once layout exists.
@@ -6286,7 +6293,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
       outlineEditor,focusOutlineTopic,selectedTopic:singleTopicSelection,editCaption,
       mask:hidden=>{
         if(interactionMask===hidden)return;
-        interactionMask=hidden;priorPaint=undefined;lastPick=undefined;projector.setHidden(hidden??editor.hiddenIds);invalidate();
+        interactionMask=hidden;priorPaint=undefined;lastPick=undefined;projector.setHidden(hidden??editor.hiddenIds);boardFind?.sync();invalidate();
       },
       hit:event=>{const hit=pickArea(local(event),event.pointerType==="touch").hit;
         if(hit){
@@ -6798,6 +6805,10 @@ function finishOutsideNote(event:Event){
   event.preventDefault();event.stopPropagation();return false;
 }
 listen(document,"pointerdown",event=>{
+  if(event.target instanceof Element&&event.target.closest("#board-find,[data-zen-command=board-find]")){
+    if(!canSearchBoard()){event.preventDefault();event.stopImmediatePropagation();}
+    return;
+  }
   if(chartEditor.active&&event.target!==required("gantt-cell-editor")&&!chartEditor.finish()){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
@@ -6844,6 +6855,11 @@ listen(document,"keydown",event=>{
   if(handlePrint())return;
   if(ignoreControlShortcut())return;
   const command=shortcuts().match(event);
+  if(boardFind?.active&&command==="save"&&event.target instanceof Element&&event.target.closest("#board-search")){
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat)void save();
+    return;
+  }
   if(!command||lite()&&!liteCommand(command))return;
   if(handleControlEdit(command))return;
   if(command!=="save"&&(!desktop||!desktopFileKeys.has(command)))return;
@@ -7031,7 +7047,7 @@ function bindNavigationCommands(){
   for(const [id,run] of Object.entries(navigationActions)){
     ui.on(id,"click",event=>{
       run();
-      if(event.detail&&!textOverlay.active&&document.activeElement!==canvas)canvas.focus({preventScroll:true});
+      if(event.detail&&!boardFind?.active&&!textOverlay.active&&document.activeElement!==canvas)canvas.focus({preventScroll:true});
     });
     ui.on(id,"keydown",event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||textOverlay.active||
@@ -7050,7 +7066,7 @@ function bindNavigationCommands(){
 bindZoomWheel(root,()=>({x:width,y:height}),zoomBy,lifetime.signal);
 const webkitZoom=webkitPinch(canvas,navigatingLocked,zoomInput,lifetime.signal);
 listen(viewport,"wheel",event=>{
-  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble,.mc-widget")))return;
+  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble,.mc-widget,.board-search-marks")))return;
   event.preventDefault();
   if(navigatingLocked()||webkitZoom())return;
   const point=local(event);
@@ -7179,7 +7195,7 @@ function typeIntoSelection(first?:string){
       paths.mode||inkArmed||textArmed||mind.armed||mind.pointer||flow.working||flow.mode&&flow.mode!=="connect";
   }
 }
-listen(canvas,"compositionstart",()=>typeIntoSelection());
+listen(canvas,"compositionstart",()=>{if(!boardFind?.active)typeIntoSelection();});
 function keyboardScope():ShortcutScope{
   if(paths.mode)return keyScope.path;
   if(mind.active||mind.armed)return keyScope.mind;
@@ -7354,6 +7370,18 @@ let panCode="";
 listen(document,"keydown",event=>{
   // A handler can consume a key while leaving the native browser action intact.
   const onCanvas=event.target===canvas;
+  if(boardFind?.active){
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||
+      event.target instanceof Element&&event.target.closest("#board-search"))return;
+    if(event.key==="Escape"){event.preventDefault();boardFind.cancel();}
+    else if(shortcuts().match(event)==="board-find"){event.preventDefault();boardFind.open();}
+    else if(onCanvas)event.preventDefault();
+    return;
+  }
+  if(onCanvas&&ui.boardSearchReturn.read()){
+    if(event.key==="Enter"&&event.repeat){event.preventDefault();return;}
+    if(!["Control","Shift","Alt","Meta","Tab"].includes(event.key))boardFind?.dismiss();
+  }
   if(ignoreEditorKey()||handleCanvasInput()||handleFocusedControl())return;
   const inOutline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
   const action=shortcuts().match(event,onCanvas?keyboardScope():inOutline?keyScope.outline:keyScope.canvas);
@@ -7439,6 +7467,11 @@ listen(document,"keydown",event=>{
   }
 
   function handleWorkspaceKey():boolean{
+    if(action==="board-find"&&!inOutline&&!outlineEditor.active){
+      event.preventDefault();
+      if(!event.repeat)boardFind?.open();
+      return true;
+    }
     if(action&&lite()&&!liteCommand(action)){
       if(onCanvas){event.preventDefault();if(!event.repeat)proHint();}
       return true;
@@ -8412,6 +8445,8 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
 // The saved camera belongs to the board, not to the transient text field.
 let nodeFocus:{before:Camera;zoom:number;width:number;height:number;generation:symbol}|undefined;
 function boardCamera(){
+  const original=boardFind?.savedCamera;
+  if(original)return original;
   const focus=nodeFocus;
   if(!focus||editor.generation!==focus.generation||editor.camera.zoom!==focus.zoom)return editor.camera;
   // The Android keyboard and the tablet header can resize the viewport independently.
@@ -8558,7 +8593,7 @@ function bindWindowControls(){
     if(command==="zen-mode"){toggleZen();return;}
     if(command.startsWith("tool-")&&paths.mode){paths.cancel();refreshPath();}
     ui.dispatch(command,"click",event);
-    if(!textOverlay.active&&!document.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
+    if(!boardFind?.active&&!textOverlay.active&&!document.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
   });
   if(toggleFullscreen)ui.on("fullscreen","click",()=>{
     if(lockControlsBusy()||closingDesktop)return;
@@ -8757,6 +8792,7 @@ function refreshDesktopMenu(){
   }});
 }
 function runDesktopCanvasCommand(command:DesktopMenuCommand){
+  if(command==="board-find"){boardFind?.open();return;}
   if(desktopCommandBlocked(command))return;
   if(isArrangeCommand(command)){arrangeSelection(editor,command);return;}
   switch(command){
@@ -11959,6 +11995,7 @@ async function protectCurrentBoard(mode:"create"|"copy"|"change"){
     showCanvasNotice(tr("请先完成当前编辑或文件操作。"));return false;
   }
   const {generation}=editor;
+  boardFind?.cancel(false);boardFind?.dismiss();
   securityBusy=true;
   const workspace=required("workspace");
   workspace.inert=true;
@@ -12207,6 +12244,7 @@ async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>
   lifetime.signal.throwIfAborted();
   if(source.unlock){
     const unlock=source.unlock,prompt=new AbortController();
+    boardFind?.cancel(false);boardFind?.dismiss();
     securityBusy=true;
     try{
       const pending=requestPassword("unlock",source.fileName,abortOnEither(lifetime.signal,prompt.signal),({password})=>unlock(password));
@@ -13281,6 +13319,7 @@ function bindPhoneCommands(){
 
     const androidWindow=window as Window&{__MGCANVAS_ANDROID_BACK__?:()=>boolean};
     const handleBack=()=>{
+      if(boardFind?.active){boardFind.cancel();return true;}
       if(ink.drawing){applyInkActions(ink.interrupt());return true;}
       const dialog=[...root.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
       if(dialog){
@@ -13318,8 +13357,57 @@ function bindPhoneCommands(){
   }
 }
 
+function canSearchBoard(){
+  return !canvasBlockers().length&&!outlineEditor.active&&!desktopFileCenter?.open&&!hasContact()&&!space&&
+    !summaries.picking&&!summaries.pointer&&!document.querySelector("dialog[open]")&&!workspaceRoot.hasAttribute("data-layout-editing");
+}
+function searchBookmark(){
+  const restore=editor.selectionBookmark(),summary=summaries.bookmark(),tool=editor.tool;
+  const topic=mind.selected,exact=!!mind.revealed,createMind=mind.armed,waypoint=flow.selectedWaypoint;
+  const range=tables.range,axis=tables.axis,gantt=ganttSelection.current,sticker=stickers.armed;
+  const inkMode=inkArmed,text=textArmed,kind=tableTool??cardArmed??(sectionArmed?"section":undefined),multi=multiSelect;
+  const mode=flow.paletteTool??flow.mode,shape=flow.prototypeShape,settings=flow.options;
+  return ()=>{
+    activateSelectionTool();ganttSelection.clear();
+    if(tables.range)tables.select();
+    if(inkMode)setInkMode(true);
+    else if(text)armText(true,kind);
+    else if(mode){setFlowMode(mode,shape);flow.configure(settings);}
+    else if(createMind)mind.armCreate(true);
+    else if(sticker)stickers.setArmed(sticker);
+    else if(tool==="hand")editor.setTool(tool);
+    multiSelect=multi;
+    if(!restore())return;
+    if(topic)mind.focus(topic.mapId,topic.topicId,exact);
+    if(range)tables.select(range,axis);
+    if(gantt&&editor.selection)ganttSelection.pick(editor.selection,gantt.id);
+    if(waypoint)flow.selectWaypoint(waypoint.line.id,waypoint.index);
+    summary();updateSelectionControls();updateChrome();invalidate();
+  };
+}
+function selectSearchHit(hit?:SearchHit){
+  activateSelectionTool();ganttSelection.clear();
+  if(tables.range)tables.select();
+  editor.selectObjects([]);
+  if(hit?.summaryId)summaries.focusSummary(hit.id,hit.summaryId);
+  else if(hit?.topicId)mind.focus(hit.id,hit.topicId,true);
+  else if(hit){
+    editor.select(hit.id);
+    if(hit.kind==="cell"&&hit.row!==undefined&&hit.col!==undefined)tables.select(cellRange({row:hit.row,col:hit.col}));
+  }
+  updateSelectionControls();updateChrome();invalidate();
+}
 bindWorkbenchCommands();
 function bindWorkbenchCommands(){
+    boardFind=boardSearch({
+      editor,ui,viewport,canvas,local,signal:lifetime.signal,invalidate,ready:canSearchBoard,
+      prepare:()=>{if(compactPanels?.matches)dismissCanvasPanel();dismissArrange();hoverPoint=undefined;},
+      cancelZoom:()=>zoomMotion.cancel(),area:()=>overlayViewport(viewport.getBoundingClientRect()),
+      bars:()=>canvasViewport().occlusions??[],updateScene,hit:targetAt,group:id=>projector.group(id,scenePatch),
+      visible:(bounds=visibleWorld(editor.camera))=>projector.query(bounds,scenePatch),displayed:()=>mind.revealed,
+      mask:()=>interactionMask,bookmark:searchBookmark,select:selectSearchHit,
+    });
+    ui.on("board-find","click",()=>boardFind?.open());
     if(__DESKTOP_LAYOUT__&&windows){
       pins=desktopPins({
         editor,signal:lifetime.signal,external:externalFiles,vault:()=>vault,query:bounds=>projector.query(bounds),
@@ -13616,7 +13704,7 @@ function startWorkspaceServices(){
           if(__DESKTOP_SHARING__)panel??=import("./desktop-sharing.ts").then(({attachSharing,sketch})=>{
             if(lifetime.signal.aborted)return;
             return attachSharing({
-              ui,editor,canvas,webJoin,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
+              ui,editor,canvas,webJoin,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,boardCamera,
               setReadOnly(value){
                 workspaceRoot.toggleAttribute("data-share-read-only",value);
                 if(editor.readOnly===value)return;
