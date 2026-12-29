@@ -8,8 +8,8 @@ use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            GetMonitorInfoW, MapWindowPoints, MonitorFromRect, MONITORINFO,
-            MONITOR_DEFAULTTONEAREST,
+            GetMonitorInfoW, MapWindowPoints, MonitorFromPoint, MonitorFromRect, HMONITOR,
+            MONITORINFO, MONITOR_DEFAULTTONEAREST,
         },
         System::Threading::GetCurrentThreadId,
         UI::{
@@ -44,6 +44,15 @@ impl Side {
 
     fn horizontal(self) -> bool {
         matches!(self, Self::Top | Self::Bottom)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
     }
 
     // Exchange the axes for horizontal tabs. The gap search can then use
@@ -110,20 +119,62 @@ fn rectangle(hwnd: HWND) -> Option<RECT> {
         .then_some(rect)
 }
 
-fn monitor(rect: RECT) -> Result<MONITORINFO, String> {
+fn monitor_info(screen: HMONITOR) -> Result<MONITORINFO, String> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    let screen = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) };
-    if unsafe { GetMonitorInfoW(screen, &mut info) } == 0 {
+    if unsafe { GetMonitorInfoW(screen, &mut info) } == 0
+        || info.rcWork.right <= info.rcWork.left
+        || info.rcWork.bottom <= info.rcWork.top
+    {
         return Err("无法获取固定窗口的显示器。".into());
     }
     Ok(info)
 }
 
+fn tab_area((x, y): (i32, i32)) -> Result<RECT, String> {
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    Ok(monitor_info(monitor)?.rcWork)
+}
+
+// Work area right/bottom are exclusive. Keep the returned point on this
+// display even when a taskbar or a gap between monitors clips the pointer.
+fn nearest_side(area: RECT, (x, y): (i32, i32), preferred: Side) -> (Side, (i32, i32)) {
+    let x = x.clamp(area.left, area.right - 1);
+    let y = y.clamp(area.top, area.bottom - 1);
+    let distances = [
+        (Side::Left, x.abs_diff(area.left)),
+        (Side::Right, x.abs_diff(area.right - 1)),
+        (Side::Top, y.abs_diff(area.top)),
+        (Side::Bottom, y.abs_diff(area.bottom - 1)),
+    ];
+    let (side, _) = distances
+        .into_iter()
+        .min_by_key(|(s, d)| (*d, *s != preferred))
+        .unwrap();
+    (side, (x, y))
+}
+
+pub fn tab_target(point: (i32, i32), preferred: &str) -> Result<(String, (i32, i32)), String> {
+    let (side, center) = nearest_side(tab_area(point)?, point, Side::parse(preferred));
+    Ok((side.name().into(), center))
+}
+
 fn px(value: i32, dpi: u32) -> i32 {
     (value * dpi.clamp(48, 960) as i32 + 48) / 96
+}
+
+// SetWindowPos can deliver WM_DPICHANGED inside the placement guard. A
+// transfer between displays needs at most one pass at the destination DPI.
+fn at_window_dpi(hwnd: HWND, position: impl Fn(u32) -> Result<(), String>) -> Result<(), String> {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    position(dpi)?;
+    let actual = unsafe { GetDpiForWindow(hwnd) };
+    if actual != dpi && actual != 0 {
+        position(actual)?;
+    }
+    Ok(())
 }
 
 fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
@@ -167,6 +218,26 @@ fn fit(normal: RECT, area: RECT, mode: Mode, dpi: u32) -> RECT {
         right: left + width,
         bottom: top + height,
     }
+}
+
+// The expanded rectangle must fit on screen. Its corner cannot describe a
+// handle close to the far end of an edge, so keep the drag center separately.
+fn anchored_tab(area: RECT, side: Side, center: (i32, i32), dpi: u32) -> RECT {
+    let half = px(TAB_LENGTH, dpi) / 2;
+    let origin = RECT {
+        left: center.0.saturating_sub(half),
+        top: center.1.saturating_sub(half),
+        ..area
+    };
+    fit(
+        origin,
+        area,
+        Mode::Edge {
+            side,
+            collapsed: true,
+        },
+        dpi,
+    )
 }
 
 // A desktop may have pins from several workbenches. Prefer the nearest
@@ -300,6 +371,8 @@ fn desktop_view(hwnd: HWND) -> Option<HWND> {
 struct Pin {
     hwnd: HWND,
     normal: Cell<RECT>,
+    anchor: Cell<Option<(i32, i32)>>,
+    preview: Cell<Option<(i32, i32)>>,
     mode: Cell<Mode>,
     host: Cell<HWND>,
     popup: u32,
@@ -314,6 +387,8 @@ impl Pin {
         let pin = Rc::new(Self {
             hwnd,
             normal: Cell::new(rectangle(hwnd).ok_or("无法读取固定窗口位置。")?),
+            anchor: Cell::new(None),
+            preview: Cell::new(None),
             mode: Cell::new(Mode::Top),
             host: Cell::new(null_mut()),
             popup: unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_POPUP,
@@ -408,6 +483,58 @@ impl Pin {
         }
     }
 
+    fn preview_tab(&self, point: (i32, i32)) -> Result<Side, String> {
+        let Mode::Edge {
+            side: preferred,
+            collapsed: true,
+        } = self.mode.get()
+        else {
+            return Err("请先收起贴边窗口。".into());
+        };
+        let area = tab_area(point)?;
+        let (side, center) = nearest_side(area, point, preferred);
+        if self.changing.replace(true) {
+            return Err("正在调整固定窗口。".into());
+        }
+        self.preview.set(Some(point));
+        // Do not enumerate other windows or recalculate the WebView frame
+        // for each pointer event. Collision avoidance runs on final apply.
+        let result = at_window_dpi(self.hwnd, |dpi| {
+            let rect = anchored_tab(area, side, center, dpi);
+            let current = rectangle(self.hwnd).map(bounds);
+            if current == Some(bounds(rect)) {
+                return Ok(());
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            if current.is_some_and(|(_, _, w, h)| w == width as u32 && h == height as u32) {
+                flags |= SWP_NOSIZE;
+            }
+            if unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    rect.left,
+                    rect.top,
+                    width,
+                    height,
+                    flags,
+                )
+            } == 0
+            {
+                return Err("无法移动贴边把手。".into());
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            self.preview.set(None);
+            let _ = self.place(self.mode.get());
+        }
+        self.changing.set(false);
+        result.map(|_| side)
+    }
+
     fn place(&self, mode: Mode) -> Result<(), String> {
         if mode == Mode::Desk {
             if self.host.get().is_null() {
@@ -419,30 +546,25 @@ impl Pin {
             self.unparent()?;
         }
         let normal = self.normal.get();
-        let info = monitor(normal)?;
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
-        self.position(mode, normal, info.rcWork, dpi)?;
-        // A synchronous WM_DPICHANGED during SetWindowPos is inside the
-        // reentrancy guard. Use the destination DPI once the HWND is there.
-        // The caller already supplied physical expanded bounds, so do not
-        // rescale those on top of Windows' own adjustment.
-        let actual = unsafe { GetDpiForWindow(self.hwnd) };
-        if actual != dpi && actual != 0 {
-            self.position(mode, normal, info.rcWork, actual)?;
-        }
-        Ok(())
+        let info = monitor_info(unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) })?;
+        at_window_dpi(self.hwnd, |dpi| {
+            self.position(mode, normal, info.rcWork, dpi)
+        })
     }
 
     fn position(&self, mode: Mode, normal: RECT, area: RECT, dpi: u32) -> Result<(), String> {
-        let rect = fit(normal, area, mode, dpi);
         let rect = if let Mode::Edge {
             side,
             collapsed: true,
         } = mode
         {
+            let rect = match self.anchor.get() {
+                Some(center) => anchored_tab(area, side, center, dpi),
+                None => fit(normal, area, mode, dpi),
+            };
             edge_slot(side, rect, area, &mut other_tabs(self.hwnd), px(4, dpi))
         } else {
-            rect
+            fit(normal, area, mode, dpi)
         };
         let mut origin = POINT {
             x: rect.left,
@@ -478,21 +600,30 @@ impl Pin {
     }
 
     fn change(&self, mode: Mode) -> Result<(), String> {
-        self.change_to(mode, None)
+        self.change_to(mode, None, self.anchor.get())
     }
 
-    fn change_to(&self, mode: Mode, normal: Option<Bounds>) -> Result<(), String> {
-        let normal = normal.map(target).transpose()?;
+    fn change_to(
+        &self,
+        mode: Mode,
+        normal: Option<Bounds>,
+        anchor: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         if self.changing.replace(true) {
             return Err("正在调整固定窗口。".into());
         }
+        self.preview.set(None);
+        let old_anchor = self.anchor.replace(anchor);
         let before = self.mode.get();
         let original = self.normal.get();
-        if let Some(normal) = normal {
-            self.normal.set(normal);
-        }
-        let result = self.place(mode);
+        let result = normal.map(target).transpose().and_then(|normal| {
+            if let Some(normal) = normal {
+                self.normal.set(normal);
+            }
+            self.place(mode)
+        });
         if result.is_err() {
+            self.anchor.set(old_anchor);
             self.mode.set(before);
             self.normal.set(original);
             let _ = self.place(before);
@@ -578,7 +709,11 @@ unsafe extern "system" fn message(
         WM_SETTINGCHANGE if wp == SPI_SETWORKAREA as usize => pin.schedule(),
         REFLOW => {
             if pin.pending.replace(false) {
-                let _ = pin.change(pin.mode.get());
+                if let Some(point) = pin.preview.get() {
+                    let _ = pin.preview_tab(point);
+                } else {
+                    let _ = pin.change(pin.mode.get());
+                }
             }
             return 0;
         }
@@ -602,6 +737,12 @@ fn lookup(window: &WebviewWindow) -> Result<(HWND, Option<Rc<Pin>>), String> {
     }
 }
 
+pub fn preview_tab(window: &WebviewWindow, point: (i32, i32)) -> Result<String, String> {
+    let (_, pin) = lookup(window)?;
+    let pin = pin.ok_or("固定窗口已关闭。")?;
+    Ok(pin.preview_tab(point)?.name().into())
+}
+
 pub fn apply(
     window: &WebviewWindow,
     mode: &str,
@@ -609,6 +750,7 @@ pub fn apply(
     pass_through: bool,
     side: &str,
     normal: Option<(i32, i32, u32, u32)>,
+    anchor: Option<(i32, i32)>,
 ) -> Result<(), String> {
     let mode = match mode {
         "top" => Mode::Top,
@@ -624,7 +766,7 @@ pub fn apply(
         Some(pin) => pin,
         None => Pin::attach(hwnd)?,
     };
-    pin.change_to(mode, normal)?;
+    pin.change_to(mode, normal, anchor)?;
     // Keep the handle reachable even if the expanded panel ignores clicks.
     pin.set_click_through(
         pass_through
@@ -672,6 +814,38 @@ mod tests {
 
     fn edge(side: Side, collapsed: bool) -> Mode {
         Mode::Edge { side, collapsed }
+    }
+
+    #[test]
+    fn drag_targets_nearest_work_edge_with_stable_corners_and_exclusive_monitor_seams() {
+        for (point, preferred, expected, center) in [
+            ((-1650, -198), Side::Right, "top", (-1650, -198)),
+            ((-410, 888), Side::Top, "bottom", (-410, 839)),
+            ((-1928, 390), Side::Bottom, "left", (-1920, 390)),
+            ((40, 300), Side::Bottom, "right", (-1, 300)),
+            ((-1, 839), Side::Right, "right", (-1, 839)),
+            ((-1, 839), Side::Bottom, "bottom", (-1, 839)),
+            ((-1920, -200), Side::Top, "top", (-1920, -200)),
+        ] {
+            let (side, p) = nearest_side(MONITOR, point, preferred);
+            assert_eq!((side.name(), p), (expected, center));
+        }
+        let right = target((0, -400, 2560, 1440)).unwrap();
+        assert_eq!(nearest_side(right, (0, 300), Side::Right).0.name(), "left");
+    }
+
+    #[test]
+    fn tab_center_reaches_each_corner_even_if_the_expanded_window_is_much_larger() {
+        for (side, center, dpi, expected) in [
+            (Side::Right, (-1, 815), 96, (-38, 752, 38, 88)),
+            (Side::Left, (-1920, -180), 96, (-1920, -200, 38, 88)),
+            (Side::Bottom, (-5, 839), 96, (-88, 802, 88, 38)),
+            (Side::Top, (-1918, -200), 96, (-1920, -200, 88, 38)),
+            (Side::Bottom, (-410, 838), 144, (-476, 783, 132, 57)),
+            (Side::Right, (-3, 575), 192, (-76, 487, 76, 176)),
+        ] {
+            assert_eq!(bounds(anchored_tab(MONITOR, side, center, dpi)), expected);
+        }
     }
 
     #[test]
@@ -858,18 +1032,69 @@ mod tests {
     }
 
     #[test]
+    fn preview_and_reflow_leave_anchor_mode_and_normal_untouched_until_apply() {
+        let pin = Pin::attach(hidden_window()).unwrap();
+        let area =
+            monitor_info(unsafe { MonitorFromRect(&pin.normal.get(), MONITOR_DEFAULTTONEAREST) })
+                .unwrap()
+                .rcWork;
+        let anchor = (area.left, area.bottom - 1);
+        let point = (area.right - 1, area.top + (area.bottom - area.top) / 2);
+        let old = edge(Side::Left, true);
+        assert!(pin.preview_tab(point).is_err());
+        pin.change_to(old, None, Some(anchor)).unwrap();
+        let normal = bounds(pin.normal.get());
+        let original = bounds(rectangle(pin.hwnd).unwrap());
+        assert_eq!(pin.preview_tab(point).unwrap().name(), "right");
+        let preview = bounds(rectangle(pin.hwnd).unwrap());
+        assert_ne!(preview, original);
+        pin.pending.set(true);
+        unsafe {
+            SendMessageW(pin.hwnd, REFLOW, 0, 0);
+        }
+        assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), preview);
+        assert_eq!(bounds(pin.normal.get()), normal);
+        assert_eq!(pin.anchor.get(), Some(anchor));
+        assert!(pin.mode.get() == old);
+        pin.change(old).unwrap();
+        assert_eq!(pin.preview.get(), None);
+        assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), original);
+        pin.preview_tab(point).unwrap();
+        assert!(pin
+            .change_to(
+                edge(Side::Right, true),
+                Some((i32::MAX, 0, 50, 50)),
+                Some(point)
+            )
+            .is_err());
+        assert_eq!(pin.preview.get(), None);
+        assert_eq!(pin.anchor.get(), Some(anchor));
+        assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), original);
+        pin.preview_tab(point).unwrap();
+        pin.change_to(edge(Side::Right, true), None, Some(point))
+            .unwrap();
+        assert_eq!(pin.preview.get(), None);
+        assert_eq!(pin.anchor.get(), Some(point));
+        assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), preview);
+        assert_eq!(bounds(pin.normal.get()), normal);
+        unsafe {
+            DestroyWindow(pin.hwnd);
+        }
+    }
+
+    #[test]
     fn changing_sides_keeps_the_requested_normal_bounds_and_invalid_transfer_rolls_back() {
         let pin = Pin::attach(hidden_window()).unwrap();
         let original = bounds(pin.normal.get());
         let requested = (original.0 + 10, original.1 + 15, original.2, original.3);
-        pin.change_to(edge(Side::Left, true), Some(requested))
+        pin.change_to(edge(Side::Left, true), Some(requested), None)
             .unwrap();
         pin.change(edge(Side::Top, true)).unwrap();
         let handle = bounds(rectangle(pin.hwnd).unwrap());
         assert!(handle.2 > handle.3);
         assert_eq!(bounds(pin.normal.get()), requested);
         assert!(pin
-            .change_to(edge(Side::Right, false), Some((i32::MAX, 0, 50, 50)))
+            .change_to(edge(Side::Right, false), Some((i32::MAX, 0, 50, 50)), None)
             .is_err());
         assert!(pin.mode.get() == edge(Side::Top, true));
         assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), handle);

@@ -739,14 +739,16 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
                         {detail:"full"})).structuredContent.objects.filter(obj=>obj.kind==="ink").length""")
 
-                def hover_pin_actions(child):
+                def hover_pin_actions(child, collapsible=False):
                     # Use only this WebView's pointer. Playwright's visibility
                     # matcher alone considers a fully transparent button visible.
                     def controls(visible):
-                        child.wait_for_function("""visible => ['pin-toggle', 'pin-close'].every(id =>
+                        child.wait_for_function("""([visible, collapsible]) =>
+                            ['pin-toggle', 'pin-close', 'pin-collapse'].every(id =>
                             document.getElementById(id)?.checkVisibility({
                                 checkOpacity: true, checkVisibilityCSS: true
-                            }) === visible)""", arg=visible, timeout=5000)
+                            }) === (visible && (id !== 'pin-collapse' || collapsible)))""",
+                            arg=[visible, collapsible], timeout=5000)
 
                     child.mouse.move(-10, -10)
                     controls(False)
@@ -778,7 +780,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
                     user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
 
-                    def on_screen(d, horizontal):
+                    def tab_bounds(d, horizontal):
                         found = []
                         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
                         def match(hwnd, _):
@@ -795,8 +797,9 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                             w, h = (88, 38) if horizontal else (38, 88)
                             dpi = user.GetDpiForWindow(hwnd)
                             if ((w*dpi+48)//96, (h*dpi+48)//96) == (r.right-r.left,r.bottom-r.top):
-                                found.append(d["x"] <= r.left < r.right <= d["x"]+d["width"] and
-                                             d["y"] <= r.top < r.bottom <= d["y"]+d["height"])
+                                inside = (d["x"] <= r.left < r.right <= d["x"]+d["width"] and
+                                          d["y"] <= r.top < r.bottom <= d["y"]+d["height"])
+                                found.append((hwnd, r.left, r.top) if inside else None)
                             return True
                         before = user.SetThreadDpiAwarenessContext(-4)
                         try:
@@ -804,8 +807,95 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                         finally:
                             if before:
                                 user.SetThreadDpiAwarenessContext(before)
-                        return found == [True]
+                        return found[0] if len(found) == 1 else None
 
+                    def saved_edge():
+                        data = json.loads(settings_file.with_name("desktop-pins.json").read_text(encoding="utf-8"))
+                        return next(p for p in data["\\\\?\\" + str(first.resolve())] if p["mode"] == "edge")
+
+                    # Only the test WebView receives these pointer events.
+                    # Moving beyond the short window exercises pointer capture.
+                    tab = edge.locator("#tab")
+                    saved = saved_edge()
+                    display = next(d for d in displays if d["id"] == saved["display"])
+                    assert saved["side"] == "right" and saved["collapsed"]
+                    initial = wait_for(lambda: tab_bounds(display, False))
+
+                    def moved_tab():
+                        bounds = tab_bounds(display, False)
+                        if bounds and bounds[:2] == initial[:2] and bounds[2] > initial[2] + 5:
+                            return bounds
+
+                    for end in ("escape", "lost-capture", "drop"):
+                        tab.hover()
+                        box = tab.bounding_box()
+                        x = box["x"] + box["width"] / 2
+                        y = box["y"] + box["height"] / 2
+                        edge.mouse.move(x, y)
+                        edge.mouse.down()
+                        try:
+                            # Client coordinates move with the HWND. Use one
+                            # motion so the preview doesn't amplify the delta.
+                            edge.mouse.move(x, y + 60)
+                            if end != "drop":
+                                wait_for(moved_tab)
+                                assert saved_edge() == saved
+                                if end == "escape":
+                                    edge.keyboard.press("Escape")
+                                else:
+                                    tab.evaluate("""tab => tab.addEventListener('pointermove',
+                                        e => tab.releasePointerCapture(e.pointerId), {once: true})""")
+                                    edge.mouse.move(-5, -5)
+                        finally:
+                            edge.mouse.up()
+                        if end != "drop":
+                            wait_for(lambda: tab_bounds(display, False) == initial)
+                            assert saved_edge() == saved
+                        else:
+                            moved = wait_for(lambda: (p := saved_edge()).get("anchor") and p)
+                            after = wait_for(moved_tab)
+                            assert moved["display"] == display["id"] and moved["side"] == "right"
+                            assert moved["collapsed"] and moved["y"] != saved["y"], (saved, moved)
+                            half = ((88 * user.GetDpiForWindow(after[0]) + 48) // 96) // 2
+                            assert moved["anchor"][1] == after[2] + half, (moved, after)
+                        expect(tab).to_be_visible()
+                        assert not edge.locator("#sheet img").get_attribute("src")
+
+                    tab.click()
+                    expect(edge.locator("#sheet")).to_be_visible()
+                    hover_pin_actions(edge, collapsible=True)
+                    edge.locator("#pin-collapse").click()
+                    expect(tab).to_be_visible()
+                    wait_for(lambda: tab_bounds(display, False) == after)
+                    assert saved_edge()["anchor"] == moved["anchor"]
+                    assert not edge.locator("#sheet img").get_attribute("src")
+
+                    # Exercise real HWND transfers via pointer capture, including
+                    # displays with negative desktop origins, before using menus.
+                    previous = after
+                    for i, d in enumerate(sorted(displays, key=lambda item: item["x"])):
+                        side = "top" if i % 2 == 0 else "bottom"
+                        x = d["x"] + d["width"] // 2
+                        y = d["y"] + (12 if side == "top" else d["height"] - 12)
+                        dpi = user.GetDpiForWindow(previous[0])
+                        tab.hover()
+                        edge.mouse.down()
+                        try:
+                            edge.mouse.move((x - previous[1]) * 96 / dpi, (y - previous[2]) * 96 / dpi)
+                            expect(tab).to_have_attribute("data-side", side)
+                            preview = wait_for(lambda: tab_bounds(d, True))
+                            assert saved_edge() == moved
+                            # After the preview the same pointer is now inside
+                            # the new HWND. Release there without a second jump.
+                            edge.mouse.move(*edge.evaluate("[innerWidth/2,innerHeight/2]"))
+                        finally:
+                            edge.mouse.up()
+                        moved = wait_for(lambda: (p := saved_edge())["display"] == d["id"]
+                                         and p["side"] == side and p["collapsed"] and p)
+                        previous = wait_for(lambda: tab_bounds(d, True))
+                        assert previous[0] == preview[0] == after[0]
+                        assert abs(moved["anchor"][0] - x) <= 3, (d, moved, previous)
+                        expect(tab).to_be_visible()
                     for i, side in enumerate(("left","top","right","bottom")):
                         d = displays[i%len(displays)]
                         edge.locator("#tab").click(button="right")
@@ -817,8 +907,12 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                         expect(edge.locator("#tab")).to_have_attribute("data-side",side)
                         edge.locator("#fold").click()
                         expect(edge.locator("#tab")).to_be_visible()
-                        wait_for(lambda: on_screen(d,side in ("top","bottom")))
-                    print("Verified edge placement on",len(displays),"display(s), all four sides.")
+                        wait_for(lambda: tab_bounds(d,side in ("top","bottom")))
+                        placed = saved_edge()
+                        assert placed["display"] == d["id"] and placed["side"] == side
+                        if d["id"] != display["id"]:
+                            assert placed.get("anchor") is None, placed
+                    print("Verified edge drag, cancellation, collapse and placement on",len(displays),"display(s), all four sides.")
 
                 def check_owner_topmost(owner, child, attached):
                     # Only inspect the owner revealed by F4. Use the page's

@@ -50,6 +50,7 @@ struct PinDisplay {
     id: String,
     name: String,
     primary: bool,
+    current: bool,
     x: i32,
     y: i32,
     width: u32,
@@ -60,8 +61,18 @@ struct PinDisplay {
     scale: f64,
 }
 
+impl PinDisplay {
+    fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.x
+            && x.abs_diff(self.x) < self.width
+            && y >= self.y
+            && y.abs_diff(self.y) < self.height
+    }
+}
+
 fn displays(owner: &WebviewWindow) -> Result<Vec<PinDisplay>, String> {
     let primary = owner.primary_monitor().ok().flatten();
+    let current = owner.current_monitor().ok().flatten();
     let monitors = owner.available_monitors().map_err(|e| e.to_string())?;
     let mut items = Vec::new();
     for (i, m) in monitors.iter().enumerate() {
@@ -86,6 +97,9 @@ fn displays(owner: &WebviewWindow) -> Result<Vec<PinDisplay>, String> {
             primary: primary
                 .as_ref()
                 .is_some_and(|p| p.position() == m.position()),
+            current: current
+                .as_ref()
+                .is_some_and(|c| c.position() == m.position()),
             x: m.position().x,
             y: m.position().y,
             width: m.size().width,
@@ -157,6 +171,13 @@ fn fit_window(
     }
     pin.width = pin.width.max((216. * scale) as u32).min(width);
     pin.height = pin.height.max((124. * scale) as u32).min(height);
+    pin.anchor = pin
+        .anchor
+        .filter(|&point| pin.mode == "edge" && requested.is_some() && target.contains(point));
+    if let Some((x, y)) = pin.anchor {
+        pin.x = x.saturating_sub(pin.width as i32 / 2);
+        pin.y = y.saturating_sub(pin.height as i32 / 2);
+    }
     pin.x = pin.x.clamp(left, left + (width - pin.width) as i32);
     pin.y = pin.y.clamp(top, top + (height - pin.height) as i32);
     pin.display = (pin.mode == "edge").then(|| target.id.clone());
@@ -228,6 +249,7 @@ async fn configure(
     let w = window.clone();
     let creating = matches!(action, "create" | "restore");
     let geometry = action == "geometry";
+    let rollback = action == "rollback";
     window
         .run_on_main_thread(move || {
             let result = (|| {
@@ -238,8 +260,10 @@ async fn configure(
                     let normal = if !screens.is_empty() {
                         // Native drag events are debounced. Read the actual rectangle
                         // before transferring a newly moved pin to another screen.
-                        if let Some((x, y, width, height)) = shell::normal_rect(&w) {
-                            (pin.x, pin.y, pin.width, pin.height) = (x, y, width, height);
+                        if !rollback {
+                            if let Some((x, y, width, height)) = shell::normal_rect(&w) {
+                                (pin.x, pin.y, pin.width, pin.height) = (x, y, width, height);
+                            }
                         }
                         fit_window(&screens, None, &mut pin, 0)?;
                         Some((pin.x, pin.y, pin.width, pin.height))
@@ -253,6 +277,7 @@ async fn configure(
                         pin.pass_through,
                         &pin.side,
                         normal,
+                        pin.anchor,
                     )?;
                 }
                 if let Some((x, y, width, height)) = shell::normal_rect(&w) {
@@ -296,6 +321,7 @@ pub async fn desktop_pins(
     id: Option<String>,
     pin: Option<PinSpec>,
     channel: Option<String>,
+    point: Option<(i32, i32)>,
 ) -> Result<Value, String> {
     let state = authorize(&webview)?;
     let app = webview.app_handle();
@@ -370,16 +396,40 @@ pub async fn desktop_pins(
         }
         return Ok(Value::Null);
     }
+    if matches!(action.as_str(), "previewTab" | "dropTab" | "cancelTab") {
+        if !old.is_some_and(|p| p.mode == "edge" && p.collapsed) {
+            return Err("请先收起贴边窗口。".into());
+        }
+        if action == "previewTab" {
+            let w = current.ok_or("窗口已关闭。")?;
+            let point = point.ok_or("缺少把手位置。")?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || {
+                let _ = tx.send(shell::preview_tab(&w, point));
+            })
+            .map_err(|e| e.to_string())?;
+            return Ok(json!(rx.await.map_err(|_| "固定窗口已关闭。")??));
+        }
+    }
     let mut next = match action.as_str() {
         "create" | "update" => pin
             .filter(|p| name == format!("{base}{}", p.id))
             .ok_or("固定参数无效。")?,
-        "restore" | "geometry" => old.unwrap().clone(),
+        "restore" | "geometry" | "dropTab" | "cancelTab" => old.unwrap().clone(),
         _ => return Err("未知固定窗口操作。".into()),
     };
     if next.mode != "edge" {
         next.display = None;
     }
+    // Only a native drop establishes an anchor. A menu placement clears it.
+    next.anchor = old
+        .filter(|p| {
+            next.mode == "edge"
+                && p.mode == "edge"
+                && next.display == p.display
+                && next.side == p.side
+        })
+        .and_then(|p| p.anchor);
     next.validate()?;
     let creating = matches!(action.as_str(), "create" | "restore");
     let w = if creating {
@@ -396,13 +446,24 @@ pub async fn desktop_pins(
     } else {
         current.ok_or("窗口已关闭。")?
     };
-    let relocate = action == "update"
-        && next.mode == "edge"
-        && old.is_some_and(|p| p.mode != "edge" || p.display != next.display);
-    let screens = if relocate { displays(&owner)? } else { vec![] };
+    let relocate = action == "dropTab"
+        || action == "update"
+            && next.mode == "edge"
+            && old.is_some_and(|p| p.mode != "edge" || p.display != next.display);
     let result = async {
+        let screens = if relocate { displays(&owner)? } else { vec![] };
+        if action == "dropTab" {
+            let (side, center) = shell::tab_target(point.ok_or("缺少把手位置。")?, &next.side)?;
+            let target = screens
+                .iter()
+                .find(|m| m.contains(center))
+                .ok_or("无法定位显示器。")?;
+            next.side = side;
+            next.display = Some(target.id.clone());
+            next.anchor = Some(center);
+        }
         let actual = configure(&w, next, &action, screens).await?;
-        if old != Some(&actual) {
+        if action != "cancelTab" && old != Some(&actual) {
             persist(app, path, &actual.id, Some(actual.clone())).await?;
         }
         Ok(json!(actual))
@@ -417,7 +478,7 @@ pub async fn desktop_pins(
             } else {
                 vec![]
             };
-            let _ = configure(&w, prior.clone(), "update", screens).await;
+            let _ = configure(&w, prior.clone(), "rollback", screens).await;
         }
     }
     result
@@ -432,6 +493,7 @@ mod tests {
             id: format!("{:064x}", x as u32),
             name: String::new(),
             primary: x == 0,
+            current: false,
             x,
             y,
             width,
@@ -461,7 +523,16 @@ mod tests {
             (pin.x, pin.y, pin.width, pin.height),
             (3540, -187, 400, 300)
         );
+        pin.anchor = Some((screens[2].x, -386));
+        fit_window(&screens, None, &mut pin, 0).unwrap();
+        assert_eq!((pin.x, pin.y), (3440, -387));
+        assert_eq!(pin.anchor, Some((3440, -386)));
+        pin.anchor = Some((3440, 0));
+        fit_window(&screens, None, &mut pin, 0).unwrap();
+        assert_eq!((pin.x, pin.y), (3440, -150));
+        assert!(!screens[0].contains(pin.anchor.unwrap()));
         fit_window(&screens[..1], None, &mut pin, 0).unwrap();
+        assert_eq!(pin.anchor, None);
         assert_eq!(pin.display.as_ref(), Some(&screens[0].id));
         assert_eq!((pin.x, pin.y), (3040, 0));
     }

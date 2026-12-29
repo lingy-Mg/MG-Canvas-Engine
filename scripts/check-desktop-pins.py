@@ -30,6 +30,21 @@ def mount(context):
       window.pinJobs=[];
       const post=BroadcastChannel.prototype.postMessage;
       window.pinFrames={};
+      // Monitor actual crop encodes without adding a timing threshold to CI.
+      const work=Worker.prototype.postMessage, stop=Worker.prototype.terminate;
+      window.pinEncoders=new Set();
+      window.pngMs=[];
+      Worker.prototype.postMessage=function(...args){
+        if(args[0] instanceof ImageBitmap){
+          const start=performance.now();
+          pinEncoders.add(this);
+          this.addEventListener("message",e=>{
+            if(e.data?.type==="image/png")pngMs.push(performance.now()-start);
+          },{once:true});
+        }
+        return work.apply(this,args);
+      };
+      Worker.prototype.terminate=function(){pinEncoders.delete(this);return stop.call(this);};
       BroadcastChannel.prototype.postMessage=function(data){
         if(data?.kind==="frame")pinFrames[this.name]=(pinFrames[this.name]||0)+1;
         return post.call(this,data);
@@ -39,14 +54,20 @@ def mount(context):
         const {action,pin,id}=args;
         if(action==="displays")return [
           {id:"screen-1",name:"DISPLAY1",primary:true,x:0,y:0,width:1920,height:1080},
-          {id:"screen-2",name:"DISPLAY2",primary:false,x:-1440,y:-387,width:1440,height:2560}
+          {id:"screen-2",name:"DISPLAY2",primary:false,current:true,x:-1440,y:-387,width:1440,height:2560}
         ];
         if(action==="list")return Array.from(pins.values());
         if(action==="create"||action==="update"){
           pins.set(pin.id,pin);
           return pin;
         }
-        if(action==="geometry"||action==="restore")return pins.get(pin?.id??id);
+        if(action==="previewTab")return "left";
+        if(action==="dropTab"){
+          const next={...pins.get(id),side:"left",display:"screen-1",anchor:args.point};
+          pins.set(id,next);
+          return next;
+        }
+        if(action==="geometry"||action==="restore"||action==="cancelTab")return pins.get(pin?.id??id);
         if(action==="remove")pins.delete(id);
         return null;
       };
@@ -127,8 +148,28 @@ def check_picker(browser):
         expect(draft_edge).to_have_value("right")
         first, second = draft_screen.evaluate("s=>Array.from(s.options, o=>o.value).slice(1)")
         assert (first, second) == ("screen-1", "screen-2")
-        draft_screen.select_option(second)
+        layout = draft.get_by_role("group", name="显示器布局")
+        landscape = layout.locator('button[value="screen-1"]')
+        portrait = layout.locator('button[value="screen-2"]')
+        expect(portrait).to_have_attribute("aria-pressed", "true")
+        expect(landscape).to_have_attribute("aria-pressed", "false")
+        expect(layout).to_have_attribute("data-side", "right")
+        # The portrait screen starts at (-1440, -387) with no horizontal gap.
+        a, b = landscape.bounding_box(), portrait.bounding_box()
+        scale = b["height"] / 2560
+        assert scale > 0 and abs(a["x"] - b["x"] - 1440 * scale) < 1, (a, b)
+        assert abs(a["y"] - b["y"] - 387 * scale) < 1, (a, b)
+        assert abs(a["width"] - 1920 * scale) < 1 and abs(a["height"] - 1080 * scale) < 1
+        assert abs(b["width"] - 1440 * scale) < 1
+        landscape.click()
+        expect(draft_screen).to_have_value(first)
+        expect(landscape).to_have_attribute("aria-pressed", "true")
+        portrait.click()
+        expect(draft_screen).to_have_value(second)
+        expect(portrait).to_have_attribute("aria-pressed", "true")
+        expect(landscape).to_have_attribute("aria-pressed", "false")
         draft_edge.select_option("top")
+        expect(layout).to_have_attribute("data-side", "top")
         panel.locator('[data-mode="top"]').click()
         expect(draft).to_be_hidden()
         panel.locator('[data-mode="edge"]').click()
@@ -154,11 +195,21 @@ def check_picker(browser):
         monitor.focus()
         monitor.select_option(first)
         expect(monitor).to_be_focused()
+        layout = target.locator(".pin-display-map")
+        expect(layout.locator('[aria-pressed="true"]')).to_have_attribute("value", first)
+        for screen, key in ((second, "Enter"), (first, "Space")):
+            button = layout.locator(f'button[value="{screen}"]')
+            button.press(key)
+            expect(button).to_be_focused()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            expect(monitor).to_have_value(screen)
+            expect(edge).to_have_value("top")
         for side in ("left", "bottom", "right"):
             edge.focus()
             edge.select_option(side)
             expect(edge).to_be_focused()
             expect(monitor).to_have_value(first)
+            expect(layout).to_have_attribute("data-side", side)
             latest = page.evaluate('pinJobs.filter(j=>j.action==="update").at(-1).pin')
             assert (latest["id"], latest["display"], latest["side"]) == (created["id"], first, side)
         assert page.evaluate('pinJobs.filter(j=>j.action==="displays").length') == 2
@@ -185,7 +236,7 @@ def check_picker(browser):
             expect(page.locator("#canvas")).to_be_focused()
             offsets.append(invoke(page, "call", name="canvas_read")["viewport"]["offset"]["x"])
         assert offsets[0] < offsets[1], offsets
-        assert page.evaluate('pinJobs.filter(j=>j.action==="update").length') == 7
+        assert page.evaluate('pinJobs.filter(j=>j.action==="update").length') == 9
         open_panel(page)
         expect(target.locator("input:checked")).to_have_count(2)
         target.locator('[data-action="remove"]').press("Enter")
@@ -265,6 +316,16 @@ def check_sync(browser):
         expect(image).to_be_visible()
         assert image.evaluate("e=>e.naturalWidth*e.naturalHeight<=1504000")
 
+        def pixels():
+            return image.evaluate("""img=>{
+                const c=document.createElement('canvas');
+                c.width=img.naturalWidth;c.height=img.naturalHeight;
+                c.getContext('2d').drawImage(img,0,0);
+                return c.toDataURL();
+            }""")
+
+        original = pixels()
+
         # Keep a second, disjoint pin on an empty part of the board. Neither
         # pin needs a continuous stream and only the edited pin should redraw.
         open_panel(page).locator("#desktop-pin-draw").click()
@@ -276,6 +337,7 @@ def check_sync(browser):
         secondary = open_child(page, other["channel"])
         initial = page.evaluate("pinFrames")
         assert len(initial) == 2
+        assert page.evaluate("pinEncoders.size===1 && pngMs.length===2")
         child.wait_for_timeout(1200)
         assert page.evaluate("pinFrames") == initial
         child.bring_to_front()
@@ -298,6 +360,8 @@ def check_sync(browser):
             return [doc["objects"][key] for key in doc["order"]]
 
         assert objects()[0]["label"] == "来自固定窗口"
+        assert pixels() != original
+        page.bring_to_front()
         repaint(lambda: canvas.press("Control+z"))
         assert objects()[0]["label"] == "现场准备"
         child.bring_to_front()
@@ -376,6 +440,9 @@ def check_sync(browser):
         frames = page.evaluate("pinFrames")
         assert frames[job["channel"]] > initial[job["channel"]]
         assert frames[other["channel"]] == initial[other["channel"]], (initial, frames)
+        times = sorted(page.evaluate("pngMs"))
+        assert len(times) == sum(frames.values())
+        print("PNG worker (ms), median / max:", round(times[len(times)//2], 1), "/", round(times[-1], 1))
         print("Frames in 1.2 s idle: 0. Frames after edits (active / unrelated):",
               frames[job["channel"]] - initial[job["channel"]], "/ 0")
         secondary.bring_to_front()
@@ -402,10 +469,43 @@ def check_sync(browser):
         child.locator("#mode").select_option("edge")
         expect(child.locator("#tab")).to_be_visible()
         expect(child.locator("#tab")).to_have_accessible_name("展开 · 换书日")
+        page.wait_for_function("pinEncoders.size===0")
         assert child.locator("#tab img").evaluate("img=>img.naturalWidth>0")
         expect(image).to_be_hidden()
         expect(child.locator("#pin-close")).to_be_hidden()
-        child.locator("#tab").click(button="right")
+        tab = child.locator("#tab")
+        handle = tab.bounding_box()
+        tab_x, tab_y = handle["x"] + handle["width"]/2, handle["y"] + handle["height"]/2
+        child.mouse.move(tab_x, tab_y)
+        child.mouse.down()
+        child.mouse.move(tab_x-2, tab_y+1)
+        child.evaluate("()=>new Promise(requestAnimationFrame)")
+        assert not page.evaluate("pinJobs.some(j=>j.action==='previewTab')")
+        child.mouse.move(tab_x-50, tab_y+5)
+        expect(tab).to_have_attribute("data-side", "left")
+        child.keyboard.press("Escape")
+        child.mouse.up()
+        page.wait_for_function("pinJobs.some(j=>j.action==='cancelTab')")
+        expect(tab).to_have_attribute("data-side", "right")
+        assert not page.evaluate("pinJobs.some(j=>j.action==='dropTab')")
+        child.mouse.move(tab_x, tab_y)
+        child.mouse.down()
+        child.mouse.move(tab_x-30, tab_y+25)
+        expect(tab).to_have_attribute("data-side", "left")
+        child.mouse.up()
+        page.wait_for_function("pinJobs.some(j=>j.action==='dropTab')")
+        expect(tab).to_be_visible()
+        tab.click()
+        expect(image).to_be_visible()
+        sheet.hover()
+        collapse = child.locator("#pin-collapse")
+        expect(collapse).to_have_accessible_name("收起到屏幕边缘")
+        expect(collapse).to_have_attribute("data-side", "left")
+        collapse.click()
+        expect(tab).to_be_visible()
+        assert page.evaluate("pinJobs.filter(j=>j.action==='dropTab').length") == 1
+        assert page.evaluate("pinJobs.filter(j=>j.action==='update').at(-1).pin.anchor.length") == 2
+        tab.click(button="right")
         expect(image).to_be_visible()
         monitor = child.locator("#edge-screen")
         expect(monitor.locator("option")).to_have_count(2)

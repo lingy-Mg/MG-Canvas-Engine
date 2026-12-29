@@ -3,8 +3,8 @@ import {bindMotionPreference} from "./motion-preference.ts";
 
 bindMotionPreference();
 
-// No workbench or native API is loaded in a pin. Only completed gestures
-// cross the channel. The ink preview stays on this window's own 2D surface.
+// No workbench or native API is loaded in a pin. Only completed edits and
+// handle positions cross the channel. The ink preview stays on this window's own 2D surface.
 const token=(window as Window&{__MG_PIN__?:string}).__MG_PIN__;
 if(token&&/^[a-f0-9]{32}$/.test(token))mount(new BroadcastChannel(token));
 
@@ -13,7 +13,7 @@ function mount(channel:BroadcastChannel){
   const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=sheet.querySelector("img")!,canvas=document.querySelector("canvas")!;
   const tab=$("tab"),menu=$<HTMLDialogElement>("menu"),keys=$<HTMLDialogElement>("keys"),edit=$<HTMLDialogElement>("edit");
   const field=document.querySelector("textarea")!,alert=edit.querySelector("output")!,save=$<HTMLButtonElement>("save");
-  const actions=$("pin-actions"),toggle=$("pin-toggle"),close=$("pin-close");
+  const actions=$("pin-actions"),collapse=$("pin-collapse"),toggle=$("pin-toggle"),close=$("pin-close");
   const screen=$<HTMLSelectElement>("edge-screen"),side=$<HTMLSelectElement>("edge-side");
   let menuAfterExpand=false;
   const status=$("status"),mode=$<HTMLSelectElement>("mode"),context=canvas.getContext("2d")!;
@@ -56,16 +56,22 @@ function mount(channel:BroadcastChannel){
     flash(tools[value][config?.english?1:0]);
   }
   function configure(data:Extract<PinResponse,{kind:"config"}>){
+    const wasCollapsed=config?.pin.collapsed;
     config=data;
     const {pin,title,english,dark}=data;
     document.documentElement.lang=english?"en":"zh-CN";
     document.documentElement.classList.toggle("dark",dark);
     for(const [el,zh] of words)el.textContent=english?el.dataset.en!:zh;
     document.title=title;img.alt=title;
-    tab.title=label("展开 · ","Expand · ")+title;
-    tab.setAttribute("aria-label",tab.title);
+    const tabName=label("展开 · ","Expand · ")+title;
+    tab.title=tabName+label("　拖动换屏或换边"," · Drag to change display or edge");
+    tab.setAttribute("aria-label",tabName);
+    if(!pin.collapsed&&tabDrag)finishTab(true);
     tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
-    tab.dataset.side=side.value=pin.side??"right";
+    tab.dataset.side=collapse.dataset.side=side.value=pin.side??"right";
+    collapse.hidden=pin.mode!=="edge";
+    collapse.title=label("收起到屏幕边缘","Collapse to screen edge");
+    collapse.setAttribute("aria-label",collapse.title);
     actions.hidden=pin.collapsed||pin.passThrough;
     const top=pin.mode==="top";
     toggle.setAttribute("aria-pressed",String(top));
@@ -81,15 +87,27 @@ function mount(channel:BroadcastChannel){
     mode.value=pin.mode;mode.setAttribute("aria-label",label("固定方式","Pin mode"));
     field.setAttribute("aria-label",label("编辑文字","Edit text"));
     $("fold").hidden=pin.mode!=="edge";
-    if(pin.collapsed){menu.close();keys.close();pending.clear();cancel();canvas.width=canvas.height=0;img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;}
+    if(pin.collapsed){
+      clearTimeout(geometry);clearTimeout(resize);
+      menu.close();keys.close();pending.clear();cancel();
+      canvas.width=canvas.height=0;img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;
+    }
     else{
       layout();
+      if(wasCollapsed)size("resize");
       if(menuAfterExpand){menuAfterExpand=false;openMenu();}
     }
   }
   channel.onmessage=({data}:{data:PinResponse})=>{
     switch(data.kind){
       case "config":configure(data);break;
+      case "tabPreview":
+        if(tabDrag?.request===data.request){
+          tabDrag.waiting=false;
+          tab.dataset.side=data.side;
+          if(tabDrag.queued)previewTab();
+        }
+        break;
       case "displays":{
         if(!menu.open||config?.pin.mode!=="edge")break;
         screen.replaceChildren(...data.items.map((d,i)=>{
@@ -128,6 +146,7 @@ function mount(channel:BroadcastChannel){
         if(!edit.open)edit.showModal();field.focus();field.setSelectionRange(field.value.length,field.value.length);break;
       case "saved":edit.close();break;
       case "error":
+        if(tabDrag)finishTab(true);
         if(data.rejected!==undefined){pending.delete(data.rejected);replay();flash(data.message);break;}
         if(edit.open){alert.textContent=data.message;save.disabled=false;}else{cancel();flash(data.message);}break;
     }
@@ -151,7 +170,55 @@ function mount(channel:BroadcastChannel){
     send({action:"place",side:side.value as PinSide,display:screen.value||config?.pin.display});
   };
   $("back").onclick=()=>command("focus");
-  $("fold").onclick=tab.onclick=()=>command("fold");
+  $("fold").onclick=collapse.onclick=()=>command("fold");
+  // Keep at most one native preview in flight. Pointer capture keeps sending
+  // screen coordinates as the tiny window travels between work areas.
+  type TabDrag={id:number;request:number;x:number;y:number;moving:boolean;
+    waiting:boolean;queued?:[number,number];animation?:number};
+  let tabDrag:TabDrag|undefined,skipClick=false;
+  function previewTab(){
+    const drag=tabDrag;
+    if(!drag||drag.waiting||drag.animation)return;
+    drag.animation=requestAnimationFrame(()=>{
+      drag.animation=undefined;
+      if(tabDrag!==drag||!drag.queued)return;
+      send({action:"previewTab",point:drag.queued,request:drag.request});
+      drag.waiting=true;drag.queued=undefined;
+    });
+  }
+  const physical=(e:PointerEvent):[number,number]=>[Math.round(e.screenX*devicePixelRatio),Math.round(e.screenY*devicePixelRatio)];
+  function finishTab(cancelled:boolean,event?:PointerEvent){
+    const drag=tabDrag;
+    if(!drag||event&&drag.id!==event.pointerId)return;
+    tabDrag=undefined;
+    if(drag.animation)cancelAnimationFrame(drag.animation);
+    skipClick=cancelled||drag.moving;
+    tab.classList.remove("moving");
+    if(tab.hasPointerCapture(drag.id))tab.releasePointerCapture(drag.id);
+    if(!drag.moving)return;
+    if(cancelled||!event){
+      tab.dataset.side=config?.pin.side??"right";send({action:"cancelTab"});
+    }else send({action:"dropTab",point:physical(event)});
+  }
+  tab.onpointerdown=e=>{
+    if(tabDrag||e.button!==0||!e.isPrimary)return;
+    skipClick=false;
+    tabDrag={id:e.pointerId,request:++serial,x:e.screenX,y:e.screenY,moving:false,waiting:false};
+    tab.setPointerCapture(e.pointerId);
+  };
+  tab.onpointermove=e=>{
+    const drag=tabDrag;
+    if(!drag||drag.id!==e.pointerId)return;
+    if(!drag.moving){
+      if(Math.hypot(e.screenX-drag.x,e.screenY-drag.y)<5)return;
+      drag.moving=true;tab.classList.add("moving");
+    }
+    drag.queued=physical(e);
+    previewTab();
+  };
+  tab.onpointerup=e=>finishTab(false,e);
+  tab.onpointercancel=tab.onlostpointercapture=e=>finishTab(true,e);
+  tab.onclick=e=>{if(e.detail===0||!skipClick)command("fold");};
   mode.onchange=()=>{menu.close();send({action:"mode",mode:mode.value as PinMode});};
   $("help").onclick=()=>{menu.close();keys.showModal();};
   $("dismiss").onclick=()=>keys.close();
@@ -162,16 +229,19 @@ function mount(channel:BroadcastChannel){
   window.addEventListener("pin-close",()=>{if(!edit.open)command("remove");else field.focus();});
   window.addEventListener("pin-geometry",()=>{
     clearTimeout(geometry);
+    if(config?.pin.mode==="edge")return;
     geometry=window.setTimeout(()=>send({action:"geometry"}),400);
   });
   window.onresize=()=>{
-    cancel();layout();clearTimeout(resize);
+    clearTimeout(resize);
+    if(config?.pin.collapsed)return;
+    cancel();layout();
     resize=window.setTimeout(()=>size("resize"),90);
   };
   window.oncontextmenu=e=>{
     if(edit.open)return;
     e.preventDefault();
-    if(!tab.hidden){menuAfterExpand=true;command("fold");return;}
+    if(!tab.hidden){finishTab(true);menuAfterExpand=true;command("fold");return;}
     if(!menu.open&&!keys.open)openMenu();
   };
   window.onkeydown=e=>{
@@ -182,12 +252,16 @@ function mount(channel:BroadcastChannel){
     }
     if(menu.open||keys.open)return;
     const key=e.key.toLowerCase();
+    if(tabDrag){
+      if(key==="escape"){e.preventDefault();finishTab(true);}
+      return;
+    }
     if(key==="f4"&&!e.altKey){e.preventDefault();command("focus");return;}
     if(!tab.hidden)return;
     if(key==="tab"&&!actions.hidden){
       area.classList.add("keyboard");
       if(!actions.contains(document.activeElement)){
-        e.preventDefault();(e.shiftKey?close:toggle).focus();
+        e.preventDefault();(e.shiftKey?close:collapse.hidden?toggle:collapse).focus();
       }
       return;
     }
@@ -275,7 +349,7 @@ function mount(channel:BroadcastChannel){
   };
   area.ondblclick=e=>{if(frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
   area.onpointercancel=area.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancel();};
-  window.onblur=()=>{area.classList.remove("keyboard");if(gesture)cancel();};
+  window.onblur=()=>{finishTab(true);area.classList.remove("keyboard");if(gesture)cancel();};
   window.addEventListener("pagehide",()=>{channel.close();URL.revokeObjectURL(url);},{once:true});
   size("ready");
 }

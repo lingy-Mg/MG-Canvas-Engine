@@ -11,7 +11,7 @@ type Options={
   locate:(id:string)=>void;
   displays:()=>Promise<PinDisplay[]>;
   create:(region:PinRegion,mode:PinMode,side?:PinSide,display?:string)=>Promise<void>;
-  update:(pin:PinSpec)=>Promise<void>;
+  update:(id:string,change:Partial<PinSpec>)=>Promise<void>;
   remove:(id:string)=>Promise<void>;
   login:(enable?:boolean)=>Promise<boolean>;
 };
@@ -20,12 +20,52 @@ export function pinModes():readonly {mode:PinMode;label:string;description:strin
   return [
     {mode:"top",label:tr("悬浮置顶"),description:tr("显示在其他窗口上方")},
     {mode:"desk",label:tr("桌面常驻"),description:tr("回到桌面就能看到")},
-    {mode:"edge",label:tr("贴边收起"),description:tr("点屏幕边缘的标签展开")},
+    {mode:"edge",label:tr("贴边收起"),description:tr("点击展开，拖动换屏")},
   ];
 }
 
 export function pinRegion(box:Rect,padding=0):PinRegion{
   return {x:box.min.x-padding,y:box.min.y-padding,width:span(box,"x")+padding*2,height:span(box,"y")+padding*2};
+}
+
+// Match the native fallback for a pin without an explicit display. Window and
+// monitor bounds are both physical pixels, including negative desktop origins.
+function currentDisplay(items:PinDisplay[],pin?:PinSpec){
+  let best:PinDisplay|undefined,area=0;
+  if(pin)for(const m of items){
+    const w=Math.min(pin.x+pin.width,m.x+m.width)-Math.max(pin.x,m.x);
+    const h=Math.min(pin.y+pin.height,m.y+m.height)-Math.max(pin.y,m.y);
+    if(w>0&&h>0&&w*h>=area){area=w*h;best=m;}
+  }
+  return best??items.find(m=>m.current)??items.find(m=>m.primary)??items[0];
+}
+
+function displayLabel(m:PinDisplay){
+  return m.name+(m.primary?" · "+tr("主屏幕"):"")+" · "+m.width+" × "+m.height;
+}
+
+function displayMap(map:HTMLElement,items:PinDisplay[],choose:(id:string)=>void){
+  const left=Math.min(...items.map(m=>m.x)),top=Math.min(...items.map(m=>m.y));
+  const width=Math.max(...items.map(m=>m.x+m.width))-left,height=Math.max(...items.map(m=>m.y+m.height))-top;
+  const layout=document.createElement("div");
+  layout.style.setProperty("--pin-aspect",String(width/height));
+  const buttons=items.map((m,i)=>{
+    const b=document.createElement("button"),number=document.createElement("span");
+    b.type="button";b.value=m.id;b.dataset.action="screen-"+i;
+    b.title=displayLabel(m);
+    b.setAttribute("aria-label",b.title);
+    number.textContent=m.name.match(/^DISPLAY(\d+)$/i)?.[1]??String(i+1);
+    b.append(number);
+    Object.assign(b.style,{left:(m.x-left)/width*100+"%",top:(m.y-top)/height*100+"%",
+      width:m.width/width*100+"%",height:m.height/height*100+"%"});
+    b.onclick=()=>choose(m.id);
+    return b;
+  });
+  layout.append(...buttons);map.replaceChildren(layout);
+  return (target:string,side:string)=>{
+    map.dataset.side=side;
+    for(const b of buttons)b.setAttribute("aria-pressed",String(b.value===target));
+  };
 }
 
 // Crop over the original canvas. No second scene, bitmap or image decoder is
@@ -171,28 +211,36 @@ export function desktopPinPicker(options:Options){
     type Placement=Pick<PinSpec,"side"|"display">;
     const draft:Placement={side:"right"};
     let screens:PinDisplay[]|undefined,loading:Promise<PinDisplay[]>|undefined;
-    function edgeControls(group:HTMLElement,settings:Placement,change:(value:Placement)=>void){
+    function edgeControls(group:HTMLElement,settings:Placement|PinSpec,change:(value:Placement)=>void){
       group.innerHTML=`<label>${tr("显示器")}<select data-action="display"></select></label>
         <label>${tr("贴边方向")}<select data-action="side">
           <option value="left">${tr("左侧")}</option><option value="right">${tr("右侧")}</option>
           <option value="top">${tr("顶部")}</option><option value="bottom">${tr("底部")}</option>
-        </select></label>`;
+        </select></label>
+        <div class="pin-display-map" role="group" aria-label="${tr("显示器布局")}">${tr("加载中")}</div>`;
       const [display,side]=group.querySelectorAll("select");
+      const map=group.querySelector<HTMLElement>(".pin-display-map")!;
+      let highlight=()=>{};
       side.value=settings.side??"right";
-      side.onchange=()=>change({side:side.value as PinSide});
-      display.onchange=()=>change({display:display.value||undefined});
+      side.onchange=()=>{highlight();change({side:side.value as PinSide});};
+      function selectDisplay(){highlight();change({display:display.value||undefined});}
+      display.onchange=selectDisplay;
       display.add(new Option(tr("当前屏幕"),""));
       function fill(items:PinDisplay[]){
-        for(const m of items){
-          const label=m.name+(m.primary?" · "+tr("主屏幕"):"")+" · "+m.width+" × "+m.height;
-          display.add(new Option(label,m.id));
-        }
+        for(const m of items)display.add(new Option(displayLabel(m),m.id));
         if(settings.display&&!items.some(m=>m.id===settings.display)){
           const missing=new Option(tr("上次的显示器未连接"),settings.display);
           missing.disabled=true;display.add(missing);
         }
         display.value=settings.display??"";
         display.disabled=!items.length;
+        if(!items.length){map.textContent="—";return;}
+        const fallback=currentDisplay(items,"region" in settings?settings:undefined);
+        const paint=displayMap(map,items,id=>{
+          if(display.value!==id){display.value=id;selectDisplay();}
+        });
+        highlight=()=>paint(items.find(m=>m.id===display.value)?.id??fallback.id,side.value);
+        highlight();
       }
       // Share one enumeration between the draft and all existing edge pins.
       // Reopening the panel picks up displays attached since the last visit.
@@ -248,10 +296,7 @@ export function desktopPinPicker(options:Options){
         row.querySelector("small")!.textContent=Math.round(region.width)+" × "+Math.round(region.height)+"  ·  ("+Math.round(region.x)+", "+Math.round(region.y)+")";
         const select=row.querySelector("select")!,[transparent,pass]=row.querySelectorAll("input");
         select.value=pin.mode;transparent.checked=pin.transparent;pass.checked=pin.passThrough;
-        const update=(change:Partial<PinSpec>)=>run(async()=>{
-          const latest=options.list().find(p=>p.id===pin.id);
-          if(latest)await options.update({...latest,...change});
-        });
+        const update=(change:Partial<PinSpec>)=>run(()=>options.update(pin.id,change));
         if(pin.mode==="edge")edgeControls(row.querySelector<HTMLElement>(".pin-edge")!,pin,update);
         const locate=row.querySelector<HTMLButtonElement>('[data-action="locate"]')!;
         locate.title=tr("在画板中定位 ")+label;

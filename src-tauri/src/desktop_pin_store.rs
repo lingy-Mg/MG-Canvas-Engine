@@ -26,6 +26,9 @@ pub struct PinSpec {
     pub side: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
+    // Physical attachment point, independent of the larger expanded window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<(i32, i32)>,
     pub region: PinRegion,
     pub x: i32,
     pub y: i32,
@@ -240,6 +243,7 @@ mod tests {
             mode: "top".to_owned(),
             side: default_side(),
             display: None,
+            anchor: None,
             region: PinRegion {
                 x: -10.5,
                 y: 145.0,
@@ -262,6 +266,7 @@ mod tests {
         raw.as_object_mut().unwrap().remove("side");
         let mut saved: PinSpec = serde_json::from_value(raw).unwrap();
         assert_eq!(saved.side, "right");
+        assert_eq!(saved.anchor, None);
         assert!(saved.validate().is_ok());
         saved.side = "center".into();
         assert!(saved.validate().is_err());
@@ -285,6 +290,7 @@ mod tests {
         updated.mode = "edge".to_owned();
         updated.side = "bottom".into();
         updated.display = Some("ab".repeat(32));
+        updated.anchor = Some((-1200, 1439));
         updated.collapsed = true;
         updated.pass_through = true;
         store.upsert(&a, updated.clone()).unwrap();
