@@ -13,6 +13,7 @@ const shared={
   "@tauri-apps/api/core":"invoke",
   "./app/desktop-bridge.ts":"getDesktopVersion",
   "./app/i18n.ts":"englishMode,localized,subscribeLanguage",
+  "./app/motion-preference.ts":"motionAllowed",
   "./app/share-name.ts":"shareName",
   "./app/react/ShareName.tsx":"ShareName",
   "./app/react/Controls.tsx":"Control,useView,useWorkspace",
