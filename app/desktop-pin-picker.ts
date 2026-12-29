@@ -20,7 +20,7 @@ export function pinModes():readonly {mode:PinMode;label:string;description:strin
   return [
     {mode:"top",label:tr("悬浮置顶"),description:tr("显示在其他窗口上方")},
     {mode:"desk",label:tr("桌面常驻"),description:tr("回到桌面就能看到")},
-    {mode:"edge",label:tr("贴边收起"),description:tr("点击展开，拖动换屏")},
+    {mode:"edge",label:tr("贴边收起"),description:tr("点击展开，拖出悬浮")},
   ];
 }
 
@@ -181,7 +181,7 @@ export function desktopPinPicker(options:Options){
       </div>
       <p>${tr("框选画板的一部分，固定窗口与原画板同步更新。")}
         ${options.needsSave?.()?tr("未保存的画板会先提示选择保存位置。"):""}<br>
-        <small>${tr("在固定窗口中右键打开菜单，按 ? 查看快捷键。")}</small></p>
+        <small>${tr("拖动小窗顶部的短条，靠边松手收起。右键打开菜单，按 ? 查看快捷键。")}</small></p>
       <fieldset>
         <div class="pin-modes" role="group" aria-label="${tr("固定方式")}">
           ${pinModes().map(({mode,label,description})=>`<button type="button" data-mode="${mode}" aria-pressed="false">

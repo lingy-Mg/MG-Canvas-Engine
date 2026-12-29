@@ -13,7 +13,7 @@ function mount(channel:BroadcastChannel){
   const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=sheet.querySelector("img")!,canvas=document.querySelector("canvas")!;
   const tab=$("tab"),menu=$<HTMLDialogElement>("menu"),keys=$<HTMLDialogElement>("keys"),edit=$<HTMLDialogElement>("edit");
   const field=document.querySelector("textarea")!,alert=edit.querySelector("output")!,save=$<HTMLButtonElement>("save");
-  const actions=$("pin-actions"),collapse=$("pin-collapse"),toggle=$("pin-toggle"),close=$("pin-close");
+  const grip=$("pin-grip"),actions=$("pin-actions"),collapse=$("pin-collapse"),toggle=$("pin-toggle"),close=$("pin-close");
   const screen=$<HTMLSelectElement>("edge-screen"),side=$<HTMLSelectElement>("edge-side");
   let menuAfterExpand=false;
   const status=$("status"),mode=$<HTMLSelectElement>("mode"),context=canvas.getContext("2d")!;
@@ -29,7 +29,12 @@ function mount(channel:BroadcastChannel){
   let tool:Tool="v",frame=0,url="",notice=0,geometry=0,resize=0;
   const words=new Map(Array.from(document.querySelectorAll<HTMLElement>("[data-en]"),e=>[e,e.textContent!]));
   const label=(zh:string,en:string)=>config?.english?en:zh;
-  const size=(action:"ready"|"resize")=>send({action,width:innerWidth,height:innerHeight,ratio:devicePixelRatio});
+  let reported:{width:number;height:number;ratio:number}|undefined;
+  function size(action:"ready"|"resize",force=false){
+    const width=innerWidth,height=innerHeight,ratio=devicePixelRatio;
+    if(!force&&reported?.width===width&&reported.height===height&&reported.ratio===ratio)return;
+    reported={width,height,ratio};send({action,...reported});
+  }
   function flash(message:string){
     status.textContent=message;status.hidden=false;
     clearTimeout(notice);notice=window.setTimeout(()=>status.hidden=true,1900);
@@ -56,7 +61,7 @@ function mount(channel:BroadcastChannel){
     flash(tools[value][config?.english?1:0]);
   }
   function configure(data:Extract<PinResponse,{kind:"config"}>){
-    const wasCollapsed=config?.pin.collapsed;
+    const previous=config?.pin;
     config=data;
     const {pin,title,english,dark}=data;
     document.documentElement.lang=english?"en":"zh-CN";
@@ -64,15 +69,17 @@ function mount(channel:BroadcastChannel){
     for(const [el,zh] of words)el.textContent=english?el.dataset.en!:zh;
     document.title=title;img.alt=title;
     const tabName=label("展开 · ","Expand · ")+title;
-    tab.title=tabName+label("　拖动换屏或换边"," · Drag to change display or edge");
+    tab.title=tabName+label("　拖动换屏或换边，拖离边缘可悬浮"," · Drag to another display or edge, or away from the edge to float");
     tab.setAttribute("aria-label",tabName);
-    if(!pin.collapsed&&tabDrag)finishTab(true);
+    if(drag&&(previous?.mode!==pin.mode||previous.collapsed!==pin.collapsed||!pin.collapsed&&pin.passThrough))finishDrag(true);
     tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
-    tab.dataset.side=collapse.dataset.side=side.value=pin.side??"right";
+    collapse.dataset.side=side.value=pin.side??"right";
+    if(!drag?.moving){tab.dataset.side=side.value;tab.classList.remove("floating");}
     collapse.hidden=pin.mode!=="edge";
     collapse.title=label("收起到屏幕边缘","Collapse to screen edge");
     collapse.setAttribute("aria-label",collapse.title);
-    actions.hidden=pin.collapsed||pin.passThrough;
+    grip.hidden=actions.hidden=pin.collapsed||pin.passThrough;
+    grip.title=label("拖动小窗，靠近屏幕边缘松开可收起","Drag to move. Release near a screen edge to collapse.");
     const top=pin.mode==="top";
     toggle.setAttribute("aria-pressed",String(top));
     toggle.setAttribute("aria-label",label("悬浮置顶","Always on top"));
@@ -94,18 +101,22 @@ function mount(channel:BroadcastChannel){
     }
     else{
       layout();
-      if(wasCollapsed)size("resize");
+      if(!drag?.moving)size("resize",previous?.collapsed);
       if(menuAfterExpand){menuAfterExpand=false;openMenu();}
     }
   }
   channel.onmessage=({data}:{data:PinResponse})=>{
     switch(data.kind){
       case "config":configure(data);break;
-      case "tabPreview":
-        if(tabDrag?.request===data.request){
-          tabDrag.waiting=false;
-          tab.dataset.side=data.side;
-          if(tabDrag.queued)previewTab();
+      case "dragPreview":
+        if(drag?.waiting===data.request){
+          drag.waiting=undefined;
+          if(drag.target===tab){
+            tab.classList.toggle("floating",!data.side);
+            if(data.side)tab.dataset.side=data.side;
+          }else if(data.side)area.dataset.snap=data.side;
+          else delete area.dataset.snap;
+          if(drag.queued)previewDrag();
         }
         break;
       case "displays":{
@@ -146,7 +157,7 @@ function mount(channel:BroadcastChannel){
         if(!edit.open)edit.showModal();field.focus();field.setSelectionRange(field.value.length,field.value.length);break;
       case "saved":edit.close();break;
       case "error":
-        if(tabDrag)finishTab(true);
+        if(drag)finishDrag(true);
         if(data.rejected!==undefined){pending.delete(data.rejected);replay();flash(data.message);break;}
         if(edit.open){alert.textContent=data.message;save.disabled=false;}else{cancel();flash(data.message);}break;
     }
@@ -171,54 +182,66 @@ function mount(channel:BroadcastChannel){
   };
   $("back").onclick=()=>command("focus");
   $("fold").onclick=collapse.onclick=()=>command("fold");
-  // Keep at most one native preview in flight. Pointer capture keeps sending
-  // screen coordinates as the tiny window travels between work areas.
-  type TabDrag={id:number;request:number;x:number;y:number;moving:boolean;
-    waiting:boolean;queued?:[number,number];animation?:number};
-  let tabDrag:TabDrag|undefined,skipClick=false;
-  function previewTab(){
-    const drag=tabDrag;
-    if(!drag||drag.waiting||drag.animation)return;
-    drag.animation=requestAnimationFrame(()=>{
-      drag.animation=undefined;
-      if(tabDrag!==drag||!drag.queued)return;
-      send({action:"previewTab",point:drag.queued,request:drag.request});
-      drag.waiting=true;drag.queued=undefined;
+  // Keep the grab point stable across DPI changes. Capture on a persistent
+  // surface, even as the preview swaps between the small tab and a full window.
+  type Pair=[number,number];
+  type WindowDrag={target:HTMLElement;id:number;x:number;y:number;grip:Pair;moving:boolean;
+    waiting?:number;queued?:Pair;last?:Pair;animation?:number};
+  let drag:WindowDrag|undefined,skipClick=false;
+  const physical=(e:PointerEvent):Pair=>[Math.round(e.screenX*devicePixelRatio),Math.round(e.screenY*devicePixelRatio)];
+  function startDrag(target:HTMLElement,e:PointerEvent){
+    if(drag||gesture||!e.isPrimary||!config)return;
+    if(target===tab)skipClick=false;
+    else{e.preventDefault();area.classList.remove("keyboard");}
+    const unit=(value:number)=>Math.max(0,Math.min(1,value));
+    drag={target,id:e.pointerId,x:e.screenX,y:e.screenY,moving:false,
+      grip:target===tab?[.5,.08]:[unit(e.clientX/innerWidth),unit(e.clientY/innerHeight)]};
+    target.setPointerCapture(e.pointerId);
+  }
+  // At most one preview is in flight. If Windows is still positioning the
+  // window, replace queued positions with the most recent pointer location.
+  function previewDrag(){
+    const d=drag;
+    if(!d||d.waiting!==undefined||d.animation!==undefined)return;
+    d.animation=requestAnimationFrame(()=>{
+      d.animation=undefined;
+      if(drag!==d||!d.queued)return;
+      d.waiting=++serial;
+      send({action:"previewDrag",point:d.queued,grip:d.grip,request:d.waiting});
+      d.queued=undefined;
     });
   }
-  const physical=(e:PointerEvent):[number,number]=>[Math.round(e.screenX*devicePixelRatio),Math.round(e.screenY*devicePixelRatio)];
-  function finishTab(cancelled:boolean,event?:PointerEvent){
-    const drag=tabDrag;
-    if(!drag||event&&drag.id!==event.pointerId)return;
-    tabDrag=undefined;
-    if(drag.animation)cancelAnimationFrame(drag.animation);
-    skipClick=cancelled||drag.moving;
-    tab.classList.remove("moving");
-    if(tab.hasPointerCapture(drag.id))tab.releasePointerCapture(drag.id);
-    if(!drag.moving)return;
-    if(cancelled||!event){
-      tab.dataset.side=config?.pin.side??"right";send({action:"cancelTab"});
-    }else send({action:"dropTab",point:physical(event)});
-  }
-  tab.onpointerdown=e=>{
-    if(tabDrag||e.button!==0||!e.isPrimary)return;
-    skipClick=false;
-    tabDrag={id:e.pointerId,request:++serial,x:e.screenX,y:e.screenY,moving:false,waiting:false};
-    tab.setPointerCapture(e.pointerId);
-  };
-  tab.onpointermove=e=>{
-    const drag=tabDrag;
+  function moveDrag(e:PointerEvent){
     if(!drag||drag.id!==e.pointerId)return;
     if(!drag.moving){
       if(Math.hypot(e.screenX-drag.x,e.screenY-drag.y)<5)return;
-      drag.moving=true;tab.classList.add("moving");
+      clearTimeout(geometry);clearTimeout(resize);
+      drag.moving=true;drag.target.classList.add("moving");
     }
-    drag.queued=physical(e);
-    previewTab();
-  };
-  tab.onpointerup=e=>finishTab(false,e);
-  tab.onpointercancel=tab.onlostpointercapture=e=>finishTab(true,e);
-  tab.onclick=e=>{if(e.detail===0||!skipClick)command("fold");};
+    // Moving the native window can emit a move event for a stationary cursor.
+    const point=physical(e);
+    if(drag.last?.[0]===point[0]&&drag.last[1]===point[1])return;
+    drag.queued=drag.last=point;previewDrag();
+  }
+  function finishDrag(cancelled:boolean,event?:PointerEvent){
+    const d=drag;
+    if(!d||event&&d.id!==event.pointerId)return;
+    drag=undefined;
+    if(d.animation!==undefined)cancelAnimationFrame(d.animation);
+    if(d.target===tab)skipClick=cancelled||d.moving;
+    d.target.classList.remove("moving");delete area.dataset.snap;
+    if(d.target.hasPointerCapture(d.id))d.target.releasePointerCapture(d.id);
+    if(!d.moving)return;
+    if(cancelled||!event){
+      tab.dataset.side=config?.pin.side??"right";tab.classList.remove("floating");
+      send({action:"cancelDrag"});
+    }else send({action:"dropDrag",point:physical(event),grip:d.grip});
+  }
+  tab.onpointerdown=e=>{if(e.button===0)startDrag(tab,e);};
+  tab.onpointermove=moveDrag;
+  tab.onpointerup=e=>finishDrag(false,e);
+  tab.onpointercancel=tab.onlostpointercapture=e=>finishDrag(true,e);
+  tab.onclick=e=>{if(!drag&&(e.detail===0||!skipClick))command("fold");};
   mode.onchange=()=>{menu.close();send({action:"mode",mode:mode.value as PinMode});};
   $("help").onclick=()=>{menu.close();keys.showModal();};
   $("dismiss").onclick=()=>keys.close();
@@ -229,19 +252,22 @@ function mount(channel:BroadcastChannel){
   window.addEventListener("pin-close",()=>{if(!edit.open)command("remove");else field.focus();});
   window.addEventListener("pin-geometry",()=>{
     clearTimeout(geometry);
-    if(config?.pin.mode==="edge")return;
+    if(drag?.moving||config?.pin.mode==="edge")return;
     geometry=window.setTimeout(()=>send({action:"geometry"}),400);
   });
   window.onresize=()=>{
     clearTimeout(resize);
     if(config?.pin.collapsed)return;
-    cancel();layout();
+    layout();
+    if(drag?.moving)return;
+    cancel();
     resize=window.setTimeout(()=>size("resize"),90);
   };
   window.oncontextmenu=e=>{
     if(edit.open)return;
     e.preventDefault();
-    if(!tab.hidden){finishTab(true);menuAfterExpand=true;command("fold");return;}
+    if(drag){finishDrag(true);return;}
+    if(!tab.hidden){menuAfterExpand=true;command("fold");return;}
     if(!menu.open&&!keys.open)openMenu();
   };
   window.onkeydown=e=>{
@@ -252,8 +278,9 @@ function mount(channel:BroadcastChannel){
     }
     if(menu.open||keys.open)return;
     const key=e.key.toLowerCase();
-    if(tabDrag){
-      if(key==="escape"){e.preventDefault();finishTab(true);}
+    if(drag){
+      if(key==="escape"||key===" "||key==="enter")e.preventDefault();
+      if(key==="escape")finishDrag(true);
       return;
     }
     if(key==="f4"&&!e.altKey){e.preventDefault();command("focus");return;}
@@ -278,10 +305,8 @@ function mount(channel:BroadcastChannel){
       pressure:e instanceof PointerEvent?e.pressure:.5,time:e.timeStamp};
   }
   function begin(e:PointerEvent){
-    if(gesture||!config)return;
-    if(e.button===1||e.altKey&&e.button===0){
-      e.preventDefault();if(config.pin.mode!=="edge")send({action:"drag"});return;
-    }
+    if(gesture||drag||!config||config.pin.passThrough)return;
+    if(e.button===1||e.button===0&&(e.altKey||e.target===grip))return startDrag(area,e);
     if(!frame||e.button!==0||e.target!==sheet)return;
     sheet.focus({preventScroll:true});
     const box=sheet.getBoundingClientRect(),device=e.pointerType==="pen"?"pen":e.pointerType==="touch"?"touch":"mouse";
@@ -329,11 +354,13 @@ function mount(channel:BroadcastChannel){
   }
   area.onpointerdown=begin;
   area.onpointermove=e=>{
+    if(drag)return moveDrag(e);
     if(!gesture||gesture.id!==e.pointerId)return;
     const batch=e.getCoalescedEvents?.();
     for(const event of batch?.length?batch:[e])if(gesture)record(event,gesture);
   };
   area.onpointerup=e=>{
+    if(drag)return finishDrag(false,e);
     const g=gesture;if(!g||g.id!==e.pointerId)return;
     if(g.tool!=="p"||g.samples.length===1)record(e,g);
     if(!gesture)return;
@@ -347,9 +374,12 @@ function mount(channel:BroadcastChannel){
       send({action:"draw",sequence:serial,tool:g.tool==="p"?"ink":g.tool==="e"?"erase":g.tool==="r"?"rect":"line",samples,device});
     }
   };
-  area.ondblclick=e=>{if(frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
-  area.onpointercancel=area.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancel();};
-  window.onblur=()=>{finishTab(true);area.classList.remove("keyboard");if(gesture)cancel();};
-  window.addEventListener("pagehide",()=>{channel.close();URL.revokeObjectURL(url);},{once:true});
+  area.ondblclick=e=>{if(!drag&&!e.altKey&&frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
+  area.onpointercancel=area.onlostpointercapture=e=>{
+    if(drag)finishDrag(true,e);
+    if(gesture?.id===e.pointerId)cancel();
+  };
+  window.onblur=()=>{finishDrag(true);area.classList.remove("keyboard");if(gesture)cancel();};
+  window.addEventListener("pagehide",()=>{finishDrag(true);channel.close();URL.revokeObjectURL(url);},{once:true});
   size("ready");
 }

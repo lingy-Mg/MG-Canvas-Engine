@@ -13,7 +13,10 @@ use windows_sys::{
         },
         System::Threading::GetCurrentThreadId,
         UI::{
-            HiDpi::{AreDpiAwarenessContextsEqual, GetDpiForWindow, GetWindowDpiAwarenessContext},
+            HiDpi::{
+                AreDpiAwarenessContextsEqual, GetDpiForMonitor, GetDpiForWindow,
+                GetWindowDpiAwarenessContext, MDT_EFFECTIVE_DPI,
+            },
             Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
@@ -23,6 +26,8 @@ use windows_sys::{
 const REFLOW: u32 = WM_APP + 0x4D2;
 const TAB_THICKNESS: i32 = 38;
 const TAB_LENGTH: i32 = 88;
+const SNAP_DISTANCE: i32 = 32;
+const TAB_RELEASE_DISTANCE: i32 = 48;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
@@ -86,6 +91,18 @@ impl Mode {
 
 type Bounds = (i32, i32, u32, u32);
 
+pub struct DragTarget {
+    pub side: Option<String>,
+    pub center: (i32, i32),
+    pub normal: (i32, i32, u32, u32),
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    point: (i32, i32),
+    grip: (f64, f64),
+}
+
 fn target((left, top, width, height): Bounds) -> Result<RECT, String> {
     let end = |start: i32, size: u32| {
         i32::try_from(size)
@@ -133,14 +150,18 @@ fn monitor_info(screen: HMONITOR) -> Result<MONITORINFO, String> {
     Ok(info)
 }
 
-fn tab_area((x, y): (i32, i32)) -> Result<RECT, String> {
-    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
-    Ok(monitor_info(monitor)?.rcWork)
+fn monitor_dpi(screen: HMONITOR) -> u32 {
+    let (mut x, mut y) = (0, 0);
+    if unsafe { GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut x, &mut y) } == 0 && x != 0 {
+        x
+    } else {
+        96
+    }
 }
 
 // Work area right/bottom are exclusive. Keep the returned point on this
 // display even when a taskbar or a gap between monitors clips the pointer.
-fn nearest_side(area: RECT, (x, y): (i32, i32), preferred: Side) -> (Side, (i32, i32)) {
+fn nearest_side(area: RECT, (x, y): (i32, i32), preferred: Side) -> (Side, (i32, i32), u32) {
     let x = x.clamp(area.left, area.right - 1);
     let y = y.clamp(area.top, area.bottom - 1);
     let distances = [
@@ -149,16 +170,11 @@ fn nearest_side(area: RECT, (x, y): (i32, i32), preferred: Side) -> (Side, (i32,
         (Side::Top, y.abs_diff(area.top)),
         (Side::Bottom, y.abs_diff(area.bottom - 1)),
     ];
-    let (side, _) = distances
+    let (side, distance) = distances
         .into_iter()
         .min_by_key(|(s, d)| (*d, *s != preferred))
         .unwrap();
-    (side, (x, y))
-}
-
-pub fn tab_target(point: (i32, i32), preferred: &str) -> Result<(String, (i32, i32)), String> {
-    let (side, center) = nearest_side(tab_area(point)?, point, Side::parse(preferred));
-    Ok((side.name().into(), center))
+    (side, (x, y), distance)
 }
 
 fn px(value: i32, dpi: u32) -> i32 {
@@ -240,6 +256,80 @@ fn anchored_tab(area: RECT, side: Side, center: (i32, i32), dpi: u32) -> RECT {
     )
 }
 
+impl Drag {
+    // Always scale from the saved, expanded rectangle. The live HWND may be
+    // a handle, a temporary outline, or already on another DPI after preview.
+    fn layout(
+        self,
+        normal: RECT,
+        mode: Mode,
+        area: RECT,
+        source_dpi: u32,
+        dpi: u32,
+    ) -> (DragTarget, RECT) {
+        let (preferred, collapsed) = match mode {
+            Mode::Edge { side, collapsed } => (side, collapsed),
+            _ => (Side::Right, false),
+        };
+        let (nearest, center, distance) = nearest_side(area, self.point, preferred);
+        let threshold = if collapsed {
+            TAB_RELEASE_DISTANCE
+        } else {
+            SNAP_DISTANCE
+        };
+        let side = (distance <= px(threshold, dpi) as u32).then_some(nearest);
+        let tab = side.filter(|_| collapsed);
+        let grip = if tab.is_some() { (0.5, 0.5) } else { self.grip };
+        let axis = |pointer: i32, grip: f64, length: i32, start: i32, end: i32| {
+            let size = ((length as f64 * dpi as f64 / source_dpi as f64).round() as i32)
+                .clamp(1, end - start);
+            let offset = (grip.clamp(0., 1.) * size as f64).round() as i32;
+            let pos = pointer.saturating_sub(offset).clamp(start, end - size);
+            (pos, pos + size)
+        };
+        let (left, right) = axis(
+            center.0,
+            grip.0,
+            normal.right - normal.left,
+            area.left,
+            area.right,
+        );
+        let (top, bottom) = axis(
+            center.1,
+            grip.1,
+            normal.bottom - normal.top,
+            area.top,
+            area.bottom,
+        );
+        let mut expanded = RECT {
+            left,
+            right,
+            top,
+            bottom,
+        };
+        if let Some(side) = side {
+            expanded = fit(
+                expanded,
+                area,
+                Mode::Edge {
+                    side,
+                    collapsed: false,
+                },
+                dpi,
+            );
+        }
+        let preview = tab.map_or(expanded, |side| anchored_tab(area, side, center, dpi));
+        (
+            DragTarget {
+                side: side.map(|s| s.name().to_owned()),
+                center,
+                normal: bounds(expanded),
+            },
+            preview,
+        )
+    }
+}
+
 // A desktop may have pins from several workbenches. Prefer the nearest
 // gap along the edge, moving one column or row inward only when necessary.
 fn edge_slot(side: Side, preferred: RECT, area: RECT, occupied: &mut [RECT], gap: i32) -> RECT {
@@ -311,6 +401,7 @@ fn other_tabs(hwnd: HWND) -> Vec<RECT> {
                     ..
                 }
             ) && !pin.changing.get()
+                && pin.preview.get().is_none()
             {
                 if let Some(rect) = rectangle(other) {
                     tabs.rects.push(rect);
@@ -372,7 +463,7 @@ struct Pin {
     hwnd: HWND,
     normal: Cell<RECT>,
     anchor: Cell<Option<(i32, i32)>>,
-    preview: Cell<Option<(i32, i32)>>,
+    preview: Cell<Option<Drag>>,
     mode: Cell<Mode>,
     host: Cell<HWND>,
     popup: u32,
@@ -483,56 +574,83 @@ impl Pin {
         }
     }
 
-    fn preview_tab(&self, point: (i32, i32)) -> Result<Side, String> {
-        let Mode::Edge {
-            side: preferred,
-            collapsed: true,
-        } = self.mode.get()
-        else {
-            return Err("请先收起贴边窗口。".into());
+    fn drag_layout(&self, drag: Drag) -> Result<(DragTarget, RECT), String> {
+        if !drag.grip.0.is_finite() || !drag.grip.1.is_finite() {
+            return Err("固定窗口拖动位置无效。".into());
+        }
+        let normal = self.normal.get();
+        let (x, y) = drag.point;
+        let source = unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) };
+        let screen = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+        let area = monitor_info(screen)?.rcWork;
+        let dpi = monitor_dpi(screen);
+        let source_dpi = if source == screen {
+            dpi
+        } else {
+            monitor_dpi(source)
         };
-        let area = tab_area(point)?;
-        let (side, center) = nearest_side(area, point, preferred);
+        Ok(drag.layout(normal, self.mode.get(), area, source_dpi, dpi))
+    }
+
+    fn origin(&self, rect: RECT) -> POINT {
+        let mut origin = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        if !self.host.get().is_null() {
+            unsafe { MapWindowPoints(null_mut(), self.host.get(), &mut origin, 1) };
+        }
+        origin
+    }
+
+    fn preview_drag(&self, drag: Drag) -> Result<Option<String>, String> {
         if self.changing.replace(true) {
             return Err("正在调整固定窗口。".into());
         }
-        self.preview.set(Some(point));
-        // Do not enumerate other windows or recalculate the WebView frame
-        // for each pointer event. Collision avoidance runs on final apply.
-        let result = at_window_dpi(self.hwnd, |dpi| {
-            let rect = anchored_tab(area, side, center, dpi);
-            let current = rectangle(self.hwnd).map(bounds);
-            if current == Some(bounds(rect)) {
-                return Ok(());
-            }
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-            if current.is_some_and(|(_, _, w, h)| w == width as u32 && h == height as u32) {
-                flags |= SWP_NOSIZE;
-            }
-            if unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    rect.left,
-                    rect.top,
-                    width,
-                    height,
-                    flags,
-                )
-            } == 0
-            {
-                return Err("无法移动贴边把手。".into());
-            }
-            Ok(())
+        self.preview.set(Some(drag));
+        let result = self.drag_layout(drag).and_then(|(target, rect)| {
+            self.move_preview(rect)?;
+            Ok(target.side)
         });
         if result.is_err() {
             self.preview.set(None);
             let _ = self.place(self.mode.get());
         }
         self.changing.set(false);
-        result.map(|_| side)
+        result
+    }
+
+    fn move_preview(&self, rect: RECT) -> Result<(), String> {
+        // Leave desktop parent and z-order intact. Do not enumerate other
+        // pins or recalculate the WebView frame for each pointer event.
+        at_window_dpi(self.hwnd, |_| {
+            let current = rectangle(self.hwnd).map(bounds);
+            if current == Some(bounds(rect)) {
+                return Ok(());
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            let origin = self.origin(rect);
+            let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+            if current.is_some_and(|(_, _, w, h)| w == width as u32 && h == height as u32) {
+                flags |= SWP_NOSIZE;
+            }
+            if unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    null_mut(),
+                    origin.x,
+                    origin.y,
+                    width,
+                    height,
+                    flags,
+                )
+            } == 0
+            {
+                return Err("无法移动固定窗口。".into());
+            }
+            Ok(())
+        })
     }
 
     fn place(&self, mode: Mode) -> Result<(), String> {
@@ -566,12 +684,8 @@ impl Pin {
         } else {
             fit(normal, area, mode, dpi)
         };
-        let mut origin = POINT {
-            x: rect.left,
-            y: rect.top,
-        };
+        let origin = self.origin(rect);
         let z = if !self.host.get().is_null() {
-            unsafe { MapWindowPoints(null_mut(), self.host.get(), &mut origin, 1) };
             HWND_TOP
         } else if mode == Mode::Desk {
             HWND_BOTTOM
@@ -693,7 +807,7 @@ unsafe extern "system" fn message(
             // Fallback for a missing or incompatible Explorer desktop.
             (*(lp as *mut WINDOWPOS)).hwndInsertAfter = HWND_BOTTOM;
         },
-        WM_WINDOWPOSCHANGED if !pin.changing.get() => {
+        WM_WINDOWPOSCHANGED if !pin.changing.get() && pin.preview.get().is_none() => {
             if pin.mode.get().movable() && unsafe { IsIconic(hwnd) } == 0 {
                 if let Some(r) = rectangle(hwnd) {
                     pin.normal.set(r);
@@ -705,12 +819,21 @@ unsafe extern "system" fn message(
         {
             return 0
         }
+        // WebView focus can move among its child controls. Only cancel at
+        // native interaction cancellation or actual app deactivation.
+        WM_CANCELMODE | WM_ACTIVATEAPP
+            if (msg == WM_CANCELMODE || wp == 0)
+                && pin.preview.get().is_some()
+                && !pin.changing.get() =>
+        {
+            let _ = pin.change(pin.mode.get());
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => pin.schedule(),
         WM_SETTINGCHANGE if wp == SPI_SETWORKAREA as usize => pin.schedule(),
         REFLOW => {
             if pin.pending.replace(false) {
-                if let Some(point) = pin.preview.get() {
-                    let _ = pin.preview_tab(point);
+                if let Some(drag) = pin.preview.get() {
+                    let _ = pin.preview_drag(drag);
                 } else {
                     let _ = pin.change(pin.mode.get());
                 }
@@ -737,10 +860,25 @@ fn lookup(window: &WebviewWindow) -> Result<(HWND, Option<Rc<Pin>>), String> {
     }
 }
 
-pub fn preview_tab(window: &WebviewWindow, point: (i32, i32)) -> Result<String, String> {
+pub fn preview_drag(
+    window: &WebviewWindow,
+    point: (i32, i32),
+    grip: (f64, f64),
+) -> Result<Option<String>, String> {
     let (_, pin) = lookup(window)?;
     let pin = pin.ok_or("固定窗口已关闭。")?;
-    Ok(pin.preview_tab(point)?.name().into())
+    pin.preview_drag(Drag { point, grip })
+}
+
+pub fn drag_target(
+    window: &WebviewWindow,
+    point: (i32, i32),
+    grip: (f64, f64),
+) -> Result<DragTarget, String> {
+    let (_, pin) = lookup(window)?;
+    let pin = pin.ok_or("固定窗口已关闭。")?;
+    let (target, _) = pin.drag_layout(Drag { point, grip })?;
+    Ok(target)
 }
 
 pub fn apply(
@@ -827,11 +965,91 @@ mod tests {
             ((-1, 839), Side::Bottom, "bottom", (-1, 839)),
             ((-1920, -200), Side::Top, "top", (-1920, -200)),
         ] {
-            let (side, p) = nearest_side(MONITOR, point, preferred);
+            let (side, p, _) = nearest_side(MONITOR, point, preferred);
             assert_eq!((side.name(), p), (expected, center));
         }
         let right = target((0, -400, 2560, 1440)).unwrap();
         assert_eq!(nearest_side(right, (0, 300), Side::Right).0.name(), "left");
+    }
+
+    #[test]
+    fn expanded_drag_preserves_grip_and_size_until_the_pointer_reaches_a_snap_zone() {
+        for mode in [Mode::Top, Mode::Desk, edge(Side::Left, false)] {
+            for (point, side, expected) in [
+                ((-1000, 250), None, (-1105, 230, 420, 250)),
+                ((-1887, 250), None, (-1920, 230, 420, 250)),
+                ((-1888, 250), Some("left"), (-1920, 230, 420, 250)),
+                ((-33, 250), Some("right"), (-420, 230, 420, 250)),
+                ((-1000, -168), Some("top"), (-1105, -200, 420, 250)),
+                ((-1000, 807), Some("bottom"), (-1105, 590, 420, 250)),
+            ] {
+                let drag = Drag {
+                    point,
+                    grip: (0.25, 0.08),
+                };
+                let (drop, preview) = drag.layout(NORMAL, mode, MONITOR, 96, 96);
+                assert_eq!(drop.side.as_deref(), side);
+                assert_eq!(drop.center, point);
+                assert_eq!(drop.normal, expected);
+                assert_eq!(bounds(preview), drop.normal);
+            }
+        }
+    }
+
+    #[test]
+    fn tab_detaches_at_48_dips_on_the_destination_without_compounding_dpi() {
+        let mode = edge(Side::Top, true);
+        let layout = |x| {
+            Drag {
+                point: (x, 300),
+                grip: (0.5, 0.08),
+            }
+            .layout(NORMAL, mode, MONITOR, 96, 144)
+        };
+        let (snap, tab) = layout(-73);
+        assert_eq!(snap.side.as_deref(), Some("right"));
+        assert_eq!(snap.normal, (-630, 112, 630, 375));
+        assert_eq!(bounds(tab), (-57, 234, 57, 132));
+        let (free, outline) = layout(-74);
+        assert!(free.side.is_none());
+        assert_eq!(free.normal, (-630, 270, 630, 375));
+        assert_eq!(bounds(outline), free.normal);
+        let (away, _) = layout(-1000);
+        assert_eq!(away.normal, (-1315, 270, 630, 375));
+        let (back, _) = Drag {
+            point: (500, 200),
+            grip: (0.5, 0.08),
+        }
+        .layout(
+            target(away.normal).unwrap(),
+            Mode::Top,
+            target((0, 0, 1920, 1040)).unwrap(),
+            144,
+            96,
+        );
+        assert_eq!(back.normal, (290, 180, 420, 250));
+        assert!(back.side.is_none());
+    }
+
+    #[test]
+    fn drag_uses_destination_dpi_and_keeps_windows_in_the_work_area() {
+        let drag = Drag {
+            point: (-1000, -136),
+            grip: (0.5, 0.2),
+        };
+        let (free, _) = drag.layout(NORMAL, Mode::Desk, MONITOR, 96, 96);
+        assert!(free.side.is_none());
+        let (snap, preview) = drag.layout(NORMAL, Mode::Desk, MONITOR, 96, 192);
+        assert_eq!(snap.side.as_deref(), Some("top"));
+        assert_eq!(bounds(preview), (-1420, -200, 840, 500));
+        let area = target((-250, 50, 240, 125)).unwrap();
+        let (tiny, _) = Drag {
+            point: (i32::MAX, i32::MIN),
+            ..drag
+        }
+        .layout(NORMAL, Mode::Top, area, 96, 192);
+        assert_eq!(tiny.center, (-11, 50));
+        assert_eq!(tiny.normal, bounds(area));
     }
 
     #[test]
@@ -1041,11 +1259,26 @@ mod tests {
         let anchor = (area.left, area.bottom - 1);
         let point = (area.right - 1, area.top + (area.bottom - area.top) / 2);
         let old = edge(Side::Left, true);
-        assert!(pin.preview_tab(point).is_err());
+        let drag = Drag {
+            point,
+            grip: (0.5, 0.08),
+        };
+        let normal = bounds(pin.normal.get());
+        let (direct, predicted) = pin.drag_layout(drag).unwrap();
+        assert_eq!(direct.side.as_deref(), Some("right"));
+        assert_eq!(direct.normal, bounds(predicted));
+        assert_eq!(bounds(pin.normal.get()), normal);
+        assert!(pin.preview.get().is_none());
+        assert!(pin
+            .drag_layout(Drag {
+                grip: (f64::NAN, 0.5),
+                ..drag
+            })
+            .is_err());
         pin.change_to(old, None, Some(anchor)).unwrap();
         let normal = bounds(pin.normal.get());
         let original = bounds(rectangle(pin.hwnd).unwrap());
-        assert_eq!(pin.preview_tab(point).unwrap().name(), "right");
+        assert_eq!(pin.preview_drag(drag).unwrap().as_deref(), Some("right"));
         let preview = bounds(rectangle(pin.hwnd).unwrap());
         assert_ne!(preview, original);
         pin.pending.set(true);
@@ -1057,9 +1290,9 @@ mod tests {
         assert_eq!(pin.anchor.get(), Some(anchor));
         assert!(pin.mode.get() == old);
         pin.change(old).unwrap();
-        assert_eq!(pin.preview.get(), None);
+        assert!(pin.preview.get().is_none());
         assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), original);
-        pin.preview_tab(point).unwrap();
+        pin.preview_drag(drag).unwrap();
         assert!(pin
             .change_to(
                 edge(Side::Right, true),
@@ -1067,16 +1300,55 @@ mod tests {
                 Some(point)
             )
             .is_err());
-        assert_eq!(pin.preview.get(), None);
+        assert!(pin.preview.get().is_none());
         assert_eq!(pin.anchor.get(), Some(anchor));
         assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), original);
-        pin.preview_tab(point).unwrap();
+        pin.preview_drag(drag).unwrap();
         pin.change_to(edge(Side::Right, true), None, Some(point))
             .unwrap();
-        assert_eq!(pin.preview.get(), None);
+        assert!(pin.preview.get().is_none());
         assert_eq!(pin.anchor.get(), Some(point));
         assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), preview);
         assert_eq!(bounds(pin.normal.get()), normal);
+        unsafe {
+            DestroyWindow(pin.hwnd);
+        }
+    }
+
+    #[test]
+    fn native_cancel_restores_free_window_even_after_late_move_notifications() {
+        let pin = Pin::attach(hidden_window()).unwrap();
+        pin.change(Mode::Top).unwrap();
+        let original = bounds(pin.normal.get());
+        let area =
+            monitor_info(unsafe { MonitorFromRect(&pin.normal.get(), MONITOR_DEFAULTTONEAREST) })
+                .unwrap()
+                .rcWork;
+        let drag = Drag {
+            point: (area.right - 1, area.bottom - 1),
+            grip: (0.35, 0.1),
+        };
+        for cancel in [WM_CANCELMODE, WM_ACTIVATEAPP] {
+            let expected = pin.drag_layout(drag).unwrap().0;
+            assert_eq!(pin.preview_drag(drag).unwrap(), expected.side);
+            assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), expected.normal);
+            assert_eq!(bounds(pin.normal.get()), original);
+            // A delayed native move outside the SetWindowPos guard must
+            // not be recorded as the saved position during a preview.
+            assert_ne!(unsafe { MoveWindow(pin.hwnd, 15, 22, 320, 240, 0) }, 0);
+            assert_eq!(bounds(pin.normal.get()), original);
+            pin.pending.set(true);
+            unsafe {
+                SendMessageW(pin.hwnd, REFLOW, 0, 0);
+            }
+            assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), expected.normal);
+            unsafe {
+                SendMessageW(pin.hwnd, cancel, 0, 0);
+            }
+            assert!(pin.preview.get().is_none());
+            assert!(pin.mode.get() == Mode::Top);
+            assert_eq!(bounds(rectangle(pin.hwnd).unwrap()), original);
+        }
         unsafe {
             DestroyWindow(pin.hwnd);
         }
@@ -1205,6 +1477,17 @@ mod tests {
                 & (WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY),
             WS_EX_NOPARENTNOTIFY
         );
+        assert_eq!(bounds(rectangle(hwnd).unwrap()), normal);
+        let drag = Drag {
+            point: (normal.0 + 190, normal.1 + 100),
+            grip: (0.25, 0.25),
+        };
+        let expected = pin.drag_layout(drag).unwrap().0;
+        assert_eq!(pin.preview_drag(drag).unwrap(), expected.side);
+        assert_eq!(unsafe { GetParent(hwnd) }, host);
+        assert_eq!(bounds(rectangle(hwnd).unwrap()), expected.normal);
+        assert_eq!(bounds(pin.normal.get()), normal);
+        pin.change(Mode::Desk).unwrap();
         assert_eq!(bounds(rectangle(hwnd).unwrap()), normal);
         assert_ne!(unsafe { MoveWindow(hwnd, 12, 18, 314, 175, 0) }, 0);
         assert_eq!(bounds(pin.normal.get()), bounds(rectangle(hwnd).unwrap()));

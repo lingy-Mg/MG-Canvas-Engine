@@ -10,12 +10,12 @@ export type PinSpec={id:string;mode:PinMode;region:PinRegion;x:number;y:number;w
   side?:PinSide;display?:string;anchor?:[number,number];collapsed:boolean;transparent:boolean;passThrough:boolean};
 export type PinRequest=
   |{action:"ready"|"resize";width:number;height:number;ratio:number}
-  |{action:"focus"|"drag"|"remove"|"fold"|"cancel"|"geometry"|"undo"|"redo"}
+  |{action:"focus"|"remove"|"fold"|"cancel"|"geometry"|"undo"|"redo"}
   |{action:"mode";mode:PinMode}
   |{action:"displays"}
-  |{action:"previewTab";point:[number,number];request:number}
-  |{action:"dropTab";point:[number,number]}
-  |{action:"cancelTab"}
+  |{action:"previewDrag";point:[number,number];grip:[number,number];request:number}
+  |{action:"dropDrag";point:[number,number];grip:[number,number]}
+  |{action:"cancelDrag"}
   |{action:"place";side:PinSide;display?:string}
   |{action:"edit"|"tap"|"note";point:Point;frame:number}
   |{action:"locate";point:Point;frame:number;request:number}
@@ -25,7 +25,7 @@ export type PinRequest=
 export type PinResponse=
   |{kind:"config";pin:PinSpec;title:string;dark:boolean;english:boolean;color:string;baseWidth:number}
   |{kind:"displays";items:PinDisplay[]}
-  |{kind:"tabPreview";side:PinSide;request:number}
+  |{kind:"dragPreview";side:PinSide|null;request:number}
   |{kind:"frame";image:Blob;frame:number;drawn:number}
   |{kind:"edit";text:string}
   |{kind:"outline";rect:PinRegion;request:number}

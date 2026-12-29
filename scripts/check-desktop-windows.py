@@ -744,7 +744,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     # matcher alone considers a fully transparent button visible.
                     def controls(visible):
                         child.wait_for_function("""([visible, collapsible]) =>
-                            ['pin-toggle', 'pin-close', 'pin-collapse'].every(id =>
+                            ['pin-toggle', 'pin-close', 'pin-collapse', 'pin-grip'].every(id =>
                             document.getElementById(id)?.checkVisibility({
                                 checkOpacity: true, checkVisibilityCSS: true
                             }) === (visible && (id !== 'pin-collapse' || collapsible)))""",
@@ -809,9 +809,16 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                                 user.SetThreadDpiAwarenessContext(before)
                         return found[0] if len(found) == 1 else None
 
-                    def saved_edge():
+                    def saved_pins():
                         data = json.loads(settings_file.with_name("desktop-pins.json").read_text(encoding="utf-8"))
-                        return next(p for p in data["\\\\?\\" + str(first.resolve())] if p["mode"] == "edge")
+                        return data["\\\\?\\" + str(first.resolve())]
+
+                    # The handle can become a second floating pin. Follow its
+                    # identity across mode changes instead of matching by mode.
+                    edge_id = next(p["id"] for p in saved_pins() if p["mode"] == "edge")
+
+                    def saved_edge():
+                        return next(p for p in saved_pins() if p["id"] == edge_id)
 
                     # Only the test WebView receives these pointer events.
                     # Moving beyond the short window exercises pointer capture.
@@ -825,6 +832,11 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                         bounds = tab_bounds(display, False)
                         if bounds and bounds[:2] == initial[:2] and bounds[2] > initial[2] + 5:
                             return bounds
+
+                    def lose_capture(control):
+                        control.evaluate("""element => element.addEventListener('pointermove',
+                            e => element.releasePointerCapture(e.pointerId), {once: true})""")
+                        edge.mouse.move(-5, -5)
 
                     for end in ("escape", "lost-capture", "drop"):
                         tab.hover()
@@ -843,9 +855,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                                 if end == "escape":
                                     edge.keyboard.press("Escape")
                                 else:
-                                    tab.evaluate("""tab => tab.addEventListener('pointermove',
-                                        e => tab.releasePointerCapture(e.pointerId), {once: true})""")
-                                    edge.mouse.move(-5, -5)
+                                    lose_capture(tab)
                         finally:
                             edge.mouse.up()
                         if end != "drop":
@@ -912,7 +922,119 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                         assert placed["display"] == d["id"] and placed["side"] == side
                         if d["id"] != display["id"]:
                             assert placed.get("anchor") is None, placed
-                    print("Verified edge drag, cancellation, collapse and placement on",len(displays),"display(s), all four sides.")
+                    # Pull the last bottom handle into the work area, move the
+                    # floating window freely, then snap to another display if present.
+                    hwnd = after[0]
+                    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+                    areas = monitor_work_areas()
+
+                    def work_area(screen):
+                        return next((x, y, w, h) for x, y, w, h in areas
+                                    if screen["x"] <= x < x + w <= screen["x"] + screen["width"]
+                                    and screen["y"] <= y < y + h <= screen["y"] + screen["height"])
+
+                    def pin_rect():
+                        before = user.SetThreadDpiAwarenessContext(-4)
+                        try:
+                            r = wintypes.RECT()
+                            assert user.GetWindowRect(hwnd, ctypes.byref(r))
+                            return r.left, r.top, r.right - r.left, r.bottom - r.top
+                        finally:
+                            if before:
+                                user.SetThreadDpiAwarenessContext(before)
+
+                    def move_pointer(point):
+                        # CDP accepts WebView-local CSS pixels. Rebase on each
+                        # preview so mouse-up stays at the same desktop point.
+                        x, y, _, _ = pin_rect()
+                        dpi = user.GetDpiForWindow(hwnd)
+                        edge.wait_for_function("dpi => Math.abs(devicePixelRatio * 96 - dpi) < 1", arg=dpi)
+                        edge.mouse.move((point[0] - x) * 96 / dpi, (point[1] - y) * 96 / dpi)
+
+                    area = edge.locator("#area")
+                    grip = edge.locator("#pin-grip")
+
+                    def drag_window(point, *, handle=False, snap=False, cancel=None):
+                        original, record = pin_rect(), saved_edge()
+                        dpi = user.GetDpiForWindow(hwnd)
+                        control = tab if handle else grip
+                        if not handle:
+                            hover_pin_actions(edge)
+                        control.hover()
+                        edge.mouse.down()
+                        try:
+                            move_pointer(point)
+                            if handle:
+                                expect(tab).to_have_class(re.compile(r"\bfloating\b"))
+                            elif snap:
+                                expect(area).to_have_attribute("data-snap", "top")
+                            preview = wait_for(lambda: (r := pin_rect()) != original and min(r[2:]) >= 120 and r)
+                            if user.GetDpiForWindow(hwnd) == dpi:
+                                assert preview[2:] == (record["width"], record["height"]), (preview, record)
+                            if not snap:
+                                assert not area.get_attribute("data-snap")
+                            assert saved_edge() == record, "Dragging a preview wrote the pin settings"
+                            if cancel == "escape":
+                                edge.keyboard.press("Escape")
+                            elif cancel == "lost-capture":
+                                # The whole drawing area holds capture for a grip drag.
+                                lose_capture(tab if handle else area)
+                            else:
+                                move_pointer(point)
+                        finally:
+                            edge.mouse.up()
+                        if cancel:
+                            wait_for(lambda: pin_rect() == original)
+                            assert saved_edge() == record
+                            assert not area.get_attribute("data-snap")
+                            expect(tab).not_to_have_class(re.compile(r"\bfloating\b"))
+
+                    def check_floating(screen, previous=None):
+                        def committed():
+                            p = saved_edge()
+                            if p["mode"] == "top" and p != previous and pin_rect() == tuple(
+                                    p[k] for k in ("x", "y", "width", "height")):
+                                return p
+
+                        expect(edge.locator("#mode")).to_have_value("top")
+                        expect(edge.locator("#pin-toggle")).to_have_attribute("aria-pressed", "true")
+                        expect(tab).to_be_hidden()
+                        current = wait_for(committed)
+                        assert user.GetWindowLongW(hwnd, -20) & 8  # WS_EX_TOPMOST
+                        assert not current["collapsed"] and not current.get("anchor") and not current.get("display")
+                        left, top, width, height = work_area(screen)
+                        x, y, w, h = pin_rect()
+                        assert left <= x < x + w <= left + width and top <= y < y + h <= top + height
+                        return current
+
+                    origin = next(s for s in displays if s["id"] == placed["display"])
+                    target = next((s for s in displays if s["id"] != origin["id"]), origin)
+                    left, top, width, height = work_area(origin)
+                    center = left + width // 2, top + height // 2
+                    drag_window(center, handle=True, cancel="escape")
+                    expect(tab).to_be_visible()
+                    drag_window(center, handle=True)
+                    floating = check_floating(origin)
+                    left, top, width, height = work_area(target)
+                    drag_window((left + width // 3, top + height // 3))
+                    relocated = check_floating(target, floating)
+                    assert (relocated["x"], relocated["y"]) != (floating["x"], floating["y"])
+
+                    left, top, width, _ = work_area(origin)
+                    near_top = left + width // 2, top + 12
+                    for end in ("escape", "lost-capture"):
+                        drag_window(near_top, snap=True, cancel=end)
+                        assert check_floating(target) == relocated
+                    drag_window(near_top, snap=True)
+                    expect(tab).to_be_visible()
+                    expect(tab).to_have_attribute("data-side", "top")
+                    assert wait_for(lambda: tab_bounds(origin, True))[0] == hwnd
+                    snapped = saved_edge()
+                    assert snapped["mode"] == "edge" and snapped["collapsed"] and snapped["side"] == "top"
+                    assert snapped["display"] == origin["id"] and abs(snapped["anchor"][0] - near_top[0]) <= 3
+                    assert not visible_workbenches(running.pid)
+                    print("Verified handle drag, free movement, snap, cancellation and collapse on",
+                          len(displays), "display(s), all four sides.")
 
                 def check_owner_topmost(owner, child, attached):
                     # Only inspect the owner revealed by F4. Use the page's

@@ -174,10 +174,8 @@ fn fit_window(
     pin.anchor = pin
         .anchor
         .filter(|&point| pin.mode == "edge" && requested.is_some() && target.contains(point));
-    if let Some((x, y)) = pin.anchor {
-        pin.x = x.saturating_sub(pin.width as i32 / 2);
-        pin.y = y.saturating_sub(pin.height as i32 / 2);
-    }
+    // A handle can have been placed by the top grip or directly by its
+    // center. Keep the saved expanded origin independent of that anchor.
     pin.x = pin.x.clamp(left, left + (width - pin.width) as i32);
     pin.y = pin.y.clamp(top, top + (height - pin.height) as i32);
     pin.display = (pin.mode == "edge").then(|| target.id.clone());
@@ -239,11 +237,57 @@ fn build(
     Ok(window)
 }
 
+fn place_drop(
+    pin: &mut PinSpec,
+    target: shell::DragTarget,
+    screens: &[PinDisplay],
+) -> Result<(), String> {
+    (pin.x, pin.y, pin.width, pin.height) = target.normal;
+    if let Some(side) = target.side {
+        let screen = screens
+            .iter()
+            .find(|m| m.contains(target.center))
+            .ok_or("无法定位显示器。")?;
+        pin.mode = "edge".into();
+        pin.side = side;
+        pin.anchor = Some(target.center);
+        pin.display = Some(screen.id.clone());
+        pin.collapsed = true;
+    } else {
+        // A desk pin stays attached when repositioned. Pulling either an
+        // expanded edge pin or a handle into free space makes it topmost.
+        if pin.mode == "edge" {
+            pin.mode = "top".into();
+        }
+        pin.display = None;
+        pin.anchor = None;
+        pin.collapsed = false;
+    }
+    pin.validate()
+}
+
+struct Drag {
+    point: (i32, i32),
+    grip: (f64, f64),
+}
+
+impl Drag {
+    fn from_args(point: Option<(i32, i32)>, grip: Option<(f64, f64)>) -> Result<Self, String> {
+        Ok(Self {
+            point: point.ok_or("缺少拖动位置。")?,
+            grip: grip
+                .filter(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
+                .ok_or("拖动起点无效。")?,
+        })
+    }
+}
+
 async fn configure(
     window: &WebviewWindow,
     mut pin: PinSpec,
     action: &str,
     screens: Vec<PinDisplay>,
+    drag: Option<Drag>,
 ) -> Result<PinSpec, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let w = window.clone();
@@ -257,7 +301,12 @@ async fn configure(
                     w.show().map_err(|e| e.to_string())?;
                 }
                 if !geometry {
-                    let normal = if !screens.is_empty() {
+                    let normal = if let Some(drag) = drag {
+                        let target = shell::drag_target(&w, drag.point, drag.grip)?;
+                        let rect = target.normal;
+                        place_drop(&mut pin, target, &screens)?;
+                        Some(rect)
+                    } else if !screens.is_empty() {
                         // Native drag events are debounced. Read the actual rectangle
                         // before transferring a newly moved pin to another screen.
                         if !rollback {
@@ -322,6 +371,7 @@ pub async fn desktop_pins(
     pin: Option<PinSpec>,
     channel: Option<String>,
     point: Option<(i32, i32)>,
+    grip: Option<(f64, f64)>,
 ) -> Result<Value, String> {
     let state = authorize(&webview)?;
     let app = webview.app_handle();
@@ -382,12 +432,15 @@ pub async fn desktop_pins(
     }
     let name = format!("{base}{key}");
     let current = app.get_webview_window(&name);
-    if action == "drag" {
-        current
-            .ok_or("窗口已关闭。")?
-            .start_dragging()
-            .map_err(|e| e.to_string())?;
-        return Ok(Value::Null);
+    if action == "previewDrag" {
+        let w = current.ok_or("窗口已关闭。")?;
+        let drag = Drag::from_args(point, grip)?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(shell::preview_drag(&w, drag.point, drag.grip));
+        })
+        .map_err(|e| e.to_string())?;
+        return Ok(json!(rx.await.map_err(|_| "固定窗口已关闭。")??));
     }
     if action == "remove" {
         persist(app, path, key, None).await?;
@@ -396,26 +449,11 @@ pub async fn desktop_pins(
         }
         return Ok(Value::Null);
     }
-    if matches!(action.as_str(), "previewTab" | "dropTab" | "cancelTab") {
-        if !old.is_some_and(|p| p.mode == "edge" && p.collapsed) {
-            return Err("请先收起贴边窗口。".into());
-        }
-        if action == "previewTab" {
-            let w = current.ok_or("窗口已关闭。")?;
-            let point = point.ok_or("缺少把手位置。")?;
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            app.run_on_main_thread(move || {
-                let _ = tx.send(shell::preview_tab(&w, point));
-            })
-            .map_err(|e| e.to_string())?;
-            return Ok(json!(rx.await.map_err(|_| "固定窗口已关闭。")??));
-        }
-    }
     let mut next = match action.as_str() {
         "create" | "update" => pin
             .filter(|p| name == format!("{base}{}", p.id))
             .ok_or("固定参数无效。")?,
-        "restore" | "geometry" | "dropTab" | "cancelTab" => old.unwrap().clone(),
+        "restore" | "geometry" | "dropDrag" | "cancelDrag" => old.unwrap().clone(),
         _ => return Err("未知固定窗口操作。".into()),
     };
     if next.mode != "edge" {
@@ -446,24 +484,17 @@ pub async fn desktop_pins(
     } else {
         current.ok_or("窗口已关闭。")?
     };
-    let relocate = action == "dropTab"
+    let relocate = action == "dropDrag"
         || action == "update"
             && next.mode == "edge"
             && old.is_some_and(|p| p.mode != "edge" || p.display != next.display);
     let result = async {
         let screens = if relocate { displays(&owner)? } else { vec![] };
-        if action == "dropTab" {
-            let (side, center) = shell::tab_target(point.ok_or("缺少把手位置。")?, &next.side)?;
-            let target = screens
-                .iter()
-                .find(|m| m.contains(center))
-                .ok_or("无法定位显示器。")?;
-            next.side = side;
-            next.display = Some(target.id.clone());
-            next.anchor = Some(center);
-        }
-        let actual = configure(&w, next, &action, screens).await?;
-        if action != "cancelTab" && old != Some(&actual) {
+        let drag = (action == "dropDrag")
+            .then(|| Drag::from_args(point, grip))
+            .transpose()?;
+        let actual = configure(&w, next, &action, screens, drag).await?;
+        if action != "cancelDrag" && old != Some(&actual) {
             persist(app, path, &actual.id, Some(actual.clone())).await?;
         }
         Ok(json!(actual))
@@ -478,7 +509,7 @@ pub async fn desktop_pins(
             } else {
                 vec![]
             };
-            let _ = configure(&w, prior.clone(), "rollback", screens).await;
+            let _ = configure(&w, prior.clone(), "rollback", screens, None).await;
         }
     }
     result
@@ -523,18 +554,57 @@ mod tests {
             (pin.x, pin.y, pin.width, pin.height),
             (3540, -187, 400, 300)
         );
-        pin.anchor = Some((screens[2].x, -386));
+        pin.mode = "top".into();
+        pin.collapsed = false;
+        place_drop(
+            &mut pin,
+            shell::DragTarget {
+                side: Some("left".into()),
+                center: (3440, 0),
+                normal: (3440, -18, 400, 300),
+            },
+            &screens,
+        )
+        .unwrap();
+        assert_eq!(pin.mode, "edge");
+        assert!(pin.collapsed);
+        assert_eq!(pin.side, "left");
+        assert_eq!(pin.anchor, Some((3440, 0)));
+        assert_eq!(pin.display.as_ref(), Some(&screens[2].id));
         fit_window(&screens, None, &mut pin, 0).unwrap();
-        assert_eq!((pin.x, pin.y), (3440, -387));
-        assert_eq!(pin.anchor, Some((3440, -386)));
-        pin.anchor = Some((3440, 0));
-        fit_window(&screens, None, &mut pin, 0).unwrap();
-        assert_eq!((pin.x, pin.y), (3440, -150));
+        assert_eq!((pin.x, pin.y), (3440, -18));
+        let free = || shell::DragTarget {
+            side: None,
+            center: (-1000, 400),
+            normal: (-1300, 370, 600, 450),
+        };
+        let mut detached = pin.clone();
+        place_drop(&mut detached, free(), &screens).unwrap();
+        assert_eq!(detached.mode, "top");
+        assert!(!detached.collapsed);
+        assert_eq!((detached.anchor, detached.display.as_ref()), (None, None));
+        assert_eq!(
+            (detached.x, detached.y, detached.width, detached.height),
+            (-1300, 370, 600, 450)
+        );
+        detached.mode = "desk".into();
+        place_drop(&mut detached, free(), &screens).unwrap();
+        assert_eq!(detached.mode, "desk");
         assert!(!screens[0].contains(pin.anchor.unwrap()));
         fit_window(&screens[..1], None, &mut pin, 0).unwrap();
         assert_eq!(pin.anchor, None);
         assert_eq!(pin.display.as_ref(), Some(&screens[0].id));
         assert_eq!((pin.x, pin.y), (3040, 0));
+    }
+
+    #[test]
+    fn invalid_grips_never_reach_the_native_preview() {
+        assert!(Drag::from_args(None, Some((0.5, 0.1))).is_err());
+        assert!(Drag::from_args(Some((0, 0)), None).is_err());
+        for invalid in [f64::NAN, f64::INFINITY, -0.1, 1.01] {
+            assert!(Drag::from_args(Some((-1280, 12)), Some((0.0, invalid))).is_err());
+        }
+        assert!(Drag::from_args(Some((-1280, 12)), Some((0.0, 1.0))).is_ok());
     }
 
     #[test]

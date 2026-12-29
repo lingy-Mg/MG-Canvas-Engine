@@ -28,6 +28,7 @@ def mount(context):
     context.add_init_script("""{
       const pins=new Map();
       window.pinJobs=[];
+      window.snapSide="left";
       const post=BroadcastChannel.prototype.postMessage;
       window.pinFrames={};
       // Monitor actual crop encodes without adding a timing threshold to CI.
@@ -61,13 +62,19 @@ def mount(context):
           pins.set(pin.id,pin);
           return pin;
         }
-        if(action==="previewTab")return "left";
-        if(action==="dropTab"){
-          const next={...pins.get(id),side:"left",display:"screen-1",anchor:args.point};
+        if(action==="previewDrag")return snapSide;
+        if(action==="dropDrag"){
+          const next={...pins.get(id),collapsed:!!snapSide};
+          if(snapSide){
+            next.mode="edge";next.side=snapSide;next.display="screen-1";next.anchor=args.point;
+          }else{
+            if(next.mode==="edge")next.mode="top";
+            delete next.display;delete next.anchor;
+          }
           pins.set(id,next);
           return next;
         }
-        if(action==="geometry"||action==="restore"||action==="cancelTab")return pins.get(pin?.id??id);
+        if(action==="geometry"||action==="restore"||action==="cancelDrag")return pins.get(pin?.id??id);
         if(action==="remove")pins.delete(id);
         return null;
       };
@@ -451,7 +458,9 @@ def check_sync(browser):
         close = secondary.locator("#pin-close")
         expect(toggle).to_be_hidden()
         expect(close).to_be_hidden()
+        expect(secondary.locator("#pin-grip")).to_be_hidden()
         secondary.locator("#sheet").hover()
+        expect(secondary.locator("#pin-grip")).to_be_visible()
         expect(toggle).to_be_visible()
         expect(close).to_be_visible()
         for mode in ("desk","top"):
@@ -480,20 +489,20 @@ def check_sync(browser):
         child.mouse.down()
         child.mouse.move(tab_x-2, tab_y+1)
         child.evaluate("()=>new Promise(requestAnimationFrame)")
-        assert not page.evaluate("pinJobs.some(j=>j.action==='previewTab')")
+        assert not page.evaluate("pinJobs.some(j=>j.action==='previewDrag')")
         child.mouse.move(tab_x-50, tab_y+5)
         expect(tab).to_have_attribute("data-side", "left")
         child.keyboard.press("Escape")
         child.mouse.up()
-        page.wait_for_function("pinJobs.some(j=>j.action==='cancelTab')")
+        page.wait_for_function("pinJobs.some(j=>j.action==='cancelDrag')")
         expect(tab).to_have_attribute("data-side", "right")
-        assert not page.evaluate("pinJobs.some(j=>j.action==='dropTab')")
+        assert not page.evaluate("pinJobs.some(j=>j.action==='dropDrag')")
         child.mouse.move(tab_x, tab_y)
         child.mouse.down()
         child.mouse.move(tab_x-30, tab_y+25)
         expect(tab).to_have_attribute("data-side", "left")
         child.mouse.up()
-        page.wait_for_function("pinJobs.some(j=>j.action==='dropTab')")
+        page.wait_for_function("pinJobs.some(j=>j.action==='dropDrag')")
         expect(tab).to_be_visible()
         tab.click()
         expect(image).to_be_visible()
@@ -503,8 +512,72 @@ def check_sync(browser):
         expect(collapse).to_have_attribute("data-side", "left")
         collapse.click()
         expect(tab).to_be_visible()
-        assert page.evaluate("pinJobs.filter(j=>j.action==='dropTab').length") == 1
+        assert page.evaluate("pinJobs.filter(j=>j.action==='dropDrag').length") == 1
         assert page.evaluate("pinJobs.filter(j=>j.action==='update').at(-1).pin.anchor.length") == 2
+
+        # A handle becomes a floating preview away from an edge. Cancelling
+        # leaves the board asleep. Only releasing starts an expanded render.
+        page.evaluate("snapSide=null")
+        for cancel in (True, False):
+            tab.hover()
+            child.mouse.down()
+            child.mouse.move(46, 54)
+            expect(child.locator("#tab.floating span")).to_have_text("松开悬浮")
+            assert page.evaluate("pinEncoders.size") == 0
+            if cancel:
+                child.keyboard.press("Escape")
+            child.mouse.up()
+            if cancel:
+                expect(tab).to_be_visible()
+                expect(tab.locator("span")).to_be_hidden()
+                page.wait_for_function("pinJobs.filter(j=>j.action==='cancelDrag').length===2")
+        expect(child.locator("#mode")).to_have_value("top")
+        expect(image).to_be_visible()
+        image.evaluate("img=>img.decode()")
+        before_move = page.evaluate("pinFrames")
+        before_objects = objects()
+        grip = child.locator("#pin-grip")
+        sheet.hover()
+        expect(grip).to_be_visible()
+        grip.click()
+        grip.hover()
+        child.mouse.down()
+        child.mouse.move(180, 110)
+        expect(child.locator("#area.moving")).to_be_visible()
+        child.mouse.up()
+        page.wait_for_function("pinJobs.filter(j=>j.action==='dropDrag').length===3")
+        fx, fy = page.evaluate("pinJobs.filter(j=>j.action==='dropDrag').at(-1).grip")
+        assert 0.25 < fx < .75 and 0 < fy < .15
+        for key, button in (("Alt", "left"), (None, "middle")):
+            page.evaluate("snapSide='right'")
+            if key:
+                child.keyboard.down(key)
+            sheet.hover()
+            child.mouse.down(button=button)
+            child.mouse.move(300, 130)
+            expect(child.locator("#area")).to_have_attribute("data-snap","right")
+            child.keyboard.press("Escape")
+            child.mouse.up(button=button)
+            if key:
+                child.keyboard.up(key)
+            expect(child.locator("#pin-snap")).to_be_hidden()
+        assert page.evaluate("pinFrames") == before_move
+        assert objects() == before_objects
+        grip.hover()
+        child.mouse.down()
+        child.mouse.move(295, 100)
+        expect(child.locator("#pin-snap")).to_be_visible()
+        page.evaluate("snapSide=null")
+        child.mouse.move(145, 141)
+        expect(child.locator("#pin-snap")).to_be_hidden()
+        page.evaluate("snapSide='top'")
+        child.mouse.move(45, 105)
+        expect(child.locator("#area")).to_have_attribute("data-snap","top")
+        child.mouse.up()
+        expect(tab).to_be_visible()
+        expect(tab).to_have_attribute("data-side","top")
+        page.wait_for_function("pinEncoders.size===0")
+        assert page.evaluate("pinJobs.filter(j=>j.action==='dropDrag').length") == 4
         tab.click(button="right")
         expect(image).to_be_visible()
         monitor = child.locator("#edge-screen")

@@ -9,6 +9,8 @@
 <body>
   <main id="area">
     <div id="sheet" tabindex="0"><img draggable="false" alt=""><canvas></canvas><div id="outline" hidden></div></div>
+    <div id="pin-grip" hidden></div>
+    <output id="pin-snap" data-en="Release to collapse">松开贴边收起</output>
     <div id="pin-actions" hidden>
       <button id="pin-collapse" type="button" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 12h10M10 7l5 5-5 5"/></svg>
@@ -24,6 +26,7 @@
   <button id="tab" hidden>
     <img src="./brand-icon.png" alt="" draggable="false">
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 5-5 5 5 5"/></svg>
+    <span data-en="Release to float">松开悬浮</span>
   </button>
   <dialog id="menu">
     <button id="back" data-en="Back to board">回到画板</button>
@@ -50,8 +53,8 @@
     <p data-en="T Note · R Rectangle · L Line">T 便签　R 矩形　L 直线</p>
     <p data-en="Double-click to edit · Drag to move">双击编辑，拖动对象</p>
     <p data-en="Ctrl+Z Undo · Ctrl+Y Redo">Ctrl+Z 撤销　Ctrl+Y 重做</p>
-    <p data-en="Alt+drag to move window">Alt + 拖动可移动窗口</p>
-    <p data-en="Drag the tab to another edge or display · Esc to cancel">拖动把手可换边或换屏，Esc 取消拖动</p>
+    <p data-en="Move across displays using the top grip, Alt+drag or the middle mouse button.">拖动顶部短条可跨屏移动，也可按住 Alt 或鼠标中键拖动。</p>
+    <p data-en="Release near an edge to collapse. Drag the tab away to float. Esc cancels a drag.">靠近屏幕边缘松开可收起。把手拖离边缘可悬浮，Esc 取消拖动。</p>
     <p data-en="F4 Back to board · Esc Select / collapse">F4 回到画板　Esc 选择或收起</p>
   </dialog>
   <dialog id="edit">

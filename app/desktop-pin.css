@@ -22,9 +22,39 @@ button:hover,select:hover{background:var(--hover)}
   position:absolute;top:8px;right:8px;display:flex;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:12px;
   background:var(--paper);cursor:default;box-shadow:0 2px 9px #10152126;visibility:hidden;opacity:0;pointer-events:none
 }
-body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active)) #pin-actions{
+/* Center the grip unless the right-hand buttons need the space. The hit
+   target is taller than the visible bar so it is easy to catch. */
+#pin-grip{
+  --grip:clamp(56px,22vw,78px);--clearance:82px;
+  position:absolute;top:4px;left:min(50%,calc(100% - var(--clearance) - var(--grip) / 2));
+  transform:translateX(-50%);width:var(--grip);height:24px;display:grid;place-items:center;
+  visibility:hidden;opacity:0;pointer-events:none;cursor:grab
+}
+#area:has(#pin-collapse:not([hidden])) #pin-grip{--clearance:113px}
+#pin-grip::before,#tab.floating::before{
+  content:"";width:78%;height:5px;border-radius:999px;background:color-mix(in srgb,var(--ink) 52%,var(--paper));
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--paper) 85%,transparent),0 1px 6px #10152140
+}
+#pin-grip:hover::before,#area.moving #pin-grip::before{background:var(--hot)}
+body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(.moving,:has(#sheet:active)) :is(#pin-actions,#pin-grip),
+#area.moving #pin-grip{
   visibility:visible;opacity:1;pointer-events:auto
 }
+#area.moving,#area.moving #pin-grip{cursor:grabbing!important}
+#area[data-snap]::before{
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;z-index:1;
+  box-shadow:inset var(--snap-x,0) var(--snap-y,0) 0 var(--hot)
+}
+#area[data-snap=left]{--snap-x:4px}
+#area[data-snap=right]{--snap-x:-4px}
+#area[data-snap=top]{--snap-y:4px}
+#area[data-snap=bottom]{--snap-y:-4px}
+#area:not([data-snap]) #pin-snap,:is(#area,#tab).moving~#status{display:none}
+#pin-snap,#tab.floating span{
+  border:1px solid var(--edge);border-radius:14px;padding:3px 10px;color:var(--ink);background:var(--paper);
+  font-size:12px;line-height:18px;box-shadow:0 2px 9px #10152126;pointer-events:none
+}
+#pin-snap{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap}
 #pin-actions button{display:grid;place-items:center;width:29px;height:29px;padding:0;outline-offset:-2px}
 #pin-actions svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 #pin-collapse[data-side=left] svg{transform:rotate(180deg)}
@@ -35,7 +65,7 @@ body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active))
 #pin-toggle[aria-pressed=true] svg{fill:currentColor}
 #pin-close:hover{background:#bf2f42;color:white}
 @media screen and (prefers-reduced-motion:no-preference){
-  :where(:root:not([data-reduce-motion])) #pin-actions{transition:opacity 90ms ease-out}
+  :where(:root:not([data-reduce-motion])) :is(#pin-actions,#pin-grip){transition:opacity 90ms ease-out}
   :where(:root:not([data-reduce-motion])) :is(button,select){transition:color 90ms ease-out,background-color 90ms ease-out,border-color 90ms ease-out}
   :where(:root:not([data-reduce-motion])) #tab svg{transition:opacity 90ms ease-out}
   :where(:root:not([data-reduce-motion])) :is(dialog[open],#status){
@@ -65,6 +95,13 @@ body:not(:has(dialog[open])) #area:is(:hover,.keyboard):not(:has(#sheet:active))
 #tab[data-side=bottom]{inset:auto 5px 0;border:1px solid var(--edge);border-bottom:0;border-radius:17px 17px 0 0}
 #tab[data-side=bottom] svg{transform:rotate(90deg)}
 #tab:active{background:var(--hover)}
+#tab:not(.floating) span,#tab.floating svg{display:none}
+#tab.floating{
+  inset:2px;width:calc(100% - 4px);height:calc(100% - 4px);grid-auto-flow:row;align-content:center;justify-content:center;gap:6px;
+  border:2px solid var(--hot);border-radius:12px;background:color-mix(in srgb,var(--paper) 56%,transparent);
+  box-shadow:inset 0 0 0 1px var(--paper);transition:none
+}
+#tab.floating::before{position:absolute;top:12px;left:calc(50% - 22px);width:44px;background:var(--hot)}
 #menu{width:min(222px,95vw);padding:5px}
 #menu select{cursor:pointer;text-overflow:ellipsis}
 #menu>*{width:100%;text-align:left}

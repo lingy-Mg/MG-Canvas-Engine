@@ -243,23 +243,29 @@ export function desktopPins(host:Host){
     });
   }
   function update(id:string,patch:Partial<PinSpec>){
-    // A tab drop may still be saving when the owner changes a setting.
+    // A window drop may still be saving when the owner changes a setting.
     return change(pins.get(id),s=>({...s,...patch}));
+  }
+  function applied(p:Pin,spec:PinSpec,moved=false){
+    const wasCollapsed=p.spec.collapsed;
+    p.spec=spec;
+    if(spec.collapsed){p.scene=undefined;p.assets.clear();}
+    else if(wasCollapsed)p.size=undefined; // Wait for the expanded WebView dimensions.
+    // Moving a window on the same monitor changes no canvas pixels. The
+    // child reports its new dimensions after a transfer to a different DPI.
+    if(!moved||wasCollapsed!==spec.collapsed){
+      p.dirty=true;
+      if(!wasCollapsed)refreshVisible();
+    }
+    config(p);host.refresh();
   }
   function change(p:Pin|undefined,derive:(current:PinSpec)=>PinSpec,geometry=false){
     return enqueue(async()=>{
       if(!p||!active(p))return;
       const spec=await command<PinSpec>(geometry?"geometry":"update",{pin:derive(p.spec)});
       if(!active(p))return;
-      const wasCollapsed=p.spec.collapsed;
-      p.spec=spec;
-      if(!geometry){
-        if(spec.collapsed){p.scene=undefined;p.assets.clear();}
-        else if(wasCollapsed)p.size=undefined; // Wait for the expanded WebView dimensions.
-        p.dirty=true;config(p);
-        if(!wasCollapsed)refreshVisible();
-        host.refresh();
-      }
+      if(geometry)p.spec=spec;
+      else applied(p,spec);
     });
   }
   function remove(id:string){
@@ -280,23 +286,24 @@ export function desktopPins(host:Host){
         if(!p.spec.collapsed)(renderer??=pinRenderer(host,pins)).request();
         return;
       case "geometry":return p.spec.mode==="edge"?undefined:change(p,s=>s,true);
-      case "previewTab":case "dropTab":case "cancelTab":
+      case "previewDrag":case "dropDrag":case "cancelDrag":
         return enqueue(async()=>{
-          if(!active(p)||p.spec.mode!=="edge"||!p.spec.collapsed)return;
-          if(m.action==="previewTab"){
-            const side=await command<PinSide>("previewTab",{id,point:m.point});
-            if(active(p))send(p,{kind:"tabPreview",side,request:m.request});
+          if(!active(p))return;
+          const args=m.action==="cancelDrag"?{id}:{id,point:m.point,grip:m.grip};
+          if(m.action==="previewDrag"){
+            const side=await command<PinSide|null>(m.action,args);
+            if(active(p))send(p,{kind:"dragPreview",side,request:m.request});
             return;
           }
           try{
-            const spec=await command<PinSpec>(m.action,m.action==="dropTab"?{id,point:m.point}:{id});
-            if(active(p))p.spec=spec;
-          }finally{
-            if(active(p)){config(p);host.refresh();}
+            const spec=await command<PinSpec>(m.action,args);
+            if(active(p))applied(p,spec,true);
+          }catch(error){
+            if(active(p))config(p);
+            throw error;
           }
         });
       case "focus":await command("focus");if(active(p))host.focus(pinBounds(region));return;
-      case "drag":await command("drag",{id});return;
       case "remove":return remove(id);
       case "fold":return change(p,s=>({...s,collapsed:!s.collapsed}));
       case "mode":return change(p,s=>({...s,mode:m.mode,collapsed:m.mode==="edge"}));
