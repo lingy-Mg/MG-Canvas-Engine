@@ -1,12 +1,8 @@
 """Browser regression for concurrently clocked board apps. Run after npm run build."""
 import json
-import runpy
-from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
+from workspace_preview import ROOT, serve
 
 
 def fixture():

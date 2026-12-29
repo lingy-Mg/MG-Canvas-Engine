@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_preview_settings, professional_context
 
 
 BOARD = r"""
@@ -90,7 +91,8 @@ def stats(values):
 
 def run(browser, board, name, frames, folder, reference=None):
     enabled = name in ("on", "chain")
-    page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="no-preference")
+    context = professional_context(browser, viewport={"width": 1280, "height": 800}, reduced_motion="no-preference")
+    page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("(" + TRACE + ")()")
@@ -105,8 +107,7 @@ def run(browser, board, name, frames, folder, reference=None):
         }""")
     entry = reference if name == "original" else Path("dist/Canvas-M5BE-Preview.html")
     page.goto(entry.resolve().as_uri())
-    expect(page.locator("#layers .layer").first).to_be_attached()
-    page.locator("#diagnostics-toggle").click()
+    close = open_preview_settings(page, "interaction")
     toggle = page.get_by_role("switch", name="对象自动避让")
     if name != "original":
         expect(toggle).not_to_be_checked()
@@ -116,15 +117,19 @@ def run(browser, board, name, frames, folder, reference=None):
         if name == "cycled":
             toggle.click()
             expect(toggle).not_to_be_checked()
-    page.locator("#view-settings-close").click()
+    close.click()
     page.locator("#project-picker").set_input_files(board)
     expect(page.locator("#status")).to_contain_text("项目已打开", timeout=90000)
+    expect(page.locator("#layers .layer").first).to_be_attached()
     page.locator("#zoom-in").click()
     page.wait_for_timeout(300)
-    page.evaluate("""()=>{
+    page.evaluate("""async ()=>{
       const c=document.querySelector("#canvas"),r=c.getBoundingClientRect();
-      const p=probes["#d40ad4"],z=p?.[2]??.05;
-      const x=p?p[0]+260*z:r.width/2,y=p?p[1]:r.height/2;
+      // A zoom can reuse a raster without calling fill() again. The viewport
+      // reports the live camera; older comparison builds only expose probes.
+      const view=(await window.mgCanvasTools?.callTool("canvas_read",{limit:1}))?.structuredContent?.viewport;
+      const p=probes["#d40ad4"],z=view?.zoom??p?.[2]??.05;
+      const x=view?.offset.x??(p?p[0]+260*z:r.width/2),y=view?.offset.y??(p?p[1]:r.height/2);
       for(let i=0;i<10;i++)c.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,
          ctrlKey:true,clientX:r.left+x,clientY:r.top+y,deltaY:Math.log(z)/.03}));
     }""")
@@ -198,7 +203,7 @@ def run(browser, board, name, frames, folder, reference=None):
     page.keyboard.press("Control+z")
     page.wait_for_function('p=>Math.abs(probes["#d40ad4"][0]-p[0])<.01&&Math.abs(probes["#a60eb8"][0]-p[1])<.01',
                            arg=[probe[0], near[0]], timeout=5000)
-    page.close()
+    context.close()
 
 
 if __name__ == "__main__":

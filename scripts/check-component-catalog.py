@@ -1,7 +1,6 @@
 """Open a plain board, store a GIF + attachment in both libraries and reuse across projects."""
 import base64
 import json
-from pathlib import Path
 import re
 import runpy
 from zipfile import ZipFile
@@ -9,10 +8,9 @@ from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 from node_editing_browser import canvas_tool
 from workspace_browser_controls import export_action, professional_context, history_action
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/component-catalog"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 GIF = re.search(r'animatedGif="([^"]+)"', (ROOT / "tests/fixtures/images.ts").read_text("utf8")).group(1)
 FILE = "单价,数量\n18,2".encode()
 

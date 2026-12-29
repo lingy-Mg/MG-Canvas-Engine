@@ -1,42 +1,8 @@
 """End-to-end controls, cold-start isolation and bidirectional updates in Chrome."""
 import json
-from contextlib import contextmanager
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from threading import Thread
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_menu_group
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@contextmanager
-def serve():
-    class Quiet(SimpleHTTPRequestHandler):
-        def end_headers(self):
-            if self.path.startswith("/desktop/"):
-                self.send_header("Content-Security-Policy", csp)
-            super().end_headers()
-
-        def log_message(self, *args):
-            pass
-
-    csp = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
-    with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(ROOT / "dist"))) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/app/index.html"
-        finally:
-            server.shutdown()
-            thread.join()
-
-
-def management(page, title):
-    page.locator("#tool-interactions").click()
-    page.locator(".mc-more summary").click()
-    page.locator(".mc-more").get_by_role("button", name=title, exact=True).click()
+from workspace_browser_controls import management, open_menu_group
+from workspace_preview import ROOT, serve
 
 
 def board_gantt(page):

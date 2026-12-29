@@ -2,16 +2,14 @@
 from pathlib import Path
 import base64
 import json
-import runpy
 import subprocess
 import sys
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "skills/mg-canvas-diagrams/examples"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
 def check(page, project, out):

@@ -9,10 +9,9 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "dist/qa/component-panels"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 install_windows_bridge = runpy.run_path(str(ROOT / "scripts/check-react-browser.py"))["install_windows_bridge"]
 
 

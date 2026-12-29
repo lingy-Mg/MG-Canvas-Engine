@@ -2,24 +2,14 @@
 import argparse
 import hashlib
 import json
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 
 from playwright.sync_api import sync_playwright
+from workspace_preview import ROOT, TOOL_NAMES, discover_native, serve
 
-
-ROOT = Path(__file__).resolve().parents[1]
 DIAGRAM = ROOT / "docs/fixtures/MG-Canvas-Edit-Lifecycle.mgcanvas"
 ORIGINAL_LAYOUT = ROOT / "tests/fixtures/edit-lifecycle-horizontal-fields.json"
 SAMPLE = ["session-drag", "change-note", "change-set"]
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan"}
-
-
-class StaticFiles(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
 
 
 PAINT = r"""(() => {
@@ -172,20 +162,6 @@ def verify_resize_fit(page):
     page.locator("#viewport").evaluate("el => el.style.removeProperty('width')")
 
 
-def discover_native(page):
-    for _ in range(100):
-        tools = page.evaluate("""async count => {
-          const tools = await document.modelContext.getTools();
-          if (tools.length !== count) return null;
-          window.qaTools = tools;
-          return tools.map(({name,description,inputSchema}) => ({name,description,inputSchema}));
-        }""", len(TOOL_NAMES))
-        if tools is not None:
-            return tools
-        page.wait_for_timeout(40)
-    raise AssertionError("Chrome did not finish registering the page tools")
-
-
 def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
     browser = chromium.launch(channel="chrome", headless=True,
                               args=["--enable-blink-features=WebMCP"] if native else [])
@@ -317,12 +293,6 @@ if __name__ == "__main__":
     parser.add_argument("--group-board", type=Path, help="verify the grouped audit board containing 版本存储 at 650 × 760")
     parser.add_argument("--evidence-dir", type=Path, help="write the grouped board's WebMCP and keyboard fit screenshots and measurements here")
     args = parser.parse_args()
-    handler = partial(StaticFiles, directory=str(ROOT / "dist"))
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
-        Thread(target=server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{server.server_port}/app/index.html"
-        try:
-            for transport in [True, False]:
-                print(json.dumps(verify(pw.chromium, url, transport, args.replay, args.group_board, args.evidence_dir), ensure_ascii=False), flush=True)
-        finally:
-            server.shutdown()
+    with serve() as url, sync_playwright() as pw:
+        for transport in [True, False]:
+            print(json.dumps(verify(pw.chromium, url, transport, args.replay, args.group_board, args.evidence_dir), ensure_ascii=False), flush=True)

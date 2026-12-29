@@ -1,36 +1,14 @@
 """Check the optional Markdown module, cold typing, document lifetime and rendering in Chrome."""
 from argparse import ArgumentParser
-from contextlib import contextmanager
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from runpy import run_path
 from statistics import median
-from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import professional_context
+from workspace_preview import DIST, ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
-DIST = ROOT / "dist"
 MODULE = "/app/atomic-markdown.js"
 SAMPLE = "# 记录\n**重点** 和 ==标记==\n-------------------  \nhttps://example.org/path\n- [ ] 核对\n\n|名称|值|\n|---|---|\n|任务|1|\n\n结束"
-
-
-class Local(SimpleHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
-
-@contextmanager
-def serve(folder):
-    with ThreadingHTTPServer(("127.0.0.1", 0), partial(Local, directory=str(folder))) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/app/index.html"
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 def add_card(page, source):
@@ -301,7 +279,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", type=Path, help="Optional pre-migration dist folder")
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
-    with sync_playwright() as pw, serve(DIST) as url:
+    with sync_playwright() as pw, serve() as url:
         browser = pw.chromium.launch(channel="chrome", headless=True)
         if args.baseline:
             with serve(args.baseline) as original:

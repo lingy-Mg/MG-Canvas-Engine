@@ -1,12 +1,11 @@
 """Reopen the bound example and an ordinary board in one Chrome tab. Run after npm run build."""
 import argparse
 import json
-from pathlib import Path
 from runpy import run_path
 from statistics import median
 from playwright.sync_api import expect, sync_playwright
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 bench = run_path(str(ROOT / "scripts/bench-interaction-browser.py"))
 
 
@@ -73,7 +72,7 @@ if __name__ == "__main__":
     parser.add_argument("--warmup", type=int, default=10)
     args = parser.parse_args()
     assert args.cycles > 0 and args.changes > 0 and args.warmup > 0
-    with sync_playwright() as pw, pw.chromium.launch(channel="chrome", args=["--enable-precise-memory-info"]) as browser, bench["serve"]() as url:
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome", args=["--enable-precise-memory-info"]) as browser, serve() as url:
         report = exercise(browser, url, args.cycles, args.changes, args.warmup)
         output = ROOT / "dist/qa/interactions/lifecycle.json"
         output.parent.mkdir(exist_ok=True, parents=True)

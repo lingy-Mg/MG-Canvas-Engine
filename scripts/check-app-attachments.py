@@ -1,13 +1,10 @@
 """Exercise the F2 attachment editor with the actual web bundle after npm run build."""
 import json
-import runpy
-from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/app-attachments"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
 def fixture(script):

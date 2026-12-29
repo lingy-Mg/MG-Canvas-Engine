@@ -3,15 +3,14 @@ import base64
 import json
 import re
 from pathlib import Path
-import runpy
 import sys
 from playwright.sync_api import sync_playwright,expect
 
-ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workspace_preview import ROOT, discover_native, serve
+
 OUT=ROOT/"dist/qa/native-launch"
 OUT.mkdir(exist_ok=True,parents=True)
-serve=runpy.run_path(str(ROOT/"scripts/check-interactions-browser.py"))["serve"]
-discover_native=runpy.run_path(str(ROOT/"scripts/check-canvas-tools-browser.py"))["discover_native"]
 fixtures=ROOT/"docs/fixtures"
 
 class Board:

@@ -5,6 +5,7 @@ import base64
 from io import BytesIO
 import json
 import os
+import re
 from workspace_browser_controls import export_action, history_action, mind_action, open_mind_layout, professional_context
 from pathlib import Path
 import struct
@@ -1627,6 +1628,7 @@ def verify_creation_settings(context, url):
         page.locator("#desktop-settings .settings-close button").click()
     expect(canvas).to_be_visible()
     expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
+    page.wait_for_function("() => !!window.mgCanvasTools?.callTool")
     original = read()
     canvas.dblclick(position=point)
     expect(field).to_be_focused()
@@ -2674,6 +2676,7 @@ def verify_scoped_snap(context, url):
         page.set_viewport_size({"width": 1360, "height": 900})
         page.add_init_script("localStorage.setItem('mg-canvas:workspace-drag-snap','on')")
         page.goto(url)
+        expect(page.locator("#status")).to_have_attribute("data-workspace", re.compile("^(ready|saved)$"))
         items = nodes + ([note("other", 275, 350, 180, 120)] if isolate else [])
         doc = dict(id="regions", schemaVersion=7, theme="paper", assets={},
                    order=[obj["id"] for obj in items], objects={obj["id"]: obj for obj in items})
@@ -2728,6 +2731,7 @@ def verify_snap_feedback(context, url):
             'drag-snap':'on','grid-snap':'off','object-avoidance':%s,'theme':'light'
         })) localStorage.setItem('mg-canvas:workspace-'+key,value)""" % ("'on'" if locked else "'off'"))
         page.goto(url)
+        expect(page.locator("#status")).to_have_attribute("data-workspace", re.compile("^(ready|saved)$"))
 
         def note(key, x, y):
             return dict(id=key, kind="shape", shape="rect", at=dict(x=x, y=y), width=260 if locked else 638,
@@ -4078,7 +4082,7 @@ def install_windows_bridge(context):
           const save = state.save;
           state.save = undefined;
           if (error) save.reject(error);
-          else save.resolve(result);
+          else save.resolve(result && {filePath: "C:/Boards/" + result.fileName, ...result});
         },
       };
       if (currentView().label === "project-open-first-frame") {
@@ -6656,15 +6660,11 @@ def verify_web(browser):
                 verify_flow_images(context, address)
             with professional_context(browser, accept_downloads=True) as context:
                 verify_project_worker(context, address)
-            with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
-                verify_topic_wrapping(context, address)
-                verify_topic_connect(context, address)
-                verify_property_transitions(context, address)
-            with professional_context(browser, reduced_motion="reduce") as context:
-                verify_object_snap(context, address)
-                verify_layout_guides(context, address)
-                verify_scoped_snap(context, address)
-                verify_snap_feedback(context, address)
+            # Import each independent fixture without restoring edits from a different test.
+            for check in (verify_topic_wrapping, verify_topic_connect, verify_property_transitions,
+                          verify_object_snap, verify_layout_guides, verify_scoped_snap, verify_snap_feedback):
+                with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
+                    check(context, address)
             with professional_context(browser, reduced_motion="reduce", device_scale_factor=1.5) as context:
                 verify_grid_snap(context, address)
             with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:

@@ -670,6 +670,10 @@ def verify(page):
     expect(status).to_contain_text("已添加 2 个文件")
     with page.expect_download() as downloaded:
         export_action(page, "project-export").click()
+        options = page.get_by_role("dialog", name="本次附件方式")
+        expect(options.get_by_role("radio", name="附加")).to_be_checked()
+        expect(options.locator(".attachment-totals")).not_to_contain_text("NaN")
+        options.get_by_role("button", name="导出", exact=True).click()
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     package = project_payload(archive)

@@ -3,13 +3,14 @@ import base64
 import json
 import runpy
 import subprocess
+import sys
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workspace_preview import ROOT, discover_native, serve
+
 OUT = ROOT / "dist/qa/polar"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
-discover = runpy.run_path(str(ROOT / "scripts/check-canvas-tools-browser.py"))["discover_native"]
 locate = runpy.run_path(str(ROOT / "skills/mg-canvas-diagrams/examples/sheet-probe.py"))["locate"]
 
 
@@ -27,7 +28,7 @@ def run(browser, url):
         tab.goto(url)
         tab.locator("#project-picker").set_input_files(project)
         expect(tab.locator("#status")).to_contain_text("项目已打开")
-        discover(tab)
+        discover_native(tab)
         return tab
 
     def call(tool="canvas_read", **options):

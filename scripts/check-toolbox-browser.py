@@ -1,14 +1,11 @@
 """Check one-row toolboxes on window resize, touch screens and both languages."""
 import json
-from pathlib import Path
-import runpy
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_menu_group, professional_context, set_workspace_theme
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/toolbox"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 TOOLS = ["place-table", "tool-gantt", "tool-calendar", "tool-todo", "tool-calculator", "tool-timer", "tool-tier", "tool-stickers"]
 
 

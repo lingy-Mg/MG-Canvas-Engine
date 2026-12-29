@@ -31,6 +31,18 @@ def open_header_disclosure(page, name):
     return summary
 
 
+def open_preview_settings(page, section):
+    """Open settings and return the close button, including for pre-dialog benchmark builds."""
+    toggle = page.locator("#diagnostics-toggle:visible, #desktop-settings-open:visible").first
+    legacy = toggle.get_attribute("id") == "diagnostics-toggle"
+    toggle.click()
+    if legacy:
+        return page.locator("#view-settings-close")
+    settings = page.locator("#desktop-settings")
+    settings.locator(f'[data-settings-page="{section}"]').click()
+    return settings.locator(".settings-close button")
+
+
 def set_workspace_theme(page, theme):
     gear = page.locator("#desktop-settings-open:visible")
     if gear.count():
@@ -41,6 +53,12 @@ def set_workspace_theme(page, theme):
     summary = open_header_disclosure(page, "diagnostics")
     page.locator(f"#theme-{theme}").check()
     summary.press("Escape")
+
+
+def management(page, title):
+    page.locator("#tool-interactions").click()
+    page.locator(".mc-more summary").click()
+    page.locator(".mc-more").get_by_role("button", name=title, exact=True).click()
 
 
 def open_object_menu(page, *, source=None, position=None):

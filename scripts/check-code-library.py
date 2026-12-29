@@ -1,12 +1,9 @@
 """Verify project-scoped code modules in the built browser editor."""
 import json
-from pathlib import Path
-import runpy
 
 from playwright.sync_api import expect, sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
-helpers = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))
+from workspace_browser_controls import management
+from workspace_preview import ROOT, serve
 
 
 def check(browser, url):
@@ -28,7 +25,7 @@ def check(browser, url):
     panel = page.locator(".mc-script-library[open]")
 
     def library():
-        helpers["management"](page, "共享代码库")
+        management(page, "共享代码库")
         expect(panel).to_be_visible()
 
     def click(title):
@@ -92,5 +89,5 @@ def check(browser, url):
 
 
 if __name__ == "__main__":
-    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, helpers["serve"]() as url:
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
         check(browser, url)

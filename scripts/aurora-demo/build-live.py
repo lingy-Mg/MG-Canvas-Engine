@@ -2,14 +2,14 @@
 import base64
 import json
 from pathlib import Path
-import runpy
 import subprocess
+import sys
 from playwright.sync_api import sync_playwright, expect
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workspace_preview import ROOT, discover_native, serve
+
 OUT = ROOT / "dist/qa/launch-lab"
-serve = runpy.run_path(str(ROOT/"scripts/check-interactions-browser.py"))["serve"]
-discover = runpy.run_path(str(ROOT/"scripts/check-canvas-tools-browser.py"))["discover_native"]
 
 
 def run(browser, url):
@@ -22,7 +22,7 @@ def run(browser, url):
     page.locator("#project-picker").set_input_files({"name": "逐星 07.mgcanvas",
         "mimeType": "application/json", "buffer": json.dumps(empty).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
-    discover(page)
+    discover_native(page)
     log = []
 
     def call(name="canvas_read", **args):
@@ -124,7 +124,7 @@ def run(browser, url):
     fresh.goto(url)
     fresh.locator("#project-picker").set_input_files(project)
     expect(fresh.locator("#status")).to_contain_text("项目已打开")
-    discover(fresh)
+    discover_native(fresh)
     page=fresh
     state=call(detail="status")
     assert state["board"]["objectCount"]==done["added"]

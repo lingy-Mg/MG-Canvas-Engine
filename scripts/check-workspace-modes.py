@@ -319,7 +319,7 @@ def check_switch(page, desktop):
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
     sections = {"appearance": 6, "canvas": 3, "interaction": 8, "selection": 4, "creation": 8}
     if desktop:
-        sections.update(project=10, save=2, share=1)
+        sections.update(project=10, save=3, share=1)
     nav = settings.locator("[data-settings-page]")
     expect(nav).to_have_count(len(sections))
     seen = []
@@ -333,6 +333,8 @@ def check_switch(page, desktop):
         if key == "project":
             expect(settings.locator("[data-setting=windowPosition]")).to_have_count(0)
             settings.locator(".settings-disclosure").click()
+        if key == "save":
+            expect(settings.locator("[data-setting=attachmentMode]")).to_be_visible()
         fields = settings.locator("[data-setting]:visible")
         expect(fields).to_have_count(count)
         seen.extend(fields.evaluate_all("els => els.map(el => el.dataset.setting)"))

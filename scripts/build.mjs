@@ -13,11 +13,11 @@ import { previewFile,previewVersion } from "./release.mjs";
 import { textFallback } from "../platform/text-metrics.ts";
 const root=fileURLToPath(new URL("../",import.meta.url));
 process.chdir(root);
-// Standalone engine modules are used by engine diagnostics.
+// Direct entry points for the ink, viewport, clipboard and rendering diagnostics.
+// compile() follows their imports. The editor and CLI use separate bundles.
 const sources=[
-  "app/demo.ts","app/property-color.ts","features/clipboard.ts","renderers/canvas2d/canvas.ts",
-  "features/flow-input.ts","features/ink-input.ts","platform/store.ts","scene/projector.ts",
-  "session/resize.ts","session/shape-properties.ts","session/text-width.ts",
+  "features/clipboard.ts","features/ink-input.ts","platform/project.ts",
+  "renderers/canvas2d/canvas.ts","scene/projector.ts",
 ];
 const built=new Set(),visiting=new Set();
 async function compile(path){
@@ -104,6 +104,7 @@ const deferHandwriting={name:"defer-handwriting",setup({onResolve}){
     onResolve({filter:new RegExp("/"+name+"-data\\.ts$")},({kind})=>kind==="dynamic-import"?{path:"./"+name+".js",external:true}:undefined);
   }
 }};
+await mkdir("dist/app",{recursive:true});
 await writeWriting("dist/app");
 const workspaceFont=":root{--workspace-font:"+textFallback+"}\n";
 const viewerCss=workspaceFont+[...workspaceCss.matchAll(/\/\* html-viewer:start \*\/([\s\S]*?)\/\* html-viewer:end \*\//g)]
@@ -173,16 +174,18 @@ if(avoidanceBuild.outputFiles.length!==1||Object.values(avoidanceBuild.metafile.
   throw new Error("Avoidance must reuse the mounted document, scene and history");
 const avoidance=avoidanceBuild.outputFiles[0].contents;
 await writeFile("dist/app/avoidance.js",avoidance);
+const lazyModules={
+  "./atomic-markdown.ts":atomicEntry,
+  "./layout-editor.ts":layoutEntry,
+  "../session/object-avoidance.ts":avoidanceEntry,
+  "./interaction-workbench.ts":interactionEntry,
+  "./interaction-commands.ts":interactionEntry,
+  "../features/interaction-snapshot.ts":interactionEntry,
+};
+const lazyFilter=new RegExp("^(?:"+Object.keys(lazyModules).map(path=>path.replaceAll(".","\\.")).join("|")+")$");
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
-  onResolve({filter:/atomic-markdown\.ts$/},({kind})=>kind==="dynamic-import"?{path:atomicEntry,external:true}:undefined);
-  onResolve({filter:/layout-editor\.ts$/},({kind})=>{
-    if(kind==="dynamic-import")return {path:layoutEntry,external:true};
-  });
-  onResolve({filter:/object-avoidance\.ts$/},({kind})=>{
-    if(kind==="dynamic-import")return {path:avoidanceEntry,external:true};
-  });
-  onResolve({filter:/^(?:\.\/interaction-(?:workbench|commands)|\.\.\/features\/interaction-snapshot)\.ts$/},({kind})=>{
-    if(kind==="dynamic-import")return {path:interactionEntry,external:true};
+  onResolve({filter:lazyFilter},({kind,path})=>{
+    if(kind==="dynamic-import")return {path:lazyModules[path],external:true};
   });
 }};
 const interpreter=await build({...browserModuleOptions,entryPoints:["app/interaction-worker.ts"],format:"iife"});
@@ -255,7 +258,7 @@ console.log("Built dist/app/index.html, dist/"+previewFile+" and dist/ai-render.
 // to deliver the modules. The editor continues to use standard import().
 async function buildSplitEditor(target,native,windows){
   const exportModules={
-    "./layout-editor.ts":{file:"layout-editor.js",exportName:"openLayoutEditor"},
+    "./layout-editor.ts":{file:layoutEntry.slice(2),exportName:"openLayoutEditor"},
     "../announcements.json":{file:"announcements.js",exportName:"default"},
     "../platform/design-preview.ts":{file:"design-preview.js",exportName:"openDesignPreview"},
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
@@ -265,11 +268,9 @@ async function buildSplitEditor(target,native,windows){
   const exportPlugin={
     name:"desktop-export-modules",
     setup({onResolve}){
+      deferInteractions.setup({onResolve});
       if(!windows)deferHandwriting.setup({onResolve});
       onResolve({filter:/.*/},({kind,path})=>{
-        if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"||path==="../features/interaction-snapshot.ts"))return {path:interactionEntry,external:true};
-        if(kind==="dynamic-import"&&path==="./atomic-markdown.ts")return {path:atomicEntry,external:true};
-        if(kind==="dynamic-import"&&path==="../session/object-avoidance.ts")return {path:avoidanceEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },

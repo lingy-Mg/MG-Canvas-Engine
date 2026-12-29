@@ -1,17 +1,9 @@
 """Exercise the built editor in Chrome, both over HTTP and as an offline file."""
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from workspace_browser_controls import history_action, professional_context
-from pathlib import Path
-from threading import Thread
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-
-
-class LocalFiles(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+from workspace_browser_controls import history_action, professional_context
+from workspace_preview import DIST, serve
 
 
 def read(page):
@@ -158,16 +150,10 @@ def check(browser, url):
 
 
 def main():
-    dist = Path(__file__).resolve().parents[1] / "dist"
-    handler = partial(LocalFiles, directory=str(dist / "app"))
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-                check(browser, f"http://127.0.0.1:{server.server_port}/")
-                check(browser, (dist / "Canvas-M5BE-Preview.html").as_uri())
-        finally:
-            server.shutdown()
+    with serve(DIST / "app", entry="/") as url, sync_playwright() as pw:
+        with pw.chromium.launch(channel="chrome", headless=True) as browser:
+            check(browser, url)
+            check(browser, (DIST / "Canvas-M5BE-Preview.html").as_uri())
     print("Chrome verified single-pass bilingual startup, live switching, history and narrow settings over HTTP and offline.")
 
 

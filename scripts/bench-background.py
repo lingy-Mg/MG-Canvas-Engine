@@ -8,6 +8,7 @@ from statistics import median
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_preview_settings, professional_context
 
 ROOT = Path(__file__).resolve().parents[1]
 SCREENS = {"4k": (1920, 1080, 2), "mobile": (390, 844, 3), "1080p": (1920, 1080, 1)}
@@ -24,10 +25,6 @@ MEASURE = """async ({mode,steps})=>{
     ctrlKey:z,deltaX:z?0:dy*1.7,deltaY:dy,clientX:b.left+b.width/2,clientY:b.top+b.height/2}));
   const zoom=()=>parseFloat(document.querySelector('#zoom-read').textContent);
   await tick();await tick();
-  document.querySelector('#diagnostics-toggle').click();await tick();await tick();
-  document.querySelector('#background-'+mode).click();await tick();
-  if(!document.querySelector('#background-'+mode).checked)throw Error('Missing background '+mode);
-  document.querySelector('#view-settings-close').click();await tick();await tick();
   for(let i=0;i<4&&zoom()!==64;i++){
     wheel(-Math.log(64/zoom())/.003,true);
     await tick();await tick();
@@ -59,8 +56,9 @@ MEASURE = """async ({mode,steps})=>{
 
 def open_editor(browser, preview, size, project):
     width, height, dpr = size
-    page = browser.new_page(viewport=dict(width=width, height=height), device_scale_factor=dpr,
-                            reduced_motion="reduce", is_mobile=width < 500, has_touch=width < 500)
+    context = professional_context(browser, viewport=dict(width=width, height=height), device_scale_factor=dpr,
+                                   reduced_motion="reduce", is_mobile=width < 500, has_touch=width < 500)
+    page = context.new_page()
     page.add_init_script("localStorage.setItem('mg-canvas:workspace-smooth-zoom','off')")
     page.goto(preview.resolve().as_uri())
     page.locator("#project-picker").set_input_files(project)
@@ -70,6 +68,9 @@ def open_editor(browser, preview, size, project):
 
 def sample(page, mode, frames):
     page.bring_to_front()
+    close = open_preview_settings(page, "canvas")
+    page.locator("#background-" + mode).check()
+    close.click()
     data = page.evaluate(MEASURE, dict(mode=mode, steps=frames))
     page.wait_for_function("""()=>{
       const c=document.querySelector('#canvas');
@@ -136,7 +137,7 @@ def main():
                 args.output.write_text(json.dumps(report), encoding="utf8")
                 print(screen, block+1, "/", args.rounds, flush=True)
             for page in pages.values():
-                page.close()
+                page.context.close()
     increases = summary(rows)
     if args.strict and increases:
         raise SystemExit(f"{increases} comparisons with increased median or P95")

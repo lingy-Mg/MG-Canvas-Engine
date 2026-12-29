@@ -1,15 +1,15 @@
 """Exercise the actual board, native component events and transient frames. Requires npm run build."""
 import base64
 from pathlib import Path
-import runpy
 import sys
 from playwright.sync_api import sync_playwright,expect
 
-ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workspace_preview import ROOT, serve
+
 OUT=ROOT/"dist/qa/native-launch"
 OUT.mkdir(exist_ok=True,parents=True)
 PROJECT=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT/"docs/fixtures/Native-Launch.mgcanvas"
-serve=runpy.run_path(str(ROOT/"scripts/check-interactions-browser.py"))["serve"]
 
 def check(page):
     errors=[]

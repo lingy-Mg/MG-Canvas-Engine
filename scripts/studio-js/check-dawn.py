@@ -2,19 +2,19 @@
 import argparse
 import base64
 import json
-import runpy
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workspace_preview import ROOT, discover_native, serve
+
 OUT = ROOT / "dist/qa/studio-js"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
-discover = runpy.run_path(str(ROOT / "scripts/check-canvas-tools-browser.py"))["discover_native"]
 
 
 def check(browser, url):
@@ -30,7 +30,7 @@ def check(browser, url):
         page.goto(url)
         page.locator("#project-picker").set_input_files(file)
         expect(page.locator("#status")).to_contain_text("项目已打开")
-        discover(page)
+        discover_native(page)
         return page
 
     def call(name="canvas_read", **args):

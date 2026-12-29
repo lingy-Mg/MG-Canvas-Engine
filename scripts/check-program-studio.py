@@ -1,11 +1,8 @@
 """Use the actual lazy browser workbench and an ordinary, button-free board."""
-from pathlib import Path
-import runpy
 from playwright.sync_api import sync_playwright, expect
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/program-studio"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
 def check(browser, url):

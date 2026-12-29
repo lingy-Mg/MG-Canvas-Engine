@@ -5,6 +5,7 @@ from pathlib import Path
 from statistics import median
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_preview_settings, professional_context
 
 
 TRACE = """theme => {
@@ -143,20 +144,20 @@ def main():
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
         for run in range(args.runs):
             for preview in args.previews[::1 if run % 2 == 0 else -1]:
-                with browser.new_context(viewport=dict(width=args.width, height=args.height),
-                                         device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
+                with professional_context(browser, viewport=dict(width=args.width, height=args.height),
+                                          device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
                     page = context.new_page()
                     page.add_init_script("("+TRACE+")("+json.dumps(args.theme)+")")
                     page.add_init_script("localStorage.setItem('mg-canvas:workspace-language'," + json.dumps(args.language) + ")")
                     page.goto(preview.resolve().as_uri())
                     expect(page.locator("html")).to_have_attribute("lang", args.language)
-                    expect(page.locator("#layers .layer").first).to_be_attached()
-                    page.locator("#diagnostics-toggle").click()
+                    close = open_preview_settings(page, "interaction")
                     expect(page.locator("#smooth-zoom")).to_be_checked()
-                    page.locator("#view-settings-close").click()
+                    close.click()
                     page.locator("#project-picker").set_input_files(project)
                     opened = "Project opened" if args.language == "en" else "项目已打开"
                     expect(page.locator("#status")).to_contain_text(opened, timeout=30000)
+                    expect(page.locator("#layers .layer").first).to_be_attached()
                     page.locator("#fit").click()
                     page.wait_for_timeout(500)
                     page.evaluate(SWEEP, dict(x=.5, y=.5, init=True, delta=500, spacing=1))

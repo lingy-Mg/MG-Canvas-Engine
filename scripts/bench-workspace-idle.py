@@ -10,8 +10,8 @@ from runpy import run_path
 from time import monotonic
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 interaction = run_path(str(ROOT / "scripts/bench-interaction-browser.py"))
 CASES = ("blank", "lite", "pro", "off", "switched", "library")
 
@@ -165,7 +165,7 @@ if __name__ == "__main__":
     if args.seconds < 1:
         parser.error("Use at least one second")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as pw, interaction["serve"]() as url, args.out.open("w", encoding="utf8") as out:
+    with sync_playwright() as pw, serve() as url, args.out.open("w", encoding="utf8") as out:
         for case in args.cases:
             row = exercise(pw, url, case, args)
             print(json.dumps(row), file=out, flush=True)

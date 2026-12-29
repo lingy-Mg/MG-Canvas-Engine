@@ -1,16 +1,13 @@
 """Exercise the three wireframe groups in a built, headless editor."""
 import json
-from pathlib import Path
-import runpy
 from subprocess import check_output
 
 from playwright.sync_api import expect, sync_playwright
 from node_editing_browser import canvas_tool
 from workspace_browser_controls import professional_context
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/wireframe-layout"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 # Use actual inserted groups, including the editable browser and window fields.
 BOARDS = """

@@ -1,15 +1,12 @@
 """Place a blank toolbox to-do list onto a board, edit it in place, export and reopen it."""
-from pathlib import Path
 import json
-import runpy
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import export_action, history_action, professional_context, set_workspace_theme
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/todo"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
 def export_list(page, name):
@@ -276,8 +273,8 @@ def exercise(page, url):
         todo.screenshot(path=OUT / (theme+".png"))
     path = export_list(page, "todo.mgcanvas")
     with zipfile.ZipFile(path) as archive:
-        data = json.loads(archive.read(archive.namelist()[0]))
-    board = data["document"]
+        board = json.loads(archive.read("board.json"))["document"]
+    assert len(board["order"]) == 1, board["order"]
     card = board["objects"][board["order"][0]]
     assert card["content"]["kind"] == "todo" and "interaction" not in card
     assert card["content"]["title"] == "周末出行" and card["label"].startswith("- [x] 订好车票")

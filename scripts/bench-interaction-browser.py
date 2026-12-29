@@ -4,12 +4,9 @@ Run after npm run build. Stores only aggregate timings in dist/qa/interactions.
 import argparse
 import json
 import math
-from pathlib import Path
-from runpy import run_path
 from playwright.sync_api import sync_playwright, expect
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
-serve = run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 PROBE = """() => {
  const frame = window.requestAnimationFrame.bind(window), send = Worker.prototype.postMessage;
  let requests, messages, longest, times, running;

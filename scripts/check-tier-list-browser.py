@@ -1,17 +1,14 @@
 """Exercise the toolbox tier list on the actual canvas, including media and a native round trip."""
 import base64
 import json
-import runpy
 import struct
 import zipfile
-from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 from animated_images_browser import fixtures
 from workspace_browser_controls import export_action, history_action, professional_context, set_workspace_theme
+from workspace_preview import ROOT, serve
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/tier-list"
-serve = runpy.run_path(str(ROOT / "scripts/check-interactions-browser.py"))["serve"]
 
 
 def exercise(page, url):
