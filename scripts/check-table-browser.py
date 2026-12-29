@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from project_test_utils import project_payload
+from project_test_utils import saved_project_snapshot
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import (
     export_action, history_action, open_menu_group, open_preview_settings, professional_context, set_workspace_theme,
@@ -465,12 +465,8 @@ def check(page, context, preview, shots):
     def export():
         with page.expect_download() as pending:
             export_action(page, "project-export").click()
-        payload = project_payload(Path(pending.value.path()).read_bytes())
-        # Undo restores the board, while the archive records a fresh save and its predecessors.
-        count, assets = payload.pop("historyCount"), payload.pop("historyAssets")
-        assert count in (1, 2, 3) and assets == 0
-        saved_at = payload.pop("savedAt", None)
-        assert saved_at is None or saved_at > 0
+        payload = saved_project_snapshot(Path(pending.value.path()).read_bytes())
+        assert payload.pop("historyAssets") == 0
         return payload
 
     def tables():

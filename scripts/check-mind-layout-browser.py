@@ -7,7 +7,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 
-from project_test_utils import project_payload
+from project_test_utils import saved_project_snapshot
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import mind_action, open_mind_layout
 
@@ -95,11 +95,7 @@ def verify(browser, assets, shots):
             return bytes(page.evaluate("testFiles.exports[0].bytes"))
 
         def snapshot():
-            # Export time and the size of the recovery history can change across undo and redo.
-            project = project_payload(export("mgcanvas"))
-            project.pop("savedAt", None)
-            project.pop("historyCount", None)
-            return project
+            return saved_project_snapshot(export("mgcanvas"))
 
         panel = page.locator("#mind-quick-panel")
 

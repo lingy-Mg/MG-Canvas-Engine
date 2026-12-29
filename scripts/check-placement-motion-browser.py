@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from project_test_utils import project_payload
+from project_test_utils import saved_project_snapshot
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import export_action, history_action, professional_context, set_workspace_theme
 
@@ -19,6 +19,8 @@ def check(page, preview):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.add_init_script("""{
+      // Prototype shapes moved out of the flow palette. Exercise a saved shortcut.
+      localStorage.setItem("mg-canvas:shortcuts:v1",JSON.stringify({"shape-triangle":["Shift+Y"]}));
       const p=CanvasRenderingContext2D.prototype;
       window.paints={}; window.curves=[]; window.storeWrites=0;
       const put=IDBObjectStore.prototype.put;
@@ -68,9 +70,13 @@ def check(page, preview):
     def export():
         with page.expect_download() as event:
             export_action(page, "project-export").click()
-        return project_payload(Path(event.value.path()).read_bytes())
+        return saved_project_snapshot(Path(event.value.path()).read_bytes())
 
     def select_tool(kind):
+        if kind == "triangle":
+            canvas.focus()
+            page.keyboard.press("Shift+y")
+            return
         page.locator("#tool-shapes").click()
         page.locator("#shape-"+kind).click()
 

@@ -1,11 +1,12 @@
 """Check the standalone workspace with Playwright and a local Chromium browser."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_section, set_workspace_theme
+from workspace_browser_controls import export_action, load_demo, professional_context, set_workspace_theme
 
 
 def show(page, panel):
@@ -17,6 +18,14 @@ def select(page, object_id):
     show(page, "layers")
     page.locator(f'#layers [data-id="{object_id}"]').click()
     if page.locator("#layers-panel").is_visible():page.locator("#close-layers").click()
+
+
+def properties(page):
+    panel = page.locator("#mind-quick-panel")
+    if not panel.is_visible():
+        page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
+    return panel
 
 
 def use_tool(page, tool, touch=False):
@@ -33,7 +42,7 @@ def check_strip(page, selector):
     items = strip.locator(":scope > button:visible, :scope > label:visible, :scope > .dock-group > button:visible, .mind-dock-group > .tool:visible")
     geometry = items.evaluate_all("""nodes => nodes.map(n => {
       const r=n.getBoundingClientRect();
-      return {center:r.y+r.height/2, icon:!!n.querySelector("svg"), name:n.innerText.trim()};
+      return {left:r.left, center:r.y+r.height/2, icon:!!n.querySelector("svg"), name:n.innerText.trim()};
     })""")
     if selector=="#ink-tools" and strip.locator("#ink-pen").count():
         for tool in ("pen","highlighter","eraser","thin","thick","finger"):
@@ -44,7 +53,14 @@ def check_strip(page, selector):
         assert strip.locator("#ink-swatches button[aria-label]").count()>1
     else:
         assert geometry and all(item["icon"] and item["name"] for item in geometry), (selector, geometry)
-    assert max(i["center"] for i in geometry) - min(i["center"] for i in geometry) <= 1
+    if selector=="#shape-palette" and page.viewport_size["width"]<=530:
+        assert len(geometry)==4 and geometry[2]["center"]>geometry[0]["center"]
+        assert all(abs(geometry[i]["left"]-geometry[i+2]["left"])<=1 for i in range(2))
+        rows = [geometry[:2], geometry[2:]]
+    else:
+        rows = [geometry]
+    for row in rows:
+        assert max(i["center"] for i in row) - min(i["center"] for i in row) <= 1, (selector, row)
     if strip.evaluate("n=>['auto','scroll'].includes(getComputedStyle(n).overflowX) && n.scrollWidth>n.clientWidth"):
         strip.evaluate("n=>n.scrollLeft=0")
         strip.hover()
@@ -67,39 +83,59 @@ def shot(page, output, name):
         page.screenshot(path=output / (name + ".png"))
 
 
+def open_workspace(page, entry):
+    page.goto(entry)
+    # Later viewport sizes can reopen the previous size's saved project.
+    expect(page.locator("#status")).to_have_attribute("data-workspace", re.compile("^(ready|saved)$"))
+
+
 def check_layout(page, entry, width, height, output):
     page.set_viewport_size({"width": width, "height": height})
-    page.goto(entry)
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    open_workspace(page, entry)
+    load_demo(page)
     canvas = page.locator("#canvas")
     bounds = canvas.bounding_box()
     assert bounds["x"] == 0 and bounds["width"] == width
     expect(page.locator("#layers-panel")).to_be_hidden()
     expect(page.locator("#inspector-panel,#toggle-inspector")).to_have_count(0)
-    initial = page.locator("#inspector")
     for theme in ("light", "dark"):
         set_workspace_theme(page, theme)
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", theme)
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-        for control in ("#save", "#file-history summary", "#diagnostics-toggle", "#toggle-layers"):
+        for control in ("#desktop-export", "#desktop-file", "#desktop-settings-open", "#toggle-layers"):
             assert page.locator(control).evaluate("""n=>{
               const r=n.getBoundingClientRect(), p=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
               return r.x>=0 && r.right<=innerWidth && n.contains(p);
             }"""), (width, control)
-        open_header_disclosure(page, "file-history")
-        for control in ("#project-open", "#project-export", "#open"):
-            expect(page.locator(control)).to_be_visible()
+        center = page.locator("#desktop-file-center")
+        page.locator("#desktop-file").click()
+        for command in ("open-project", "save"):
+            expect(center.locator(f'[data-workbench-command="{command}"]')).to_be_visible()
+        center.locator('[data-workbench-command="save"]').click()
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
+        page.locator("#desktop-file").click()
+        expect(center.locator("#open")).to_be_visible()
         page.keyboard.press("Escape")
-        expect(page.locator("#file-history")).not_to_have_attribute("open", "")
+        expect(center).to_be_hidden()
+        expect(export_action(page, "project-export")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(center).to_be_hidden()
         select(page, "flow-source")
-        open_object_section(page, "外观")
+        initial = properties(page)
+        custom = initial.locator('[data-custom="node-paint"]')
+        if custom.get_attribute("open") is None:
+            custom.locator("summary").click()
         p = initial.bounding_box()
         assert p["x"] > bounds["x"] and p["x"] + p["width"] < width, (width, p, bounds)
         assert initial.evaluate("n=>n.scrollWidth===n.clientWidth")
         assert canvas.bounding_box() == bounds
-        initial.locator('input[name="strokeWidth"]').focus()
-        assert initial.locator('input[name="strokeWidth"]').evaluate("n=>n.closest('label').matches(':focus-within')")
-        page.keyboard.press("Escape");expect(canvas).to_be_focused()
+        stroke = initial.locator('input[name="strokeWidth"]')
+        stroke.focus()
+        expect(stroke).to_have_accessible_name("描边粗细")
+        assert stroke.evaluate("n=>n.labels.length && n.closest('.property-number').matches(':focus-within')")
+        page.keyboard.press("Escape")
+        expect(initial).to_be_hidden()
+        expect(page.locator("#toggle-mind-properties")).to_be_focused()
         use_tool(page, "shapes")
         check_strip(page,"#main-tools");check_strip(page,"#shape-palette")
         page.locator("#main-tools").evaluate("n=>n.scrollLeft=0")
@@ -117,8 +153,9 @@ def check_layout(page, entry, width, height, output):
     use_tool(page, "mind")
     canvas.click(position={"x": int(width * .48), "y": int(bounds["height"] * .48)})
     page.keyboard.press("Escape")
-    # Re-enter a saved map through its existing layer and inspector actions.
+    # Re-enter a saved map through its existing layer and the edit shortcut.
     select(page, "mind-room")
+    panel = properties(page)
     if width==1440:
         for theme in ("light","dark"):
             set_workspace_theme(page, theme)
@@ -127,7 +164,6 @@ def check_layout(page, entry, width, height, output):
         expect(style.locator('select[name="mindLayout"],select[name="mindSkin"],select[name="mindPalette"]')).to_have_count(0)
         for group, count in (("mindLayout", 10), ("mindSkin", 3), ("mindPalette", 4)):
             expect(style.locator(f'input[type="radio"][name="{group}"]')).to_have_count(count)
-        open_mind_section(page, "主题与配色")
         warm = style.get_by_role("radio", name="暖橙")
         warm.check()
         expect(warm).to_be_focused()
@@ -135,7 +171,11 @@ def check_layout(page, entry, width, height, output):
         spectrum = style.get_by_role("radio", name="缤纷")
         expect(spectrum).to_be_checked()
         expect(spectrum).to_be_focused()
-    open_mind_section(page, "脑图操作").get_by_role("button", name="编辑脑图", exact=True).click()
+    panel.locator("#close-mind-properties").click()
+    canvas.press("F2")
+    editor = page.get_by_role("textbox", name="脑图主题内容")
+    expect(editor).to_have_value("会议室系统")
+    editor.press("Escape")
     check_strip(page, "#mind-tools")
     point=canvas.evaluate("""c=>{
       const box=c.getBoundingClientRect();
@@ -150,8 +190,7 @@ def check_layout(page, entry, width, height, output):
 
 def check_text(page, entry):
     page.set_viewport_size({"width": 1280, "height": 800})
-    page.goto(entry)
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    open_workspace(page, entry)
     text = "画布 Mg 0123456789\n上下 Agj 09"
     project = json.loads((Path(__file__).resolve().parents[1] /
                          "docs/fixtures/M5Y-Text-Layout.mgcanvas").read_text(encoding="utf8"))
@@ -183,8 +222,7 @@ def check_text(page, entry):
     }""")
     page.keyboard.press("Escape")
     with page.expect_download() as downloading:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     exported = project_payload(Path(downloading.value.path()).read_bytes())
     assert exported["document"]["objects"][item["id"]] == item
 
@@ -195,20 +233,22 @@ def actual_fonts(page):
         cdp.send("DOM.enable")
         cdp.send("CSS.enable")
         root = cdp.send("DOM.getDocument")["root"]["nodeId"]
-        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "#project-title"})["nodeId"]
+        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": ".desktop-toolbar .desktop-file-name"})["nodeId"]
         return [font["familyName"] for font in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]]
     finally:
         cdp.detach()
 
 
 def check_touch_scrolling(browser, entry):
-    with browser.new_context(viewport={"width": 320, "height": 640}, device_scale_factor=2,
+    with professional_context(browser, viewport={"width": 320, "height": 640}, device_scale_factor=2,
                              has_touch=True, is_mobile=True) as context:
         page = context.new_page()
-        page.goto(entry)
-        use_tool(page, "shapes", touch=True)
+        open_workspace(page, entry)
+        # The shape grid no longer overflows horizontally. The ink strip still does at 320px.
+        use_tool(page, "ink", touch=True)
         cdp = context.new_cdp_session(page)
-        strip = page.locator("#shape-palette")
+        strip = page.locator("#ink-tools")
+        assert strip.evaluate("s=>s.scrollWidth>s.clientWidth")
         bounds = strip.bounding_box()
         x = bounds["x"] + bounds["width"] - 18
         y = bounds["y"] + bounds["height"]/2
@@ -218,7 +258,9 @@ def check_touch_scrolling(browser, entry):
                 {"x": x - fraction*bounds["width"], "y": y}]})
             page.evaluate("new Promise(requestAnimationFrame)")
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        page.wait_for_function("document.querySelector('#shape-palette').scrollLeft>0")
+        page.wait_for_function("document.querySelector('#ink-tools').scrollLeft>0")
+        page.locator("#tool-select").tap()
+        use_tool(page, "shapes", touch=True)
         page.locator("#shape-line").tap()
         expect(page.locator("#shape-palette")).to_be_hidden()
         expect(page.locator("#tool-connect")).to_have_attribute("aria-pressed", "true")
@@ -234,7 +276,8 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw, pw.chromium.launch(channel=args.channel) as browser:
-        page = browser.new_page()
+        page = professional_context(browser).new_page()
+        page.on("dialog", lambda dialog: dialog.accept())
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_default_timeout(5500)

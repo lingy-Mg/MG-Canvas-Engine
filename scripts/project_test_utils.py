@@ -20,6 +20,16 @@ def project_payload(source):
         return {**package, "format": "mg-canvas.project", "assets": assets}
 
 
+def saved_project_snapshot(source):
+    """Compare board data across saves, checking the changing archive fields separately."""
+    project = project_payload(source)
+    count = project.pop("historyCount")
+    assert type(count) is int and 1 <= count <= 3, count
+    saved_at = project.pop("savedAt", None)
+    assert saved_at is None or type(saved_at) is int and saved_at > 0, saved_at
+    return project
+
+
 def desktop_recovery_path(env, project):
     """Mirror the Windows host's canonical, case-preserving project key."""
     import hashlib

@@ -3,9 +3,9 @@ import argparse
 import json
 from pathlib import Path
 
-from project_test_utils import project_payload
+from project_test_utils import saved_project_snapshot
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_object_menu, set_workspace_theme
+from workspace_browser_controls import canvas_status, export_action, live_objects, open_object_menu, professional_context, set_workspace_theme
 
 
 def fixture():
@@ -66,7 +66,7 @@ def check(page, preview, shots):
       };
     }""")
     page.goto(preview.resolve().as_uri())
-    expect(page.locator("#layers .layer").first).to_be_attached()
+    expect(page.locator("#status")).to_have_attribute("data-workspace", "ready")
     original = fixture()
 
     def frame():
@@ -76,14 +76,26 @@ def check(page, preview, shots):
         page.locator("#project-picker").set_input_files(dict(name="审批流程.mgcanvas", mimeType="application/json",
                                                            buffer=json.dumps(project, ensure_ascii=False).encode()))
         expect(page.locator("#status")).to_contain_text("项目已打开")
-        expect(page.locator("#layers .layer")).to_have_count(len(project["document"]["order"]))
+        status = canvas_status(page)
+        assert status["board"]["objectCount"] == len(project["document"]["order"]), status
         page.locator("#fit").click()
         frame()
 
     def saved():
         with page.expect_download() as download:
-            page.locator("#project-export").evaluate("e=>e.click()")
-        return project_payload(Path(download.value.path()).read_bytes())
+            export_action(page, "project-export").click()
+        project = saved_project_snapshot(Path(download.value.path()).read_bytes())
+        history_assets = project.pop("historyAssets")
+        assert history_assets == 0, history_assets
+        return project
+
+    def check_uncommitted(project):
+        # Opening the export dialog dismisses the preview. Check the live document first.
+        expect(apply).to_be_visible()
+        order = project["document"]["order"]
+        assert live_objects(page, order) == project["document"]["objects"]
+        assert saved() == project
+        expect(undo).to_be_disabled()
 
     labels = ["审批", "通过", "退回", "汇合", "上游", "独立"]
 
@@ -110,11 +122,13 @@ def check(page, preview, shots):
         preview_action.click()
 
     help_text = page.locator("#flow-help")
-    undo, redo = page.locator("#undo"), page.locator("#redo")
+    undo = page.locator('#desktop-history [data-workbench-command="undo"]')
+    redo = page.locator('#desktop-history [data-workbench-command="redo"]')
     load(original)
     select("审批")
     before = points()
-    expect(page.locator("#text-format-bar")).to_be_hidden()
+    expect(page.locator("#text-format-bar")).to_have_attribute("data-layout", "object")
+    expect(page.locator("#text-format-bar")).to_be_visible()
     page.mouse.click(*before["审批"],button="right")
     layout.click()
     expect(preview_action).to_be_visible()
@@ -128,8 +142,11 @@ def check(page, preview, shots):
     assert projected["汇合"][0] > projected["通过"][0] > projected["审批"][0]
     for name in ["上游", "独立", "审批"]:
         assert projected[name] == before[name]
-    assert projected != before and saved() == original
-    expect(undo).to_be_disabled()
+    assert projected != before
+    check_uncommitted(original)
+    assert points() == before
+    start_preview()
+    assert points() == projected
     page.keyboard.press("Escape")
     expect(help_text).not_to_contain_text("预览")
     assert points() == before
@@ -187,7 +204,9 @@ def check(page, preview, shots):
         assert shown["流程 A"]==before_forks["流程 A"]
         assert all(abs(shown["流程 "+k][1]-shown["流程 A"][1])<.01 for k in "BDFG"),shown
         assert abs(shown["流程 C"][1]-shown["流程 E"][1])<.01 and shown["流程 C"][1]<shown["流程 D"][1],shown
-        assert saved()==before_save
+        check_uncommitted(before_save)
+        start_preview()
+        assert points()==shown
         apply.click()
         expect(page.locator("#status")).to_contain_text("已排列 6 个后续节点")
         page.wait_for_function("before=>Object.entries(before).every(([k,p])=>painted[k]?.every((n,i)=>Math.abs(n-p[i])<.01))",arg=shown)
@@ -242,4 +261,5 @@ if __name__ == "__main__":
     parser.add_argument("--shots",type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        check(browser.new_page(viewport={"width": 1440, "height": 900}, has_touch=True), args.preview,args.shots)
+        with professional_context(browser, viewport={"width": 1440, "height": 900}, has_touch=True) as context:
+            check(context.new_page(), args.preview, args.shots)

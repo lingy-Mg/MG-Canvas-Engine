@@ -2,12 +2,11 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import (
-    history_action, open_menu_group, open_object_menu, open_preview_settings, professional_context, set_workspace_theme,
+    history_action, load_demo, open_menu_group, open_object_menu, open_preview_settings, professional_context, set_workspace_theme,
 )
 from workspace_preview import serve
 
@@ -27,15 +26,7 @@ def check(page, entry):
     errors = open_workspace(page, entry)
     offline = entry.startswith("file:")
     if offline:
-        # Offline workbenches start blank. Exercise the same demo as the HTTP editor.
-        demo = subprocess.check_output([
-            "node", "--input-type=module", "-e", "import {demo} from './app/demo.ts';"
-            "console.log(JSON.stringify({format:'mg-canvas.project',version:1,document:demo,assets:{}}))"
-        ], cwd=ROOT)
-        page.locator("#project-picker").set_input_files({
-            "name": "demo.mgcanvas", "mimeType": "application/json", "buffer": demo,
-        })
-        expect(page.locator("#status")).to_contain_text("项目已打开")
+        load_demo(page)
     layers = page.locator("#layers")
     page.locator("#toggle-layers").click()
     source = layers.locator('[data-id="flow-source"]')

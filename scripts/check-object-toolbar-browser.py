@@ -5,7 +5,10 @@ from pathlib import Path
 import runpy
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import professional_context, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import (
+    canvas_status, export_action, history_action, live_object, load_demo, open_object_menu, open_object_section,
+    professional_context, set_workspace_theme,
+)
 from project_test_utils import project_payload
 
 
@@ -13,16 +16,10 @@ def ticks(p):
     p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
 
 
-def export(p,disk=False):
-    if disk:
-        p.evaluate("window.allowProjectDownload=true")
-        try:
-            with p.expect_download() as dl:p.locator("#project-export").evaluate("b=>b.click()")
-            return project_payload(Path(dl.value.path()).read_bytes())
-        finally:p.evaluate("window.allowProjectDownload=false")
-    p.evaluate("() => {window.packageBytes=null;document.querySelector('#project-export').click();}")
-    p.wait_for_function("Boolean(window.packageBytes)")
-    return project_payload(bytes(p.evaluate("window.packageBytes")))
+def export(p):
+    with p.expect_download() as download:
+        export_action(p, "project-export").click()
+    return project_payload(Path(download.value.path()).read_bytes())
 
 
 def load(p,doc):
@@ -35,6 +32,10 @@ def choose(p,id):
     if not p.locator("#layers-panel").is_visible():p.locator("#toggle-layers").click()
     p.locator(f'#layers [data-id="{id}"]').click()
     if p.locator("#layers-panel").is_visible():p.locator("#close-layers").click()
+    # The expanded properties panel takes over formatting from the floating toolbar.
+    if p.locator("#mind-quick-panel").is_visible():
+        p.locator("#close-mind-properties").click()
+        expect(p.locator("#mind-quick-panel")).to_be_hidden()
     ticks(p)
 
 
@@ -51,11 +52,12 @@ def check_rail(page, overflow=False):
       const strip = bar.querySelector('.format-strip');
       const controls = [...strip.querySelectorAll('button,input')].filter(el=>el.getClientRects().length);
       const boxes = controls.map(el=>el.getBoundingClientRect());
-      return {sameSurface:JSON.stringify(surface(bar))===JSON.stringify(surface(document.querySelector('#main-tools'))),
+      return {sameSurface:JSON.stringify(surface(bar))===JSON.stringify(surface(bar.querySelector('#format-options'))),
         heights:[...new Set(boxes.map(b=>b.height))], centers:boxes.map(b=>b.y+b.height/2),
         overflow:strip.scrollWidth>strip.clientWidth+1};
     }""")
-    assert metrics["sameSurface"] and metrics["heights"] == [29], metrics
+    # Floating controls share the format popup's surface, with 32px desktop targets.
+    assert metrics["sameSurface"] and metrics["heights"] == [32], metrics
     assert max(metrics["centers"]) - min(metrics["centers"]) <= 1, metrics
     assert metrics["overflow"] == overflow, metrics
     for arrow in bar.locator(".format-scroll").all():
@@ -66,6 +68,7 @@ def check_rail(page, overflow=False):
 
 
 def sample(p):
+    load_demo(p)
     initial=export(p)["document"]["objects"]
     text=dict(initial["mind-heading"],id="title",text="发布计划",at={"x":-425,"y":-52},width=190,height=51,fontSize=32,color="#243854")
     shape=dict(initial["flow-source"],shape="rect",rotation=0,cornerRadius=4,strokeWidth=0)
@@ -115,16 +118,8 @@ def check_markdown_toolbar(p):
 def run(page,preview,shots):
     p=page;p.set_default_timeout(5000);p.on("dialog",lambda d:d.accept());errors=[]
     p.on("pageerror",lambda e:errors.append(str(e)))
-    p.add_init_script("""{
-      const actual=HTMLAnchorElement.prototype.click;
-      HTMLAnchorElement.prototype.click=function(){
-        if(this.download.endsWith('.mgcanvas')&&!window.allowProjectDownload){
-          window.packageBytes=fetch(this.href).then(r=>r.arrayBuffer()).then(data=>Array.from(new Uint8Array(data)));return;
-        }
-        return actual.call(this);
-      };
-    }""")
-    p.goto(preview.as_uri());expect(p.locator("#layers .layer").first).to_be_attached()
+    p.goto(preview.as_uri())
+    expect(p.locator("#status")).to_have_attribute("data-workspace", "ready")
     assert p.locator("#inspector-panel,#toggle-inspector,#close-inspector").count()==0
     set_workspace_theme(p, "light");doc=sample(p)
     bar=p.locator("#text-format-bar");strip=bar.locator(".format-strip")
@@ -157,7 +152,7 @@ def run(page,preview,shots):
         presets={"text":[16,24,32],"sticky":[16,20,24],"markdown":[14,16,20]}[kind]
         sizes=strip.get_by_role("group",name="整篇文档字号" if kind=="markdown" else "字号",exact=True)
         expect(sizes.get_by_role("button")).to_have_count(3)
-        def item():return export(p)["document"]["objects"][id]
+        def item():return live_object(p,id)
         def style():
             record=item()
             return record if kind=="text" else card_style(record)
@@ -181,8 +176,9 @@ def run(page,preview,shots):
         if kind=="sticky":
             before=item();strip.get_by_role("button",name="便签纸色 · 薄荷").click()
             after=item();assert after["fill"]=="#c2ebd9"
-            p.locator("#undo").click();assert item()==before
-            p.locator("#redo").click();assert item()==after
+            history_action(p,"undo");assert item()==before
+            history_action(p,"redo");assert item()==after
+        assert export(p)["document"]["objects"][id]==item()
     load(p,doc)
     choose(p,"title")
     bar.get_by_role("button",name="选择字体",exact=True).click()
@@ -200,16 +196,21 @@ def run(page,preview,shots):
     assert note["fill"]=="#14785a" and card_style(note)["align"]=="center"
     choose(p,"guide");p.locator("#canvas").press("F2");rich=p.locator(".markdown-field");expect(rich).to_be_focused()
     check_markdown_toolbar(p)
-    saved=export(p,disk=True);load(p,saved);assert export(p)["document"]==saved["document"]
+    saved=export(p);load(p,saved);assert export(p)["document"]==saved["document"]
     for theme in ("dark","light"):
         p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
         for id,kind,menu in [("title","text","选择字体"),("memo","sticky","更多纸色"),("guide","markdown","段落样式")]:
-            choose(p,id);bar.get_by_role("button",name=menu,exact=True).click();panel=bar.locator("#format-options")
+            choose(p,id)
+            if kind=="markdown":
+                bar.get_by_role("button",name="编辑文档",exact=True).click()
+                expect(p.locator(".markdown-field")).to_be_focused()
+            bar.get_by_role("button",name=menu,exact=True).click();panel=bar.locator("#format-options")
             expect(panel).to_be_visible()
             for el in (bar,panel):
                 bounds=el.bounding_box()
                 assert bounds["x"]>=-1 and bounds["x"]+bounds["width"]<=376 and bounds["y"]>=0 and bounds["y"]+bounds["height"]<=651,(kind,bounds)
             p.keyboard.press("Escape")
+            if kind=="markdown":p.locator(".markdown-field").press("Control+Enter")
     check_table_switch(p,doc["objects"]["memo"],shots)
     assert not errors,errors
     print("Object toolbar widths (CSS px)",widths,"verified selection, immediate edits, history, reopen, IME and narrow menus.",flush=True)
@@ -227,7 +228,7 @@ def check_table_switch(p,memo,shots):
     expect(strip.locator('[data-quick-paint="background"]')).to_have_count(0)
     def click(name):
         b=strip.get_by_role("button",name=name,exact=True);b.click();expect(b).to_have_attribute("aria-pressed","true")
-    def grid():return export(p)["document"]["objects"]["grid"]
+    def grid():return live_object(p,"grid")
     click("24 像素");click("字色 · 蓝色")
     whole=grid();assert whole["style"]=={"fontSize":24,"color":"#3567bd","background":"#fcf2d8"}
     rect=p.locator(".table-controls").bounding_box()
@@ -235,8 +236,8 @@ def check_table_switch(p,memo,shots):
     click("14 像素");click("字色 · 红色")
     cell=grid();assert cell["cells"][1][1]["style"]=={"fontSize":14,"color":"#be384c"}
     assert cell["style"]==whole["style"] and cell["cells"][0]==whole["cells"][0] and cell["cells"][1][0]==whole["cells"][1][0]
-    p.locator("#undo").click();assert grid()["cells"][1][1]["style"]=={"fontSize":14}
-    p.locator("#redo").click();assert grid()==cell
+    history_action(p,"undo");assert grid()["cells"][1][1]["style"]=={"fontSize":14}
+    history_action(p,"redo");assert grid()==cell
     for theme in ("dark","light"):
         p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
         choose(p,"memo");expect(bar).to_have_attribute("data-layout","sticky");click("便签纸色 · 天蓝")
@@ -245,8 +246,15 @@ def check_table_switch(p,memo,shots):
         back,forward=bar.locator(".format-scroll").all()
         expect(back).to_be_disabled();forward.click();expect(back).to_be_enabled()
         p.locator("#canvas").press("Alt+F10")
-        expect(strip.get_by_role("button",name="选择字体",exact=True)).to_be_focused()
+        # Alt+F10 targets the properties sheet. Exercise toolbar navigation separately.
+        expect(p.locator("#mind-quick-panel .font-picker summary")).to_be_focused()
+        p.keyboard.press("Escape")
+        expect(p.locator("#toggle-mind-properties")).to_be_focused()
+        first=strip.get_by_role("button",name="选择字体",exact=True)
+        first.focus();expect(first).to_be_focused()
         p.keyboard.press("End")
+        expect(strip.get_by_role("button",name="编辑单元格",exact=True)).to_be_focused()
+        p.keyboard.press("ArrowLeft")
         end=strip.get_by_role("button",name="更多字色",exact=True)
         expect(end).to_be_focused()
         p.keyboard.press("Enter");expect(bar.locator("#format-options")).to_be_visible()
@@ -258,7 +266,10 @@ def check_table_switch(p,memo,shots):
         expect(bar.locator("#format-options")).to_be_visible()
         expect(bar.locator("#format-options").get_by_role("button",name="透明背景")).to_have_count(0)
         p.keyboard.press("Escape")
-    load(p,export(p,disk=True));assert grid()==cell and export(p)["document"]["objects"]["memo"]["fill"]=="#cde5fd"
+    saved=export(p)
+    assert saved["document"]["objects"]["grid"]==cell
+    load(p,saved)
+    assert grid()==cell and export(p)["document"]["objects"]["memo"]["fill"]=="#cde5fd"
     print("Table toolbar width (CSS px)",width,"verified direct whole/cell formatting and sticky paper after switching.",flush=True)
 
 def migrated(p,shots):
@@ -267,11 +278,19 @@ def migrated(p,shots):
     fixture=Path(__file__).resolve().parents[1]/"docs/fixtures/M5S-Cubic-Paths.mgcanvas"
     board=json.loads(fixture.read_bytes());p.set_viewport_size({"width":1180,"height":760});load(p,board)
     set_workspace_theme(p,"dark")
-    bar=p.locator("#text-format-bar");options=p.locator("#inspector")
-    def state(id):return export(p)["document"]["objects"][id]
+    bar=p.locator("#text-format-bar");options=p.locator("#mind-quick-panel")
+    def state(id):return live_object(p,id)
     def open_group(name):
         open_object_section(p,name)
         expect(options).to_be_visible()
+    def custom_field(name):
+        selector=f'[name="{name}"]'
+        custom=options.locator("details:not([open])").filter(has=p.locator(selector))
+        if custom.count():custom.locator(":scope > summary").click()
+        field=options.locator(selector)
+        expect(field).to_be_visible()
+        return field
+    edited={}
     for id,section,field,path,value in [
         ("flow-submit","外观","radius",["cornerRadius"],15),
         ("flow-review","外观","strokeWidth",["strokeWidth"],7),
@@ -280,24 +299,29 @@ def migrated(p,shots):
         ("sample-ink","笔迹样式","selectedInkWidth",["baseWidth"],13),
         ("qa-label","完整文字属性","textSize",["fontSize"],31)]:
         choose(p,id)
-        if id.startswith("flow-"):expect(bar).to_be_hidden()
-        else:check_rail(p)
+        if id=="sample-ink":expect(bar).to_be_hidden()
+        else:
+            expect(bar).to_have_attribute("data-layout","text" if id=="qa-label" else "object")
+            check_rail(p)
         if shots:p.screenshot(path=shots/f"toolbar-{id}-dark.png")
         open_group(section)
-        f=options.locator(f'[name="{field}"]');expect(f).to_be_visible()
+        f=custom_field(field)
         before=state(id);f.fill("");assert state(id)==before
         f.fill(str(value+1));f.fill(str(value));f.press("Tab");after=state(id)
         v=after
         for k in path:v=v[k]
         assert abs(v-value)<1e-6,(field,v)
-        p.locator("#undo").click();assert state(id)==before,(field,"undo")
-        p.locator("#redo").click();assert state(id)==after,(field,"redo")
+        history_action(p,"undo");assert state(id)==before,(field,"undo")
+        history_action(p,"redo");assert state(id)==after,(field,"redo")
+        edited[id]=after
     choose(p,"qa-picture");menu=open_object_menu(p);submenu=p.locator("#arrange-submenu")
     shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影");lock=menu.get_by_role("menuitemcheckbox",name="锁定比例")
     picture_options=menu.get_by_role("menuitem",name="复制与导出",exact=True)
     expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
     expect(menu.get_by_role("menuitem",name="恢复原始比例")).to_have_count(0)
-    expect(bar).to_be_hidden()
+    expect(bar).to_have_attribute("data-layout","object")
+    react_control(bar.get_by_role("button",name="锁定比例",exact=True))
+    react_control(bar.get_by_role("button",name="阴影",exact=True))
     if shots:p.screenshot(path=shots/"image-context-menu.png")
     picture_options.click()
     expect(menu).to_be_visible()
@@ -311,8 +335,10 @@ def migrated(p,shots):
     projected=export(p);image=projected["document"]["objects"]["qa-picture"]
     assert image.get("shadow") is False or "qa-picture" in projected.get("shadowlessImages",[])
     assert projected["assets"]==board["assets"]
-    p.locator("#undo").click();open_object_menu(p);expect(shadow).to_be_checked()
-    p.locator("#redo").click();open_object_menu(p);expect(shadow).not_to_be_checked()
+    for key,record in edited.items():
+        assert projected["document"]["objects"][key]==record,key
+    history_action(p,"undo");open_object_menu(p);expect(shadow).to_be_checked()
+    history_action(p,"redo");open_object_menu(p);expect(shadow).not_to_be_checked()
     expect(lock).to_be_checked();lock.click();assert state("qa-picture")["lockAspect"] is False
     distorted=export(p)
     distorted["document"]["objects"]["qa-picture"]["height"]+=42
@@ -323,19 +349,21 @@ def migrated(p,shots):
     p.keyboard.press("Escape")
     img=state("qa-picture");asset=board["document"]["assets"][img["assetId"]]
     assert abs(img["width"]/img["height"]-asset["pixelWidth"]/asset["pixelHeight"])<.022
-    saved=export(p,disk=True);load(p,saved);choose(p,"qa-picture")
+    saved=export(p);load(p,saved);choose(p,"qa-picture")
     open_object_menu(p);expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
     p.keyboard.press("Escape");p.keyboard.press("Escape")
     for id,group,marker in [("flow-first","端点与折点","端点"),("flow-submit","节点文字","节点文字"),("closed-path","路径样式","填充")]:
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
     choose(p,"mind-booking")
-    expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
+    p.locator("#toggle-mind-properties").click()
+    expect(options).to_contain_text("整图布局")
+    expect(options).to_contain_text("整图大小")
     expect(p.locator("#mind-tools").get_by_role("button",name="图层顺序")).to_have_count(0)
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
     choose(p,"qa-label");open_group("完整文字属性");react_control(options.locator(".font-picker summary"))
     choose(p,"flow-submit");open_group("节点文字")
-    label=options.get_by_role("textbox",name="节点文字");remove=options.get_by_role("button",name="删除节点")
-    for control in [options,label,remove]:
+    label=options.get_by_role("textbox",name="节点文字")
+    for control in [options,label]:
         react_control(control)
     original=state("flow-submit");label.focus();label.press("Control+a")
     native_field=label.element_handle()
@@ -348,14 +376,19 @@ def migrated(p,shots):
     assert state("flow-submit")["label"]=="审批通过"
     label.press("Control+z");assert state("flow-submit")==original
     label.press("Control+Shift+z");assert state("flow-submit")["label"]=="审批通过"
+    remove=open_object_menu(p).get_by_role("menuitem", name="删除节点", exact=True)
+    react_control(remove)
     remove.click();assert "flow-submit" not in export(p)["document"]["objects"]
-    p.locator("#undo").click();assert state("flow-submit")["label"]=="审批通过"
-    choose(p,"flow-first");open_group("端点与折点")
+    history_action(p,"undo");assert state("flow-submit")["label"]=="审批通过"
+    choose(p,"flow-first")
+    react_control(open_object_menu(p).get_by_role("menuitem", name="删除连线", exact=True))
+    p.keyboard.press("Escape")
+    open_group("端点与折点")
     before=state("flow-first")
     end=options.locator(".endpoint-rows").last
     rebind=end.get_by_role("button",name="重绑");detach=end.get_by_role("button",name="解绑")
     expect(options.get_by_role("button",name="添加拐点")).to_be_hidden()
-    for control in [rebind,detach,options.get_by_role("button",name="删除连线")]:
+    for control in [rebind,detach]:
         react_control(control)
     target=state("flow-display");rebind.click()
     xy=p.evaluate("""async point=>{
@@ -365,22 +398,23 @@ def migrated(p,shots):
     }""",{"x":target["at"]["x"]+target["width"]/2,"y":target["at"]["y"]})
     p.mouse.click(*xy);ticks(p)
     rebound=state("flow-first");assert rebound["to"]=={"kind":"anchor","objectId":"flow-display","portId":"north"},rebound
-    p.locator("#undo").click();assert state("flow-first")==before
-    p.locator("#redo").click();assert state("flow-first")==rebound
+    history_action(p,"undo");assert state("flow-first")==before
+    history_action(p,"redo");assert state("flow-first")==rebound
     choose(p,"flow-first");open_group("端点与折点");detach.click()
     assert state("flow-first")["to"]["kind"]=="free"
-    p.locator("#undo").click();assert state("flow-first")==rebound
+    history_action(p,"undo");assert state("flow-first")==rebound
     print("Verified React-rendered node label, delete and endpoint actions, Chinese composition, rebind and undo/redo.",flush=True)
     # Multi-select via the layer list and check that group-level tools replace the single-object palette.
     choose(p,"flow-submit");p.locator("#toggle-layers").click()
     p.locator('#layers [data-id="flow-review"]').click(modifiers=["Shift"])
-    p.locator("#close-layers").click();ticks(p);open_group("共同外观")
+    p.locator("#close-layers").click();ticks(p);open_group("外观")
     expect(options.locator('[name="deltaX"]')).to_have_count(0)
     ids=["flow-submit","flow-review"]
+    assert set(canvas_status(p)["selection"]["ids"])==set(ids)
     before=[state(k) for k in ids]
-    options.locator('[name="lineWidth"]').fill("12")
+    custom_field("strokeWidth").fill("12")
     assert all(state(k)["strokeWidth"]==12 for k in ids)
-    p.locator("#undo").click();assert [state(k) for k in ids]==before
+    history_action(p,"undo");assert [state(k) for k in ids]==before
     align=open_object_menu(p).get_by_role("menuitem",name="对齐与分布")
     align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
     expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_have_count(0)
@@ -403,10 +437,11 @@ def remounted(browser):
     """Use the lifecycle suite's real StrictMode entry so both editors live in the same tab."""
     root=Path(__file__).resolve().parents[1]
     fixture=runpy.run_path(str(root/"scripts/check-viewport-lifecycle-browser.py"))
-    ready=fixture["RECOVERY"]["ready"]
+    def ready(p):
+        expect(p.locator("#canvas")).to_be_visible()
+        status=canvas_status(p)
+        assert status["ok"] and status["board"]["objectCount"],status
     origin=fixture["ORIGIN"]
-    def read(p,id):
-        return fixture["RECOVERY"]["canvas_tool"](p,ids=[id],detail="full")["objects"][0]["object"]
     with fixture["strict_workspace"](browser, {"width":1180,"height":780}) as (ctx,_):
         p=ctx.new_page();p.set_default_timeout(5000);p.on("dialog",lambda d:d.accept());errors=[]
         p.on("pageerror",lambda x:errors.append(str(x)))
@@ -420,16 +455,16 @@ def remounted(browser):
         expect(field).to_have_value("重挂后保留的输入")
         assert not old_input.evaluate("e=>e.isConnected") and not old_button.evaluate("e=>e.isConnected")
         expect(field).to_be_focused();field.press("Control+Enter")
-        assert read(p,"mind-heading")["text"]=="重挂后保留的输入"
+        assert live_object(p,"mind-heading")["text"]=="重挂后保留的输入"
         load(p,json.loads((root/"docs/fixtures/M5S-Cubic-Paths.mgcanvas").read_bytes()));choose(p,"qa-label")
-        before=read(p,"qa-label")
+        before=live_object(p,"qa-label")
         old_button.evaluate("e=>e.click()")
-        assert read(p,"qa-label")==before
+        assert live_object(p,"qa-label")==before
         size=16 if before["fontSize"]!=16 else 24
         new_button=bar.get_by_role("button",name=f"{size} 像素",exact=True)
         react_control(new_button);new_button.click()
-        assert read(p,"qa-label")["fontSize"]==size
-        p.locator("#undo").click();assert read(p,"qa-label")==before
+        assert live_object(p,"qa-label")["fontSize"]==size
+        history_action(p,"undo");assert live_object(p,"qa-label")==before
         p.evaluate("unmountEditor()");assert not errors,errors
         print("Verified same-tab StrictMode remount, draft recovery, expired controls and one-step undo on the new board.",flush=True)
 

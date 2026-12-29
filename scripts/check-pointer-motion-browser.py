@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import professional_context, set_workspace_theme
+from workspace_browser_controls import canvas_status, professional_context, set_workspace_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,14 +85,18 @@ class Board:
           });
         }""")
         page.goto(preview.resolve().as_uri())
-        expect(page.locator("#layers .layer").first).to_be_attached()
         expect(page.locator("#status")).to_have_attribute("data-workspace","ready")
+
+    def check_count(self, expected):
+        actual=canvas_status(self.page)["board"]["objectCount"]
+        assert actual == expected, (expected, actual)
 
     def load(self, data):
         page=self.page
         page.locator("#project-picker").set_input_files(dict(name="交互验收.mgcanvas",mimeType="application/json",
                                                              buffer=json.dumps(data,ensure_ascii=False).encode()))
         expect(page.locator("#status")).to_contain_text("项目已打开")
+        self.check_count(len(data["document"]["order"]))
         page.locator("#fit").click()
         self.frame()
 
@@ -104,7 +108,7 @@ class Board:
           return [b.left+(a*x+e)*b.width/c.width,b.top+(d*y+f)*b.height/c.height];}""",[x,y])
 
     def selection(self):
-        return self.page.locator('#layers .layer[aria-pressed="true"]').evaluate_all("ns=>ns.map(n=>n.dataset.id)")
+        return canvas_status(self.page)["selection"]["ids"]
 
     def click(self,x,y):
         self.page.mouse.click(*self.at(x,y))
@@ -191,9 +195,9 @@ def record_motion(board, output):
         cdp.send("Page.startScreencast",dict(format="png",maxWidth=1024,maxHeight=720,everyNthFrame=1))
     board.click(-205,-32)
     page.wait_for_timeout(440)
-    before=page.locator("#layers .layer").count()
+    before=len(rows)
     page.keyboard.press("Tab")
-    expect(page.locator("#layers .layer")).to_have_count(before+2)
+    board.check_count(before+2)
     page.wait_for_timeout(520)
     assert page.evaluate("labels.some(p=>p.text==='流程步骤'&&p.alpha>0&&p.alpha<1)")
     page.locator("#canvas").focus();page.keyboard.press("Control+a")
@@ -206,7 +210,7 @@ def record_motion(board, output):
     assert page.evaluate("['收集需求','交付','评审'].some(s=>new Set(labels.filter(p=>p.text===s).map(p=>Math.round(p.x)+','+Math.round(p.y))).size>2)")
     page.evaluate("labels.length=0")
     page.keyboard.press("Delete")
-    expect(page.locator("#layers .layer")).to_have_count(0)
+    board.check_count(0)
     page.wait_for_timeout(350)
     assert page.evaluate("labels.some(p=>p.alpha>0&&p.alpha<1)")
     if output:
@@ -222,12 +226,12 @@ def record_motion(board, output):
         with Image.open(output) as recording:assert recording.n_frames>=10
         print(f"Saved {len(frames)} presented browser frames to {output}.")
     page.keyboard.press("Control+z")
-    expect(page.locator("#layers .layer")).to_have_count(before+2)
+    board.check_count(before+2)
     page.wait_for_timeout(40)
     page.keyboard.press("Control+y")
-    expect(page.locator("#layers .layer")).to_have_count(0)
+    board.check_count(0)
     page.wait_for_timeout(40);page.keyboard.press("Control+z")
-    expect(page.locator("#layers .layer")).to_have_count(before+2)
+    board.check_count(before+2)
     page.wait_for_timeout(350)
     n=page.evaluate("paintTimes.length");page.wait_for_timeout(250);assert page.evaluate("paintTimes.length")==n
     print("Recorded Tab insertion, connection-based arrangement and group removal. Undo restored the board and animation scheduling stopped.")
@@ -239,7 +243,14 @@ def benchmark(board,count=512):
     rows=[shape(f"n{i}",(i%columns)*270,(i//columns)*180,"节点") for i in range(count)]
     page.emulate_media(reduced_motion="no-preference")
     board.load(project(rows))
-    while page.locator("#zoom-read").inner_text()!="5%":page.locator("#zoom-out").click()
+    zoom_out = page.locator("#zoom-out")
+    for _ in range(32):
+        if zoom_out.is_disabled():
+            break
+        zoom_out.click()
+        board.frame()
+    expect(zoom_out).to_be_disabled()
+    expect(page.locator("#zoom-read")).to_have_text("5%")
     page.locator("#canvas").focus();page.keyboard.press("Control+a");board.frame()
     for key, name in [("Delete","remove"),("Control+z","add")]:
         page.evaluate("paintTimes.length=costs.length=0")
@@ -250,8 +261,7 @@ def benchmark(board,count=512):
             assert len(stamps) >= 2, (name, stamps)
         else:
             assert len(stamps) == 1, (name, stamps)
-        actual = page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board.objectCount""")
-        assert actual == (0 if name == "remove" else count), (name, actual)
+        board.check_count(0 if name == "remove" else count)
         intervals=[b-a for a,b in zip(stamps,stamps[1:])]
         cadence=f"frame interval median {statistics.median(intervals):.1f} ms" if intervals else "single paint"
         print(f"5% / {len(rows)} {name}: {len(costs)} paints, CPU median {statistics.median(costs):.1f} ms, "

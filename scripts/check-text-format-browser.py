@@ -5,21 +5,19 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import (
+    export_action, history_action, live_object, load_demo, open_mind_layout, open_object_menu,
+    professional_context, set_workspace_theme,
+)
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 BRANCHES = ["预约管理", "门禁控制", "黄色分支", "绿色分支", "蓝色分支", "紫色分支"]
 
 
-def export_board(page, preserve_focus=False):
+def export_board(page):
     with page.expect_download() as event:
-        button=page.locator("#project-export")
-        if preserve_focus:
-            button.evaluate("el=>el.click()")
-        else:
-            open_header_disclosure(page, "file-history")
-            button.click()
+        export_action(page, "project-export").click()
     return project_payload(Path(event.value.path()).read_bytes())
 
 
@@ -27,8 +25,8 @@ def load(page, data, layer):
     page.locator("#project-picker").set_input_files({
         "name": "text-review.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(data).encode()
     })
-    expect(page.locator(f'#layers [data-id="{layer}"]')).to_be_attached()
     expect(page.locator("#status")).to_contain_text("项目已打开")
+    assert live_object(page,layer)["id"]==layer
     page.locator("#fit").click()
 
 
@@ -44,14 +42,34 @@ def ticks(page):
     page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
 
 
+def font_menu(page):
+    trigger=page.locator("#text-format-bar .format-strip").get_by_role("button",name="选择字体",exact=True)
+    if trigger.get_attribute("aria-expanded")!="true":trigger.click()
+
+
 def group(page,label):
-    trigger=page.locator("#text-format-bar .format-strip").get_by_role("button",name=label,exact=True)
-    if not trigger.is_visible():open_object_section(page,label)
-    elif trigger.get_attribute("aria-expanded")!="true":trigger.click()
+    panel=properties(page)
+    tab=panel.get_by_role("button",name=label,exact=True)
+    if tab.is_visible() and tab.get_attribute("aria-pressed")!="true":tab.click()
+    custom={"外观":"node-paint","连线样式":"line","路径样式":"stroke","笔迹样式":"ink"}.get(label)
+    if custom:
+        detail=panel.locator(f'[data-custom="{custom}"]')
+        if detail.get_attribute("open") is None:detail.locator("summary").click()
+    return panel
+
+
+def properties(page):
+    panel=page.locator("#mind-quick-panel")
+    if not panel.is_visible():page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
+    return panel
 
 
 def full_text(page):
-    group(page,"完整文字属性")
+    panel=properties(page)
+    for key in ("text-type", "text-paper"):
+        detail=panel.locator(f'[data-custom="{key}"]')
+        if detail.get_attribute("open") is None:detail.locator("summary").click()
 
 
 def contrast(fg, bg):
@@ -109,7 +127,8 @@ def compare_theme(page, output):
             assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
         surfaces={paints[label]["surface"] for label in BRANCHES}
         background_colors=page.locator("#canvas").evaluate("""canvas=>{
-            const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
+            // At fit zoom the spacing between background dots can exceed 24 pixels.
+            const pixels=canvas.getContext('2d').getImageData(0,0,96,96).data;
             const colors=new Set();
             for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
             return colors.size;
@@ -147,7 +166,7 @@ def flow_outline_editing(page):
 
 def text_panel(page,board,output):
     select(page,"digits")
-    form=page.locator("#inspector form.text-properties")
+    form=page.locator("#mind-quick-panel form.text-properties")
     field=lambda name: form.locator(f'[name="{name}"]')
     radio=lambda name,value: form.locator(f'[name="{name}"][value="{value}"]')
     expect(form.get_by_role("button",name="应用文字属性")).to_have_count(0)
@@ -155,13 +174,13 @@ def text_panel(page,board,output):
         set_workspace_theme(page, theme)
         full_text(page)
         expect(field("textHeight")).to_have_count(0)
-        expect(field("textBackground")).to_be_disabled()
+        expect(field("textBackground")).to_have_value("transparent")
         radio("textHeightMode","fit").focus()
         page.keyboard.press("ArrowRight")
         expect(radio("textHeightMode","fixed")).to_be_checked()
         assert radio("textHeightMode","fixed").evaluate("n=>getComputedStyle(n.nextElementSibling).outlineStyle==='solid'")
         if output:
-            page.locator("#inspector").screenshot(path=output/("panel-"+theme+".png"))
+            page.locator("#mind-quick-panel").screenshot(path=output/("panel-"+theme+".png"))
         page.keyboard.press("Control+z")
         expect(radio("textHeightMode","fit")).to_be_checked()
     full_text(page)
@@ -172,10 +191,9 @@ def text_panel(page,board,output):
     radio("textWeight","700").check()
     field("textItalic").check()
     radio("textAlign","center").check()
-    radio("textBackgroundMode","solid").check()
     field("textBackground").fill("#14253a")
     expect(field("textInk")).to_have_value("#eef3fc")
-    before_size=export_board(page,preserve_focus=True)["document"]["objects"]["digits"]
+    before_size=live_object(page,"digits")
     field("textSize").fill("")
     field("textSize").press_sequentially("26")
     expect(field("textSize")).to_be_focused()
@@ -184,29 +202,43 @@ def text_panel(page,board,output):
     styled=export_board(page)
     item=styled["document"]["objects"]["digits"]
     assert (item["fontFamily"],item["fontSize"],item["fontWeight"],item["italic"],item["align"],item["background"])==("georgia",26,700,True,"center","#14253a")
-    page.locator("#undo").click()
+    history_action(page,"undo")
     assert export_board(page)["document"]["objects"]["digits"]==before_size
-    page.locator("#redo").click()
+    history_action(page,"redo")
     assert export_board(page)["document"]["objects"]["digits"]==item
     load(page,styled,"digits")
     select(page,"digits")
     full_text(page)
     expect(radio("textWeight","700")).to_be_checked()
     field("textInk").fill("#314159")
-    expect(radio("textInkMode","custom")).to_be_checked()
+    auto=form.locator(".text-ink-row button[title='自动字色']")
+    expect(auto).to_have_attribute("aria-pressed","false")
     expect(form.get_by_role("button",name="取消")).to_have_count(0)
     field("textInk").press("Control+z")
-    expect(radio("textInkMode","auto")).to_be_checked()
+    expect(auto).to_have_attribute("aria-pressed","true")
     return item
 
 
 def toolbar(page,original,output):
     bar=page.locator("#text-format-bar")
     control=lambda key: bar.locator(f'.format-strip [data-format="{key}"]')
-    expect(bar).to_be_visible()
-    expect(control("strike")).to_be_hidden()
+    # Alt+F10 commits standalone text before focusing the rebuilt property controls.
+    page.locator("#close-mind-properties").click()
     page.locator("#canvas").press("F2")
     edit=page.locator("textarea.inline-text")
+    edit.fill("属性面板接管焦点")
+    edit.press("Alt+F10")
+    expect(edit).to_have_count(0)
+    expect(page.locator("#mind-quick-panel .font-picker summary")).to_be_focused()
+    assert live_object(page,"digits")["text"]=="属性面板接管焦点"
+    page.keyboard.press("Escape")
+    expect(page.locator("#toggle-mind-properties")).to_be_focused()
+    history_action(page,"undo")
+    assert live_object(page,"digits")==original
+    expect(bar).to_be_visible()
+    expect(bar).to_have_attribute("data-layout","text")
+    expect(control("strike")).to_be_hidden()
+    page.locator("#canvas").press("F2")
     text="文字 Ag 0123456789\n第二行中文 Mixed 09"
     edit.fill(text)
     edit.evaluate("n=>n.setSelectionRange(2,7,'backward')")
@@ -223,8 +255,6 @@ def toolbar(page,original,output):
     expect(edit).to_be_visible()
     edit.dispatch_event("compositionend")
     page.wait_for_timeout(60)
-    edit.press("Alt+F10")
-    expect(bar.get_by_role("button",name="选择字体")).to_be_focused()
     size=bar.get_by_role("spinbutton",name="自定义字号");size.fill("32");size.press("Enter")
     expect(edit).to_be_focused()
     assert edit.evaluate("n=>[n.selectionStart,n.selectionEnd]")==[2,7]
@@ -232,7 +262,7 @@ def toolbar(page,original,output):
     expect(edit).to_have_count(0)
     committed=export_board(page)["document"]["objects"]["digits"]
     assert committed["text"]==text and committed["fontSize"]==32
-    page.locator("#undo").click()
+    history_action(page,"undo")
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
     page.locator("#canvas").press("F2")
@@ -242,7 +272,7 @@ def toolbar(page,original,output):
     select(page,"digits")
     page.locator("#canvas").press("F2")
     edit.fill(text)
-    group(page,"选择字体")
+    font_menu(page)
     bar.get_by_role("button",name="思源宋体",exact=True).click()
     bar.get_by_role("button",name="文字背景 · 透明",exact=True).click()
     bar.get_by_role("button",name="居右",exact=True).click()
@@ -254,21 +284,27 @@ def toolbar(page,original,output):
     fonts=page.evaluate("Object.entries(window.paints).filter(([s,p])=>s&&p.font.includes('Source Han Serif')).map(([s,p])=>p.font)")
     assert fonts and all(f.startswith(("italic bold ","italic 700 ")) for f in fonts),fonts
     assert page.evaluate("window.measured.some(f=>f===Object.values(window.paints).find(row=>row.font.includes('Source Han Serif'))?.font)")
-    page.locator("#undo").click()
+    history_action(page,"undo")
     assert export_board(page)["document"]["objects"]["digits"]==original
-    page.locator("#redo").click()
+    history_action(page,"redo")
     select(page,"digits")
     control("bold").click()
     assert export_board(page)["document"]["objects"]["digits"].get("fontWeight",500)==500
     page.locator("#fit").click();ticks(page)
     at=bar.bounding_box()
+    initial=live_object(page,"digits")["at"]
     page.locator("#canvas").focus();page.keyboard.press("Shift+ArrowRight");ticks(page)
     moved=bar.bounding_box()
-    # A wide flat toolbar can be clamped horizontally on both frames.
-    assert abs(moved["y"]-at["y"])<1 and moved["x"]>=at["x"]
+    # The workbench pins this toolbar to the top while the selected text moves.
+    target=live_object(page,"digits")["at"]
+    assert target["x"]>initial["x"] and target["y"]==initial["y"]
+    assert moved==at,(at,moved)
+    zoom=page.locator("#zoom-read")
+    before=int(zoom.inner_text().rstrip("%"))
     page.locator("#zoom-in").click();ticks(page)
     zoomed=bar.bounding_box()
-    assert zoomed["width"]==moved["width"] and abs(zoomed["y"]-moved["y"])>1
+    assert int(zoom.inner_text().rstrip("%"))>before and zoomed==moved,(moved,zoomed)
+    expect(bar).to_have_attribute("data-layout","text")
     for width,height in [(375,680),(320,480)]:
         page.set_viewport_size({"width":width,"height":height})
         page.locator("#fit").click()
@@ -277,11 +313,11 @@ def toolbar(page,original,output):
         assert strip.evaluate("s=>s.scrollWidth>s.clientWidth")
         expect(bar.locator(".format-scroll").last).to_be_visible()
         for menu,option in (("选择字体","思源宋体"),(None,"居中"),(None,"文字背景 · 透明")):
-            if menu:group(page,menu)
+            if menu:font_menu(page)
             item=bar.get_by_role("button",name=option,exact=True);item.scroll_into_view_if_needed();bounds=item.bounding_box()
             assert 0<=bounds["x"] and bounds["x"]+bounds["width"]<=width+1 and 0<=bounds["y"] and bounds["y"]+bounds["height"]<=height+1,(option,bounds)
             item.click()
-            if menu:group(page,menu)
+            if menu:font_menu(page)
             expect(item).to_have_attribute("aria-pressed","true")
             if menu:page.keyboard.press("Escape")
         size=bar.get_by_role("spinbutton",name="自定义字号");size.fill("24");size.press("Enter")
@@ -303,7 +339,7 @@ def other_panels(page):
                 shell=open_object_menu(page)
                 field=shell.get_by_role("menuitemcheckbox",name="锁定比例")
             else:
-                shell=page.locator("#inspector")
+                shell=page.locator("#mind-quick-panel")
                 field=shell.locator(f'[name="{name}"]').first
             field.scroll_into_view_if_needed();expect(field).to_be_visible()
             assert shell.evaluate("n=>n.scrollWidth<=n.clientWidth+1"),(key,theme)
@@ -312,9 +348,9 @@ def other_panels(page):
                 page.keyboard.press("Escape")
         page.locator("#canvas").focus()
         page.keyboard.press("Control+a")
-        expect(page.locator('#inspector [name="deltaX"]')).to_have_count(0)
+        expect(page.locator('#mind-quick-panel [name="deltaX"]')).to_have_count(0)
         group(page,"字体")
-        picker=page.locator("#inspector .font-picker")
+        picker=page.locator("#mind-quick-panel .font-picker")
         picker.locator("summary").click()
         picker.get_by_role("radio",name="黑体").check()
         expect(picker.locator("select")).to_have_value("simhei")
@@ -332,9 +368,10 @@ def shape_palette(page,project,output):
     load(page,project,"front")
     select(page,"front")
     bar=page.locator("#text-format-bar")
-    expect(bar).to_be_hidden()
-    fields=open_object_section(page,"外观")
-    clear=fields.get_by_role("button",name="无填充",exact=True)
+    expect(bar).to_be_visible()
+    expect(bar).to_have_attribute("data-layout","object")
+    fields=group(page,"外观")
+    clear=fields.get_by_role("button",name="填充 · 无填充",exact=True)
     clear.click()
     expect(clear).to_have_attribute("aria-pressed","true")
     assert export_board(page)["document"]["objects"]["front"]==dict(shape,fill="transparent")
@@ -346,11 +383,11 @@ def shape_palette(page,project,output):
         surface="#121214" if theme=="dark" else "#fff1cb"
         assert sample==list(bytes.fromhex(surface[1:])),(theme,sample)
         assert contrast(page.evaluate("window.paints['流程步骤'].ink"),surface)>=4.5
-        expect(bar).to_be_hidden()
+        expect(bar).to_have_attribute("data-layout","object")
         if output:page.screenshot(path=output/("shape-"+theme+".png"))
-    page.locator("#undo").click()
+    history_action(page,"undo")
     assert export_board(page)["document"]["objects"]["front"]==shape
-    page.locator("#redo").click()
+    history_action(page,"redo")
     canvas_el=page.locator("#canvas")
     canvas_el.click(position={"x":12,"y":140})
     ticks(page)
@@ -359,12 +396,12 @@ def shape_palette(page,project,output):
     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+30,y+20,steps=5);page.mouse.up()
     moved=export_board(page)["document"]["objects"]
     assert moved["front"]["at"]!=shape["at"] and moved["under"]==under and moved[edge["id"]]==edge
-    open_object_section(page,"外观")
-    blue=fields.get_by_role("button",name="浅蓝",exact=True)
+    group(page,"外观")
+    blue=fields.get_by_role("button",name="填充 · 浅蓝",exact=True)
     blue.click()
     result=export_board(page)
     assert result["document"]["objects"]["front"]["fill"]=="#dbeafe"
-    red=fields.get_by_role("button",name="边框红色",exact=True)
+    red=fields.get_by_role("button",name="描边 · 红色",exact=True)
     group(page,"外观");red.click()
     def appearance():
         item=export_board(page)["document"]["objects"]["front"]
@@ -372,9 +409,9 @@ def shape_palette(page,project,output):
     assert appearance()==("#dbeafe","#bd4054")
     group(page,"外观");clear.click()
     assert appearance()==("transparent","#bd4054")
-    page.locator("#undo").click()
+    history_action(page,"undo")
     assert appearance()==("#dbeafe","#bd4054")
-    page.locator("#redo").click()
+    history_action(page,"redo")
     assert appearance()==("transparent","#bd4054")
     # Sample the deselected border on the straight top edge, away from the label and ports.
     def sample(x,y):
@@ -392,6 +429,18 @@ def shape_palette(page,project,output):
         expect(clear).to_have_attribute("aria-pressed","true")
         group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     group(page,"外观");blue.click()
+    # Choosing a fill now opts in to preserving it in dark mode. Exercise both policies.
+    keep=fields.locator('[name="keepNodeFill"]')
+    expect(keep).to_be_checked()
+    assert live_object(page,"front")["nodeStyle"]["keepFill"]
+    set_workspace_theme(page,"dark")
+    deselect()
+    rect=page.evaluate("shapeBox")
+    assert sample(rect["x"]+rect["w"]*.3,rect["y"]+rect["h"]*.25)==[219,234,254]
+    select(page,"front")
+    group(page,"外观")
+    keep.uncheck()
+    expect(keep).not_to_be_checked()
     filled_board=export_board(page)
     for theme in ("dark","light"):
         set_workspace_theme(page,theme);deselect()
@@ -416,14 +465,13 @@ def shape_palette(page,project,output):
     group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     assert export_board(page)["document"]["objects"]==saved["document"]["objects"]
     # Also retain the actual chosen pigment when it almost matches the underlying shape.
-    pale=fields.get_by_role("textbox",name="描边颜色",exact=True)
+    pale=fields.get_by_role("textbox",name="描边",exact=True)
     group(page,"外观");pale.fill("#fff1cc");pale.press("Enter");deselect()
     rect=page.evaluate("shapeBox")
     assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[255,241,204]
     select(page,"under")
     group(page,"外观");clear.click()
-    custom=fields.get_by_role("textbox",name="描边颜色",exact=True)
-    group(page,"外观");custom.fill("#229966");custom.press("Enter")
+    group(page,"外观");pale.fill("#229966");pale.press("Enter")
     ordinary=export_board(page)["document"]["objects"]["under"]
     assert (ordinary["fill"],ordinary["stroke"])==("transparent","#229966")
 
@@ -433,20 +481,20 @@ def live_field_recovery(page):
     load(page,colors,"route")
     select(page,"route")
     group(page,"连线样式")
-    picker=page.locator('#inspector [name="connectorStrokePicker"]')
+    picker=page.locator('#mind-quick-panel [name="connectorStrokePicker"]')
     expect(picker).to_have_value("#663399")
     picker.evaluate("""el=>{
         for(const color of ['#225566','#663399']){el.value=color;el.dispatchEvent(new Event('input',{bubbles:true}));}
         el.dispatchEvent(new Event('change',{bubbles:true}));
     }""")
     assert export_board(page)["document"]["objects"]["route"]["stroke"]=="rebeccapurple"
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator('#desktop-history [data-workbench-command="undo"]')).to_be_disabled()
     project=json.loads((FIXTURES/"M5S-Cubic-Paths.mgcanvas").read_text(encoding="utf8"))
     load(page,project,"flow-submit")
     select(page,"flow-submit")
     name="flow-submit"
-    field=page.locator('#inspector [name="radius"]')
-    size=lambda:export_board(page,preserve_focus=True)["document"]["objects"][name]["cornerRadius"]
+    field=page.locator('#mind-quick-panel [name="radius"]')
+    size=lambda:live_object(page,name)["cornerRadius"]
     initial=project["document"]["objects"][name]["cornerRadius"]
     group(page,"外观");field.fill("")
     assert size()==initial
@@ -468,10 +516,10 @@ def live_field_recovery(page):
     cdp=page.context.new_cdp_session(page)
     original=project["document"]["objects"][name]["label"]
     cdp.send("Input.imeSetComposition",{"text":"审","selectionStart":1,"selectionEnd":1})
-    assert export_board(page,preserve_focus=True)["document"]["objects"][name]["label"]==original
+    assert live_object(page,name)["label"]==original
     cdp.send("Input.insertText",{"text":"审核会议"})
     expect(label).to_have_value("审核会议")
-    assert export_board(page,preserve_focus=True)["document"]["objects"][name]["label"]=="审核会议"
+    assert live_object(page,name)["label"]=="审核会议"
     expect(label).to_be_focused()
     expect(page.locator("#status")).to_have_attribute("data-workspace","saved",timeout=10000)
     page.reload()
@@ -480,7 +528,7 @@ def live_field_recovery(page):
     expect(label).to_have_value("审核会议")
     select(page,"mind-booking")
     slider=page.get_by_role("slider",name="整图大小滑块")
-    open_mind_section(page,"整图布局");slider.scroll_into_view_if_needed()
+    open_mind_layout(properties(page));slider.scroll_into_view_if_needed()
     box=slider.bounding_box()
     value=page.locator('#mind-quick-panel [name="mindScale"]')
     initial=int(value.input_value())
@@ -492,9 +540,9 @@ def live_field_recovery(page):
     assert adjusted!=initial
     page.mouse.up()
     adjusted_board=export_board(page)
-    page.locator("#undo").click()
+    history_action(page,"undo")
     expect(value).to_have_value(str(initial))
-    page.locator("#redo").click()
+    history_action(page,"redo")
     expect(value).to_have_value(str(adjusted))
     load(page,adjusted_board,"mind-booking")
     select(page,"mind-booking")
@@ -531,7 +579,7 @@ def main():
     args=parser.parse_args()
     if args.screenshots: args.screenshots.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw,pw.chromium.launch(channel=args.channel) as browser:
-        page=browser.new_page(viewport={"width":1280,"height":820},device_scale_factor=1)
+        page=professional_context(browser,viewport={"width":1280,"height":820},device_scale_factor=1).new_page()
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.on("dialog",lambda dialog:dialog.accept())
@@ -572,7 +620,8 @@ def main():
           }
         }""".replace("__SURFACE_LABELS__",json.dumps([*BRANCHES,"提交预约"])))
         page.goto(args.preview.resolve().as_uri())
-        expect(page.locator("#layers .layer").first).to_be_attached()
+        expect(page.locator("#status")).to_have_attribute("data-workspace","ready")
+        load_demo(page)
         board=compare_theme(page,args.screenshots)
         flow_outline_editing(page)
         original=text_panel(page,board,args.screenshots)

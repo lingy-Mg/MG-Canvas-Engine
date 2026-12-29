@@ -1,6 +1,8 @@
 """Open shared workspace controls before using their actions."""
 
+from pathlib import Path
 import re
+import subprocess
 
 
 def professional_context(browser, **options):
@@ -9,6 +11,47 @@ def professional_context(browser, **options):
     context = browser.new_context(**options)
     context.add_init_script("if (top === window && ['file:', 'http:', 'https:'].includes(location.protocol)) localStorage.setItem('mg-canvas:workspace-mode', 'pro')")
     return context
+
+
+def load_demo(page):
+    """Open the HTTP editor's example explicitly in an offline workspace."""
+    from playwright.sync_api import expect
+    demo = subprocess.check_output([
+        "node", "--input-type=module", "-e", "import {demo} from './app/demo.ts';"
+        "console.log(JSON.stringify({format:'mg-canvas.project',version:1,document:demo,assets:{}}))"
+    ], cwd=Path(__file__).resolve().parents[1])
+    page.locator("#project-picker").set_input_files({
+        "name": "demo.mgcanvas", "mimeType": "application/json", "buffer": demo,
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+
+
+def canvas_status(page):
+    """Read the current board even when the layers panel is collapsed or paginated."""
+    page.wait_for_function("() => !!window.mgCanvasTools")
+    return page.evaluate("""async () =>
+        (await mgCanvasTools.callTool("canvas_read", {detail: "status"})).structuredContent""")
+
+
+def live_objects(page, ids):
+    """Read committed objects without dismissing a preview or ending IME composition."""
+    objects = {}
+    # Full reads return at most ten records per request.
+    for start in range(0, len(ids), 10):
+        batch = ids[start:start+10]
+        result = page.evaluate("""async ids =>
+            (await mgCanvasTools.callTool("canvas_read", {ids, detail: "full"})).structuredContent""", batch)
+        assert result["ok"], result
+        rows = result["objects"]
+        assert len(rows) == len(batch) and {row["id"] for row in rows} == set(batch), rows
+        for row in rows:
+            assert row["object"]["id"] == row["id"], row
+            objects[row["id"]] = row["object"]
+    return objects
+
+
+def live_object(page, key):
+    return live_objects(page, [key])[key]
 
 
 def export_action(page, command):

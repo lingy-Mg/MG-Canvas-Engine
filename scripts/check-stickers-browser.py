@@ -69,7 +69,7 @@ def check_stamps(page):
     toolbox.click()
     menu = page.locator("#table-options")
     expect(menu).to_be_in_viewport(ratio=1)
-    expect(menu.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "贴画"])
+    expect(menu.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "夯和拉", "贴画"])
     expect(toolbox).to_have_attribute("aria-expanded", "true")
     toolbox.click()
     expect(menu).to_be_hidden()
@@ -406,9 +406,12 @@ def verify(browser):
         page.locator("#toggle-creation").click()
         page.locator("#tool-table").press("Enter")
         expect(page.locator("#place-table")).to_be_focused()
+        for key, target in (("ArrowRight", "tool-gantt"), ("ArrowRight", "tool-calendar"),
+                            ("ArrowDown", "tool-todo"), ("ArrowRight", "tool-calculator"),
+                            ("ArrowRight", "tool-timer"), ("ArrowRight", "tool-tier")):
+            page.keyboard.press(key)
+            expect(page.locator("#" + target)).to_be_focused()
         page.keyboard.press("ArrowRight")
-        page.keyboard.press("ArrowRight")
-        page.keyboard.press("ArrowDown")
         expect(page.locator("#tool-stickers")).to_be_focused()
         expect(page.locator("#tool-stickers")).to_be_in_viewport(ratio=1)
         page.keyboard.press("Enter")
