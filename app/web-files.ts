@@ -6,17 +6,25 @@ import {tr} from "./i18n.ts";
 export type DroppedEntry={path:string;read:()=>Promise<File>;file?:File};
 type Handle=FileSystemFileHandle|FileSystemDirectoryHandle;
 export type WebDrop={files:File[];roots:FileSystemEntry[];link?:string;handles?:Promise<(Handle|null)[]>};
-export function droppedWebData(data:DataTransfer):WebDrop{
-  // Browser drag stores are unavailable after the drop handler yields.
-  const files=Array.from(data.files),items=Array.from(data.items).filter(i=>i.kind==="file");
+// Capture file references before the drop or paste event returns. Clipboard
+// text and rich HTML are separate payloads, never implicit website sources.
+export function transferredFiles(data:DataTransfer):WebDrop{
+  const files=Array.from(data.files??[]),items=Array.from(data.items??[]).filter(i=>i.kind==="file");
+  if(!files.length)for(const item of items){
+    const file=item.getAsFile();
+    if(file)files.push(file);
+  }
   const roots=items.flatMap(i=>i.webkitGetAsEntry?.()??[]);
   // Capture handles in this same event. Legacy directory readers can fail on
   // file:// even when Chrome supplies a readable handle for the dropped folder.
   const handles=roots.some(r=>r.isDirectory)&&items.every(i=>"getAsFileSystemHandle" in i)?
     Promise.all(items.map(i=>(i as DataTransferItem&{getAsFileSystemHandle():Promise<Handle|null>})
       .getAsFileSystemHandle().catch(()=>null))):undefined;
+  return {files,roots,handles};
+}
+export function droppedWebData(data:DataTransfer):WebDrop{
   const link=data.getData("text/uri-list").split(/\r?\n/).find(s=>s&&!s.startsWith("#"))||data.getData("text/plain");
-  return {files,roots,handles,link:webLink(link)};
+  return {...transferredFiles(data),link:webLink(link)};
 }
 async function entries(drop:WebDrop,append:boolean){
   const entries:DroppedEntry[]=[];

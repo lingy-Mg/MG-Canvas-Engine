@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import export_action, history_action, open_menu_group, professional_context
@@ -331,6 +332,54 @@ def verify(page):
     expect(status).to_contain_text("已添加 2 个文件")
     assert sorted(row["object"]["kind"] for row in state()["objects"] if row["id"] not in ids) == ["attachment", "image"]
     undo()
+    # A copied file, a rich text selection and an internal canvas fragment can
+    # all carry HTML. Only actual files enter the drag-and-drop import pipeline.
+    def transfer(files, via_paste):
+        if via_paste:
+            assert paste("文件名后备文字", html="<b>富文本</b>", files=[
+                {"name": name, "data": base64.b64encode(data.encode()).decode()} for name, data in files.items()
+            ])
+        else:
+            paths = []
+            for name, data in files.items():
+                path = Path(temp) / name
+                path.write_bytes(data.encode())
+                paths.append(str(path))
+            drop("文件名后备文字", paths)
+
+    with TemporaryDirectory() as temp:
+        notes = {"记录.md": "\ufeff# 标题\r\n[原件](记录.pdf)", "记录.pdf": "sample", "摘要.MARKDOWN": "第二份"}
+        html = "<h1>静态内容</h1><script>document.querySelector('h1').textContent='已运行'</script>"
+        heading = page.frame_locator("iframe.web-view").locator("h1")
+        for via_paste in (False, True):
+            transfer(notes, via_paste)
+            expect(status).to_contain_text("2 份 Markdown 文档 · 1 个关联文件")
+            cards = [row["object"] for row in state()["objects"] if row["id"] not in ids]
+            assert [card["label"] for card in cards] == ["# 标题\n[原件](记录.pdf)", "第二份"]
+            assert all(card["content"]["kind"] == "markdown" for card in cards)
+            assert cards[0]["content"]["media"][0]["path"] == "记录.pdf"
+            undo()
+            transfer({"单页.HTM": html}, via_paste)
+            expect(heading).to_have_text("静态内容" if via_paste else "已运行")
+            assert new_item()["web"] == {"kind": "html", "path": "单页.HTM"}
+            if via_paste:
+                toggle = page.locator(".web-bar button").last
+                expect(toggle).to_have_text("加载网页")
+                toggle.click()
+                expect(heading).to_have_text("已运行")
+                toggle.click()
+            undo()
+            transfer({"index.html": '<link rel="stylesheet" href="main.css">' + html,
+                      "main.css": "h1{color:rgb(11, 22, 33)}", "README.md": "说明"}, via_paste)
+            expect(heading).to_have_css("color", "rgb(11, 22, 33)")
+            site = new_item()["web"]
+            assert site["kind"] == "project" and site["entry"] == "index.html"
+            assert {f["path"] for f in site["files"]} == {"index.html", "main.css", "README.md"}
+            undo()
+            expect(page.locator("iframe.web-view")).to_have_count(0)
+            history_action(page, "redo")
+            expect(heading).to_have_text("静态内容" if via_paste else "已运行")
+            undo()
     client.detach()
     file_menu = page.locator("#desktop-file").bounding_box()
     page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)

@@ -1,5 +1,6 @@
 """Test direct insertion, project navigation, panel file edits and offline reopening."""
 from pathlib import Path
+import base64
 import json
 import re
 import runpy
@@ -347,16 +348,31 @@ def check_desktop(browser):
             content_type="text/html",headers={"Content-Security-Policy":csp}))
         desktop["install_windows_bridge"](ctx)
         page=ctx.new_page()
+        page.add_init_script(runpy.run_path(str(ROOT/"scripts/check-react-clipboard.py"))["HOOK"])
         page.set_default_timeout(6000)
         page.on("console",lambda msg:print(msg.text[:220]) if msg.type=="error" else None)
         try:
             page.goto(url)
             page.get_by_role("button", name="直接使用空白画板").click()
+            # The desktop host needs its one-shot receiver even for a static
+            # preview. Only the user's load action should run the page itself.
+            canvas=page.locator("#canvas")
+            canvas.focus()
+            html="<h1>粘贴预览</h1><script>document.querySelector('h1').textContent='脚本已运行'</script>"
+            assert page.evaluate("qaPaste",{"plain":"","files":[{"name":"桌面.html","data":base64.b64encode(html.encode()).decode()}]})
+            frame=page.frame_locator("iframe.web-view")
+            expect(frame.locator("h1")).to_have_text("粘贴预览")
+            toggle=page.locator(".web-bar button").last
+            expect(toggle).to_have_text("加载网页")
+            toggle.click()
+            expect(frame.locator("h1")).to_have_text("脚本已运行")
+            toggle.click()
+            canvas.press("Control+z")
+            expect(page.locator("iframe.web-view")).to_have_count(0)
             page.locator("#tool-interactions").click()
             page.locator(".mc-drawer-modes button").last.click()
             tile=page.locator('.mc-control-entry[data-family="Web 组件"]:visible, .mc-strip [data-component="web"]:visible')
             expect(tile).to_be_visible()
-            canvas=page.locator("#canvas")
             tile.drag_to(canvas)
             expect(page.locator(".web-bar button").last).to_have_text("设置内容")
             panel=page.locator(".web-properties:visible")
@@ -367,7 +383,6 @@ def check_desktop(browser):
             dialog.get_by_text("取消",exact=True).click()
             expect(page.locator(".web-bar button").last).to_have_text("设置内容")
             drag_files(page,canvas,[EXAMPLE])
-            frame=page.frame_locator("iframe.web-view")
             expect(frame.locator("h1")).to_have_text("去灯塔看海")
             expect(page.locator(".web-files:visible>div")).to_have_count(9)
             assert frame.locator("body").evaluate("()=>self.origin")== "null"

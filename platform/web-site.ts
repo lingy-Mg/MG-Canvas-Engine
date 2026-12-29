@@ -198,7 +198,9 @@ function guest(files:Record<string,string>,address:string,redirect:string,delay:
   }
 }
 
-export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,missing?:(path:string)=>void,token=""){
+// Without a live session token, show local markup and resources only. The
+// original bytes stay in the vault for an explicit "Load page" action.
+export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,missing?:(path:string)=>void,token?:string){
   const path=projectPath(address),page=path&&files.get(path);
   if(!path||!htmlPath(path)||!page)throw new Error("未找到网页文件 · "+(path||""));
   const doc=document.implementation.createHTMLDocument("");
@@ -206,12 +208,13 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
   const base=absolute(doc.querySelector("base[href]")?.getAttribute("href")??address,address);
   const redirect=doc.querySelector('meta[http-equiv="refresh" i]')?.getAttribute("content")?.match(/^\s*([\d.]+)\s*;\s*url\s*=\s*['"]?([^"']+)/i);
   doc.querySelectorAll('base,meta[http-equiv="refresh" i],meta[http-equiv="content-security-policy" i]').forEach(node=>node.remove());
+  if(!token)doc.querySelectorAll("script").forEach(node=>node.remove());
   const encoded:Record<string,string>=Object.create(null),imports:Record<string,string>=Object.create(null);
   const encoder=new TextEncoder(),decoder=new TextDecoder();
   for(const [name,bytes] of files){
     const mime=mimeTypes[name.split(".").pop()!.toLowerCase()]||"application/octet-stream";
     encoded[name]=data(mime,bytes);
-    if(mime==="text/javascript"){
+    if(token&&mime==="text/javascript"){
       const url=projectURL(name);
       imports[url]=data(mime,encoder.encode(moduleSource(decoder.decode(bytes),url)));
     }
@@ -251,7 +254,8 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
   }
   for(const node of doc.querySelectorAll("*")){
     for(const attr of node.getAttributeNames())if(attr.startsWith("on")){
-      node.setAttribute(attr,moduleSource(node.getAttribute(attr)!,base));
+      if(token)node.setAttribute(attr,moduleSource(node.getAttribute(attr)!,base));
+      else node.removeAttribute(attr);
     }
     for(const attr of ["src","poster",...(node.localName==="object"?["data"]:[]),
       ...(["link","image","use"].includes(node.localName)?["href","xlink:href"]:[])]){
@@ -267,14 +271,18 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
   }
   const policy=doc.createElement("meta");
   policy.httpEquiv="Content-Security-Policy";
-  policy.content="default-src 'none'; base-uri https://web.invalid; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; connect-src data: blob:; font-src data:; form-action 'none'";
+  const scripts=token?"'unsafe-inline' data: blob:":"'none'";
+  policy.content="default-src 'none'; base-uri https://web.invalid; script-src "+scripts+"; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; connect-src data: blob:; font-src data:; form-action 'none'";
   const baseElement=doc.createElement("base");baseElement.href=base;
-  const map=doc.createElement("script");map.type="importmap";map.textContent=JSON.stringify({imports}).replaceAll("<","\\u003c");
-  const startup=doc.createElement("script");
-  const args=JSON.stringify([encoded,address,redirect?.[2]??"",Number(redirect?.[1]??0)*1000,token]).replaceAll("<","\\u003c");
-  startup.textContent="("+guest.toString()+")(..."+args+")";
+  if(token){
+    const map=doc.createElement("script");map.type="importmap";map.textContent=JSON.stringify({imports}).replaceAll("<","\\u003c");
+    const startup=doc.createElement("script");
+    const args=JSON.stringify([encoded,address,redirect?.[2]??"",Number(redirect?.[1]??0)*1000,token]).replaceAll("<","\\u003c");
+    startup.textContent="("+guest.toString()+")(..."+args+")";
+    doc.head.prepend(map,startup);
+  }
   // Assemble the base element only in the serialized guest. Even an inert
   // document constructed by the native workbench inherits its base-uri policy.
-  doc.head.prepend(policy,map,startup);
+  doc.head.prepend(policy);
   return "<!doctype html>"+doc.documentElement.outerHTML.replace(policy.outerHTML,()=>policy.outerHTML+baseElement.outerHTML);
 }

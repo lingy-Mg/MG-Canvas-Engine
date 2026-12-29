@@ -9,8 +9,10 @@ import {checkWebSize,isWeb,readWeb,webLink,type WebObject} from "../features/web
 import {projectURL,projectPath,sitePage} from "../platform/web-site.ts";
 import {tr} from "./i18n.ts";
 
+type Display="preview"|"live";
 type Page={
   item:WebObject;
+  display:Display;
   view:HTMLIFrameElement;
   history:string[];
   files?:Map<string,Uint8Array>;
@@ -57,7 +59,8 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
   signal:AbortSignal,notify:(message:string)=>void,refresh:()=>void,configure:()=>void,nativeFrame?:string){
   const pages=new Map<string,Page>(),layer=document.createElement("div"),bar=document.createElement("div");
   layer.className="web-layer";bar.className="web-bar";bar.hidden=true;layer.append(bar);viewport.append(layer);
-  let generation=editor.generation,active:string|undefined,trusted=new WeakSet<WebObject>();
+  // Undo/redo must restore a pasted preview without promoting it to a live page.
+  let generation=editor.generation,active:string|undefined,opened=new WeakMap<WebObject,Display>();
   let receive:Listener|undefined;
   function subscribe(listener:Listener,lifetime:AbortSignal){
     receive=listener;
@@ -97,17 +100,17 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
   function clear(){for(const id of pages.keys())close(id);bar.hidden=true;}
   signal.addEventListener("abort",()=>{clear();layer.remove();},{once:true});
   function sync(restored?:readonly string[]){
-    if(generation!==editor.generation){clear();generation=editor.generation;trusted=new WeakSet();}
+    if(generation!==editor.generation){clear();generation=editor.generation;opened=new WeakMap();}
     for(const [id,page] of pages){
       const current=editor.doc.objects[id];
       if(!isWeb(current)||!sameSource(current,page.item)||editor.isHidden(id))close(id);
-      else {page.item=current;trusted.add(current);}
+      else {page.item=current;opened.set(current,page.display);}
     }
     if(restored)for(const id of restored){
       const item=editor.doc.objects[id];
-      if(isWeb(item)&&trusted.has(item)&&!pages.has(id)&&!editor.isHidden(id)){
-        try{mount(item);}catch(error){notify(String(error));}
-      }
+      if(!isWeb(item)||pages.has(id)||editor.isHidden(id))continue;
+      const display=opened.get(item);
+      if(display)try{mount(item,display);}catch(error){notify(String(error));}
     }
     if(active&&(editor.selectedIds.length!==1||editor.selection!==active||editor.isLocked(active)))leave();
   }
@@ -120,7 +123,7 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
     try{
       let missing:string|undefined;
       const token=crypto.getRandomValues(new Uint32Array(4)).join("-");
-      const html=page.files?sitePage(page.files,address,key=>{missing??=key;},token):undefined;
+      const html=page.files?sitePage(page.files,address,key=>{missing??=key;},page.display==="live"?token:undefined):undefined;
       if(missing)notify(tr("缺少网页资源")+" · "+missing);
       disconnect(page);
       page.token=token;
@@ -135,16 +138,18 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       refresh();
     }catch(error){notify(String(error));}
   }
-  function mount(item:WebObject){
+  function mount(item:WebObject,display:Display){
     // sitePage consumes bytes. Avoid decoding and re-encoding a large HTML
     // file just to put it in the same resource map as a multi-file site.
     const source=item.web.kind==="html"?item.web:readWeb(item,vault());
-    if(source.kind==="empty"||source.kind==="project"&&!source.entry)return;
+    if(source.kind==="empty"||source.kind==="project"&&!source.entry||display==="preview"&&source.kind==="url")return;
     const view=document.createElement("iframe");
     view.className="web-view";view.referrerPolicy="no-referrer";view.title=item.name;
-    view.setAttribute("sandbox","allow-scripts");view.inert=true;
+    // The native frame uses a one-shot script to receive the document. The
+    // preview document itself forbids scripts on both hosts.
+    view.setAttribute("sandbox",display==="live"||nativeFrame?"allow-scripts":"");view.inert=true;
     view.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
-    const page:Page={item,view,history:[],visible:false,redirects:0,home:"",count:0,since:0};
+    const page:Page={item,display,view,history:[],visible:false,redirects:0,home:"",count:0,since:0};
     if(source.kind==="url"){
       const url=webLink(source.value);
       if(!url)throw new Error(tr("网页链接无效。"));
@@ -170,20 +175,20 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       page.home=projectURL(source.kind==="project"?source.entry:source.path??"index.html");
     }
     navigate(page,page.home);
-    trusted.add(item);pages.set(item.id,page);layer.insertBefore(view,bar);
+    opened.set(item,display);pages.set(item.id,page);layer.insertBefore(view,bar);
     return page;
   }
-  function show(item:WebObject,play=false,reset=false){
+  function show(item:WebObject,action:"play"|"reload"|"preview"){
     sync();
     if(!isWeb(editor.doc.objects[item.id])||editor.isHidden(item.id)||editor.isLocked(item.id))return;
     if(active)leave();
-    if(reset)close(item.id);
+    if(action!=="play"||pages.get(item.id)?.display==="preview")close(item.id);
     try{
-      const page=pages.get(item.id)??mount(item);
-      if(play&&page){
+      const page=pages.get(item.id)??mount(item,action==="preview"?"preview":"live");
+      if(action==="play"&&page){
         active=item.id;page.view.inert=false;page.view.classList.add("using");
         page.view.focus({preventScroll:true});
-      }else if(!page&&play)configure();
+      }else if(!page&&action==="play")configure();
       refresh();
     }catch(error){notify(String(error));}
   }
@@ -193,7 +198,8 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       if(page.view.contentWindow!==event.source||!page.files)continue;
       if(page.pending&&event.data.webReady===page.pending.token&&event.ports.length===1){
         event.ports[0].postMessage(page.pending.html);event.ports[0].close();page.pending=undefined;
-      }else if(!page.pending&&page.token&&event.data.webConnect===page.token&&event.ports.length===1){
+      }else if(page.display==="preview")continue;
+      else if(!page.pending&&page.token&&event.data.webConnect===page.token&&event.ports.length===1){
         connect(page,event.ports[0]);
       }else if(event.data.webExit===true&&active===page.item.id){leave();canvas.focus({preventScroll:true});}
       else if(!page.pending&&typeof event.data.webPage==="string"&&event.data.webPage.length<=8192&&projectPath(event.data.webPage)){
@@ -206,14 +212,14 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
   },{signal});
   function status(id:string):WebStatus|undefined{
     const page=pages.get(id);
-    if(page?.history.length)return {url:pageURL(page),ready:!!page.ready,canGoBack:page.history.length>1};
+    if(page?.display==="live"&&page.history.length)return {url:pageURL(page),ready:!!page.ready,canGoBack:page.history.length>1};
   }
   // Validate every target before committing any document patches. Navigation
   // is session state and must not change a project's saved entry or files.
   function prepare(actions:WebAction[]){
     const jobs=actions.map(action=>{
       const id=action.id,page=pages.get(id);
-      if(!page?.history.length||!editor.programmingEnabled||editor.isLocked(id)||editor.isHidden(id))
+      if(!page?.history.length||page.display!=="live"||!editor.programmingEnabled||editor.isLocked(id)||editor.isHidden(id))
         throw Error(tr("请先在画布上加载网页。"));
       if(action.action==="send"){
         const port=page.port;
@@ -263,7 +269,7 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
   toggle.onclick=()=>{
     const item=editor.selection&&editor.doc.objects[editor.selection];
     if(active){leave();canvas.focus({preventScroll:true});}
-    else if(item&&isWeb(item))show(item,true);
+    else if(item&&isWeb(item))show(item,"play");
   };
   bar.append(back,settings,toggle);
   const webIndices=new WeakMap<readonly DrawGroup[],number[]>();
@@ -308,7 +314,7 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
         const empty=item.web.kind==="empty"||item.web.kind==="project"&&!item.web.entry;
         const hideSettings=using||empty||!!viewport.querySelector("#mind-quick-panel:not([hidden]) .web-properties");
         if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
-        const label=using?tr("返回画布"):empty?tr("设置内容"):page?tr("操作网页"):tr("加载网页");
+        const label=using?tr("返回画布"):empty?tr("设置内容"):page?.display==="live"?tr("操作网页"):tr("加载网页");
         if(toggle.textContent!==label)toggle.textContent=label;
         bar.style.left=Math.min(Math.max(8,origin.x+8),Math.max(8,width-160))+"px";
         bar.style.top=Math.min(height-46,origin.y>54?origin.y-48:Math.max(6,origin.y+8))+"px";

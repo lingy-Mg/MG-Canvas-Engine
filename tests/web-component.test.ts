@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import {webFiles,webFromDrop} from "../app/web-files.ts";
+import {droppedWebData,transferredFiles,webFiles,webFromDrop} from "../app/web-files.ts";
 import {assertDocument,objectAssetIds} from "../core/document.ts";
 import {validWebSource,webPath} from "../core/web.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -57,6 +57,17 @@ test("web links and paths exclude local files, credentials and ambiguous manifes
   assert(!valid([{...row,assetId:"missing"}]));
   assert(!valid([{...row,path:"../home.htm"}]));
   assert(!valid([{...row,path:"x.png"}],"x.png"));
+});
+
+test("file transfers capture item-only clipboard files without treating text links as pasted sites",async()=>{
+  const html=new File(["<h1>原文</h1>"],"资料.HTML",{type:"text/html"});
+  const items=[{kind:"file",getAsFile:()=>html}];
+  const data={files:[],items,getData:()=>"https://example.org/"} as unknown as DataTransfer;
+  const pasted=transferredFiles(data);
+  items.length=0;
+  assert.deepEqual(await webFromDrop(pasted),{kind:"html",path:html.name,value:await html.text()});
+  assert.equal(await webFromDrop(transferredFiles(data)),undefined);
+  assert.deepEqual(await webFromDrop(droppedWebData(data)),{kind:"url",value:"https://example.org/"});
 });
 
 test("directory drops drain all batches and preserve relative roots when adding folders",async()=>{

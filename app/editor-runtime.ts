@@ -194,7 +194,7 @@ import {webLayer} from "./web-layer.ts";
 import {webProperties} from "./web-properties.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import {openWebSource} from "./web-source.ts";
-import {droppedWebData,webFromDrop,type DroppedEntry} from "./web-files.ts";
+import {droppedWebData,transferredFiles,webFromDrop,type DroppedEntry,type WebDrop} from "./web-files.ts";
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
 import {showProjectViewer} from "./project-viewer.ts";
@@ -534,10 +534,10 @@ const pictureGrips=createPictureGrips({viewport,canvas,signal:lifetime.signal,so
 const webPages=webLayer(editor,viewport,canvas,()=>vault,lifetime.signal,showCanvasNotice,invalidate,()=>openMindPanel(),
   nativeWorkspace||android&&"__TAURI_INTERNALS__" in window?
     location.protocol==="tauri:"?"mgweb://localhost/":location.protocol+"//mgweb.localhost/":undefined);
-function putWeb(draft:WebDraft,target:Point|WebObject,expected: symbol){
+function putWeb(draft:WebDraft,target:Point|WebObject,expected:symbol,display:"reload"|"preview"="reload"){
   if(reopening||closingDesktop||lifetime.signal.aborted||editor.generation!==expected)return false;
   const item=commitWeb(editor,vault,draft,target,expected);
-  webPages.show(item,false,true);
+  webPages.show(item,display);
   if(!("id" in target)||draft.kind==="project"&&!draft.entry)openMindPanel();
   return true;
 }
@@ -1860,7 +1860,7 @@ function updateSelectionControls(change?:ChangeSet) {
           number:scriptObjects(editor.doc).identify({id:item.id})!.id,
           open:()=>openInteractions(false,"automation",item.id)
         }:undefined,
-        play:()=>webPages.show(item,true),home:()=>webPages.show(item,false,true)});
+        play:()=>webPages.show(item,"play"),home:()=>webPages.show(item,"reload")});
       add("web",tr("Web 组件"),fields);inside.append(fields);
     }else if(item.kind==="attachment"){
       const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
@@ -4949,7 +4949,7 @@ listen(canvas,"dblclick",event=>{
     return;
   }
   if(isWeb(item)&&!flow.mode&&!space&&!editor.isLocked(item.id)){
-    event.preventDefault();webPages.show(item,true);return;
+    event.preventDefault();webPages.show(item,"play");return;
   }
   if(item?.kind==="attachment"&&previewFormat(item.name)==="mgcanvas"&&!overAttachmentDownload(item,point)&&!flow.mode&&!space){
     event.preventDefault();previewProject(item.id);return;
@@ -9233,7 +9233,7 @@ async function importMarkdown(entries:DroppedEntry[],at:Point,read?:ReadMarkdown
     if(commitCanvasFiles(editor,vault,[...documents,...extras],at,generation,"fit")){
       savedHint=tr("已导入 ")+(documents.length===1?name:documents.length+tr(" 份 Markdown 文档"))+
         (linked?" · "+linked+tr(" 个关联文件"):"")+
-        (missing?" · "+missing+tr(" 个引用未找到，可将文档与附件一起拖入"):"");
+        (missing?" · "+missing+tr(" 个引用未找到，可将文档与附件一起拖入或粘贴"):"");
       canvas.focus({preventScroll:true});
       recovery?.flush();
     }
@@ -9548,47 +9548,56 @@ listen(viewport,"drop",e=>{
   if(editor.readOnly){e.preventDefault();return;}
   if(e.target instanceof Element&&e.target.closest("[data-sticker-ui]"))return;
   if(!e.dataTransfer||e.defaultPrevented)return;
-  const drop=droppedWebData(e.dataTransfer),{files,roots}=drop,file=files[0];
-  if(!file&&!roots.length&&!canvasTextDrag(e))return;
+  const drop=droppedWebData(e.dataTransfer);
+  if(!drop.files.length&&!drop.roots.length&&!canvasTextDrag(e))return;
   e.preventDefault();
   const b=canvas.getBoundingClientRect();
-  const screen={x:e.clientX-b.left,y:e.clientY-b.top},at=screenToWorld(screen,editor.camera);
-  if(roots.some(r=>r.isDirectory)||files.some(f=>htmlPath(f.name))||!file&&drop.link){
+  const screen={x:e.clientX-b.left,y:e.clientY-b.top};
+  importCanvasTransfer(drop,screenToWorld(screen,editor.camera),{
+    screen,onCanvas:e.target===canvas,text:drop.files.length?"":e.dataTransfer.getData("text/plain")
+  });
+});
+// A site can contain notes, and a note can own images or attachments. Route
+// the whole batch before falling back to independent files in either entry.
+function importCanvasTransfer(transfer:WebDrop,at:Point,drop?:{screen:Point;onCanvas:boolean;text:string}){
+  const {files,roots}=transfer,file=files[0];
+  if(roots.some(r=>r.isDirectory)||files.some(f=>htmlPath(f.name))||!file&&transfer.link){
     if(textOverlay.inComposition||editor.busy||ink.drawing||reopening||closingDesktop)return;
     textOverlay.finishOutside(null);
+    const screen=drop?.screen??worldToScreen(at,editor.camera);
     const expected=editor.generation,hit=editor.doc.objects[targetAt(screen)??""];
     const target=isWeb(hit)&&hit.web.kind==="empty"&&!editor.isLocked(hit.id)?hit:
       {x:at.x-webSize.width/2,y:at.y-webSize.height/2};
-    void webFromDrop(drop).then(draft=>{
-      if(expected!==editor.generation||reopening||lifetime.signal.aborted)return;
-      if(!draft)return;
+    const current=()=>expected===editor.generation&&!reopening&&!closingDesktop&&!lifetime.signal.aborted&&!editor.readOnly;
+    void webFromDrop(transfer).then(draft=>{
+      if(!draft||!current()||textOverlay.active||ink.drawing)return;
       if(draft.kind==="files"){void importMarkdown(draft.entries,at);return;}
-      activateSelectionTool();putWeb(draft,target,expected);
-    }).catch(error=>clipboardFailure(tr("无法导入网页"),error,true));
+      activateSelectionTool();putWeb(draft,target,expected,drop?"reload":"preview");
+    }).catch(error=>{if(current())clipboardFailure(tr("无法导入网页"),error,true);});
     return;
   }
-  if(e.target===canvas&&readyForWidgets()&&files.every(pictureFile)){
-    const card=editor.doc.objects[targetAt(screen)??""];
+  if(drop?.onCanvas&&readyForWidgets()&&files.every(pictureFile)){
+    const card=editor.doc.objects[targetAt(drop.screen)??""];
     if(isTierCard(card)&&tierEditable(card)){
       const slot=tierDrop(card,at);
       if(slot){
         editor.select(card.id);
         if(file)void addTierImages(card,files,slot);
-        else openTierEditor(card,{kind:"add",row:slot.row},e.dataTransfer.getData("text/plain"));
+        else openTierEditor(card,{kind:"add",row:slot.row},drop.text);
         return;
       }
     }
   }
-  if(!file){dropCanvasText(e.dataTransfer.getData("text/plain"),at);return;}
+  if(!file){if(drop)dropCanvasText(drop.text,at);return;}
   if(files.some(markdownFile)){
     textOverlay.finishOutside(null);
     void importMarkdown(suppliedFiles(files),at);
-  }else if(files.length===1&&pictureFile(file)){
-    const {hit}=pickArea(screen,false);
+  }else if(drop&&files.length===1&&pictureFile(file)){
+    const {hit}=pickArea(drop.screen,false);
     const target=hit&&pictureTarget(editor.doc.objects[hit.group.id],hit.topicId);
     importPicture(file,target||{kind:"standalone",at});
-  }else importCanvasFiles(files,at,"fit");
-});
+  }else importCanvasFiles(files,at,drop?"fit":"original");
+}
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep native behavior.
 function canvasClipboardReady(copyOnly=false){
   if(editor.readOnly&&!copyOnly)return false;
@@ -9863,7 +9872,7 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
       const {payload,rows}=source?readCanvasClipboard(source):{};
       const fragment=payload?decodeClipboard(payload):undefined;
       if(fragment?.topic)pasteAsChild(fragment,ref);
-      else if(rows)pasteCanvasValue("",[],{rows});
+      else if(rows)pasteCanvasValue("",{rows});
       else clipboardStatus(tr("剪贴板中没有可粘贴的脑图节点"));
     }
   }catch(error){clipboardFailure(tr("无法读取或写入剪贴板"),error);}
@@ -9897,7 +9906,7 @@ listen(canvas,"blur",()=>{pastePointer=undefined;});
 function pastePendingSelection(pasteAt?:Point){
   const fragment=selectionClipboard.pending;
   if(!fragment)return false;
-  pasteCanvasValue("",[],{fragment},false,pasteAt);
+  pasteCanvasValue("",{fragment},false,pasteAt);
   return true;
 }
 listen(canvas,"paste",event=>{
@@ -9916,23 +9925,24 @@ function pasteTransfer(data:DataTransfer,pasteAt?:Point):boolean{
   try{contents=readCanvasClipboard({text:plain,html});}
   catch(error){clipboardFailure(tr("无法读取剪贴板脑图或画布对象"),error,true);return true;}
   const canvasObject=Boolean(contents.payload||contents.rows);
-  // Capture File handles while the clipboard event owns them. A canvas envelope takes precedence over preview files.
-  const files=canvasObject?[]:Array.from(data.files??[]);
-  if(!canvasObject&&!files.length)for(const item of Array.from(data.items??[])){
-    if(item.kind==="file"){const file=item.getAsFile();if(file)files.push(file);}
-  }
-  if(!canvasObject&&(!files.length||files.length===1&&files[0].type==="image/png")){
+  // A canvas envelope takes precedence over its preview files.
+  const transfer=canvasObject?undefined:transferredFiles(data);
+  if(transfer&&(!transfer.files.length||transfer.files.length===1&&transfer.files[0].type==="image/png")){
     const original=clipboardAnimation(html);
-    if(original)files[0]=original;
+    if(original)transfer.files[0]=original;
   }
-  if(!pasteAt&&!files.length&&tables.paste(plain,data,canvasObject))return true;
-  const markdownSource=!files.length&&!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
-  const value=files.length?"":markdownSource||plain||(data.types?.includes("application/json")?data.getData("application/json"):"");
-  if(!files.length&&!canvasObject&&!value.trim())return false;
-  pasteCanvasValue(value,files,contents,Boolean(markdownSource),pasteAt);
+  if(transfer&&(transfer.files.length||transfer.roots.length)){
+    pasteCanvasValue("",{transfer},false,pasteAt);
+    return true;
+  }
+  if(!pasteAt&&tables.paste(plain,data,canvasObject))return true;
+  const markdownSource=!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
+  const value=markdownSource||plain||(data.types?.includes("application/json")?data.getData("application/json"):"");
+  if(!canvasObject&&!value.trim())return false;
+  pasteCanvasValue(value,contents,Boolean(markdownSource),pasteAt);
   return true;
 }
-function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:CanvasClipboardData&{fragment?:ClipboardFragment}={},markdown=false,pasteAt?:Point){
+function pasteCanvasValue(value:string,{payload,rows,fragment,transfer}:CanvasClipboardData&{fragment?:ClipboardFragment;transfer?:WebDrop},markdown=false,pasteAt?:Point){
   try{if(payload)fragment=decodeClipboard(payload);}
   catch(error){clipboardFailure(tr("剪贴板中的画布对象无法读取"),error);return;}
   if(lite()){
@@ -9942,6 +9952,7 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
   const target=!pasteAt&&(fragment?.topic||rows)?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
   if(!rows&&!tables.range&&!outlineEditor.active&&!activeNote()){
+    const files=transfer?.files??[];
     const card=!pasteAt&&editor.selectedIds.length===1?editor.doc.objects[editor.selectedIds[0]]:undefined;
     if(isTierCard(card)&&tierEditable(card)){
       const photos=fragment?copiedTierImages(fragment):files.every(pictureFile)?files:undefined;
@@ -9951,7 +9962,7 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
     if(picture){importPicture(picture.source,picture.target);return;}
   }
   let normalized=normalizeBreaks(value);
-  const textOnly=!files.length&&!fragment&&!rows;
+  const textOnly=!transfer&&!fragment&&!rows;
   const json=textOnly?pastedJsonDocument(normalized):undefined;
   if(textOnly){
     if(json===null){clipboardStatus(tr("格式化后的 JSON 超过文档长度上限，请分段粘贴。"),true);return;}
@@ -9975,7 +9986,7 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:Canv
     return;
   }
   activateSelectionTool();
-  if(files.length)importCanvasFiles(files,at,"original");
+  if(transfer)importCanvasTransfer(transfer,at);
   else if(fragment){
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus(tr("已粘贴画布对象"));}
     catch(error){clipboardFailure(tr("无法粘贴画布对象"),error);}
