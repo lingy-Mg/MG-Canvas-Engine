@@ -1,4 +1,4 @@
-import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Id,MindMap} from "../core/document.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import {pushApart,shiftedBounds,objectGap,touches} from "../features/avoidance.ts";
 import type {Obstacle,Footprint} from "../features/avoidance.ts";
@@ -14,12 +14,15 @@ export function solid(item:BoardObject){
   return item.kind!=="connector"&&item.kind!=="section"&&item.kind!=="ink"&&
     (item.kind!=="path"||item.closed&&!!item.fill&&item.fill!=="transparent");
 }
+function mapChanged(a:MindMap,b:MindMap){
+  return a.origin.x!==b.origin.x||a.origin.y!==b.origin.y||
+    a.boardTransform!==b.boardTransform||a.topics!==b.topics||a.layout!==b.layout||a.structureOptions!==b.structureOptions||
+    a.spacing!==b.spacing||a.density!==b.density||a.scale!==b.scale||a.skin!==b.skin||a.fishboneDirection!==b.fishboneDirection;
+}
 export function geometryChanged(a:BoardObject|undefined,b:BoardObject){
   if(!solid(b)||a===b)return false;
   if(!a||a.kind!==b.kind)return true;
-  if(b.kind==="mindmap"&&a.kind==="mindmap")return a.origin.x!==b.origin.x||a.origin.y!==b.origin.y||
-    a.boardTransform!==b.boardTransform||a.topics!==b.topics||a.layout!==b.layout||a.structureOptions!==b.structureOptions||
-    a.spacing!==b.spacing||a.density!==b.density||a.scale!==b.scale||a.skin!==b.skin||a.fishboneDirection!==b.fishboneDirection;
+  if(b.kind==="mindmap"&&a.kind==="mindmap")return mapChanged(a,b);
   if(b.kind==="path"||!("width" in a)||!("width" in b))return true;
   return a.at.x!==b.at.x||a.at.y!==b.at.y||a.width!==b.width||a.height!==b.height||a.rotation!==b.rotation||
     (b.kind==="shape"&&a.kind==="shape"&&(a.shape!==b.shape||a.strokeWidth!==b.strokeWidth))||
@@ -159,17 +162,41 @@ export function displacement(ctx:AvoidContext,active:ReadonlyMap<Id,BoardObject>
   return Array.from(result,([key,delta])=>({ids:units.get(key)!.members,delta}));
 }
 
+function unitFootprint(ctx:AvoidContext,members:readonly Id[]){
+  const {doc,scene}=ctx,{mergeBounds}=ctx.geometry;
+  const parts:Footprint[]=[];
+  let bounds:Rect|undefined;
+  for(const member of members){
+    const g=scene.group(member),item=doc.objects[member];
+    if(!g||!solid(item))continue;
+    parts.push(...footprint(item,g,ctx.geometry));bounds=mergeBounds(bounds,g.bounds);
+  }
+  return {parts,bounds};
+}
+
 /** Explicit cleanup reserves fixed objects first, then accepts whole groups
  * in paint order. Yield between units so a stale session can abandon the job. */
 export function* separateOverlaps(ctx:AvoidContext,selected:readonly Id[]):Generator<void,Displacement[]|"blocked">{
   const {doc,scene,scope}=ctx,chosen=new Set(selected);
-  const {groupUnit,selectionGroupOf,mergeBounds}=ctx.geometry;
+  const {groupUnit,selectionGroupOf}=ctx.geometry;
   const grid=new SceneGrid(),placed=new Map<Id,{parts:readonly Footprint[];at:Point}>();
   const moves:Displacement[]=[],seen=new Set<Id>();
   // Consecutive identical boxes used to retry all occupied positions. Extend
   // a square of slots instead, still verifying every slot against the grid.
   let stack:Rect|undefined,slot=0;
   const origin={x:0,y:0};
+  function startSlot(bounds:Rect,canStack:boolean){
+    let at=origin;
+    if(canStack){
+      if(stack&&bounds.min.x===stack.min.x&&bounds.min.y===stack.min.y&&
+          bounds.max.x===stack.max.x&&bounds.max.y===stack.max.y){
+        const edge=Math.floor(Math.sqrt(++slot)),i=slot-edge*edge;
+        at={x:(i<edge?edge:i-edge)*Math.ceil(bounds.max.x-bounds.min.x+objectGap),
+            y:(i<edge?i:edge)*Math.ceil(bounds.max.y-bounds.min.y+objectGap)};
+      }else{stack=bounds;slot=0;}
+    }else stack=undefined;
+    return at;
+  }
   for(const fixed of [true,false]){
     seen.clear();
     for(const id of doc.order){
@@ -181,23 +208,9 @@ export function* separateOverlaps(ctx:AvoidContext,selected:readonly Id[]):Gener
       const members=key===id?[id]:groupUnit(doc,key);
       const pinned=members.some(ctx.protected)||!!chosen.size&&!members.some(k=>chosen.has(k));
       if(pinned!==fixed)continue;
-      const parts:Footprint[]=[];
-      let bounds:Rect|undefined;
-      for(const member of members){
-        const g=scene.group(member),item=doc.objects[member];
-        if(!g||!solid(item))continue;
-        parts.push(...footprint(item,g,ctx.geometry));bounds=mergeBounds(bounds,g.bounds);
-      }
+      const {parts,bounds}=unitFootprint(ctx,members);
       if(!bounds)continue;
-      let at=origin;
-      if(!pinned&&parts.length===1&&parts[0]===bounds){
-        if(stack&&bounds.min.x===stack.min.x&&bounds.min.y===stack.min.y&&
-            bounds.max.x===stack.max.x&&bounds.max.y===stack.max.y){
-          const edge=Math.floor(Math.sqrt(++slot)),i=slot-edge*edge;
-          at={x:(i<edge?edge:i-edge)*Math.ceil(bounds.max.x-bounds.min.x+objectGap),
-              y:(i<edge?i:edge)*Math.ceil(bounds.max.y-bounds.min.y+objectGap)};
-        }else{stack=bounds;slot=0;}
-      }else stack=undefined;
+      let at=startSlot(bounds,!pinned&&parts.length===1&&parts[0]===bounds);
       for(let attempt=0;;attempt++){
         if(attempt>1024)return "blocked";
         const ids=new Set<Id>();

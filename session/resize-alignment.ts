@@ -46,25 +46,29 @@ export class ResizeAlignment {
     const area={min:{x:Math.max(view.min.x,box.min.x-pad),y:Math.max(view.min.y,box.min.y-pad)},
       max:{x:Math.min(view.max.x,box.max.x+pad),y:Math.min(view.max.y,box.max.y+pad)}};
     if(area.min.x>=area.max.x||area.min.y>=area.max.y)return raw;
-    const best:Partial<Record<Dimension,Candidate>>={};
     const sign={width:corner.includes("e")?1:corner.includes("w")?-1:0,height:corner.includes("s")?1:corner.includes("n")?-1:0};
-    for(const target of this.query(area,region,editingGroup)){
-      if(target.id===item.id||target.rotation!==0)continue;
-      const other=frame(target),distance=Math.hypot(gap(box,other,"x"),gap(box,other,"y"))*this.zoom;
-      if(distance>NEARBY)continue;
-      for(const dim of dimensions){
-        if(!sign[dim])continue;
-        const axis=dim==="width"?"x":"y",held=previous.find(g=>g.axis===axis)?.targetId;
-        if(region&&target[dim]>(sign[dim]>0?region.max[axis]-box.min[axis]:box.max[axis]-region.min[axis]))continue;
-        const error=Math.abs(raw[dim]-target[dim])*this.zoom;
-        if(grid&&(axis==="y"||grid.pattern!=="lines")&&error)continue;
-        if(error>(held===target.id?RELEASE:ACQUIRE)||!delta[axis]&&error)continue;
-        const prior=best[dim];
-        if(!prior||held===target.id||held!==prior.item.id&&
-          (error<prior.error||error===prior.error&&(distance<prior.distance||distance===prior.distance&&target.id<prior.item.id)))
-          best[dim]={item:target,error,distance};
+    const chooseSize=()=>{
+      const best:Partial<Record<Dimension,Candidate>>={};
+      for(const target of this.query(area,region,editingGroup)){
+        if(target.id===item.id||target.rotation!==0)continue;
+        const other=frame(target),distance=Math.hypot(gap(box,other,"x"),gap(box,other,"y"))*this.zoom;
+        if(distance>NEARBY)continue;
+        for(const dim of dimensions){
+          if(!sign[dim])continue;
+          const axis=dim==="width"?"x":"y",held=previous.find(g=>g.axis===axis)?.targetId;
+          if(region&&target[dim]>(sign[dim]>0?region.max[axis]-box.min[axis]:box.max[axis]-region.min[axis]))continue;
+          const error=Math.abs(raw[dim]-target[dim])*this.zoom;
+          if(grid&&(axis==="y"||grid.pattern!=="lines")&&error)continue;
+          if(error>(held===target.id?RELEASE:ACQUIRE)||!delta[axis]&&error)continue;
+          const prior=best[dim];
+          if(!prior||held===target.id||held!==prior.item.id&&
+            (error<prior.error||error===prior.error&&(distance<prior.distance||distance===prior.distance&&target.id<prior.item.id)))
+            best[dim]={item:target,error,distance};
+        }
       }
-    }
+      return best;
+    };
+    const best=chooseSize();
     const {width,height}=best;
     if(!width&&!height)return raw;
     // Re-run the ordinary handle constraints from the original grab. An unachievable

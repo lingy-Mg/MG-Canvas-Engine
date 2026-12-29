@@ -45,6 +45,16 @@ function scaleCells(cells:TableObject["cells"],scale:number){
   }
   return next;
 }
+function transformLine(item:Extract<BoardObject,{kind:"connector"}>,{point,scale}:Matrix){
+  const pin=(p:Point)=>gridPoint(point(p));
+  const from=item.from.kind==="free"?{...item.from,point:pin(item.from.point)}:item.from;
+  const to=item.to.kind==="free"?{...item.to,point:pin(item.to.point)}:item.to;
+  if(scale===1&&from===item.from&&to===item.to&&!item.waypoints.length)return item;
+  return {...item,from,to,waypoints:item.waypoints.map(pin),...(scale===1?{}:{
+    strokeWidth:clamp((item.strokeWidth??DEFAULT_CONNECTOR_STROKE)*scale,.25,MAX_CONNECTOR_STROKE),
+    ...(item.label||item.labelFontSize?{labelFontSize:labelSize(item.labelFontSize??flowLabelDefaults.connector.size,scale)}:{})
+  })};
+}
 function transform(item:BoardObject,m:Matrix):BoardObject|undefined{
   const {point,vector,rotation,scale}=m;
   if(item.kind==="section")return;
@@ -55,16 +65,7 @@ function transform(item:BoardObject,m:Matrix):BoardObject|undefined{
     return {...rest,origin:gridPoint(point(item.origin)),
       ...(Math.abs(next.rotation)<1e-12&&Math.abs(next.scale-1)<1e-12?{}:{boardTransform:next})};
   }
-  if(item.kind==="connector"){
-    const pin=(p:Point)=>gridPoint(point(p));
-    const from=item.from.kind==="free"?{...item.from,point:pin(item.from.point)}:item.from;
-    const to=item.to.kind==="free"?{...item.to,point:pin(item.to.point)}:item.to;
-    if(scale===1&&from===item.from&&to===item.to&&!item.waypoints.length)return item;
-    return {...item,from,to,waypoints:item.waypoints.map(pin),...(scale===1?{}:{
-      strokeWidth:clamp((item.strokeWidth??DEFAULT_CONNECTOR_STROKE)*scale,.25,MAX_CONNECTOR_STROKE),
-      ...(item.label||item.labelFontSize?{labelFontSize:labelSize(item.labelFontSize??flowLabelDefaults.connector.size,scale)}:{})
-    })};
-  }
+  if(item.kind==="connector")return transformLine(item,m);
   if(item.kind==="ink"){
     const [x,y]=item.samples[0],first=point({x:item.at.x+x,y:item.at.y+y});
     return transformCompletedInk(item,item,rotation*180/Math.PI,scale,{x:first.x-x,y:first.y-y});

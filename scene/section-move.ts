@@ -12,6 +12,22 @@ type MoveIndex={
   display?:ReadonlyMap<Id,BoardObject>;
 };
 
+function includeWholeGroups(doc:BoardDocument,ids:Set<Id>,contained:Set<Id>){
+  // A flow group straddling the border keeps its nodes together.
+  const checkedGroups=new Set<Id>();
+  for(const id of contained){
+    const owner=selectionGroupOf(doc,id);
+    if(!owner){ids.add(id);continue;}
+    if(checkedGroups.has(owner))continue;
+    checkedGroups.add(owner);
+    const nodes=groupUnit(doc,owner).filter(key=>{
+      const item=doc.objects[key];
+      return item.kind!=="connector"||item.from.kind==="free"&&item.to.kind==="free";
+    });
+    if(nodes.every(node=>contained.has(node)||ids.has(node)))for(const node of nodes)ids.add(node);
+  }
+}
+
 /** Freeze section membership and route ownership at the start of a translation. */
 export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,index?:MoveIndex):MovePlan{
   if(!index&&!selected.some(id=>doc.objects[id]?.kind==="section"))return planMove(doc,withWireframeContents(doc,selected,hidden),undefined,hidden);
@@ -32,19 +48,7 @@ export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:R
       else if(sectionContains(area,group.bounds))contained.add(item.id);
     }
   }
-  // A flow group straddling the border keeps its nodes together.
-  const checkedGroups=new Set<Id>();
-  for(const id of contained){
-    const owner=selectionGroupOf(doc,id);
-    if(!owner){ids.add(id);continue;}
-    if(checkedGroups.has(owner))continue;
-    checkedGroups.add(owner);
-    const nodes=groupUnit(doc,owner).filter(key=>{
-      const item=doc.objects[key];
-      return item.kind!=="connector"||item.from.kind==="free"&&item.to.kind==="free";
-    });
-    if(nodes.every(node=>contained.has(node)||ids.has(node)))for(const node of nodes)ids.add(node);
-  }
+  includeWholeGroups(doc,ids,contained);
   if(doc.flowGroups)for(const id of withWireframeContents(doc,[...ids],hidden))ids.add(id);
   if(index)for(const id of ids){
     const item=index.display?.get(id)??doc.objects[id];

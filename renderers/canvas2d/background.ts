@@ -143,13 +143,16 @@ export class BackgroundPainter {
     const minX=damage?damage.min.x-reach:-Infinity,maxX=damage?damage.max.x+reach:Infinity;
     const minY=damage?damage.min.y-reach:-Infinity,maxY=damage?damage.max.y+reach:Infinity;
 
-    // Small grids (including high zoom) already fit in one inexpensive path.
-    if(Math.ceil(width/step)*Math.ceil(height/step)<=SIDE*SIDE){
+    const drawMarks=()=>{
       ctx.beginPath();
       for(let x=left;x<width;x+=step)for(let y=top;y<height;y+=step){
         if(x>=minX&&x<=maxX&&y>=minY&&y<=maxY)mark(ctx,x,y,cross);
       }
       if(cross)ctx.stroke();else ctx.fill();
+    };
+    // Small grids (including high zoom) already fit in one inexpensive path.
+    if(Math.ceil(width/step)*Math.ceil(height/step)<=SIDE*SIDE){
+      drawMarks();
       return;
     }
 

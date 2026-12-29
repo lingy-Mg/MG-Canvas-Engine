@@ -318,14 +318,43 @@ export class ObjectAvoidance{
     });
     return {...transaction,patches:[...patches,...this.host.movePatches(extras)]};
   };
+  private animatePreview(raw:MovePreview,now:number,doc:BoardDocument,goal:MovePreview["objects"]):MovePreview{
+    const weight=1-Math.exp(-Math.min(80,Math.max(1,this.time?now-this.time:16))/26);
+    this.time=now;
+    const shown=new Map<Id,BoardObject>();
+    const {objectOrigin}=this.host;
+    const sample=(item:BoardObject,returning=false)=>{
+      const old=this.shown?.get(item.id)??doc.objects[item.id];
+      const a=old&&objectOrigin(old),b=objectOrigin(item);
+      if(a&&b&&(returning||goal!==raw.objects||!raw.objects.has(item.id))){
+        const x=(a.x-b.x)*(1-weight),y=(a.y-b.y)*(1-weight);
+        const dx="width" in old&&"width" in item?(old.width-item.width)*(1-weight):0;
+        const dy="height" in old&&"height" in item?(old.height-item.height)*(1-weight):0;
+        if(Math.max(Math.abs(x),Math.abs(y),Math.abs(dx),Math.abs(dy))>.1){
+          const pose=translate(item,{x,y});
+          this.animating=true;
+          shown.set(item.id,(dx||dy)&&"width" in pose?{...pose,width:pose.width+dx,height:pose.height+dy}:pose);
+          return;
+        }
+      }
+      if(!returning)shown.set(item.id,item);
+    };
+    for(const item of goal.values())sample(item);
+    if(this.shown)for(const id of this.shown.keys())if(!goal.has(id)&&doc.objects[id])sample(doc.objects[id],true);
+    this.shown=shown;
+    return this.rendered={...raw,objects:shown};
+  }
+  private viewMoved(viewport?:Rect){
+    return this.viewport?.min.x!==viewport?.min.x||this.viewport?.min.y!==viewport?.min.y||
+      this.viewport?.max.x!==viewport?.max.x||this.viewport?.max.y!==viewport?.max.y;
+  }
   /** Sample the entire chain with a shared time step. When pressure is
    * removed, old neighbors ease back to their original document positions. */
   preview(raw:MovePreview,now:number,animate:boolean,viewport?:Rect):MovePreview{
     const {doc}=this.editor;
     this.prepareFrame(raw);
     this.waiting=undefined;
-    const movedView=this.viewport?.min.x!==viewport?.min.x||this.viewport?.min.y!==viewport?.min.y||
-      this.viewport?.max.x!==viewport?.max.x||this.viewport?.max.y!==viewport?.max.y;
+    const movedView=this.viewMoved(viewport);
     if(!movedView&&raw===this.raw&&this.rendered&&(!this.animating||now-this.time<2))return this.rendered;
     const drag=this.editor.dragTranslation;
     if(drag&&this.canTranslate(raw,drag)&&!this.shown?.size){
@@ -354,29 +383,6 @@ export class ObjectAvoidance{
       this.shown=goal;this.time=now;
       return this.rendered=goal===raw.objects?raw:{...raw,objects:goal};
     }
-    const weight=1-Math.exp(-Math.min(80,Math.max(1,this.time?now-this.time:16))/26);
-    this.time=now;
-    const shown=new Map<Id,BoardObject>();
-    const {objectOrigin}=this.host;
-    const sample=(item:BoardObject,returning=false)=>{
-      const old=this.shown?.get(item.id)??doc.objects[item.id];
-      const a=old&&objectOrigin(old),b=objectOrigin(item);
-      if(a&&b&&(returning||goal!==raw.objects||!raw.objects.has(item.id))){
-        const x=(a.x-b.x)*(1-weight),y=(a.y-b.y)*(1-weight);
-        const dx="width" in old&&"width" in item?(old.width-item.width)*(1-weight):0;
-        const dy="height" in old&&"height" in item?(old.height-item.height)*(1-weight):0;
-        if(Math.max(Math.abs(x),Math.abs(y),Math.abs(dx),Math.abs(dy))>.1){
-          const pose=translate(item,{x,y});
-          this.animating=true;
-          shown.set(item.id,(dx||dy)&&"width" in pose?{...pose,width:pose.width+dx,height:pose.height+dy}:pose);
-          return;
-        }
-      }
-      if(!returning)shown.set(item.id,item);
-    };
-    for(const item of goal.values())sample(item);
-    if(this.shown)for(const id of this.shown.keys())if(!goal.has(id)&&doc.objects[id])sample(doc.objects[id],true);
-    this.shown=shown;
-    return this.rendered={...raw,objects:shown};
+    return this.animatePreview(raw,now,doc,goal);
   }
 }

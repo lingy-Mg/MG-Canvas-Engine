@@ -28,11 +28,7 @@ export function moveGridOrigin(plan:MovePlan):Point|undefined{
   if(line?.to.kind==="free")return line.to.point;
 }
 
-/** An indexed caller supplies its incident and explicitly selected connectors.
- * Other callers use the same eligibility rules against the document. */
-export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:Iterable<Connector>,hidden?:ReadonlySet<Id>,
-  areas:readonly Rect[]=[],incident:(id:Id)=>Iterable<Id>|undefined=id=>incidentConnectorIds(document,id)):MovePlan {
-  const selectedIds = new Set(selected);
+function collectAnchors(document:BoardDocument,selectedIds:ReadonlySet<Id>,hidden?:ReadonlySet<Id>){
   const movers: BoardObject[]=[];
   const movingAnchors=new Set<Id>();
   let selectedLine=false;
@@ -43,17 +39,40 @@ export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:I
     movingAnchors.add(id);
     movers.push(object);
   }
+  return {movers,movingAnchors,selectedLine};
+}
+function relatedLines(document:BoardDocument,selectedIds:ReadonlySet<Id>,incident:(id:Id)=>Iterable<Id>|undefined){
+  const linked=new Set<Connector>();
+  for(const id of selectedIds){
+    const item=document.objects[id];
+    if(item?.kind==="connector")linked.add(item);
+    for(const key of incident(id)??[])linked.add(document.objects[key] as Connector);
+  }
+  return linked;
+}
+function movingPins(object:Connector,from:boolean,to:boolean,inside:(point:Point)=>boolean):MovingPins|undefined{
+  // A crossing line keeps its remote end and outside bends fixed. Bound ends follow their owners.
+  const waypoints=new Set<number>();
+  object.waypoints.forEach((p,i)=>{if(inside(p))waypoints.add(i);});
+  if(from&&object.from.kind==="free"||to&&object.to.kind==="free"||waypoints.size)return {from,to,waypoints};
+}
+
+function movingEnds(line:Connector,selectedIds:ReadonlySet<Id>,movingAnchors:ReadonlySet<Id>,inside:(p:Point)=>boolean){
+  const from=line.from.kind==="anchor"?movingAnchors.has(line.from.objectId):inside(line.from.point);
+  const to=line.to.kind==="anchor"?movingAnchors.has(line.to.objectId):inside(line.to.point);
+  const wholeSelection=selectedIds.has(line.id)&&(line.from.kind==="free"||from)&&(line.to.kind==="free"||to);
+  return {from,to,wholeSelection};
+}
+
+/** An indexed caller supplies its incident and explicitly selected connectors.
+ * Other callers use the same eligibility rules against the document. */
+export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:Iterable<Connector>,hidden?:ReadonlySet<Id>,
+  areas:readonly Rect[]=[],incident:(id:Id)=>Iterable<Id>|undefined=id=>incidentConnectorIds(document,id)):MovePlan {
+  const selectedIds = new Set(selected);
+  const {movers,movingAnchors,selectedLine}=collectAnchors(document,selectedIds,hidden);
   const connectors:Connector[]=[];
   if(!movingAnchors.size&&!selectedLine&&!areas.length)return {movers,connectors};
-  if(!related&&!areas.length){
-    const linked=new Set<Connector>();
-    for(const id of selectedIds){
-      const item=document.objects[id];
-      if(item?.kind==="connector")linked.add(item);
-      for(const key of incident(id)??[])linked.add(document.objects[key] as Connector);
-    }
-    related=linked;
-  }
+  if(!related&&!areas.length)related=relatedLines(document,selectedIds,incident);
   const inside=(p:Point)=>areas.some(({min,max})=>min.x<=p.x&&p.x<=max.x&&min.y<=p.y&&p.y<=max.y);
   const partialRoutes=new Map<Id,MovingPins>();
   const candidates=related?[...related]:Object.values(document.objects);
@@ -61,9 +80,7 @@ export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:I
     if(object.kind!=="connector"||hidden?.has(object.id)||movingAnchors.has(object.id))continue;
     // A free line in a group that straddles a section must stay with its siblings.
     if(areas.length&&!selectedIds.has(object.id)&&object.from.kind==="free"&&object.to.kind==="free"&&flowGroupOf(document,object.id))continue;
-    const from=object.from.kind==="anchor"?movingAnchors.has(object.from.objectId):inside(object.from.point);
-    const to=object.to.kind==="anchor"?movingAnchors.has(object.to.objectId):inside(object.to.point);
-    const wholeSelection=selectedIds.has(object.id)&&(object.from.kind==="free"||from)&&(object.to.kind==="free"||to);
+    const {from,to,wholeSelection}=movingEnds(object,selectedIds,movingAnchors,inside);
     if(wholeSelection||from&&to){
       movingAnchors.add(object.id);
       if(!partialRoutes.delete(object.id))connectors.push(object);
@@ -72,12 +89,10 @@ export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:I
       continue;
     }
     if(!areas.length||!from&&!to)continue;
-    // A crossing line keeps its remote end and outside bends fixed. Bound ends follow their owners.
-    const waypoints=new Set<number>();
-    object.waypoints.forEach((p,i)=>{if(inside(p))waypoints.add(i);});
-    if(from&&object.from.kind==="free"||to&&object.to.kind==="free"||waypoints.size){
+    const pins=movingPins(object,from,to,inside);
+    if(pins){
       if(!partialRoutes.has(object.id))connectors.push(object);
-      partialRoutes.set(object.id,{from,to,waypoints});
+      partialRoutes.set(object.id,pins);
     }
   }
   return partialRoutes.size?{movers,connectors,partialRoutes}:{movers,connectors};

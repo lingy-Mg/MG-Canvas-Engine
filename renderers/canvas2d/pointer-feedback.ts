@@ -70,14 +70,17 @@ export class PointerFeedback{
   private ratio=0;
   private damage?:Rect;
   constructor(canvas:HTMLCanvasElement){this.canvas=canvas;}
+  private sameFeedback(target?:HoverOutline,flow?:FlowDecor,node?:NodeFeedback){
+    return this.previous?.owner===target?.owner&&
+      this.previous?.topic===target?.topic&&this.previous?.visibility===target?.visibility&&sameFlow(this.flow,flow)&&
+      this.node?.box===node?.box&&this.node?.hot===node?.hot&&this.node?.touch===node?.touch&&
+      this.node?.turn===node?.turn&&this.node?.resizing===node?.resizing;
+  }
   draw(target:HoverOutline|undefined,flow:FlowDecor|undefined,camera:Camera,theme:WorkspaceTheme,w:number,h:number,r:number,node?:NodeFeedback){
     if(!target&&!node&&!flow?.markers.length&&!flow?.draft?.length&&!this.damage)return false;
     const width=Math.max(1,Math.round(w*r)),height=Math.max(1,Math.round(h*r));
     const resized=this.canvas.width!==width||this.canvas.height!==height;
-    if(!resized&&this.ratio===r&&this.camera===camera&&this.theme===theme&&this.previous?.owner===target?.owner&&
-      this.previous?.topic===target?.topic&&this.previous?.visibility===target?.visibility&&sameFlow(this.flow,flow)&&
-      this.node?.box===node?.box&&this.node?.hot===node?.hot&&this.node?.touch===node?.touch&&
-      this.node?.turn===node?.turn&&this.node?.resizing===node?.resizing)return false;
+    if(!resized&&this.ratio===r&&this.camera===camera&&this.theme===theme&&this.sameFeedback(target,flow,node))return false;
     const c=this.ctx??=this.canvas.getContext("2d")!;
     if(resized){this.canvas.width=width;this.canvas.height=height;}
     c.setTransform(r,0,0,r,0,0);

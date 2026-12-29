@@ -72,6 +72,9 @@ type Gesture = GroupTransform
   | { kind:"gantt"; id:number; item:GanttObject; range:GanttDrag; start:Point; moved:boolean; days?:number }
   | { kind:"tableBand"; id:number; item:TableObject; divider:TableDivider; start:Point; moved:boolean }
   | { kind: "blocked" };
+type EditableGesture=Exclude<Gesture,{kind:"blocked"|"pinch"}>;
+type Pending=Extract<Gesture,{kind:"pending"}>;
+type Handle=BoxHandle|{id:Id;range:GanttDrag};
 const sub = (a: Point, b: Point): Point => ({ x: a.x-b.x, y: a.y-b.y });
 
 export class EditorSession {
@@ -800,7 +803,85 @@ export class EditorSession {
     if(r)this.emit(r);
     return Boolean(r);
   }
-  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|{id:Id;range:GanttDrag}|"copy"|"multi",paintedPath?:Box): void {
+  private beginHandle(id:number,screen:Point,hit:Id|undefined,options:Handle,useHand:boolean,paintedPath?:Box){
+    if("groupBox" in options&&options.groupBox&&!useHand){
+      const group=this.transformableGroup;
+      const frame=wireframeInfo(this.doc,group);
+      if(!group||hit!==group||options.id!==group||"corner" in options&&isResizeSide(options.corner)&&!frame){
+        this.gesture={kind:"blocked"};return true;
+      }
+      const gesture=new GroupTransform(id,group,this.doc,this.picked,frame?.box??options.groupBox,this.camera,screen,"corner" in options?options.corner:undefined,frame);
+      if(this.anyLocked(gesture.related)||gesture.related.some(key=>this.isHidden(key))){
+        this.gesture={kind:"blocked"};this.onLockedEdit?.();return true;
+      }
+      this.gesture=gesture;this.emit();return true;
+    }
+    const box=!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
+    if("range" in options){
+      const raw=hit?objectById(this.doc,hit):undefined;
+      const item=isChart(raw)?chartFor(this,raw):undefined;
+      const task=item?.tasks[options.range.index];
+      if(!useHand&&hit===options.id&&item&&task&&canEditChart(this,item,task.id)&&options.range.step>0){
+        this.keep([hit]);this.gesture={kind:"gantt",id,item,range:options.range,start:screen,moved:false};
+        this.emit();return true;
+      }
+      this.gesture={kind:"blocked"};return true;
+    }
+    return this.beginResize(id,screen,hit,options,useHand,box,paintedPath);
+  }
+  private beginResize(id:number,screen:Point,hit:Id|undefined,options:BoxHandle,useHand:boolean,box:BoardObject|undefined,paintedPath?:Box){
+    if("divider" in options){
+      if(!useHand&&hit===options.id&&!this.groupAt(hit)&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
+        const item=objectById(this.doc,hit);
+        if(item?.kind==="table"){
+          this.keep([hit]);this.gesture={kind:"tableBand",id,item,divider:options.divider,start:screen,moved:false};
+          this.emit();return true;
+        }
+      }
+    }else if("textEdge" in options){
+      if(box?.kind==="text"){
+        this.gesture={kind:"textWidth",id,item:box,edge:options.textEdge,start:screen,moved:false};
+        this.emit();return true;
+      }
+    }else if("corner" in options&&isResizeSide(options.corner)&&
+      (box?.kind==="path"||box?.kind==="text"&&(options.corner==="n"||options.corner==="s"))){
+      this.gesture={kind:"pending",id,start:screen,target:box.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
+      return true;
+    }else if(box?.kind==="path"){
+      const frame=pathFrame(box),outline=pathHandleBox(frame,this.camera),grab=paintedPath??outline;
+      // Measure the gesture on the handle the user saw, and apply only its delta to the committed contour.
+      const pivot=worldToScreen(paintedPath?localToWorld({x:grab.width/2,y:grab.height/2},grab):frame.center,this.camera);
+      const axis="corner" in options?sub(worldToScreen(cornerPoint(grab,options.corner),this.camera),pivot):undefined;
+      this.gesture={kind:"pathTransform",id,item:box,frame,box:outline,pivot,start:screen,axis,moved:false,rawAngle:0,angle:0,scale:1};
+      this.emit();return true;
+    }else if(resizable(box)){
+      if("rotate" in options&&rotatable(box)){
+        const pivot=worldToScreen(localToWorld({x:box.width/2,y:box.height/2},box),this.camera);
+        this.gesture={kind:"rotate",id,item:box,pivot,start:screen,rawAngle:box.rotation,moved:false};
+        this.emit();return true;
+      }
+      if("corner" in options){
+        this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
+        return true;
+      }
+    }
+    return false;
+  }
+  private beginSelection(id:number,screen:Point,hit:Id|undefined,type:string,shift:boolean,useHand:boolean,copy:boolean){
+    const target = !useHand && hit && !this.isHidden(hit) && objectById(this.doc,hit) ? hit : undefined;
+    const isTouch = type === "touch";
+    shift=shift&&!isTouch;
+    const selected = target ? this.picked.includes(target) : false;
+    let action: "pan"|"drag"|"tap"|"marquee" = useHand || (isTouch && (!target || !selected)) ? "pan" : target ? "drag" : isTouch ? "tap" : "marquee";
+    const rawIds=target&&action==="drag"?(selected?this.picked:shift?[...this.picked,target]:[target]):undefined;
+    const direct=target&&target===this.directMember&&!shift;
+    const dragIds=rawIds?(direct?rawIds:this.visibleSelection(rawIds,this.groupScope)):undefined;
+    if(dragIds&&!copy&&this.anyLocked(dragIds)){
+      action=isTouch?"pan":target&&!selected&&this.savedLock(target)?"marquee":"tap";
+    }
+    this.gesture = { kind:"pending", id, start:screen, target, action, shift, tapSelect:isTouch && !useHand, moved:false,dragIds,copy };
+  }
+  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:Handle|"copy"|"multi",paintedPath?:Box): void {
     if(this.pendingDrop)return;
     if(hit&&!this.isInEditingScope(hit))hit=undefined;
     if (this.pointers.has(id)||type==="touch"&&this.gesture?.kind==="pinch") return;
@@ -821,76 +902,8 @@ export class EditorSession {
       return;
     }
     const copy=intent==="copy",options=copy||intent==="multi"?undefined:intent;
-    if(options&&"groupBox" in options&&options.groupBox&&!useHand){
-      const group=this.transformableGroup;
-      const frame=wireframeInfo(this.doc,group);
-      if(!group||hit!==group||options.id!==group||"corner" in options&&isResizeSide(options.corner)&&!frame){
-        this.gesture={kind:"blocked"};return;
-      }
-      const gesture=new GroupTransform(id,group,this.doc,this.picked,frame?.box??options.groupBox,this.camera,screen,"corner" in options?options.corner:undefined,frame);
-      if(this.anyLocked(gesture.related)||gesture.related.some(key=>this.isHidden(key))){
-        this.gesture={kind:"blocked"};this.onLockedEdit?.();return;
-      }
-      this.gesture=gesture;this.emit();return;
-    }
-    const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
-    if(options&&"range" in options){
-      const raw=hit?objectById(this.doc,hit):undefined;
-      const item=isChart(raw)?chartFor(this,raw):undefined;
-      const task=item?.tasks[options.range.index];
-      if(!useHand&&hit===options.id&&item&&task&&canEditChart(this,item,task.id)&&options.range.step>0){
-        this.keep([hit]);this.gesture={kind:"gantt",id,item,range:options.range,start:screen,moved:false};
-        this.emit();return;
-      }
-      this.gesture={kind:"blocked"};return;
-    }
-    if(options&&"divider" in options){
-      if(!useHand&&hit===options.id&&!this.groupAt(hit)&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
-        const item=objectById(this.doc,hit);
-        if(item?.kind==="table"){
-          this.keep([hit]);this.gesture={kind:"tableBand",id,item,divider:options.divider,start:screen,moved:false};
-          this.emit();return;
-        }
-      }
-    }else if(options&&"textEdge" in options){
-      if(box?.kind==="text"){
-        this.gesture={kind:"textWidth",id,item:box,edge:options.textEdge,start:screen,moved:false};
-        this.emit();return;
-      }
-    }else if(options&&"corner" in options&&isResizeSide(options.corner)&&
-      (box?.kind==="path"||box?.kind==="text"&&(options.corner==="n"||options.corner==="s"))){
-      this.gesture={kind:"pending",id,start:screen,target:box.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
-      return;
-    }else if(options&&box?.kind==="path"){
-      const frame=pathFrame(box),outline=pathHandleBox(frame,this.camera),grab=paintedPath??outline;
-      // Measure the gesture on the handle the user saw, and apply only its delta to the committed contour.
-      const pivot=worldToScreen(paintedPath?localToWorld({x:grab.width/2,y:grab.height/2},grab):frame.center,this.camera);
-      const axis="corner" in options?sub(worldToScreen(cornerPoint(grab,options.corner),this.camera),pivot):undefined;
-      this.gesture={kind:"pathTransform",id,item:box,frame,box:outline,pivot,start:screen,axis,moved:false,rawAngle:0,angle:0,scale:1};
-      this.emit();return;
-    }else if(options&&resizable(box)){
-      if("rotate" in options&&rotatable(box)){
-        const pivot=worldToScreen(localToWorld({x:box.width/2,y:box.height/2},box),this.camera);
-        this.gesture={kind:"rotate",id,item:box,pivot,start:screen,rawAngle:box.rotation,moved:false};
-        this.emit();return;
-      }
-      if("corner" in options){
-        this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
-        return;
-      }
-    }
-    const target = !useHand && hit && !this.isHidden(hit) && objectById(this.doc,hit) ? hit : undefined;
-    const isTouch = type === "touch";
-    shift=shift&&!isTouch;
-    const selected = target ? this.picked.includes(target) : false;
-    let action: "pan"|"drag"|"tap"|"marquee" = useHand || (isTouch && (!target || !selected)) ? "pan" : target ? "drag" : isTouch ? "tap" : "marquee";
-    const rawIds=target&&action==="drag"?(selected?this.picked:shift?[...this.picked,target]:[target]):undefined;
-    const direct=target&&target===this.directMember&&!shift;
-    const dragIds=rawIds?(direct?rawIds:this.visibleSelection(rawIds,this.groupScope)):undefined;
-    if(dragIds&&!copy&&this.anyLocked(dragIds)){
-      action=isTouch?"pan":target&&!selected&&this.savedLock(target)?"marquee":"tap";
-    }
-    this.gesture = { kind:"pending", id, start:screen, target, action, shift, tapSelect:isTouch && !useHand, moved:false,dragIds,copy };
+    if(options&&this.beginHandle(id,screen,hit,options,useHand,paintedPath))return;
+    this.beginSelection(id,screen,hit,type,shift,useHand,copy);
   }
   setRotationSnap(snap:boolean):void {
     const g=this.gesture;
@@ -925,6 +938,137 @@ export class EditorSession {
     if(g?.kind!=="pending"||g.action!=="drag"&&g.action!=="resize"||!g.moved)return;
     const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,centersOnly,bypass);
   }
+  private previewItem(item:BoardObject,next:BoardObject|undefined){
+    this.preview=next&&next!==item?{ids:[item.id],objects:new Map([[item.id,next]])}:undefined;
+    this.emit();
+  }
+  private moveGantt(g:Extract<Gesture,{kind:"gantt"}>,screen:Point,threshold:number){
+    const travel=(screen.x-g.start.x)*Math.cos(g.item.rotation)+(screen.y-g.start.y)*Math.sin(g.item.rotation);
+    if(!g.moved&&Math.abs(travel)<threshold)return;
+    g.moved=true;
+    // New intervals include the release cell. Moving a bar snaps relative to the grab point.
+    const delta=travel/(this.camera.zoom*g.range.step);
+    const days=g.range.mode==="draw"?Math.floor(g.range.fraction+delta):Math.round(delta);
+    if(days===g.days)return;
+    g.days=days;
+    const next=previewSchedule(g.item,g.range,days);
+    this.previewItem(g.item,next);
+  }
+  private resizeBand(g:Extract<Gesture,{kind:"tableBand"}>,screen:Point,threshold:number){
+    const dx=screen.x-g.start.x,dy=screen.y-g.start.y,c=Math.cos(g.item.rotation),s=Math.sin(g.item.rotation);
+    const travel=g.divider.axis==="row"?dy*c-dx*s:dx*c+dy*s;
+    if(!g.moved&&Math.abs(travel)<threshold)return;
+    g.moved=true;
+    const next=resizeTableBand(g.item,g.divider,travel/this.camera.zoom);
+    const shown=this.preview?.objects.get(g.item.id)??g.item;
+    if(shown.kind==="table"&&shown.width===next.width&&shown.height===next.height)return;
+    this.previewItem(g.item,next);
+  }
+  private resizeText(g:Extract<Gesture,{kind:"textWidth"}>,screen:Point,samePoint:boolean,threshold:number){
+    if(g.moved&&samePoint)return;
+    const travel=textWidthTravel(g.item,g.start,screen);
+    if(!g.moved&&Math.abs(travel)<threshold)return;
+    g.moved=true;
+    const next=resizeTextWidth(g.item,g.edge,travel/this.camera.zoom);
+    const shown=this.preview?.objects.get(g.item.id)??g.item;
+    if(shown.kind==="text"&&shown.width===next.width)return;
+    this.previewItem(g.item,next);
+  }
+  private movePath(g:Extract<Gesture,{kind:"pathTransform"}>,screen:Point,snap:boolean){
+    let angle=0,scale=1;
+    if(g.axis){
+      const {x,y}=g.axis,delta=sub(screen,g.start);
+      scale=1+(delta.x*x+delta.y*y)/(x*x+y*y);
+    }else{
+      const raw=dragRotation(0,g.pivot,g.start,screen,g.rawAngle);
+      if(raw!==undefined)g.rawAngle=raw;
+      angle=raw===undefined?NaN:constrainRotation(raw,0,snap);
+    }
+    const candidate=transformPath(g.item,angle,scale,g.frame);
+    this.preview=candidate&&candidate!==g.item?{ids:[g.item.id],objects:new Map([[g.item.id,candidate]])}:undefined;
+    g.angle=candidate?angle:0;g.scale=candidate?scale:1;
+    this.emit();
+  }
+  private rotateItem(g:Extract<Gesture,{kind:"rotate"}>,screen:Point,snap:boolean){
+    g.rawAngle=dragRotation(g.item.rotation,g.pivot,g.start,screen,g.rawAngle)??g.rawAngle;
+    const rotation=constrainRotation(g.rawAngle,g.item.rotation,snap);
+    const previous=this.preview?.objects.get(g.item.id);
+    if(rotation===(resizable(previous)?previous.rotation:g.item.rotation))return;
+    g.preview=rotation===g.item.rotation?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,{...g.item,rotation}]])};
+    this.preview=this.rotationPreview(g.preview);
+    this.emit();
+  }
+  private resizeItem(g:Pending,resize:NonNullable<Pending["resize"]>,screen:Point,bypass:boolean){
+    const {id,item,corner,lockRatio}=resize;
+    const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
+    g.bypass=bypass;
+    const grid=bypass?undefined:this.gestureGrid,skip=bypass||!this.snapObjects;
+    const delta=grid&&resizable(item)?gridResizeDelta(item,corner,raw,grid):raw;
+    if(!skip&&!lockRatio&&resizable(item)&&item.rotation===0)resize.alignment??=this.prepareResize?.(id,this.camera);
+    const next=resize.alignment&&resizable(item)?resize.alignment.resolve(item,corner,delta,skip,grid,this.groupScope):resizeObject(item,corner,delta,lockRatio);
+    this.previewItem(item,next);
+  }
+  private movePending(g:Pending,old:Active,screen:Point,snap:boolean,bypass:boolean,threshold:number){
+    const distance = pointDistance(g.start, screen);
+    if (g.action === "pan") {
+      if (old.type === "touch" && !g.moved && distance < 8) return;
+      const delta = sub(screen, g.moved ? old.point : g.start);
+      if (delta.x || delta.y) { g.moved = true; this.pan(delta); }
+      return;
+    }
+    if (!g.moved && distance < threshold) return;
+    g.moved=true;
+    if(g.action==="resize"&&g.resize)return this.resizeItem(g,g.resize,screen,bypass);
+    if(g.action==="marquee"){
+      // Freeze the preference for this gesture, but follow every reversal past the start.
+      const mode=g.marqueeMode??=this.marqueeMode();
+      const rule=mode==="direction"?(screen.x<g.start.x?"intersect":"contain"):mode;
+      this.marquee={...rectBetween(g.start,screen),rule,directional:mode==="direction"};
+      this.emit();return;
+    }
+    if(g.action==="drag")this.dragSelection(g,screen,snap,bypass);
+  }
+  private dragSelection(g:Pending,screen:Point,snap:boolean,bypass:boolean){
+    if(!g.dragIds)return;
+    if(!g.drag){
+      const prepared=this.prepareDrag?.(g.dragIds,this.camera,Boolean(g.copy));
+      if(g.copy&&!prepared?.copies){g.action="tap";this.emit();return;}
+      g.drag=prepared??{plan:planBoardMove(this.doc,g.dragIds,this.hiddenIds)};
+    }
+    const {plan,alignment,copies}=g.drag;
+    if(!plan.movers.length&&!plan.connectors.length)return;
+    const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
+    const priorGuides=alignment?.guides,modified=g.bypass!==bypass||g.centersOnly!==snap;
+    g.bypass=bypass;g.centersOnly=snap;
+    const grid=bypass?undefined:this.activeGrid;
+    let travel=raw;
+    if(grid&&(raw.x||raw.y)){
+      const origin=g.gridOrigin??=moveGridOrigin(plan);
+      if(origin)travel=sub(gridTarget({x:origin.x+raw.x,y:origin.y+raw.y},grid),origin);
+    }
+    const delta=gridPoint(alignment?.resolve(travel,bypass||!this.snapObjects,snap,grid,this.groupScope)??travel);
+    if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
+    g.delta=delta;
+    // A cached drag only needs the displacement. Materialize the immutable
+    // snapshot on demand for geometry consumers or once at commit.
+    if(!copies&&!this.locked.size&&!plan.connectors.length&&plan.movers.length>=120){
+      let moved:ReturnType<typeof moveObjects>|undefined;
+      this.preview={ids:g.dragIds,get objects(){return moved??=moveObjects(plan,delta);}};
+      this.emit();return;
+    }
+    const objects=moveObjects(plan,delta);
+    if(copies){
+      // Fully bound connectors without bends follow their copied endpoints and
+      // have no move patch of their own, but must still be drawn and inserted.
+      this.preview=objects.size?{ids:copies.ids,objects:new Map(copies.ids.map(id=>[id,objects.get(id)??copies.objects.get(id)!]))}:undefined;
+      this.emit();return;
+    }
+    if(this.anyLocked(objects.keys())){
+      g.drag=undefined;g.action="tap";this.clearPreview();this.onLockedEdit?.();this.emit();return;
+    }
+    this.preview={ids:g.dragIds,objects};
+    this.emit();
+  }
   move(id: number, screen: Point, snap=false,bypass=false): void {
     const old = this.pointers.get(id);
     if (!old) return;
@@ -938,136 +1082,22 @@ export class EditorSession {
       if(!other||samePoint)return;
       const {previous,next,scale}=pinchDelta(old.point,screen,other.point);
       this.setCamera(moveZoomAnchor(this.camera,previous,next,scale));
-    }else if(g.kind==="groupTransform"&&g.id===id){
-      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      if(g.update(screen,snap)){this.preview=g.scaling?g.preview:this.rotationPreview(g.preview);this.emit();}
-    } else if(g.kind==="gantt"&&g.id===id){
-      const travel=(screen.x-g.start.x)*Math.cos(g.item.rotation)+(screen.y-g.start.y)*Math.sin(g.item.rotation);
-      if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      // New intervals include the release cell. Moving a bar snaps relative to the grab point.
-      const delta=travel/(this.camera.zoom*g.range.step);
-      const days=g.range.mode==="draw"?Math.floor(g.range.fraction+delta):Math.round(delta);
-      if(days===g.days)return;
-      g.days=days;
-      const next=previewSchedule(g.item,g.range,days);
-      this.preview=next===g.item?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,next]])};
-      this.emit();
-    } else if(g.kind==="tableBand"&&g.id===id){
-      const dx=screen.x-g.start.x,dy=screen.y-g.start.y,c=Math.cos(g.item.rotation),s=Math.sin(g.item.rotation);
-      const travel=g.divider.axis==="row"?dy*c-dx*s:dx*c+dy*s;
-      if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      const next=resizeTableBand(g.item,g.divider,travel/this.camera.zoom);
-      const shown=this.preview?.objects.get(g.item.id)??g.item;
-      if(shown.kind==="table"&&shown.width===next.width&&shown.height===next.height)return;
-      this.preview=next===g.item?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,next]])};
-      this.emit();
-    } else if(g.kind==="textWidth"&&g.id===id){
-      if(g.moved&&old.point.x===screen.x&&old.point.y===screen.y)return;
-      const travel=textWidthTravel(g.item,g.start,screen);
-      if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      const next=resizeTextWidth(g.item,g.edge,travel/this.camera.zoom);
-      const shown=this.preview?.objects.get(g.item.id)??g.item;
-      if(shown.kind==="text"&&shown.width===next.width)return;
-      this.preview=next===g.item?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,next]])};
-      this.emit();
-    } else if(g.kind==="pathTransform"&&g.id===id){
-      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      let angle=0,scale=1;
-      if(g.axis){
-        const {x,y}=g.axis,delta=sub(screen,g.start);
-        scale=1+(delta.x*x+delta.y*y)/(x*x+y*y);
-      }else{
-        const raw=dragRotation(0,g.pivot,g.start,screen,g.rawAngle);
-        if(raw!==undefined)g.rawAngle=raw;
-        angle=raw===undefined?NaN:constrainRotation(raw,0,snap);
-      }
-      const candidate=transformPath(g.item,angle,scale,g.frame);
-      this.preview=candidate&&candidate!==g.item?{ids:[g.item.id],objects:new Map([[g.item.id,candidate]])}:undefined;
-      g.angle=candidate?angle:0;g.scale=candidate?scale:1;
-      this.emit();
-    } else if(g.kind==="rotate"&&g.id===id){
-      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
-      g.moved=true;
-      g.rawAngle=dragRotation(g.item.rotation,g.pivot,g.start,screen,g.rawAngle)??g.rawAngle;
-      const rotation=constrainRotation(g.rawAngle,g.item.rotation,snap);
-      const previous=this.preview?.objects.get(g.item.id);
-      if(rotation===(resizable(previous)?previous.rotation:g.item.rotation))return;
-      g.preview=rotation===g.item.rotation?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,{...g.item,rotation}]])};
-      this.preview=this.rotationPreview(g.preview);
-      this.emit();
-    } else if (g.kind==="pending"&&g.id === id) {
-      const distance = pointDistance(g.start, screen);
-      if (g.action === "pan") {
-        if (old.type === "touch" && !g.moved && distance < 8) return;
-        const delta = sub(screen, g.moved ? old.point : g.start);
-        if (delta.x || delta.y) { g.moved = true; this.pan(delta); }
-        return;
-      }
-      if (!g.moved && distance < (old.type === "touch" ? 8 : 3)) return;
-      g.moved=true;
-      if(g.action==="resize"&&g.resize){
-        const {id,item,corner,lockRatio}=g.resize;
-        const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-        g.bypass=bypass;
-        const grid=bypass?undefined:this.gestureGrid,skip=bypass||!this.snapObjects;
-        const delta=grid&&resizable(item)?gridResizeDelta(item,corner,raw,grid):raw;
-        if(!skip&&!lockRatio&&resizable(item)&&item.rotation===0)g.resize.alignment??=this.prepareResize?.(id,this.camera);
-        const next=g.resize.alignment&&resizable(item)?g.resize.alignment.resolve(item,corner,delta,skip,grid,this.groupScope):resizeObject(item,corner,delta,lockRatio);
-        this.preview=next&&next!==item?{ids:[id],objects:new Map([[id,next]])}:undefined;
-        this.emit();return;
-      }
-      if(g.action==="marquee"){
-        // Freeze the preference for this gesture, but follow every reversal past the start.
-        const mode=g.marqueeMode??=this.marqueeMode();
-        const rule=mode==="direction"?(screen.x<g.start.x?"intersect":"contain"):mode;
-        this.marquee={...rectBetween(g.start,screen),rule,directional:mode==="direction"};
-        this.emit();return;
-      }
-      if(g.action!=="drag"||!g.dragIds)return;
-      if(!g.drag){
-        const prepared=this.prepareDrag?.(g.dragIds,this.camera,Boolean(g.copy));
-        if(g.copy&&!prepared?.copies){g.action="tap";this.emit();return;}
-        g.drag=prepared??{plan:planBoardMove(this.doc,g.dragIds,this.hiddenIds)};
-      }
-      const {plan,alignment,copies}=g.drag;
-      if(!plan.movers.length&&!plan.connectors.length)return;
-      const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-      const priorGuides=alignment?.guides,modified=g.bypass!==bypass||g.centersOnly!==snap;
-      g.bypass=bypass;g.centersOnly=snap;
-      const grid=bypass?undefined:this.activeGrid;
-      let travel=raw;
-      if(grid&&(raw.x||raw.y)){
-        const origin=g.gridOrigin??=moveGridOrigin(plan);
-        if(origin)travel=sub(gridTarget({x:origin.x+raw.x,y:origin.y+raw.y},grid),origin);
-      }
-      const delta=gridPoint(alignment?.resolve(travel,bypass||!this.snapObjects,snap,grid,this.groupScope)??travel);
-      if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
-      g.delta=delta;
-      // A cached drag only needs the displacement. Materialize the immutable
-      // snapshot on demand for geometry consumers or once at commit.
-      if(!copies&&!this.locked.size&&!plan.connectors.length&&plan.movers.length>=120){
-        let moved:ReturnType<typeof moveObjects>|undefined;
-        this.preview={ids:g.dragIds,get objects(){return moved??=moveObjects(plan,delta);}};
-        this.emit();return;
-      }
-      const objects=moveObjects(plan,delta);
-      if(copies){
-        // Fully bound connectors without bends follow their copied endpoints and
-        // have no move patch of their own, but must still be drawn and inserted.
-        this.preview=objects.size?{ids:copies.ids,objects:new Map(copies.ids.map(id=>[id,objects.get(id)??copies.objects.get(id)!]))}:undefined;
-        this.emit();return;
-      }
-      if(this.anyLocked(objects.keys())){
-        g.drag=undefined;g.action="tap";this.clearPreview();this.onLockedEdit?.();this.emit();return;
-      }
-      this.preview={ids:g.dragIds,objects};
-      this.emit();
+      return;
     }
+    if(g.id!==id)return;
+    const threshold=old.type==="touch"?8:3;
+    switch(g.kind){
+      case "pending":return this.movePending(g,old,screen,snap,bypass,threshold);
+      case "gantt":return this.moveGantt(g,screen,threshold);
+      case "tableBand":return this.resizeBand(g,screen,threshold);
+      case "textWidth":return this.resizeText(g,screen,samePoint,threshold);
+    }
+    if(!g.moved&&pointDistance(g.start,screen)<threshold)return;
+    g.moved=true;
+    if(g.kind==="groupTransform"){
+      if(g.update(screen,snap)){this.preview=g.scaling?g.preview:this.rotationPreview(g.preview);this.emit();}
+    }else if(g.kind==="pathTransform")this.movePath(g,screen,snap);
+    else this.rotateItem(g,screen,snap);
   }
   marqueeSelection(hit:MarqueeHit):MarqueeSelection|undefined{
     const area=this.marquee,g=this.gesture;
@@ -1114,11 +1144,64 @@ export class EditorSession {
     return result;
   }
   invalidateMarqueeHits(){this.marqueeCache=undefined;}
+  private deferDrop(g:Pending,raw:MovePreview){
+    if(!this.prepareDrop)return false;
+    const work=this.prepareDrop(raw);
+    if(work==="blocked"){this.cancel();return true;}
+    if(!work)return false;
+    const base=this.state,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareDrop;
+    const done:Promise<void>=work.then(prepared=>{
+      if(this.pendingDrop!==done)return;
+      const current=this.preview===raw&&this.state===base&&locks===this.lockRevision&&
+        visibility===this.visibilityRevision&&rule===this.prepareDrop;
+      let change:ChangeSet|undefined;
+      if(current&&prepared&&this.accepts(prepared.result,true)){
+        this.installState(prepared.result.state);change=prepared.result.changeSet;
+        prepared.install?.();
+      }else if(current&&!prepared){
+        change=this.apply({label:"移动对象",patches:movePatches(raw.objects)},g.delta);
+      }
+      this.gesture=undefined;this.clearPreview();this.emit(change);
+    },()=>{
+      if(this.pendingDrop===done)this.cancel();
+    });
+    this.pendingDrop=done;
+    this.emit();return true;
+  }
+  private commitPreview(g:EditableGesture,preview:MovePreview){
+    let change:ChangeSet|undefined;
+    const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.resize?"调整外框尺寸":g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
+      g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
+    if(g.kind==="gantt"&&boardSource(g.item)){
+      const next=preview.objects.get(g.item.id);
+      const task=next?.kind==="gantt"&&next.tasks[g.range.index];
+      if(task)try{
+        const patches=boardDatePatches(this,g.item,new Map([[task.id,task]]));
+        if(patches.length)change=this.apply({label,patches});
+      }catch(error){this.onTaskLinkError?.(error instanceof Error?error.message:String(error));}
+    }else{
+      const raw=g.kind==="rotate"||g.kind==="groupTransform"?g.preview!:preview;
+      change=this.apply({label,patches:movePatches(raw.objects)},g.kind==="pending"?g.delta:undefined);
+    }
+    if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);
+    return change;
+  }
+  private finishSelection(g:Pending,hitMarquee?:MarqueeHit){
+    if(g.action==="marquee"&&this.marquee){
+      const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;
+      this.topicRanges=new Map([...result.topics].map(([id,topics])=>[id,new Set(topics)]));
+      this.keep(result.ids);
+      this.onMarqueeCommit?.();
+    } else if ((g.action!=="pan" || (g.tapSelect&&!g.moved))) {
+      if(g.moved&&g.dragIds)this.keep(g.dragIds);
+      else if(!g.moved||g.action!=="tap")this.pick(g.target,g.shift);
+    }
+  }
   up(id: number, screen: Point, hitMarquee?:MarqueeHit, snap=false,bypass=false): void {
     if (!this.pointers.has(id)) return;
     const g = this.gesture;
     // pointerup supplies a final position even if no final pointermove was delivered.
-    const editable=g?.kind==="groupTransform"||g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand"||g?.kind==="gantt";
+    const editable=g&&g.kind!=="blocked"&&g.kind!=="pinch";
     if(editable||g?.kind==="pinch")this.move(id,screen,snap,bypass);
     this.pointers.delete(id);
     if(g?.kind==="pinch"){
@@ -1137,53 +1220,9 @@ export class EditorSession {
         if(change)this.keep(copies.ids);
       } else if (this.preview) {
         this.keep(this.preview.ids);
-        if(this.prepareDrop&&g.kind==="pending"&&g.action==="drag"&&!g.copy){
-          const raw=this.preview,work=this.prepareDrop(raw);
-          if(work==="blocked"){this.cancel();return;}
-          if(work){
-            const base=this.state,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareDrop;
-            const done:Promise<void>=work.then(prepared=>{
-              if(this.pendingDrop!==done)return;
-              const current=this.preview===raw&&this.state===base&&locks===this.lockRevision&&
-                visibility===this.visibilityRevision&&rule===this.prepareDrop;
-              let change:ChangeSet|undefined;
-              if(current&&prepared&&this.accepts(prepared.result,true)){
-                this.installState(prepared.result.state);change=prepared.result.changeSet;
-                prepared.install?.();
-              }else if(current&&!prepared){
-                change=this.apply({label:"移动对象",patches:movePatches(raw.objects)},g.delta);
-              }
-              this.gesture=undefined;this.clearPreview();this.emit(change);
-            },()=>{
-              if(this.pendingDrop===done)this.cancel();
-            });
-            this.pendingDrop=done;
-            this.emit();return;
-          }
-        }
-        const label=g.kind==="gantt"?"调整甘特图排期":g.kind==="groupTransform"?(g.resize?"调整外框尺寸":g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
-          g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
-        if(g.kind==="gantt"&&boardSource(g.item)){
-          const next=this.preview.objects.get(g.item.id);
-          const task=next?.kind==="gantt"&&next.tasks[g.range.index];
-          if(task)try{
-            const patches=boardDatePatches(this,g.item,new Map([[task.id,task]]));
-            if(patches.length)change=this.apply({label,patches});
-          }catch(error){this.onTaskLinkError?.(error instanceof Error?error.message:String(error));}
-        }else{
-          const raw=g.kind==="rotate"||g.kind==="groupTransform"?g.preview!:this.preview;
-          change=this.apply({label,patches:movePatches(raw.objects)},g.kind==="pending"?g.delta:undefined);
-        }
-        if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);
-      } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
-        const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;
-        this.topicRanges=new Map([...result.topics].map(([id,topics])=>[id,new Set(topics)]));
-        this.keep(result.ids);
-        this.onMarqueeCommit?.();
-      } else if (g.kind==="pending"&&(g.action!=="pan" || (g.tapSelect&&!g.moved))) {
-        if(g.moved&&g.dragIds)this.keep(g.dragIds);
-        else if(!g.moved||g.action!=="tap")this.pick(g.target,g.shift);
-      }
+        if(g.kind==="pending"&&g.action==="drag"&&!g.copy&&this.deferDrop(g,this.preview))return;
+        change=this.commitPreview(g,this.preview);
+      }else if(g.kind==="pending")this.finishSelection(g,hitMarquee);
     }
     this.clearPreview();
     this.gesture = this.pointers.size ? { kind:"blocked" } : undefined;

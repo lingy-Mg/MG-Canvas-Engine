@@ -297,6 +297,25 @@ export class SceneProjection {
     };
   }
 
+  private invalidateControls(doc:BoardDocument,change:ChangeSet,direct:Set<Id>,dirty:Set<Id>){
+    if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
+        change.updated.some(id=>doc.objects[id]?.interaction))){
+      const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
+      let tasksChanged=change.orderChanged;
+      for(const id of direct){
+        const before=base(id)?.interaction,after=get(id)?.interaction;
+        if(this.controls?.boardSchedules.size)tasksChanged||=isTaskSource(base(id))||isTaskSource(get(id));
+        if(before!==after){
+          if(before)this.controls?.display(id,before,true);
+          if(after)(this.controls??=new Dependencies()).display(id,after);
+        }
+        this.controls?.changes(id,base,get,reader=>dirty.add(reader));
+      }
+      if(tasksChanged)this.controls?.boardSchedules.forEach(reader=>dirty.add(reader));
+      this.trimControls();
+    }
+  }
+
   /** Accept exactly the authoritative ChangeSet for this preceding document. A
    * new board/missing delta/broad edit deliberately falls back. Painting
    * styles are resolved after projection and never change hit geometry. */
@@ -326,22 +345,7 @@ export class SceneProjection {
     for(const id of direct)dirty.add(id);
     for(const id of change.invalidatedMaps)dirty.add(id);
     for(const id of change.invalidatedConnectors)dirty.add(id);
-    if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
-        change.updated.some(id=>doc.objects[id]?.interaction))){
-      const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
-      let tasksChanged=change.orderChanged;
-      for(const id of direct){
-        const before=base(id)?.interaction,after=get(id)?.interaction;
-        if(this.controls?.boardSchedules.size)tasksChanged||=isTaskSource(base(id))||isTaskSource(get(id));
-        if(before!==after){
-          if(before)this.controls?.display(id,before,true);
-          if(after)(this.controls??=new Dependencies()).display(id,after);
-        }
-        this.controls?.changes(id,base,get,reader=>dirty.add(reader));
-      }
-      if(tasksChanged)this.controls?.boardSchedules.forEach(reader=>dirty.add(reader));
-      this.trimControls();
-    }
+    this.invalidateControls(doc,change,direct,dirty);
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
     for(const id of direct){
       const before=this.doc.objects[id],after=doc.objects[id];
@@ -611,38 +615,40 @@ export class SceneProjection {
       (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));
     return groups;
   }
+  private queryAll(rect:Rect,patch:ReadonlyMap<Id,DrawGroup>,always:ReadonlySet<Id>|undefined,cells:ReturnType<typeof cellRange>,cacheable:boolean){
+    // A crowded/very broad query is cheaper in paint order, without deduplication or a sort.
+    if(!patch.size&&!always){
+      const groups=this.all();
+      if(cacheable)this.window={cells,groups};
+      return intersecting(groups,rect);
+    }
+    const result:DrawGroup[]=[];
+    for(const original of this.all()){
+      const group=patch.get(original.id)??original;
+      if(always?.has(group.id)||overlaps(group.bounds,rect))result.push(group);
+    }
+    for(const [id,group] of patch)
+      if(!this.hidden.has(id)&&!this.identity.has(id)&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
+    return patch.size?sectionsBehind(result):result;
+  }
+  private sameWindow(cells:ReturnType<typeof cellRange>){
+    const last=this.window;
+    if(last&&last.cells.x1===cells.x1&&last.cells.x2===cells.x2&&last.cells.y1===cells.y1&&last.cells.y2===cells.y2)return last;
+    this.window={cells};
+  }
   query(rect:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY,include:readonly Id[]=[],audit?:(work:GridQueryWork)=>void):Scene{
     // A small pan often visits exactly the same grid cells. Cache their ordered
     // candidates, never the clipped result: either edge can reveal a new object.
     const cells=cellRange(rect),cacheable=cells.safe&&!patch.size&&!include.length&&!audit;
-    let repeat:typeof this.window;
-    if(cacheable){
-      const last=this.window;
-      if(last&&last.cells.x1===cells.x1&&last.cells.x2===cells.x2&&last.cells.y1===cells.y1&&last.cells.y2===cells.y2){
-        if(last.groups)return intersecting(last.groups,rect);
-        repeat=last;
-      }else this.window={cells};
-    }
+    const repeat=cacheable?this.sameWindow(cells):undefined;
+    if(repeat?.groups)return intersecting(repeat.groups,rect);
     const candidates=new Set<Id>(),always=include.length?new Set(include):undefined;
     const count=Math.max(0,this.identity.size-this.hidden.size);
     // For a few hundred or thousand objects the ordinary 2048-membership
     // floor can cost more than walking the whole, already ordered snapshot.
     const budget=count<=3072?{probes:Infinity,memberships:Math.max(256,count*.25)}:undefined;
     if(!this.grid.collectCells(cells,count,candidates,audit,budget)){
-      // A crowded/very broad query is cheaper in paint order, without deduplication or a sort.
-      if(!patch.size&&!always){
-        const groups=this.all();
-        if(cacheable)this.window={cells,groups};
-        return intersecting(groups,rect);
-      }
-      const result:DrawGroup[]=[];
-      for(const original of this.all()){
-        const group=patch.get(original.id)??original;
-        if(always?.has(group.id)||overlaps(group.bounds,rect))result.push(group);
-      }
-      for(const [id,group] of patch)
-        if(!this.hidden.has(id)&&!this.identity.has(id)&&(always?.has(id)||overlaps(group.bounds,rect)))result.push(group);
-      return patch.size?sectionsBehind(result):result;
+      return this.queryAll(rect,patch,always,cells,cacheable);
     }
     const result:DrawGroup[]=[];
     if(!patch.size&&!always){

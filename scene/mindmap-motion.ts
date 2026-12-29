@@ -27,6 +27,23 @@ function frame(step:Step,t:number):PaintedTopic{
   return {...row,box,fold,alpha:mix(step.alpha,step.endAlpha,t)};
 }
 
+function transitionSteps(before:MindMap,after:MindMap,source:readonly PaintedTopic[],target:readonly LocalTopic[]){
+  const old=layoutIndex(source) as ReadonlyMap<Id,PaintedTopic>,next=layoutIndex(target);
+  const starts=new Map<Id,Box>(),ends=new Map<Id,Box>(),steps:Step[]=[];
+  for(const row of target){
+    const key=row.topic.id,existing=old.get(key),parent=row.parent&&starts.get(row.parent);
+    const from=existing?.box??(parent?portBox(after,parent,row):row.box);
+    starts.set(key,from);ends.set(key,row.box);
+    steps.push({row,from,to:row.box,alpha:existing?existing.alpha??1:0,endAlpha:1});
+  }
+  for(const row of source){
+    const key=row.topic.id;if(next.has(key))continue;
+    const parent=row.parent&&ends.get(row.parent),to=parent?portBox(row.retiring??before,parent,row):row.box;
+    ends.set(key,to);steps.push({row:{...row,retiring:row.retiring??before},from:row.box,to,alpha:row.alpha??1,endAlpha:0});
+  }
+  return steps;
+}
+
 /** Local topic poses are sampled by the same display clock as all other objects. */
 export class MindLayoutMotion{
   readonly layouts=new Map<Id,readonly PaintedTopic[]>();
@@ -64,19 +81,7 @@ export class MindLayoutMotion{
     if(track&&target===priorGoal){track.goal=after;return;}
     if(track)this.sample(id,track,now);
     const source=this.layouts.get(id)??layoutMap(before) as readonly PaintedTopic[];
-    const old=layoutIndex(source) as ReadonlyMap<Id,PaintedTopic>,next=layoutIndex(target);
-    const starts=new Map<Id,Box>(),ends=new Map<Id,Box>(),steps:Step[]=[];
-    for(const row of target){
-      const key=row.topic.id,existing=old.get(key),parent=row.parent&&starts.get(row.parent);
-      const from=existing?.box??(parent?portBox(after,parent,row):row.box);
-      starts.set(key,from);ends.set(key,row.box);
-      steps.push({row,from,to:row.box,alpha:existing?existing.alpha??1:0,endAlpha:1});
-    }
-    for(const row of source){
-      const key=row.topic.id;if(next.has(key))continue;
-      const parent=row.parent&&ends.get(row.parent),to=parent?portBox(row.retiring??before,parent,row):row.box;
-      ends.set(key,to);steps.push({row:{...row,retiring:row.retiring??before},from:row.box,to,alpha:row.alpha??1,endAlpha:0});
-    }
+    const steps=transitionSteps(before,after,source,target);
     // Typing updates the destination and keeps the current deadline. A new structural edit starts at the displayed pose.
     const elapsed=track?now-track.start:0;
     const nextTrack={goal:after,start:now,duration:structural?reflowDuration:Math.max(1,(track?.duration??reflowDuration)-elapsed),steps};

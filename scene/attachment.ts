@@ -33,29 +33,32 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
   const pager=preview&&!nested?pagerWidth(preview.box):0;
   const right=(nested&&preview?preview.box.at.x+projectPreviewButton(preview.box).x:download.at.x-pager)-item.at.x;
   const icon=height>=40&&right>=106;
-  if(icon&&nested){
-    // Two overlapping canvases carry the smile and rays of the app mark.
-    const y=center-14;
-    rect(18,y-3,29,29,8,"#ffcca3","#aa5627");
-    rect(11,y+2,29,29,8,"#ff6800");
-    line(11,y,[7,14,9,19,12,21,15,22,18,21,21,18,22,14],"#ffffff",2.6);
-    rect(16,y+10,6,6,3,"#241b16");rect(30,y+10,6,6,3,"#241b16");
-    line(11,y,[25,0,27,-4],"#ff6800",2.8);line(11,y,[29,3,33,1],"#ff6800",2.8);
-  }else if(icon&&!nested){
-    const x=13,y=center-17;
-    rect(x,y,30,34,7,color);
-    rect(x+19,y+3,8,7,2,"#ffffff55");
-    if(format==="txt"){
-      for(const dy of [14,19,24])rect(x+7,y+dy,dy===24?10:16,2,1,"#ffffff","#ffffff",true);
-    }else if(format==="csv"||format==="tsv"){
-      for(const dx of [6,13,20])for(const dy of [14,20])rect(x+dx,y+dy,4,4,1,"#ffffff","#ffffff",true);
-    }else if(!format){
-      line(x,y,[19,17,12,24,9,24,7,22,7,19,16,10,20,10,23,13,23,17,13,27],"#ffffff",1.8);
-    }else{
-      const glyph={pdf:"PDF",docx:"W",xlsx:"X",pptx:"P",ai:"Ai",psd:"Ps"}[format];
-      items.push({kind:"text",at:point(x+15,y+20),text:glyph,size:format==="pdf"?11:17,color:"#ffffff",weight:700,align:"center"});
+  function drawIcon(){
+    if(icon&&nested){
+      // Two overlapping canvases carry the smile and rays of the app mark.
+      const y=center-14;
+      rect(18,y-3,29,29,8,"#ffcca3","#aa5627");
+      rect(11,y+2,29,29,8,"#ff6800");
+      line(11,y,[7,14,9,19,12,21,15,22,18,21,21,18,22,14],"#ffffff",2.6);
+      rect(16,y+10,6,6,3,"#241b16");rect(30,y+10,6,6,3,"#241b16");
+      line(11,y,[25,0,27,-4],"#ff6800",2.8);line(11,y,[29,3,33,1],"#ff6800",2.8);
+    }else if(icon&&!nested){
+      const x=13,y=center-17;
+      rect(x,y,30,34,7,color);
+      rect(x+19,y+3,8,7,2,"#ffffff55");
+      if(format==="txt"){
+        for(const dy of [14,19,24])rect(x+7,y+dy,dy===24?10:16,2,1,"#ffffff","#ffffff",true);
+      }else if(format==="csv"||format==="tsv"){
+        for(const dx of [6,13,20])for(const dy of [14,20])rect(x+dx,y+dy,4,4,1,"#ffffff","#ffffff",true);
+      }else if(!format){
+        line(x,y,[19,17,12,24,9,24,7,22,7,19,16,10,20,10,23,13,23,17,13,27],"#ffffff",1.8);
+      }else{
+        const glyph={pdf:"PDF",docx:"W",xlsx:"X",pptx:"P",ai:"Ai",psd:"Ps"}[format];
+        items.push({kind:"text",at:point(x+15,y+20),text:glyph,size:format==="pdf"?11:17,color:"#ffffff",weight:700,align:"center"});
+      }
     }
   }
+  drawIcon();
   const left=icon?56:Math.min(10,item.width*.06),space=Math.max(1,right-left-8);
   const title=format?item.name.slice(0,-format.length-1)||item.name:item.name;
   const size=Math.min(14,height*.29),spacing=Math.min(9,height*.17);

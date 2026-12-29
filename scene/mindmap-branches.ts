@@ -263,13 +263,7 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[],attachment
   }
 }
 
-function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
-  const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
-  // Siblings curve through the same horizontal interval, then continue straight to their own ports.
-  const entries=isDirectionalMindLayout(map.layout)?directionalEntries(rows):undefined;
-  const bracket=map.layout==="bracket";
-  const activeGroups=bracket||map.layout==="logic"?siblingGroups(rows,false):undefined;
-  const retiringGroups=activeGroups&&siblingGroups(rows,true);
+function* branchAxis(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
   const root=rows[0],calendar=root?.timelineAxis;
   if(calendar){
     yield* calendarLines(map,root,calendar);
@@ -278,6 +272,34 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<Pa
     const axis=layoutAxis(map,rows);
     if(axis)yield axis;
   }
+}
+function* logicLines(style:MindMap,parent:LocalTopic,node:BranchTopic,siblings:SiblingGroup):Iterable<PaintedBranch>{
+  const a=canonicalBranchOrigin(style,parent.box,node),width=mindBranchWidth(style),scale=style.scale??1;
+  const x=Math.min(siblings.left,Math.max(a.x,siblings.left-logicLevelGap(scale,style.spacing??DEFAULT_TOPIC_GAP)/2));
+  if(siblings.first===node){
+    const line={map:style,branch:parent.branch,alpha:siblings.alpha,width,curved:false};
+    yield {...line,points:[a,point(x,a.y)]};
+    const first=Math.min(siblings.firstCenter,a.y),last=Math.max(siblings.lastCenter,a.y);
+    if(first!==last)yield {...line,points:[point(x,first),point(x,last)]};
+  }
+  const b=topicSidePort(node.box,true);
+  yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,target:node.topic.id,points:[point(x,b.y),b]};
+}
+function* bracketLines(style:MindMap,parent:LocalTopic,node:BranchTopic,siblings:SiblingGroup,active?:Map<Id,SiblingGroup>):Iterable<PaintedBranch>{
+  if(siblings.first===node&&(!node.retiring||!active?.has(parent.topic.id))){
+    const brace=bracketBrace(style,parent,siblings);
+    if(brace)yield brace;
+  }
+}
+function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
+  const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
+  // Siblings curve through the same horizontal interval, then continue straight to their own ports.
+  const entries=isDirectionalMindLayout(map.layout)?directionalEntries(rows):undefined;
+  const bracket=map.layout==="bracket";
+  const activeGroups=bracket||map.layout==="logic"?siblingGroups(rows,false):undefined;
+  const retiringGroups=activeGroups&&siblingGroups(rows,true);
+  const root=rows[0],calendar=root?.timelineAxis;
+  yield* branchAxis(map,rows);
   for(const node of rows){
     const parent=node.parent?index.get(node.parent):undefined;
     if(!parent)continue;
@@ -285,21 +307,9 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<Pa
     const siblings=(node.retiring?retiringGroups:activeGroups)?.get(parentId);
     const previous=node.retiring?undefined:treeTails.get(parentId);
     if(siblings&&bracket){
-      if(siblings.first===node&&(!node.retiring||!activeGroups?.has(parentId))){
-        const brace=bracketBrace(style,parent,siblings);
-        if(brace)yield brace;
-      }
+      yield* bracketLines(style,parent,node,siblings,activeGroups);
     }else if(siblings){
-      const a=canonicalBranchOrigin(style,parent.box,node),width=mindBranchWidth(style),scale=style.scale??1;
-      const x=Math.min(siblings.left,Math.max(a.x,siblings.left-logicLevelGap(scale,style.spacing??DEFAULT_TOPIC_GAP)/2));
-      if(siblings.first===node){
-        const line={map:style,branch:parent.branch,alpha:siblings.alpha,width,curved:false};
-        yield {...line,points:[a,point(x,a.y)]};
-        const first=Math.min(siblings.firstCenter,a.y),last=Math.max(siblings.lastCenter,a.y);
-        if(first!==last)yield {...line,points:[point(x,first),point(x,last)]};
-      }
-      const b=topicSidePort(node.box,true);
-      yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,target:node.topic.id,points:[point(x,b.y),b]};
+      yield* logicLines(style,parent,node,siblings);
     }else if(style.layout==="fishbone"){
       // A cropped branch still joins the original shaft at local y = 0.
       const head=root.depth?{at:point(0,0),width:0,height:0,rotation:0}:root.box;

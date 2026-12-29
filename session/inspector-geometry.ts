@@ -72,6 +72,40 @@ export function inspectorGeometry(doc:BoardDocument,ids:readonly Id[]):Inspector
     rotation:item.kind==="shape"&&!isGantt(item)||item.kind==="image"||item.kind==="text"?degrees(item.rotation):undefined};
 }
 
+const putGeometry=(o?:BoardObject)=>o&&new Map([[o.id,o]]);
+function resizeSelection(doc:BoardDocument,item:Extract<BoardObject,{width:number}>,axis:"width"|"height",value:number,frame:InspectorGeometry,lockRatio:boolean,hidden?:ReadonlySet<Id>){
+  const other=axis==="width"?"height":"width";
+  const size={width:frame.width!,height:frame.height!,[axis]:value};
+  if(lockRatio)size[other]=Math.max(1,Math.round(value*frame[other]!/frame[axis]!));
+  if(size[other]>1_000_000)return;
+  if(item.kind==="text")return putGeometry(planTextStyle(item,{...item,...size,
+    heightMode:axis==="height"||lockRatio?"fixed":item.heightMode}));
+  if(item.kind==="shape"){
+    if(isCard(item)){
+      if(size.width<minimumCardWidth(item.content.kind)||size.height<48)return;
+      const fitted=fittedCard({...item,...size});
+      if((axis==="height"||lockRatio)&&fitted.height>size.height)return;
+      size.height=fitted.height;
+    }
+    return planShapeTransform(doc,item,{...item.at,...size},hidden);
+  }
+  if(!resizable(item))return;
+  const x=size.width-item.width,y=size.height-item.height,c=Math.cos(item.rotation),s=Math.sin(item.rotation);
+  const next=resizeObject(item,"se",{x:x*c-y*s,y:x*s+y*c},false);
+  if(!next||!("width" in next)||next.width!==size.width||next.height!==size.height)return;
+  return putGeometry({...next,at:item.at});
+}
+
+function moveSelection(doc:BoardDocument,ids:readonly Id[],axis:"x"|"y",value:number,frame:InspectorGeometry,item?:BoardObject,hidden?:ReadonlySet<Id>){
+  if(item?.kind==="connector"&&(item.from.kind==="anchor"||item.to.kind==="anchor")){
+    const side=item.from.kind==="free"?"from":"to",end=item[side];
+    if(end.kind!=="free")return;
+    return putGeometry({...item,[side]:{...end,point:{...end.point,[axis]:value}}});
+  }
+  const delta={x:0,y:0,[axis]:value-frame[axis]};
+  return moveObjects(planBoardMove(doc,ids,hidden),delta);
+}
+
 /** Resolve edits from the start of the field gesture, as for a drag. Never move
  * an anchored endpoint off its owner or resize a section's contents. */
 export function planInspectorGeometry(doc:BoardDocument,ids:readonly Id[],axis:GeometryAxis,value:number,
@@ -79,16 +113,7 @@ export function planInspectorGeometry(doc:BoardDocument,ids:readonly Id[],axis:G
   if(!frame||frame.bound||frame[axis]===undefined||!Number.isFinite(value)||axis!=="rotation"&&!Number.isSafeInteger(value))return;
   if(frame[axis]===value)return new Map();
   const item=ids.length===1?doc.objects[ids[0]]:undefined;
-  const put=(o?:BoardObject)=>o&&new Map([[o.id,o]]);
-  if(axis==="x"||axis==="y"){
-    if(item?.kind==="connector"&&(item.from.kind==="anchor"||item.to.kind==="anchor")){
-      const side=item.from.kind==="free"?"from":"to",end=item[side];
-      if(end.kind!=="free")return;
-      return put({...item,[side]:{...end,point:{...end.point,[axis]:value}}});
-    }
-    const delta={x:0,y:0,[axis]:value-frame[axis]};
-    return moveObjects(planBoardMove(doc,ids,hidden),delta);
-  }
+  if(axis==="x"||axis==="y")return moveSelection(doc,ids,axis,value,frame,item,hidden);
   if(axis!=="rotation"&&(value<1||value>1_000_000))return;
   if(frame.uniform){
     const rotation=axis==="rotation"?(value-frame.rotation!)*Math.PI/180:0;
@@ -105,27 +130,8 @@ export function planInspectorGeometry(doc:BoardDocument,ids:readonly Id[],axis:G
   if(axis==="rotation"){
     if(item.kind==="shape")return planShapeTransform(doc,item,{...item.at,
       shapeStyle:{rotation,strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE}},hidden);
-    if(item.kind==="text")return put(planTextStyle(item,{...item,rotation}));
+    if(item.kind==="text")return putGeometry(planTextStyle(item,{...item,rotation}));
     return;
   }
-  const other=axis==="width"?"height":"width";
-  const size={width:frame.width!,height:frame.height!,[axis]:value};
-  if(lockRatio)size[other]=Math.max(1,Math.round(value*frame[other]!/frame[axis]!));
-  if(size[other]>1_000_000)return;
-  if(item.kind==="text")return put(planTextStyle(item,{...item,...size,
-    heightMode:axis==="height"||lockRatio?"fixed":item.heightMode}));
-  if(item.kind==="shape"){
-    if(isCard(item)){
-      if(size.width<minimumCardWidth(item.content.kind)||size.height<48)return;
-      const fitted=fittedCard({...item,...size});
-      if((axis==="height"||lockRatio)&&fitted.height>size.height)return;
-      size.height=fitted.height;
-    }
-    return planShapeTransform(doc,item,{...item.at,...size},hidden);
-  }
-  if(!resizable(item))return;
-  const x=size.width-item.width,y=size.height-item.height,c=Math.cos(item.rotation),s=Math.sin(item.rotation);
-  const next=resizeObject(item,"se",{x:x*c-y*s,y:x*s+y*c},false);
-  if(!next||!("width" in next)||next.width!==size.width||next.height!==size.height)return;
-  return put({...next,at:item.at});
+  return resizeSelection(doc,item,axis,value,frame,lockRatio,hidden);
 }

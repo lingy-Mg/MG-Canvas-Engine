@@ -114,7 +114,7 @@ export function calendarLayout(item:CalendarObject){
     }
     for(let row=0;row<rows;row++)rect(0,top+rh*row,w,u,"edge");
     const monthScale=Math.min(2.6*u,cw/32,rh/35);
-    for(const {day,number,x,y} of cells){
+    function drawDay({day,number,x,y}:typeof cells[number]){
       const s=level?scale:monthScale;
       const holiday=calendarHoliday(day,item);
       const cx=x+(level?18*s:cw/2),cy=y+(level?17*s:rh/2-3*s);
@@ -130,7 +130,11 @@ export function calendarLayout(item:CalendarObject){
         const labelWidth=Math.min(max,Array.from(text).length*11*s);
         label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
-      if(!total)continue;
+      if(!total)return;
+      drawNotes(tasks,notes,day,x,y,cx,cy,s);
+    }
+    function drawNotes(tasks:ReturnType<typeof appointments>,notes:string[],day:string,x:number,y:number,cx:number,cy:number,s:number){
+      const total=tasks.length+notes.length;
       // Checkmarks and color prefixes only encode state for plain notes, never for task names.
       const noteAt=(i:number)=>i<tasks.length?{done:tasks[i].progress===100,text:tasks[i].text!,color:noteColors[0]}:
         calendarNote(notes[i-tasks.length]);
@@ -141,7 +145,7 @@ export function calendarLayout(item:CalendarObject){
           rect(cx+((i-(count-1)/2)*8-2.5)*s,cy+13*s,5*s,5*s,note.done?"muted":"accent",3*s/u,false,
             !note.done&&"ink" in note.color?note.color.ink:undefined,undefined,count===1&&!note.done&&today!==day);
         }
-        continue;
+        return;
       }
       const shown=visible(total),size=(level===2?11:13)*s;
       for(let i=0;i<shown;i++){
@@ -159,6 +163,7 @@ export function calendarLayout(item:CalendarObject){
       }
       if(shown<total)label("另 "+(total-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
     }
+    for(const cell of cells)drawDay(cell);
     cache.set(level,items);
     return items;
   };

@@ -26,6 +26,19 @@ export function nodeButton(box:Box,camera:Camera,key:PortId|"rotate",touch:boole
 export function nodeRadius(box:NodeBox,zoom:number){
   return box.shape==="rect"?Math.min(box.cornerRadius,box.width/2,box.height/2)*zoom:0;
 }
+function edgeProbe(dx:number,dy:number,w:number,h:number,limitY:number,right:boolean,top:boolean,touch:boolean):Probe{
+  const hit=reach(touch);
+  // Narrow the inward strip at low zoom. The outside half remains usable.
+  const band=touch?21:8;
+  if(dx>=-Math.min(band,w*.38)&&dx<=band&&dy<0&&(Math.abs(dx)<=Math.abs(dy)||dy<limitY))
+    return {control:right?"e":"w",port:right?"east":"west"};
+  if(dy>=-Math.min(band,h*.38)&&dy<=band&&dx<0)
+    return {control:top?"n":"s",port:top?"north":"south"};
+  // The corridor from an edge to its button must also keep the button visible.
+  if(dx>=-Math.min(22,w*.7)&&dy<=hit&&dx>dy)return {port:right?"east":"west"};
+  if(dy>=-Math.min(22,h*.7)&&dx<=hit)return {port:top?"north":"south"};
+  return {};
+}
 /** Probe once in the unrotated frame. Keep the visible arc and the old
  * corner draggable, without taking away the middle of small nodes. */
 export function nodeProbe(box:NodeBox,camera:Camera,screen:Point,touch=false):Probe{
@@ -45,14 +58,5 @@ export function nodeProbe(box:NodeBox,camera:Camera,screen:Point,touch=false):Pr
   const turn=top&&right&&(corner||dx>=Math.max(-4,limitX)&&dy>=Math.max(-4,limitY)&&Math.abs(dx-dy)<=hit+3);
   if(corner)return {control:top?(right?"ne":"nw"):(right?"se":"sw"),turn};
   if(turn)return {turn};
-  // Narrow the inward strip at low zoom. The outside half remains usable.
-  const band=touch?21:8;
-  if(dx>=-Math.min(band,w*.38)&&dx<=band&&dy<0&&(Math.abs(dx)<=Math.abs(dy)||dy<limitY))
-    return {control:right?"e":"w",port:right?"east":"west"};
-  if(dy>=-Math.min(band,h*.38)&&dy<=band&&dx<0)
-    return {control:top?"n":"s",port:top?"north":"south"};
-  // The corridor from an edge to its button must also keep the button visible.
-  if(dx>=-Math.min(22,w*.7)&&dy<=hit&&dx>dy)return {port:right?"east":"west"};
-  if(dy>=-Math.min(22,h*.7)&&dx<=hit)return {port:top?"north":"south"};
-  return {};
+  return edgeProbe(dx,dy,w,h,limitY,right,top,touch);
 }

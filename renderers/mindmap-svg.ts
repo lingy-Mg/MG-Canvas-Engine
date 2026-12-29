@@ -45,24 +45,25 @@ function pathData(trace:(path:PenPath)=>void){
   return commands.join(" ");
 }
 const outlineAttr=(width:number)=>` stroke-dasharray="${outlineDash(width).map(coordinate).join(" ")}"`;
+function svgArrow(item:Extract<Primitive,{kind:"path"}>,style:string,color:string,route:string|undefined,heads:string|undefined,view:Rect|undefined,mm:number){
+  const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
+  const pattern=dash?.map(coordinate);
+  const period=pattern?.reduce((sum,v)=>sum+v,0);
+  const attrs=style+(pattern?` stroke-dasharray="${pattern.join(" ")}"`:"")+
+    ` stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`;
+  const body=route?`<path d="${route}" ${attrs}`:view&&period?
+    printLineRuns(shaft,view,Math.max(item.width,1/mm)).map(run=>
+      `<polyline points="${run.points.map(point).join(" ")}" stroke-dashoffset="${coordinate(run.distance%period)}" ${attrs}`).join(""):
+    `<polyline points="${shaft.map(point).join(" ")}" ${attrs}`;
+  return body+
+    (heads?`<path d="${heads}" fill="${color}"/>`:(item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join(""));
+}
 function svgPath(item:Extract<Primitive,{kind:"path"}>,route?:string,heads?:string,view?:Rect,mm=1){
   const color=paint(item.color),width=coordinate(item.width);
   const fill=item.closed&&item.fill?svgText(item.fill):"none";
   const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`+
     (item.arrow===undefined&&item.linePattern==="dashed"?outlineAttr(item.width):"");
-  if(item.arrow!==undefined){
-    const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
-    const pattern=dash?.map(coordinate);
-    const period=pattern?.reduce((sum,v)=>sum+v,0);
-    const attrs=style+(pattern?` stroke-dasharray="${pattern.join(" ")}"`:"")+
-      ` stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`;
-    const body=route?`<path d="${route}" ${attrs}`:view&&period?
-      printLineRuns(shaft,view,Math.max(item.width,1/mm)).map(run=>
-        `<polyline points="${run.points.map(point).join(" ")}" stroke-dashoffset="${coordinate(run.distance%period)}" ${attrs}`).join(""):
-      `<polyline points="${shaft.map(point).join(" ")}" ${attrs}`;
-    return body+
-      (heads?`<path d="${heads}" fill="${color}"/>`:(item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join(""));
-  }
+  if(item.arrow!==undefined)return svgArrow(item,style,color,route,heads,view,mm);
   if(view&&item.chartRole==="guide"&&!route){
     return printLineRuns(item.points,view,Math.max(item.width,1/mm)).map(run=>
       `<polyline points="${run.points.map(point).join(" ")}" stroke-dashoffset="${run.distance}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`).join("");
@@ -186,11 +187,30 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
   const darkPaper=layout.hasJson&&contrastInk(baseInk)==="#000";
   const stack=lettering(pen,box.content.fontFamily);
   if(mark)parts.push(svgMark(mark));
-  for(const b of layout.bands){
-    if(b.kind==="icon"){
-      parts.push(`<path transform="translate(${b.x} ${b.y})" d="${svgText(b.path)}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`);
-    }else parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="leader"?'opacity=".14"':b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+  function bands(){
+    for(const b of layout.bands){
+      if(b.kind==="icon"){
+        parts.push(`<path transform="translate(${b.x} ${b.y})" d="${svgText(b.path)}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`);
+      }else parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="leader"?'opacity=".14"':b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+    }
   }
+  function appendFormula(formula:NonNullable<typeof layout.glyphs[number]["formula"]>,x:number,y:number,width:number){
+    parts.push(`<g${print?' data-paper-math=""':""} transform="translate(${x} ${y}) scale(${width/formula.width})">`);
+    for(const shape of formula.shapes){
+      if(shape.clip){
+        const [left,top,w,h]=shape.clip;
+        parts.push(`<svg x="${left}" y="${top}" width="${w}" height="${h}" viewBox="${shape.clip.join(" ")}" overflow="hidden">`);
+      }
+      const rotate=shape.rotation?" rotate("+shape.rotation.join(" ")+")":"";
+      const transform=`transform="translate(${shape.x} ${shape.y}) scale(${shape.sx} ${shape.sy})${rotate}"`;
+      const ink=svgText(shape.color??"currentColor");
+      if("d" in shape)parts.push(`<path ${transform} d="${svgText(shape.d)}" ${shape.stroke?`fill="none" stroke="${ink}" stroke-width="${shape.stroke}"`:`fill="${ink}"`}/>`);
+      else parts.push(`<text ${transform} fill="${ink}" font-size="${shape.size}" font-family="serif">${svgText(shape.text)}</text>`);
+      if(shape.clip)parts.push("</svg>");
+    }
+    parts.push("</g>");
+  }
+  bands();
   let baseline:number|undefined;
   for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker,color:runColor} of layout.glyphs){
     // A formatted line is one unit. Keep all its glyph advances, emphasis,
@@ -202,20 +222,7 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
       parts.push(`<g data-paper-row="${box.width} ${box.height} ${size} ${align}">`);
     }
     if(formula){
-      parts.push(`<g${print?' data-paper-math=""':""} transform="translate(${x} ${y}) scale(${width/formula.width})">`);
-      for(const shape of formula.shapes){
-        if(shape.clip){
-          const [left,top,w,h]=shape.clip;
-          parts.push(`<svg x="${left}" y="${top}" width="${w}" height="${h}" viewBox="${shape.clip.join(" ")}" overflow="hidden">`);
-        }
-        const rotate=shape.rotation?" rotate("+shape.rotation.join(" ")+")":"";
-        const transform=`transform="translate(${shape.x} ${shape.y}) scale(${shape.sx} ${shape.sy})${rotate}"`;
-        const ink=svgText(shape.color??"currentColor");
-        if("d" in shape)parts.push(`<path ${transform} d="${svgText(shape.d)}" ${shape.stroke?`fill="none" stroke="${ink}" stroke-width="${shape.stroke}"`:`fill="${ink}"`}/>`);
-        else parts.push(`<text ${transform} fill="${ink}" font-size="${shape.size}" font-family="serif">${svgText(shape.text)}</text>`);
-        if(shape.clip)parts.push("</svg>");
-      }
-      parts.push("</g>");
+      appendFormula(formula,x,y,width);
       continue;
     }
     const face=letteredFont(font,stack);
@@ -326,6 +333,82 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   }
   const {pen,palette}=drawingTheme(token),frame=!sheet&&pen&&penFrames(pen,defs);
   let paper:string=canvasThemes.light.bg;
+  const appendImage=(item:Extract<PaintedItem,{kind:"image"}>)=>{
+    const {box,assetId}=item;
+    if(sheet&&imageUrl){
+      markup.push(rotate(box,`<image x="${box.at.x}" y="${box.at.y}" width="${box.width}" height="${box.height}" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`));
+      return;
+    }
+    let id=images.get(assetId);
+    if(!id){
+      if(!imageUrl)throw new Error("缺少图片数据。");
+      id="image-"+images.size;images.set(assetId,id);
+      defs.push(`<image id="${id}" width="1" height="1" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`);
+    }
+    markup.push(rotate(box,`<use href="#${id}" transform="translate(${point(box.at)}) scale(${box.width} ${box.height})"/>`));
+  };
+  const appendBlock=(item:Extract<PaintedItem,{kind:"cardText"|"textBlock"}>,style:typeof pen,colors:typeof palette,view:Rect|undefined)=>{
+    const {box}=item,clip=item.kind==="cardText"||item.clip;
+    const key=box.width+" "+box.height;
+    let id=sheet?clips.get(key):undefined;
+    if(clip&&!id){
+      id=(sheet?.prefix??"")+"clip-"+defs.length;
+      defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
+      if(sheet)clips.set(key,id);
+    }
+    // The grid has already painted the entire cell, including its print marker.
+    const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink,!!sheet):svgTextBlock(item,context,style,!!sheet,view,sheet?.mmPerUnit);
+    markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
+  };
+  const appendLabel=(item:Extract<PaintedItem,{kind:"nodeLabel"|"text"}>,style:typeof pen,group:DrawGroup)=>{
+    if(item.kind==="nodeLabel"){
+      const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
+      const stack=lettering(style,item.fontFamily),runs=labels.runs(context,item,stack);
+      const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}"${run.fit?` textLength="${coordinate(run.fit)}" lengthAdjust="spacingAndGlyphs"`:""}>${svgText(run.text)}</tspan>`);
+      const bounds=sheet?paperBox(box,item.align,item.verticalAlign):"";
+      markup.push(rotate(box,`<text${bounds} fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
+    }else{
+      if(item.mark)markup.push(svgMark(item.mark));
+      if(item.foldWidth){
+        const {x,y,width,height}=foldPill(item.at,item.size,item.foldWidth);
+        markup.push(rect(x,y,width,height,`rx="${height/2}" fill="${svgText(item.color)}" fill-opacity=".14"`));
+      }
+      const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
+      markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
+        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
+    }
+  };
+  const appendGroup=(group:DrawGroup,source:Primitive,view:Rect|undefined,style:typeof pen,colors:typeof palette)=>{
+    const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
+    const role=sheet&&(source.chartRole??(source.kind==="box"&&source.rule?"grid":
+      source.kind==="ink"?inkRole(source,group,hatchMm):undefined));
+    if(role)markup.push(`<g data-paper-role="${role}">`);
+    if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
+    else if(item.kind==="path"){
+      const variant=style?penVariant(group.id):0;
+      const heads=style?.heads;
+      markup.push(svgPath(item,style?pathData(p=>style.line(p,item,variant)):undefined,
+        heads&&item.arrows?pathData(p=>heads(p,item,variant)):undefined,view,sheet?.mmPerUnit));
+    }
+    else if(item.kind==="nodeLabel"||item.kind==="text")appendLabel(item,style,group);
+    else if(item.kind==="ink"){
+      markup.push(svgInk(item,grain,view));
+      if(sheet&&role==="highlight"){
+        const dashes:string[]=[];
+        highlightDashes(item.points,{min:{x,y},max:{x:x+width,y:y+height}},hatchMm,(a,b,step)=>{
+          const d=coordinate(step);
+          if(d)dashes.push(`M${coordinate(a)} ${coordinate(b)}l-${d} ${d}`);
+        });
+        markup.push(`<path class="paper-hatch" display="none" stroke-width="${minimumLineMm/hatchMm}" d="${dashes.join("")}"/>`);
+      }
+    }
+    else if(item.kind==="tableGrid")markup.push(svgGrid(item,!!sheet));
+    else if(item.kind==="image"){
+      appendImage(item);
+      if(sheet&&imageUrl)return;
+    }else appendBlock(item,style,colors,view);
+    if(role)markup.push("</g>");
+  };
   for(const group of scene){
     const style=group.drawing?pen:undefined;
     const colors=group.drawing?palette:undefined;
@@ -346,72 +429,7 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
     }
     if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
     for(const source of sheet?sheet.items(group):matrix?placement!.local.items:group.items){
-    if(source.editorOnly)continue;
-    const item:PaintedItem=colors?paintedItem(colors,group.drawing!,source):source;
-    const role=sheet&&(source.chartRole??(source.kind==="box"&&source.rule?"grid":
-      source.kind==="ink"?inkRole(source,group,hatchMm):undefined));
-    if(role)markup.push(`<g data-paper-role="${role}">`);
-    if(item.kind==="box")markup.push(frame&&group.drawing?frame(item,group.drawing,group.id):svgBox(item));
-    else if(item.kind==="path"){
-      const variant=style?penVariant(group.id):0;
-      const heads=style?.heads;
-      markup.push(svgPath(item,style?pathData(p=>style.line(p,item,variant)):undefined,
-        heads&&item.arrows?pathData(p=>heads(p,item,variant)):undefined,view,sheet?.mmPerUnit));
-    }
-    else if(item.kind==="nodeLabel"){
-      const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
-      const stack=lettering(style,item.fontFamily),runs=labels.runs(context,item,stack);
-      const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}"${run.fit?` textLength="${coordinate(run.fit)}" lengthAdjust="spacingAndGlyphs"`:""}>${svgText(run.text)}</tspan>`);
-      const bounds=sheet?paperBox(box,item.align,item.verticalAlign):"";
-      markup.push(rotate(box,`<text${bounds} fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}"${svgFamily(item.fontFamily,stack)}>${lines.join("")}</text>`));
-    }else if(item.kind==="text"){
-      if(item.mark)markup.push(svgMark(item.mark));
-      if(item.foldWidth){
-        const {x,y,width,height}=foldPill(item.at,item.size,item.foldWidth);
-        markup.push(rect(x,y,width,height,`rx="${height/2}" fill="${svgText(item.color)}" fill-opacity=".14"`));
-      }
-      const limit=sheet&&item.maxWidth?` data-paper-width="${item.maxWidth}"`:sheet&&group.drawing==="connector"?' data-paper-caption=""':"";
-      markup.push(`<text${limit} x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
-        `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}"${svgFamily(item.fontFamily,lettering(style,item.fontFamily))}>${svgText(item.text)}</text>`);
-    }else if(item.kind==="ink"){
-      markup.push(svgInk(item,grain,view));
-      if(sheet&&role==="highlight"){
-        const dashes:string[]=[];
-        highlightDashes(item.points,{min:{x,y},max:{x:x+width,y:y+height}},hatchMm,(a,b,step)=>{
-          const d=coordinate(step);
-          if(d)dashes.push(`M${coordinate(a)} ${coordinate(b)}l-${d} ${d}`);
-        });
-        markup.push(`<path class="paper-hatch" display="none" stroke-width="${minimumLineMm/hatchMm}" d="${dashes.join("")}"/>`);
-      }
-    }
-    else if(item.kind==="tableGrid")markup.push(svgGrid(item,!!sheet));
-    else if(item.kind==="image"){
-      const {box,assetId}=item;
-      if(sheet&&imageUrl){
-        markup.push(rotate(box,`<image x="${box.at.x}" y="${box.at.y}" width="${box.width}" height="${box.height}" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`));
-        continue;
-      }
-      let id=images.get(assetId);
-      if(!id){
-        if(!imageUrl)throw new Error("缺少图片数据。");
-        id="image-"+images.size;images.set(assetId,id);
-        defs.push(`<image id="${id}" width="1" height="1" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`);
-      }
-      markup.push(rotate(box,`<use href="#${id}" transform="translate(${point(box.at)}) scale(${box.width} ${box.height})"/>`));
-    }else{
-      const {box}=item,clip=item.kind==="cardText"||item.clip;
-      const key=box.width+" "+box.height;
-      let id=sheet?clips.get(key):undefined;
-      if(clip&&!id){
-        id=(sheet?.prefix??"")+"clip-"+defs.length;
-        defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
-        if(sheet)clips.set(key,id);
-      }
-      // The grid has already painted the entire cell, including its print marker.
-      const content=item.kind==="cardText"?svgCard(item,context,style,colors?.ink,!!sheet):svgTextBlock(item,context,style,!!sheet,view,sheet?.mmPerUnit);
-      markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
-    }
-    if(role)markup.push("</g>");
+      if(!source.editorOnly)appendGroup(group,source,view,style,colors);
     }
     if(matrix)markup.push("</g>");
     if(group.clip)markup.push("</g>");

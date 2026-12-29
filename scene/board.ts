@@ -214,333 +214,401 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
   }
   return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
+
+type Lookup=(id:Id)=>BoardObject;
+function visualSource(doc:BoardDocument,raw:BoardObject,id:Id,lookup:Lookup,preview?:Preview,hidden?:ReadonlySet<Id>){
+  const action=doc.schemaVersion>=9?raw.interaction:undefined;
+  let visualObject=raw;
+  if(action){
+    // Static scenes and exported geometry must never carry executable definitions.
+    const {interaction:_,...visual}=raw;
+    const accent=action.settings?.accent;
+    visualObject=accent&&visual.kind==="shape"&&/^#[0-9a-f]{6}$/i.test(accent)&&enabled(lookup,id,action)?{...visual,fill:accent}:visual;
+  }
+  const source:BoardObject=isGantt(raw)?projectBoardChart(doc,hidden??new Set(),raw,raw.interaction,raw.at,preview?lookup:undefined):visualObject;
+  return {source,action};
+}
+
+function primitiveBuilder(object:BoardObject,raw:BoardObject){
+  const items: Primitive[] = [], picks: ScenePick[] = [];
+  let bounds: Bounds|undefined;
+  const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
+    dark?:{fill:string;stroke:string;strokeWidth?:number},topic?:{topicId:Id;topicDepth:number;branch:number;topicSide?:"left"|"right"}) => {
+    items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
+      ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
+      ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),
+      ...(object.kind==="shape"&&object.linePattern==="dashed"&&{dashed:true}),...topic });
+    const half=Math.min(range.width,range.height)/2;
+    const round=shape==="rect"&&radius>=half&&object.kind==="shape"&&!isCard(object)&&!isComponentOrGantt(raw);
+    picks.push({box:range,shape,...(round&&{radius:half})});outlineRadii.set(range,radius);
+    const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
+    bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
+  };
+  const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
+    branch?:{branch?:number;topicDepth?:number;darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"];chartRole?:ChartRole}) => {
+    const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
+    items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
+    if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
+    const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
+    bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
+    if(arrows)for(const head of arrows.heads){
+      bounds=mergeBounds(bounds,pathBounds(head));
+      picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%head.length]})),hitPad:0,filled:true});
+    }
+  };
+  return {items,picks,box,line,get bounds(){return bounds;},set bounds(value:Bounds|undefined){bounds=value;}};
+}
+type Builder=ReturnType<typeof primitiveBuilder>;
+type Item<K extends BoardObject["kind"]>=Extract<BoardObject,{kind:K}>;
+
+function drawShape(builder:Builder,object:ShapeObject,doc:BoardDocument,id:Id,lookup:Lookup,action:BoardObject["interaction"]){
+  const {items,box}=builder;
+  if(isTierCard(object)){
+    box(object,"rect",object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,{fill:"#27282d",stroke:"#474a53"});
+    items.push(...tierPrimitives(object));
+  }else if(object.content?.kind==="todo"){
+    box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
+    todoLayout({...object,label:object.content.title||"待办清单",fontFamily:object.content.fontFamily},object.label,items);
+  }else if(isCard(object)){
+    const layout=cardLayout(object);
+    // Older documents may not have reserved room for rich previews.
+    // Expand only the projected paper, without editing the shared document.
+    const paper=(layout.hasMath||layout.media||layout.hasJson)&&layout.height>object.height?{...object,height:layout.height}:object;
+    box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
+    items.push({kind:"cardText",box:paper,layout});
+    for(const m of layout.media??[]){
+      if(!m.image)continue;
+      const {width,height}=m,center=localToWorld(point(m.x+width/2,m.y+height/2),paper);
+      items.push({kind:"image",assetId:m.media.assetId,shadow:false,
+        box:{at:point(center.x-width/2,center.y-height/2),width,height,rotation:paper.rotation}});
+    }
+  }else drawFlowNode(builder,object,doc,id,lookup,action);
+}
+
+function drawFlowNode(builder:Builder,object:ShapeObject,doc:BoardDocument,id:Id,lookup:Lookup,action:BoardObject["interaction"]){
+  const {items,picks,box,line}=builder;
+  const dark=darkFlowPaint(object);
+  const media=object.assetId&&doc.assets[object.assetId],asset=media&&isImageAsset(media)?media:undefined;
+  const only=asset&&object.imageSettings?.only;
+  if(only){
+    picks.push({box:object,shape:"rect"});
+    builder.bounds=boxBounds(object);
+  }else box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
+  if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
+  const caption=only?"":action?controlLayout(id,object,action,lookup,items,(points,color,width,chartRole)=>
+    line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
+  if(caption){
+    const labelBox=flowLabelBox(object,asset),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;
+    items.push({kind:"nodeLabel",box:labelBox,fontFamily:object.fontFamily,text:caption,
+      fontSize,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
+      color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
+      ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
+      ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
+      ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
+      ...(object.nodeStyle?.textColor?{shapeFill:object.fill}:{labelFill:object.fill}),
+      ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
+      maxLines:object.shape==="diamond"?1:flowLabelCapacity(labelBox.height,fontSize)});
+  }
+}
+
+function drawBranches(builder:Builder,object:MindMap,scope:MindLayoutGroup,style:MindMap,light:ReturnType<typeof mindPalette>,dark:ReturnType<typeof mindPalette>,track?:TimelineTrack){
+  const {items,line}=builder;
+  const {rows,offset,attachments}=scope;
+  const along=track?.along??"x";
+  const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
+  for(const {map,branch,alpha,points,segments,width,curved,junction,rule,timelineRail,timelinePoint} of mindBranches(style,rows,attachments)){
+    const colors=map.theme===object.theme?light:mindPalette(map.theme);
+    const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
+    const slot=map.branchColors?.[branch]??branch;
+    const monochrome=monochromeLayouts.has(map.layout);
+    const color=monochrome?canvasThemes.light.mutedInk:rule?canvasThemes.light.tableGrid:
+      slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+    const darkColor=monochrome?canvasThemes.dark.mutedInk:rule?canvasThemes.dark.tableGrid:
+      slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+    const shifted=offset.x||offset.y,placed=shifted?points.map(shift):points;
+    const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
+    line(placed,color,width,undefined,curved,false,
+      junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
+      {branch:slot,darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
+    if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
+    if(timelineRail)track?.rails.push({start:placed[0][along],end:placed[1][along]});
+    if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
+  }
+}
+
+function drawScopes(builder:Builder,object:MindMap,scopes:readonly MindLayoutGroup[],tracks:TimelineTrack[]){
+  const {items}=builder;
+  const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
+  for(const scope of scopes){
+    const {view,rows,offset}=scope;
+    const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
+    const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
+    const root=rows[0],axis=root?.timelineAxis,scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
+    const along=vertical?"y":"x",cross=vertical?"x":"y";
+    const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
+      rootId:root.topic.id,along,offset:offset[along],scale,axis,
+      cross:root.box.at[cross]+(vertical?root.box.width:root.box.height)/2+offset[cross],rails:[],marks:[],ticks:[],bars:[],
+    }:undefined;
+    drawBranches(builder,object,scope,style,light,dark,track);
+    if(axis&&track){
+      const edge=track.cross-offset[cross]+12*scale;
+      function tickLabel(coordinate:number,text:string){
+        const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
+        items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+          color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
+        builder.bounds=mergeBounds(builder.bounds,boxBounds(box));
+        track!.ticks.push({at:coordinate+offset[along],box});
+      }
+      for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
+      if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
+    }
+    if(track){
+      timelineDecoration(style,rows,track,item=>{
+        items.push(item);builder.bounds=mergeBounds(builder.bounds,boxBounds(item.box));
+      });
+      tracks.push(track);
+    }
+  }
+}
+
+function drawTopicCaption(builder:Builder,node:PaintedTopic,paint:ReturnType<typeof topicPaint>,branch:number,scale:number,textBox:Box,dateBoxes:Map<Id,Box>){
+  const {items,line}=builder,topicDepth=node.depth,at=node.box.at;
+  const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
+  items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+    weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone,
+    ...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
+  if(node.timelineDateHeight&&node.topic.date){
+    const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
+    const text=timelineCaption(node.topic);
+    items.push({kind:"nodeLabel",topicDepth,branch,box:dateBox,fontFamily:node.topic.appearance?.fontFamily,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
+      color:paint.textColor,maxLines:1,...tone});
+    if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
+  }
+  if(node.checkLabelWidth!==undefined){
+    const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
+    const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)*offset,y=textBox.at.y+textBox.height/2;
+    line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
+      paint.textColor,1.8*scale,undefined,false,false,.9*scale,{topicDepth,branch,darkColor:paint.darkColor});
+  }
+  const badge=topicFoldBadge(node,scale);
+  if(badge)items.push({kind:"text",topicDepth,branch,...badge,fontFamily:node.topic.appearance?.fontFamily,
+    color:paint.textColor,align:"center",weight:700,...tone,...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
+}
+
+function drawTopic(builder:Builder,object:MindMap,node:PaintedTopic,directional:boolean,topicIds:Id[],dateBoxes:Map<Id,Box>){
+  const {items,picks,box}=builder;
+  const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
+  const radius=topicCornerRadius(object,node);
+  const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
+  const topicDepth=node.depth,branch=branchSlot(object,node);
+  const side=(node.scopeLayout?isDirectionalMindLayout(node.scopeLayout):directional)?node.side:undefined;
+  const image=node.topic.image;
+  if(image?.only){
+    picks.push({shape:"rect",box:node.box});
+    builder.bounds=mergeBounds(builder.bounds,boxBounds(node.box));
+  }else box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
+    {topicId:node.topic.id,topicDepth,branch,topicSide:side});
+  if(node.retiring)picks.pop();
+  else topicIds.push(node.topic.id);
+  const scale=(node.retiring??object).scale??1,{label:textBox,picture}=topicContentBoxes(node,scale);
+  if(image&&picture){
+    items.push({kind:"image",box:picture,assetId:image.assetId,shadow:false,topicDepth,branch,
+      ...(node.alpha!==undefined&&node.alpha<1?{topicAlpha:node.alpha}:{})});
+    if(image.only)return;
+  }
+  drawTopicCaption(builder,node,paint,branch,scale,textBox,dateBoxes);
+  if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
+}
+
+function drawTopics(builder:Builder,object:MindMap,local:readonly PaintedTopic[],prior:readonly LocalTopic[]|undefined,reuse:DrawGroup|undefined,dateBoxes:Map<Id,Box>){
+  const {items,picks}=builder;
+  const topicIds:Id[]=[];
+  const directional=isDirectionalMindLayout(object.layout);
+  let previousIndex=items.length;
+  for (const node of local) {
+    if(reuse&&prior){
+      // Image-only topics emit a single bitmap. Captions may include a check, fold and picture.
+      const row=prior[topicIds.length],start=previousIndex;
+      previousIndex+=row.topic.image?.only?1:2+Number(!!row.topic.image)+Number(row.checkLabelWidth!==undefined)+Number(!!row.fold);
+      const item=reuse.items[start];
+      if(node===row&&row.checkLabelWidth===undefined&&item.kind==="box"&&
+        (item.strokeWidth??0)<=DEFAULT_SHAPE_STROKE){
+        for(let i=start;i<previousIndex;i++)items.push(reuse.items[i]);
+        picks.push(reuse.picks[topicIds.length]);
+        topicIds.push(node.topic.id);builder.bounds=mergeBounds(builder.bounds,boxBounds(node.box));
+        continue;
+      }
+    }
+    drawTopic(builder,object,node,directional,topicIds,dateBoxes);
+  }
+  return topicIds;
+}
+
+function mapGroup(builder:Builder,object:MindMap,id:Id,preview?:Preview){
+  const {items,picks}=builder;
+  const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
+  const language=object.summaries&&sceneLanguage;
+  if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors&&
+    cached.summaries===object.summaries&&cached.language===language)return placeTopics(cached.group,object.origin,object.boardTransform);
+  const prior=previousTaskLayout(local),geometry=prior&&topicGeometry.get(prior);
+  const reuse=geometry?.id===id&&geometry.theme===object.theme&&geometry.skin===object.skin&&geometry.colors===object.branchColors?geometry:undefined;
+  if(reuse){
+    for(let i=0;i<reuse.branchCount;i++)items.push(reuse.group.items[i]);
+    builder.bounds=reuse.branchBounds;
+  }
+  const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
+  if(!reuse)drawScopes(builder,object,preview?.topicGroups?.get(id)??layoutGroups(object,local),tracks);
+  const branchCount=items.length,branchBounds=builder.bounds;
+  const topicIds=drawTopics(builder,object,local,prior,reuse?.group,dateBoxes);
+  let bounds=builder.bounds;
+  if(bounds){
+    // Keep summary hit targets separate from the one-to-one topic marquee index.
+    const summaries=object.summaries&&layoutMindSummaries(object,local);
+    if(summaries)for(const layout of summaries){
+      for(const primitive of summaryPrimitives(layout,object.scale??1))items.push(primitive);
+      bounds=mergeBounds(bounds,layout.bounds);
+    }
+    const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount:topicIds.length,topicIds};
+    if(summaries?.length)summaryTargets.set(group,summaries);
+    if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
+    topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,
+      summaries:object.summaries,language,group,branchCount,branchBounds});
+    return placeTopics(group,object.origin,object.boardTransform);
+  }
+}
+
+function gridGroup(object:Item<"calendar"|"table"|"gantt">,raw:BoardObject,doc:BoardDocument,id:Id,hidden?:ReadonlySet<Id>):DrawGroup{
+  if(object.kind==="calendar"){
+    const calendar=calendarLayout(object);
+    const range=makeBox(object.at,object.width,object.height);
+    return {id,drawing:"calendar",calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
+  }
+  if(object.kind==="gantt"){
+    const original=doc.objects[id];
+    const prior=original?.kind==="gantt"?original:raw.kind==="gantt"&&isGantt(original)?
+      projectBoardChart(doc,hidden??new Set(),original):undefined;
+    const gantt=ganttLayout(object,prior);
+    return {id,gantt,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],get items(){return gantt();}};
+  }
+  // Bounds and hit testing do not need cell text. Only materialize a complete
+  // item list on demand, for example for SVG or full-board inspection.
+  let full:Primitive[]|undefined;
+  return {id,table:object,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],
+    get items(){return full??=tablePrimitives(object);}};
+}
+
+function drawText(builder:Builder,object:Item<"text">,doc:BoardDocument,id:Id){
+  const {items,picks}=builder;
+  const fixed=object.heightMode==="fixed";
+  const lines=wrapPlainText(object.text,object.width,object.fontSize,object,fixed&&wireframeText(doc,id)?1:undefined);
+  const range=textFrame(object,lines);
+  let width=object.width;
+  if(!fixed&&width<object.fontSize)for(const row of lines)width=Math.max(width,plainTextWidth(row,object.fontSize,object));
+  const offset=object.align==="left"?0:object.align==="right"?object.width-width:(object.width-width)/2;
+  const visible=textBoxWithSize(range,width,range.height,offset);
+  picks.push({box:visible,shape:"rect"});builder.bounds=mergeBounds(builder.bounds,boxBounds(visible));
+  const {align:textAlign,fontSize,color,background,fontFamily,fontWeight,italic}=object;
+  const colorMode=automaticTextColor(object)?"auto":object.colorMode;
+  items.push({kind:"textBlock",box:range,lines,textAlign,fontSize,color,colorMode,background,fontFamily,fontWeight,italic,...(fixed?{clip:true}:{})});
+}
+
+function drawContent(builder:Builder,object:Item<"text"|"path"|"ink"|"attachment"|"image">,doc:BoardDocument,id:Id):DrawGroup|undefined{
+  const {items,picks,box}=builder;
+  if(object.kind==="text"){
+    drawText(builder,object,doc,id);
+  } else if(object.kind==="path"){
+    const segments=pathSegments(object),pad=object.strokeWidth/2;
+    const points=[segments[0].from,...segments.slice(0,object.vertices.length-1).map(s=>s.to)];
+    items.push({kind:"path",points,segments,closed:object.closed,fill:object.fill,color:object.stroke,width:object.strokeWidth,
+      ...(object.linePattern&&{linePattern:object.linePattern})});
+    picks.push({segments,hitPad:pad,filled:Boolean(object.closed&&object.fill)});
+    const b=vectorBounds(segments);builder.bounds={min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)};
+  } else if(object.kind==="ink"){
+    const points=inkPoints(object);
+    items.push({kind:"ink",points,color:object.color,...(isHighlighter(object.brushVersion)?{highlighter:true as const}:{}),
+      ...(object.brushVersion>=inkVersions.pencil?{nib:{brushVersion:object.brushVersion,baseWidth:object.baseWidth}}:{}),
+      ...(object.subpixel?{subpixel:true as const}:{})});
+    picks.push({ink:points});builder.bounds=inkBounds(points);
+  } else if(object.kind==="attachment"&&object.web){
+    box(object,"rect",12,"#ffffff","#cad2dd",1,undefined,{fill:"#222934",stroke:"#465364"});
+    const {at,width,height,web}=object;
+    const title=web.kind==="empty"?"Web":object.name;
+    const limit=Math.max(4,Math.floor(width/18)-2);
+    items.push({kind:"text",at:point(at.x+width/2,at.y+height/2),text:title.length>limit?title.slice(0,limit)+"…":title,
+      size:16,weight:600,color:"#45576c",darkColor:"#ccd6e5",align:"center"});
+  } else if(object.kind==="attachment"){
+    const preview=filePreview(object),asset=object.assetId?doc.assets[object.assetId]:undefined;
+    const format=preview?.format??previewFormat(object.name),nested=format==="mgcanvas";
+    box(object,"rect",14,nested?"#fffbf6":"#ffffff",nested?"#eaa66f":"#cad2dd",1,undefined,
+      {fill:nested?"#302722":"#222934",stroke:nested?"#ad7048":"#465364"});
+    attachmentHeader(items,object,preview,format,!asset||isImageAsset(asset)?0:asset.byteLength);
+    if(preview&&builder.bounds)return {id,items,picks,bounds:builder.bounds,filePreview:preview.box};
+  } else {
+    const range = object;
+    items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});
+    picks.push({box:range,shape:"rect"});
+    builder.bounds=mergeBounds(builder.bounds,boxBounds(range));
+  }
+}
+
+function connectorGroup(builder:Builder,object:Connector,id:Id,route:ReturnType<typeof connectorRoutes>):DrawGroup|undefined{
+  const {items,picks,line}=builder;
+  const path=route(object);
+  if (!path) return;
+  if(path.length===1){
+    // Folded topics may resolve to the same visible port. Keep an empty group in the overlay.
+    return {id,items,picks,bounds:{min:path[0],max:path[0]}};
+  }
+  const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
+  line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
+    {arrowhead:object.arrowhead,linePattern:object.linePattern,...(object.routing==="curve"?{sampled:true as const}:{})});
+  const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
+  if(anchor)items.push({kind:"text",at:anchor.point,fontFamily:object.fontFamily,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
+    color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
+  if(!builder.bounds)return;
+  const group:DrawGroup={id,drawing:"connector",items,picks,bounds:builder.bounds};
+  if(items[0]?.kind==="path"&&items[1]?.kind==="text")registerConnectorLabel(group,items[0],items[1]);
+  return group;
+}
+
+type Projection={doc:BoardDocument;lookup:Lookup;route:ReturnType<typeof connectorRoutes>;preview?:Preview;hidden?:ReadonlySet<Id>};
+function projectObject(context:Projection,object:BoardObject,raw:BoardObject,id:Id,action:BoardObject["interaction"]):DrawGroup|undefined{
+  const {doc,lookup,route,preview,hidden}=context;
+  if(object.kind==="section")return projectSection(object);
+  if(object.kind==="timer")return timerGroup(object);
+  if(object.kind==="calendar"||object.kind==="table"||object.kind==="gantt")return gridGroup(object,raw,doc,id,hidden);
+  const builder=primitiveBuilder(object,raw);
+  if(object.kind==="connector")return connectorGroup(builder,object,id,route);
+  if(object.kind==="mindmap")return mapGroup(builder,object,id,preview);
+  if(object.kind==="shape")drawShape(builder,object,doc,id,lookup,action);
+  else{
+    const complete=drawContent(builder,object,doc,id);
+    if(complete)return complete;
+  }
+  const {items,picks,bounds}=builder;
+  if(!bounds)return;
+  const drawing=object.kind==="shape"&&!isTierCard(object)&&!isComponentOrGantt(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
+    object.kind==="path"||object.kind==="text"?object.kind:undefined;
+  return {id,drawing,items,picks,bounds};
+}
+
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[],hidden?:ReadonlySet<Id>):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const route=connectorRoutes(lookup,topicRows);
   const groups: DrawGroup[] = [];
-  const linked=doc.schemaVersion>=9;
+  const context={doc,lookup,route,preview,hidden};
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
     const raw=lookup(id);
     if(!raw)continue;
-    const action=linked?raw.interaction:undefined;
-    let visualObject=raw;
-    if(action){
-      // Static scenes and exported geometry must never carry executable definitions.
-      const {interaction:_,...visual}=raw;
-      const accent=action.settings?.accent;
-      visualObject=accent&&visual.kind==="shape"&&/^#[0-9a-f]{6}$/i.test(accent)&&enabled(lookup,id,action)?{...visual,fill:accent}:visual;
-    }
-    const source:BoardObject=isGantt(raw)?projectBoardChart(doc,hidden??new Set(),raw,raw.interaction,raw.at,preview?lookup:undefined):visualObject;
+    const {source,action}=visualSource(doc,raw,id,lookup,preview,hidden);
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
     const oriented=(isTierCard(source)||source.kind==="table"||source.kind==="calendar"||source.kind==="attachment"||source.kind==="gantt")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
-    const items: Primitive[] = [], picks: ScenePick[] = [];
-    let bounds: Bounds|undefined;
-    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
-      dark?:{fill:string;stroke:string;strokeWidth?:number},topic?:{topicId:Id;topicDepth:number;branch:number;topicSide?:"left"|"right"}) => {
-      items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
-        ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
-        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}),
-        ...(object.kind==="shape"&&object.linePattern==="dashed"&&{dashed:true}),...topic });
-      const half=Math.min(range.width,range.height)/2;
-      const round=shape==="rect"&&radius>=half&&object.kind==="shape"&&!isCard(object)&&!isComponentOrGantt(raw);
-      picks.push({box:range,shape,...(round&&{radius:half})});outlineRadii.set(range,radius);
-      const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
-      bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
-    };
-    const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
-      branch?:{branch?:number;topicDepth?:number;darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];sampled?:true;arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"];chartRole?:ChartRole}) => {
-      const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
-      items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
-      if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
-      const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
-      bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
-      if(arrows)for(const head of arrows.heads){
-        bounds=mergeBounds(bounds,pathBounds(head));
-        picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%head.length]})),hitPad:0,filled:true});
-      }
-    };
-    if(object.kind==="section"){
-      groups.push(projectSection(object));continue;
-    }
-    if (object.kind === "shape") {
-      if(isTierCard(object)){
-        box(object,"rect",object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,{fill:"#27282d",stroke:"#474a53"});
-        items.push(...tierPrimitives(object));
-      }else if(object.content?.kind==="todo"){
-        box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
-        todoLayout({...object,label:object.content.title||"待办清单",fontFamily:object.content.fontFamily},object.label,items);
-      }else if(isCard(object)){
-        const layout=cardLayout(object);
-        // Older documents may not have reserved room for rich previews.
-        // Expand only the projected paper, without editing the shared document.
-        const paper=(layout.hasMath||layout.media||layout.hasJson)&&layout.height>object.height?{...object,height:layout.height}:object;
-        box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
-        items.push({kind:"cardText",box:paper,layout});
-        for(const m of layout.media??[]){
-          if(!m.image)continue;
-          const {width,height}=m,center=localToWorld(point(m.x+width/2,m.y+height/2),paper);
-          items.push({kind:"image",assetId:m.media.assetId,shadow:false,
-            box:{at:point(center.x-width/2,center.y-height/2),width,height,rotation:paper.rotation}});
-        }
-      }else{
-        const dark=darkFlowPaint(object);
-        const media=object.assetId&&doc.assets[object.assetId],asset=media&&isImageAsset(media)?media:undefined;
-        const only=asset&&object.imageSettings?.only;
-        if(only){
-          picks.push({box:object,shape:"rect"});
-          bounds=boxBounds(object);
-        }else box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
-        if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=only?"":action?controlLayout(id,object,action,lookup,items,(points,color,width,chartRole)=>
-          line(points,color,width,undefined,false,false,0,{chartRole})):object.label;
-        if(caption){
-          const labelBox=flowLabelBox(object,asset),fontSize=object.labelFontSize??flowLabelDefaults.shape.size;
-          items.push({kind:"nodeLabel",box:labelBox,fontFamily:object.fontFamily,text:caption,
-            fontSize,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
-            color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
-            ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
-            ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
-            ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
-            ...(object.nodeStyle?.textColor?{shapeFill:object.fill}:{labelFill:object.fill}),
-            ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
-            maxLines:object.shape==="diamond"?1:flowLabelCapacity(labelBox.height,fontSize)});
-        }
-      }
-    } else if (object.kind === "connector") {
-      const path=route(object);
-      if (!path) continue;
-      if(path.length===1){
-        // Folded topics may resolve to the same visible port. Keep an empty group in the overlay.
-        groups.push({id,items,picks,bounds:{min:path[0],max:path[0]}});
-        continue;
-      }
-      const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
-      line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
-        {arrowhead:object.arrowhead,linePattern:object.linePattern,...(object.routing==="curve"?{sampled:true as const}:{})});
-      const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
-      if(anchor)items.push({kind:"text",at:anchor.point,fontFamily:object.fontFamily,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
-        color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
-    } else if (object.kind === "mindmap") {
-      const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
-      const language=object.summaries&&sceneLanguage;
-      if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors&&
-        cached.summaries===object.summaries&&cached.language===language){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
-      const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
-      const prior=previousTaskLayout(local),geometry=prior&&topicGeometry.get(prior);
-      const reuse=geometry?.id===id&&geometry.theme===object.theme&&geometry.skin===object.skin&&geometry.colors===object.branchColors?geometry:undefined;
-      if(reuse){
-        for(let i=0;i<reuse.branchCount;i++)items.push(reuse.group.items[i]);
-        bounds=reuse.branchBounds;
-      }
-      const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
-      if(!reuse)for(const scope of preview?.topicGroups?.get(id)??layoutGroups(object,local)){
-        const {view,rows,offset,attachments}=scope;
-        const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
-        const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
-        const root=rows[0],axis=root?.timelineAxis,scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
-        const along=vertical?"y":"x",cross=vertical?"x":"y";
-        const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
-          rootId:root.topic.id,along,offset:offset[along],scale,axis,
-          cross:root.box.at[cross]+(vertical?root.box.width:root.box.height)/2+offset[cross],rails:[],marks:[],ticks:[],bars:[],
-        }:undefined;
-        for(const {map,branch,alpha,points,segments,width,curved,junction,rule,timelineRail,timelinePoint} of mindBranches(style,rows,attachments)){
-          const colors=map.theme===object.theme?light:mindPalette(map.theme);
-          const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
-          const slot=map.branchColors?.[branch]??branch;
-          const monochrome=monochromeLayouts.has(map.layout);
-          const color=monochrome?canvasThemes.light.mutedInk:rule?canvasThemes.light.tableGrid:
-            slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
-          const darkColor=monochrome?canvasThemes.dark.mutedInk:rule?canvasThemes.dark.tableGrid:
-            slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
-          const shifted=offset.x||offset.y,placed=shifted?points.map(shift):points;
-          const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
-          line(placed,color,width,undefined,curved,false,
-            junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
-            {branch:slot,darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
-          if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
-          if(timelineRail)track?.rails.push({start:placed[0][along],end:placed[1][along]});
-          if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
-        }
-        if(axis&&track){
-          const edge=track.cross-offset[cross]+12*scale;
-          function tickLabel(coordinate:number,text:string){
-            const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
-            items.push({kind:"nodeLabel",fontFamily:root.topic.appearance?.fontFamily,box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
-              color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
-            bounds=mergeBounds(bounds,boxBounds(box));
-            track!.ticks.push({at:coordinate+offset[along],box});
-          }
-          for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
-          if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
-        }
-        if(track){
-          timelineDecoration(style,rows,track,item=>{
-            items.push(item);bounds=mergeBounds(bounds,boxBounds(item.box));
-          });
-          tracks.push(track);
-        }
-      }
-      const topicIds:Id[]=[];
-      const directional=isDirectionalMindLayout(object.layout);
-      const branchCount=items.length,branchBounds=bounds;
-      let topicCount=0,previousIndex=branchCount;
-      for (const node of local) {
-        if(reuse&&prior){
-          // Image-only topics emit a single bitmap. Captions may include a check, fold and picture.
-          const row=prior[topicCount],start=previousIndex;
-          previousIndex+=row.topic.image?.only?1:2+Number(!!row.topic.image)+Number(row.checkLabelWidth!==undefined)+Number(!!row.fold);
-          const item=reuse.group.items[start];
-          if(node===row&&row.checkLabelWidth===undefined&&item.kind==="box"&&
-            (item.strokeWidth??0)<=DEFAULT_SHAPE_STROKE){
-            for(let i=start;i<previousIndex;i++)items.push(reuse.group.items[i]);
-            picks.push(reuse.group.picks[topicCount++]);
-            topicIds.push(node.topic.id);bounds=mergeBounds(bounds,boxBounds(node.box));
-            continue;
-          }
-        }
-        const at=node.box.at;
-        const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
-        const radius=topicCornerRadius(object,node);
-        const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
-        const topicDepth=node.depth,branch=branchSlot(object,node);
-        const side=(node.scopeLayout?isDirectionalMindLayout(node.scopeLayout):directional)?node.side:undefined;
-        const image=node.topic.image;
-        if(image?.only){
-          picks.push({shape:"rect",box:node.box});
-          bounds=mergeBounds(bounds,boxBounds(node.box));
-        }else box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke},
-          {topicId:node.topic.id,topicDepth,branch,topicSide:side});
-        if(node.retiring)picks.pop();
-        else{topicIds.push(node.topic.id);topicCount++;}
-        const scale=(node.retiring??object).scale??1,{label:textBox,picture}=topicContentBoxes(node,scale);
-        if(image&&picture){
-          items.push({kind:"image",box:picture,assetId:image.assetId,shadow:false,topicDepth,branch,
-            ...(node.alpha!==undefined&&node.alpha<1?{topicAlpha:node.alpha}:{})});
-          if(image.only)continue;
-        }
-        const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
-        items.push({kind:"nodeLabel",topicDepth,branch,box:textBox,fontFamily:node.topic.appearance?.fontFamily,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
-          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone,
-          ...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
-        if(node.timelineDateHeight&&node.topic.date){
-          const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
-          const text=timelineCaption(node.topic);
-          items.push({kind:"nodeLabel",topicDepth,branch,box:dateBox,fontFamily:node.topic.appearance?.fontFamily,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
-            color:paint.textColor,maxLines:1,...tone});
-          if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
-        }
-        if(node.checkLabelWidth!==undefined){
-          const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
-          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)*offset,y=textBox.at.y+textBox.height/2;
-          line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
-            paint.textColor,1.8*scale,undefined,false,false,.9*scale,{topicDepth,branch,darkColor:paint.darkColor});
-        }
-        const badge=topicFoldBadge(node,scale);
-        if(badge)items.push({kind:"text",topicDepth,branch,...badge,fontFamily:node.topic.appearance?.fontFamily,
-          color:paint.textColor,align:"center",weight:700,...tone,...(topicDepth<=1&&paint.fill==="transparent"?{shapeFill:paint.fill}:{})});
-        if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
-      }
-      if(bounds){
-        // Keep summary hit targets separate from the one-to-one topic marquee index.
-        const summaries=object.summaries&&layoutMindSummaries(object,local);
-        if(summaries)for(const layout of summaries){
-          for(const primitive of summaryPrimitives(layout,object.scale??1))items.push(primitive);
-          bounds=mergeBounds(bounds,layout.bounds);
-        }
-        const group:DrawGroup={id,drawing:"mindmap",items,picks,bounds,topicCount,topicIds};
-        if(summaries?.length)summaryTargets.set(group,summaries);
-        if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
-        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,
-          summaries:object.summaries,language,group,branchCount,branchBounds});
-        groups.push(placeTopics(group,object.origin,object.boardTransform));
-      }
-      continue;
-    } else if (object.kind === "timer") {
-      groups.push(timerGroup(object));
-      continue;
-    } else if (object.kind === "calendar") {
-      const calendar=calendarLayout(object);
-      const range=makeBox(object.at,object.width,object.height);
-      const group:DrawGroup={id,drawing:"calendar",calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
-      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
-      continue;
-    } else if (object.kind === "gantt") {
-      const original=doc.objects[id];
-      const prior=original?.kind==="gantt"?original:raw.kind==="gantt"&&isGantt(original)?
-        projectBoardChart(doc,hidden??new Set(),original):undefined;
-      const gantt=ganttLayout(object,prior);
-      const group:DrawGroup={id,gantt,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],get items(){return gantt();}};
-      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
-      continue;
-    } else if (object.kind === "table") {
-      // Bounds and hit testing do not need cell text. Only materialize a complete
-      // item list on demand, for example for SVG or full-board inspection.
-      let full:Primitive[]|undefined;
-      const group:DrawGroup={id,table:object,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],
-        get items(){return full??=tablePrimitives(object);}};
-      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
-      continue;
-    } else if (object.kind === "text") {
-      const fixed=object.heightMode==="fixed";
-      const lines=wrapPlainText(object.text,object.width,object.fontSize,object,fixed&&wireframeText(doc,id)?1:undefined);
-      const range=textFrame(object,lines);
-      let width=object.width;
-      if(!fixed&&width<object.fontSize)for(const row of lines)width=Math.max(width,plainTextWidth(row,object.fontSize,object));
-      const offset=object.align==="left"?0:object.align==="right"?object.width-width:(object.width-width)/2;
-      const visible=textBoxWithSize(range,width,range.height,offset);
-      picks.push({box:visible,shape:"rect"});bounds=mergeBounds(bounds,boxBounds(visible));
-      const {align:textAlign,fontSize,color,background,fontFamily,fontWeight,italic}=object;
-      const colorMode=automaticTextColor(object)?"auto":object.colorMode;
-      items.push({kind:"textBlock",box:range,lines,textAlign,fontSize,color,colorMode,background,fontFamily,fontWeight,italic,...(fixed?{clip:true}:{})});
-    } else if(object.kind==="path"){
-      const segments=pathSegments(object),pad=object.strokeWidth/2;
-      const points=[segments[0].from,...segments.slice(0,object.vertices.length-1).map(s=>s.to)];
-      items.push({kind:"path",points,segments,closed:object.closed,fill:object.fill,color:object.stroke,width:object.strokeWidth,
-        ...(object.linePattern&&{linePattern:object.linePattern})});
-      picks.push({segments,hitPad:pad,filled:Boolean(object.closed&&object.fill)});
-      const b=vectorBounds(segments);bounds={min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)};
-    } else if(object.kind==="ink"){
-      const points=inkPoints(object);
-      items.push({kind:"ink",points,color:object.color,...(isHighlighter(object.brushVersion)?{highlighter:true as const}:{}),
-        ...(object.brushVersion>=inkVersions.pencil?{nib:{brushVersion:object.brushVersion,baseWidth:object.baseWidth}}:{}),
-        ...(object.subpixel?{subpixel:true as const}:{})});
-      picks.push({ink:points});bounds=inkBounds(points);
-    } else if(object.kind==="attachment"&&object.web){
-      box(object,"rect",12,"#ffffff","#cad2dd",1,undefined,{fill:"#222934",stroke:"#465364"});
-      const {at,width,height,web}=object;
-      const title=web.kind==="empty"?"Web":object.name;
-      const limit=Math.max(4,Math.floor(width/18)-2);
-      items.push({kind:"text",at:point(at.x+width/2,at.y+height/2),text:title.length>limit?title.slice(0,limit)+"…":title,
-        size:16,weight:600,color:"#45576c",darkColor:"#ccd6e5",align:"center"});
-    } else if(object.kind==="attachment"){
-      const preview=filePreview(object),asset=object.assetId?doc.assets[object.assetId]:undefined;
-      const format=preview?.format??previewFormat(object.name),nested=format==="mgcanvas";
-      box(object,"rect",14,nested?"#fffbf6":"#ffffff",nested?"#eaa66f":"#cad2dd",1,undefined,
-        {fill:nested?"#302722":"#222934",stroke:nested?"#ad7048":"#465364"});
-      attachmentHeader(items,object,preview,format,!asset||isImageAsset(asset)?0:asset.byteLength);
-      if(preview&&bounds){
-        const group={id,items,picks,bounds,filePreview:preview.box};
-        groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
-        continue;
-      }
-    } else {
-      const range = object;
-      items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});
-      picks.push({box:range,shape:"rect"});
-      bounds=mergeBounds(bounds,boxBounds(range));
-    }
-    if(bounds){
-      const drawing=object.kind==="shape"&&!isTierCard(object)&&!isComponentOrGantt(raw)?isCard(object)?object.content.kind==="sticky"?"sticky":"card":"shape":
-        object.kind==="connector"||object.kind==="path"||object.kind==="text"?object.kind:undefined;
-      const group:DrawGroup={id,drawing,items,picks,bounds};
-      if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")
-        registerConnectorLabel(group,items[0],items[1]);
-      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
-    }
+    const group=projectObject(context,object,raw,id,action);
+    if(group)groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
   }
   const clips=wireframeClips(doc,preview?.objects);
   if(clips.size)for(let i=0;i<groups.length;i++){

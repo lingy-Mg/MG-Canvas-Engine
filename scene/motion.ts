@@ -58,20 +58,32 @@ export class SceneMotion{
     for(const id of [...change.removed,...change.updated])result.set(id,{group:group(id),rank:rank(id)});
     return result;
   }
-  transition(before:BoardDocument,after:BoardDocument,change:ChangeSet,old:ReadonlyMap<Id,MotionCapture>,
-    group:(id:Id)=>DrawGroup|undefined,region:Rect,now:number,direct:boolean,liveInk:boolean,presentedMap?:Extract<BoardObject,{kind:"mindmap"}>,
-    displayed?:ReadonlyMap<Id,BoardObject>,avoidance=false){
+  private retire(id:Id){this.tracks.delete(id);this.objects.delete(id);this.paint.delete(id);}
+  private startExits(before:BoardDocument,change:ChangeSet,old:ReadonlyMap<Id,MotionCapture>,region:Rect,now:number,liveInk:boolean){
     const removed=[...change.removed].sort((a,b)=>(old.get(a)?.rank??0)-(old.get(b)?.rank??0));
-    const retire=(id:Id)=>{this.tracks.delete(id);this.objects.delete(id);this.paint.delete(id);};
     for(const [i,id] of removed.entries()){
       this.topics.forget(id);
       const previous=this.tracks.get(id),image=old.get(id);
-      retire(id);
+      this.retire(id);
       if(liveInk&&before.objects[id]?.kind==="ink")continue; // Already erased under the pointer.
       if(!image?.group||!overlaps(image.group.bounds,region))continue;
       const from=previous?.current??{alpha:1,reveal:1,object:before.objects[id]};
       this.tracks.set(id,{start:now,duration:150,from,to:{alpha:0,reveal:0},current:from,ghost:image.group,rank:image.rank-i});
     }
+  }
+  private startArrival(id:Id,base:BoardObject|undefined,item:BoardObject,start:BoardObject|undefined,resizeGroup:boolean,now:number){
+    const prior=this.tracks.get(id);
+      const resize=!!(resizeGroup&&start&&"width" in start&&"width" in item&&(start.width!==item.width||start.height!==item.height));
+      const moving=resize||Boolean(start&&moved(start,item));
+      if(base&&!moving&&!prior)return;
+      const from={alpha:prior?.current.alpha??(base?1:0),reveal:prior?.current.reveal??(base?1:0),object:moving?start:item};
+      const to={alpha:1,reveal:1,object:item};
+      this.tracks.set(id,{start:now,duration:moving?reflowDuration:170,from,to,current:from,rank:0,resize});
+  }
+  transition(before:BoardDocument,after:BoardDocument,change:ChangeSet,old:ReadonlyMap<Id,MotionCapture>,
+    group:(id:Id)=>DrawGroup|undefined,region:Rect,now:number,direct:boolean,liveInk:boolean,presentedMap?:Extract<BoardObject,{kind:"mindmap"}>,
+    displayed?:ReadonlyMap<Id,BoardObject>,avoidance=false){
+    this.startExits(before,change,old,region,now,liveInk);
     const arriving=[...change.added,...change.updated];
     // The last pointer sample may release pressure before its neighbors
     // finish returning. They have no document change but still need a track.
@@ -80,16 +92,11 @@ export class SceneMotion{
     }
     for(const id of arriving){
       const item=after.objects[id],base=before.objects[id],prior=this.tracks.get(id),next=group(id),prev=old.get(id)?.group;
-      if(!next||!overlaps(next.bounds,region)&&(!prev||!overlaps(prev.bounds,region))){retire(id);continue;}
+      if(!next||!overlaps(next.bounds,region)&&(!prev||!overlaps(prev.bounds,region))){this.retire(id);continue;}
       if(base?.kind==="mindmap"&&item.kind==="mindmap"&&base.topics!==item.topics)this.topics.transition(presentedMap?.id===id?presentedMap:base,item,now);
-      if(direct||(liveInk&&item.kind==="ink")){retire(id);continue;}
+      if(direct||(liveInk&&item.kind==="ink")){this.retire(id);continue;}
       const start=displayed?.get(id)??prior?.current.object??base;
-      const resize=!!(avoidance&&change.updated.length>1&&start&&"width" in start&&"width" in item&&(start.width!==item.width||start.height!==item.height));
-      const moving=resize||Boolean(start&&moved(start,item));
-      if(base&&!moving&&!prior)continue;
-      const from={alpha:prior?.current.alpha??(base?1:0),reveal:prior?.current.reveal??(base?1:0),object:moving?start:item};
-      const to={alpha:1,reveal:1,object:item};
-      this.tracks.set(id,{start:now,duration:moving?reflowDuration:170,from,to,current:from,rank:0,resize});
+      this.startArrival(id,base,item,start,avoidance&&change.updated.length>1,now);
     }
     this.exits=Array.from(this.tracks).filter(([,t])=>t.ghost).sort((a,b)=>a[1].rank-b[1].rank);
     this.tick(now);

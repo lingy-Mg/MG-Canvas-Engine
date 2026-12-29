@@ -24,8 +24,8 @@ function inside({x,y}:Point,{at,width,height}:Box){
   return x>=at.x&&x<=at.x+width&&y>=at.y&&y<=at.y+height;
 }
 
-function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,preferred?:Id):TimelinePick|undefined{
-  const {along,cross,scale,axis,offset}=track,position=point[along];
+function hitBar(track:TimelineTrack,point:Point,tolerance:number,mapId:Id):TimelinePick|undefined{
+  const {along,axis,offset}=track,position=point[along];
   if(axis)for(const {box,topicId,start,end} of track.bars){
     if(!inside(point,box))continue;
     const edge=tolerance*1.5,resizable=end-start>=3*edge;
@@ -33,12 +33,10 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
     const middle=along==="x"?box.at.y+box.height/2:box.at.x+box.width/2;
     return {target:{kind:"edit",mapId,topicId},grip:{axis,along,offset,cross:middle,bar:true,resizable,mode}};
   }
-  const lateral=point[along==="x"?"y":"x"],across=Math.abs(lateral-cross);
-  // The rail is a thin line. Give it a forgiving screen-space target at fit
-  // zoom, and let a milestone win throughout the same band.
-  const reach=Math.max(1.5*tolerance,tolerance+1.2*scale);
-  // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
-  const tick=timelineTickAt(track.ticks,along,point),at=tick??position;
+}
+
+function closestMark(track:TimelineTrack,at:number,tick:number|undefined,lateral:number,reach:number,tolerance:number,preferred?:Id){
+  const {cross,scale}=track;
   let chosen:TimelineTrack["marks"][number]|undefined,best=Infinity;
   for(const mark of track.marks){
     const x=mark.at-at,y=tick===undefined?(mark.cross??cross)-lateral:0,distance=x*x+y*y;
@@ -48,6 +46,20 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
       chosen=mark;best=distance;
     }
   }
+  return chosen;
+}
+
+function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,preferred?:Id):TimelinePick|undefined{
+  const {along,cross,scale,axis,offset}=track,position=point[along];
+  const bar=hitBar(track,point,tolerance,mapId);
+  if(bar)return bar;
+  const lateral=point[along==="x"?"y":"x"],across=Math.abs(lateral-cross);
+  // The rail is a thin line. Give it a forgiving screen-space target at fit
+  // zoom, and let a milestone win throughout the same band.
+  const reach=Math.max(1.5*tolerance,tolerance+1.2*scale);
+  // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
+  const tick=timelineTickAt(track.ticks,along,point),at=tick??position;
+  const chosen=closestMark(track,at,tick,lateral,reach,tolerance,preferred);
   if(chosen){
     const {topicId,at:anchor}=chosen;
     const target:TimelineTarget={kind:"edit",mapId,topicId};

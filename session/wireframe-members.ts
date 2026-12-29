@@ -30,6 +30,30 @@ function overlaps(box:Box,{min,max}:Rect){
   return boxIntersectsRect(box,{min,max:{x:Math.max(min.x+1e-6,max.x),y:Math.max(min.y+1e-6,max.y)}});
 }
 
+function candidateUnits(doc:BoardDocument,ids:Iterable<Id>,chrome:Set<Id>,hidden:ReadonlySet<Id>,fixed:Set<WireframeInfo>,owners:Map<Id,WireframeInfo>){
+  const units=new Map<Id,readonly Id[]>(),candidates:Id[]=[];
+  for(const id of ids){
+    if(chrome.has(id)||hidden.has(id))continue;
+    const group=selectionGroupOf(doc,id),key=group??id;
+    if(units.has(key))continue;
+    const unit=group?groupUnit(doc,group):[id];
+    if(unit.some(key=>chrome.has(key)||hidden.has(key)||doc.objects[key].kind==="section"||fixed.has(owners.get(key)!)))continue;
+    units.set(key,unit);
+    for(const key of unit)candidates.push(key);
+  }
+  return {units,candidates};
+}
+
+function removeOrphanFrames(before:BoardDocument,doc:BoardDocument,frames:readonly WireframeInfo[],patches:Patch[]){
+  const valid=new Set(frames.map(f=>f.outline.id));
+  for(const frame of wireframeList(before)){
+    const path=doc.objects[frame.outline.id];
+    if(path?.kind!=="path"||!path.wireframe||valid.has(path.id))continue;
+    const {wireframe,...value}=path;
+    patches.push({op:"putObject",value});
+  }
+}
+
 /** Resolve membership from the validated drop, never from a transient preview.
  * Only enabling follow scans existing artwork. Moving or shrinking the frame
  * itself must neither pick up neighbours nor release hidden contents. */
@@ -37,15 +61,7 @@ export function wireframeMembershipPatches(before:BoardDocument,doc:BoardDocumen
   hidden:ReadonlySet<Id>,editable:(id:Id)=>boolean):Patch[]{
   const patches:Patch[]=[];
   const frames=wireframeList(doc),active=frames.filter(f=>f.outline.wireframe);
-  if(change.groupsChanged){
-    const valid=new Set(frames.map(f=>f.outline.id));
-    for(const frame of wireframeList(before)){
-      const path=doc.objects[frame.outline.id];
-      if(path?.kind!=="path"||!path.wireframe||valid.has(path.id))continue;
-      const {wireframe,...value}=path;
-      patches.push({op:"putObject",value});
-    }
-  }
+  if(change.groupsChanged)removeOrphanFrames(before,doc,frames,patches);
   if(!active.length)return patches;
   const changed=new Set([...change.added,...change.updated.filter(id=>translated(before.objects[id],doc.objects[id]))]);
   const enabled=new Set<WireframeInfo>(),owners=new Map<Id,WireframeInfo>(),fixed=new Set<WireframeInfo>();
@@ -60,16 +76,7 @@ export function wireframeMembershipPatches(before:BoardDocument,doc:BoardDocumen
     for(const id of frame.outline.wireframe!.contents)owners.set(id,frame);
   }
   if(changed.size)for(const id of change.invalidatedConnectors)if(doc.objects[id])changed.add(id);
-  const units=new Map<Id,readonly Id[]>(),candidates:Id[]=[];
-  for(const id of enabled.size?doc.order:changed){
-    if(chrome.has(id)||hidden.has(id))continue;
-    const group=selectionGroupOf(doc,id),key=group??id;
-    if(units.has(key))continue;
-    const unit=group?groupUnit(doc,group):[id];
-    if(unit.some(key=>chrome.has(key)||hidden.has(key)||doc.objects[key].kind==="section"||fixed.has(owners.get(key)!)))continue;
-    units.set(key,unit);
-    for(const key of unit)candidates.push(key);
-  }
+  const {units,candidates}=candidateUnits(doc,enabled.size?doc.order:changed,chrome,hidden,fixed,owners);
   if(!candidates.length)return patches;
   const bounds=new Map(projectGeometry(doc,undefined,candidates).map(row=>[row.id,alignmentBounds(doc.objects[row.id],row.bounds)]));
   const updates=new Map<WireframeInfo,Set<Id>>();

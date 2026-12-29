@@ -169,14 +169,7 @@ class VerticalSpace{
   }
 }
 
-function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<MindSummary,SummaryLayout>){
-  if(!plans.length)return;
-  // Work outwards in positive x on both sides. Mirror coordinates only as shapes are emitted.
-  const sign=side==="right"?1:-1;
-  const p=(x:number,y:number):Point=>({x:sign*x,y});
-  const frame=(left:number,y:number,width:number,height:number):Box=>({
-    at:p(left+(sign===1?0:width),y-height/2),width,height,rotation:0
-  });
+function planSlots(rows:Rows,plans:Plan[],side:Side,scale:number,sign:number){
   const previous=new Map<LocalTopic,LocalTopic>(),last=new Map<Id,LocalTopic>();
   const subtree=new Map<Id,{top:number;bottom:number}>();
   for(const row of rows){
@@ -221,18 +214,23 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
       if(entry.hidden)folded.push(entry);
     }
   }
-  if(folded.length){
-    // Keep the badge column clear of every horizontal leader, including bracket tips.
-    const badges=new VerticalSpace(6*scale,30*scale);
-    for(const slot of slots)for(const run of slot.runs)
-      if(!run.first.hidden)badges.reserve(run.leadY,6*scale);
-    folded.sort((a,b)=>a.y-b.y);
-    const centers=folded.map(entry=>badges.place(entry.y,30*scale)).sort((a,b)=>a-b);
-    folded.forEach((entry,i)=>entry.badgeY=centers[i]);
-    for(const slot of slots)for(const {badgeY} of slot.entries)if(badgeY!==undefined){
-      slot.low=Math.min(slot.low,badgeY-15*scale);slot.high=Math.max(slot.high,badgeY+15*scale);
-    }
+  if(folded.length)placeFolded(slots,folded,scale);
+  return slots;
+}
+type Slots=ReturnType<typeof planSlots>;
+function placeFolded(slots:Slots,folded:Entry[],scale:number){
+  // Keep the badge column clear of every horizontal leader, including bracket tips.
+  const badges=new VerticalSpace(6*scale,30*scale);
+  for(const slot of slots)for(const run of slot.runs)
+    if(!run.first.hidden)badges.reserve(run.leadY,6*scale);
+  folded.sort((a,b)=>a.y-b.y);
+  const centers=folded.map(entry=>badges.place(entry.y,30*scale)).sort((a,b)=>a-b);
+  folded.forEach((entry,i)=>entry.badgeY=centers[i]);
+  for(const slot of slots)for(const {badgeY} of slot.entries)if(badgeY!==undefined){
+    slot.low=Math.min(slot.low,badgeY-15*scale);slot.high=Math.max(slot.high,badgeY+15*scale);
   }
+}
+function summaryBands(rows:Rows,slots:Slots,sign:number,scale:number){
   // Only vertically overlapping ranges need common columns. A folded or
   // very deep branch elsewhere must not push every title outwards.
   type Band={low:number;high:number;outer:number;brace:number;fold:boolean;members:typeof slots};
@@ -259,6 +257,19 @@ function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<Min
     }
     for(;i<bands.length&&bands[i].low<=bottom;i++)bands[i].outer=Math.max(bands[i].outer,edge(row,sign));
   }
+  return bands;
+}
+
+function layoutSide(rows:Rows,plans:Plan[],side:Side,scale:number,result:Map<MindSummary,SummaryLayout>){
+  if(!plans.length)return;
+  // Work outwards in positive x on both sides. Mirror coordinates only as shapes are emitted.
+  const sign=side==="right"?1:-1;
+  const p=(x:number,y:number):Point=>({x:sign*x,y});
+  const frame=(left:number,y:number,width:number,height:number):Box=>({
+    at:p(left+(sign===1?0:width),y-height/2),width,height,rotation:0
+  });
+  const slots=planSlots(rows,plans,side,scale,sign);
+  const bands=summaryBands(rows,slots,sign,scale);
   for(const band of bands)for(const {summary,runs,width,height,lines,y} of band.members){
     const outer=Math.max(band.outer,band.brace-8*scale);
     const rail=band.fold?outer+118*scale:Math.max(band.outer,band.brace-38*scale);

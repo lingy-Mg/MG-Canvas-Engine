@@ -241,9 +241,12 @@ export class CameraRaster{
     // Oversized displays can still use the regular native renderer.
     if(width*height>20_000_000||width>8192||height>8192)return;
     const old=this.panFrame;
-    const same=old&&old.ratio===ratio&&old.theme===theme&&old.canvas.width===width&&old.canvas.height===height;
-    const previous=same&&old.camera.zoom===camera.zoom?old:undefined;
-    if(previous){
+    const matchingFrame=(old:Capture|undefined)=>{
+      const same=old&&old.ratio===ratio&&old.theme===theme&&old.canvas.width===width&&old.canvas.height===height;
+      return same&&old.camera.zoom===camera.zoom?old:undefined;
+    };
+    const previous=matchingFrame(old);
+    const reusePan=(previous:Capture)=>{
       this.repair(previous,query,bitmap);
       const x=Math.round((previous.camera.offset.x-camera.offset.x)*ratio);
       const y=Math.round((previous.camera.offset.y-camera.offset.y)*ratio);
@@ -251,6 +254,10 @@ export class CameraRaster{
         this.work="reuse";
         return this.panCrop(previous,x,y,pw,ph);
       }
+    };
+    if(previous){
+      const existing=reusePan(previous);
+      if(existing)return existing;
     }
     const canvas=old?.canvas??new OffscreenCanvas(width,height);
     const view=old?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,
@@ -399,43 +406,51 @@ export class CameraRaster{
     this.work="none";
     this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
-    const margin=this.mode==="stationary"||this.mode==="foreground"?0:cameraMargin;
-    const marginX=Math.ceil(w*margin),marginY=Math.ceil(h*margin),width=w+2*marginX,height=h+2*marginY;
-    // A settled viewport has no overscan. Keep its native pixels for an
-    // inward gesture when possible, bounded separately from the three levels.
-    const detailed=this.layerPixels>basePixels;
-    const displayRatio=ratio;
-    const snapshotPixels=this.layerPixels===largePixels?15_000_000:this.layerPixels*1.5;
-    const snapshotRatio=detailed?rasterRatio(w,h,ratio,snapshotPixels):undefined;
-    ratio=this.mode==="camera"?this.previewRatio(w,h,ratio):rasterRatio(width,height,ratio,6_000_000);
-    const pixels=Math.ceil(width*ratio)*Math.ceil(height*ratio);
-    const capacity=this.mode==="camera"?Math.max(3,Math.min(5,Math.floor(12_000_000/pixels))):2;
-    const current=this.captures[0]??this.pending?.capture;
-    const expected=current?.viewportOnly?snapshotRatio??ratio:current&&detailed?this.previewRatio(w,h,displayRatio,current.camera.zoom):ratio;
-    if(current&&(current.width!==width||current.height!==height||current.ratio!==expected||current.theme!==theme)){
-      this.clear();
-    }
-    // On a reversal an earlier surface may already cover the requested area.
-    // Denser captures allow a wider reuse interval during motion.
-    const maxScale=detailed&&camera.zoom>=.75?2:animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
-      3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
-    const snapshotScale=snapshotRatio?Math.min(3.25,maxScale*snapshotRatio/ratio):maxScale;
-    const initial=clean&&crop(clean.camera,camera,w,h,w,h,snapshotScale);
-    let match:Capture|undefined,region:ReturnType<typeof crop>,best=Infinity;
-    for(const content of this.captures){
-      // Prefer 1:1 on reversal. Penalize enlargement a little more than
-      // reduction because the coarser level may have omitted small text.
-      // A native snapshot can contain more pixels than a nominally closer
-      // overscanned layer. Compare their actual sampling densities.
-      const scale=camera.zoom/content.camera.zoom*(detailed?displayRatio/content.ratio:1);
-      const cost=scale>1?(scale-1)*1.25:1/scale-1;
-      if(cost>=best)continue;
-      const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,content.viewportOnly?snapshotScale:maxScale);
-      if(!area)continue;
-      if(area.scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
-      match=content;region=area;best=cost;
-      if(cost===0)break;
-    }
+    const dimensions=()=>{
+      const margin=this.mode==="stationary"||this.mode==="foreground"?0:cameraMargin;
+      const marginX=Math.ceil(w*margin),marginY=Math.ceil(h*margin),width=w+2*marginX,height=h+2*marginY;
+      // A settled viewport has no overscan. Keep its native pixels for an
+      // inward gesture when possible, bounded separately from the three levels.
+      const detailed=this.layerPixels>basePixels;
+      const displayRatio=ratio;
+      const snapshotPixels=this.layerPixels===largePixels?15_000_000:this.layerPixels*1.5;
+      const snapshotRatio=detailed?rasterRatio(w,h,ratio,snapshotPixels):undefined;
+      ratio=this.mode==="camera"?this.previewRatio(w,h,ratio):rasterRatio(width,height,ratio,6_000_000);
+      const pixels=Math.ceil(width*ratio)*Math.ceil(height*ratio);
+      const capacity=this.mode==="camera"?Math.max(3,Math.min(5,Math.floor(12_000_000/pixels))):2;
+      const current=this.captures[0]??this.pending?.capture;
+      const expected=current?.viewportOnly?snapshotRatio??ratio:current&&detailed?this.previewRatio(w,h,displayRatio,current.camera.zoom):ratio;
+      if(current&&(current.width!==width||current.height!==height||current.ratio!==expected||current.theme!==theme)){
+        this.clear();
+      }
+      // On a reversal an earlier surface may already cover the requested area.
+      // Denser captures allow a wider reuse interval during motion.
+      const maxScale=detailed&&camera.zoom>=.75?2:animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
+        3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
+      const snapshotScale=snapshotRatio?Math.min(3.25,maxScale*snapshotRatio/ratio):maxScale;
+      const initial=clean&&crop(clean.camera,camera,w,h,w,h,snapshotScale);
+      return {width,height,marginX,marginY,detailed,displayRatio,snapshotRatio,capacity,current,maxScale,snapshotScale,initial};
+    };
+    const {width,height,marginX,marginY,detailed,displayRatio,snapshotRatio,capacity,current,maxScale,snapshotScale,initial}=dimensions();
+    const bestCapture=()=>{
+      let match:Capture|undefined,region:ReturnType<typeof crop>,best=Infinity;
+      for(const content of this.captures){
+        // Prefer 1:1 on reversal. Penalize enlargement a little more than
+        // reduction because the coarser level may have omitted small text.
+        // A native snapshot can contain more pixels than a nominally closer
+        // overscanned layer. Compare their actual sampling densities.
+        const scale=camera.zoom/content.camera.zoom*(detailed?displayRatio/content.ratio:1);
+        const cost=scale>1?(scale-1)*1.25:1/scale-1;
+        if(cost>=best)continue;
+        const area=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,content.viewportOnly?snapshotScale:maxScale);
+        if(!area)continue;
+        if(area.scale!==1&&content.sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,content.camera.zoom)))continue;
+        match=content;region=area;best=cost;
+        if(cost===0)break;
+      }
+      return {match,region};
+    };
+    const {match,region}=bestCapture();
     const preferSnapshot=snapshotRatio&&clean&&initial&&match&&
       clean.camera.zoom*snapshotRatio>match.camera.zoom*match.ratio*1.25;
     if(match&&region&&!preferSnapshot){
@@ -449,24 +464,29 @@ export class CameraRaster{
       return this.transfer(content,x,y,w,h,scale);
     }
     const previous=this.captures[0];
-    // While the previous image still covers every pixel, refine the next zoom
-    // level in paint order over several frames. Never publish a partial surface.
-    let fallback:Paint|undefined;
-    if(!preferSnapshot&&this.mode==="camera")for(const content of this.captures){
-      if(content.sections.length||camera.zoom<=content.camera.zoom)continue;
-      const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,this.pending?9:5);
-      if(!region)continue;
-      this.repair(content,query,bitmap);
-      fallback=this.transfer(content,region.x,region.y,w,h,region.scale);
-      // On the way back down the next broader level will become sharp again
-      // in a few ticks. Don't evict that level just to fill the gap.
-      if(camera.zoom<previous.camera.zoom){this.work="reuse";return fallback;}
-      if(content!==previous){
-        this.captures.splice(this.captures.indexOf(content),1);
-        this.captures.unshift(content);
+    const zoomFallback=()=>{
+      // While the previous image still covers every pixel, refine the next zoom
+      // level in paint order over several frames. Never publish a partial surface.
+      let fallback:Paint|undefined;
+      if(!preferSnapshot&&this.mode==="camera")for(const content of this.captures){
+        if(content.sections.length||camera.zoom<=content.camera.zoom)continue;
+        const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,this.pending?9:5);
+        if(!region)continue;
+        this.repair(content,query,bitmap);
+        fallback=this.transfer(content,region.x,region.y,w,h,region.scale);
+        // On the way back down the next broader level will become sharp again
+        // in a few ticks. Don't evict that level just to fill the gap.
+        if(camera.zoom<previous.camera.zoom){this.work="reuse";return {ready:true,fallback};}
+        if(content!==previous){
+          this.captures.splice(this.captures.indexOf(content),1);
+          this.captures.unshift(content);
+        }
+        break;
       }
-      break;
-    }
+      return {ready:false,fallback};
+    };
+    const {ready,fallback}=zoomFallback();
+    if(ready)return fallback;
     const deadline=prepareUntil??(fallback?performance.now()+4:Infinity);
     const pending=this.pending;
     this.pending=undefined;
@@ -482,29 +502,33 @@ export class CameraRaster{
         return fallback;
       }
     }
-    const zoomOut=previous&&camera.zoom<previous.camera.zoom&&camera.zoom>ZOOM.min;
-    const nextZoom=zoomOut?Math.max(ZOOM.min,camera.zoom*(animatingZoom ? .5 : .68)):camera.zoom;
-    let spare=pending?.capture;
-    if(detailed&&initial){
-      // Replace an older settled viewport instead of retaining two full-size copies.
-      const index=this.captures.findIndex(c=>c.viewportOnly);
-      if(index>=0){
-        if(spare)spare.canvas.width=spare.canvas.height=0;
-        spare=this.captures.splice(index,1)[0];
+    const nextSurface=()=>{
+      const zoomOut=previous&&camera.zoom<previous.camera.zoom&&camera.zoom>ZOOM.min;
+      const nextZoom=zoomOut?Math.max(ZOOM.min,camera.zoom*(animatingZoom ? .5 : .68)):camera.zoom;
+      let spare=pending?.capture;
+      if(detailed&&initial){
+        // Replace an older settled viewport instead of retaining two full-size copies.
+        const index=this.captures.findIndex(c=>c.viewportOnly);
+        if(index>=0){
+          if(spare)spare.canvas.width=spare.canvas.height=0;
+          spare=this.captures.splice(index,1)[0];
+        }
       }
-    }
-    if(!spare&&this.captures.length===capacity){
-      // Near the zoom floor the new capture covers the previous overview
-      // and can reach the next level on reversal. Keep the detailed end of
-      // the sweep instead of evicting and rebuilding both ends in turn.
-      const reach=nextZoom*maxScale;
-      const replaceOverview=this.mode==="camera"&&camera.zoom<previous.camera.zoom&&previous.camera.zoom<=reach&&
-        this.captures.some(c=>!c.viewportOnly&&c.camera.zoom>previous.camera.zoom&&c.camera.zoom*minScale<=reach);
-      spare=replaceOverview?this.captures.shift():this.captures.pop();
-    }
-    const canvas=spare?.canvas??new OffscreenCanvas(1,1);
-    const transparent=this.mode==="translation"||this.mode==="foreground";
-    const view=spare?.view??this.motionView(canvas,transparent);
+      if(!spare&&this.captures.length===capacity){
+        // Near the zoom floor the new capture covers the previous overview
+        // and can reach the next level on reversal. Keep the detailed end of
+        // the sweep instead of evicting and rebuilding both ends in turn.
+        const reach=nextZoom*maxScale;
+        const replaceOverview=this.mode==="camera"&&camera.zoom<previous.camera.zoom&&previous.camera.zoom<=reach&&
+          this.captures.some(c=>!c.viewportOnly&&c.camera.zoom>previous.camera.zoom&&c.camera.zoom*minScale<=reach);
+        spare=replaceOverview?this.captures.shift():this.captures.pop();
+      }
+      const canvas=spare?.canvas??new OffscreenCanvas(1,1);
+      const transparent=this.mode==="translation"||this.mode==="foreground";
+      const view=spare?.view??this.motionView(canvas,transparent);
+      return {zoomOut,nextZoom,canvas,transparent,view};
+    };
+    const {zoomOut,nextZoom,canvas,transparent,view}=nextSurface();
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
     if(clean&&initial){
@@ -518,62 +542,65 @@ export class CameraRaster{
       this.work="reuse";
       return this.transfer(capture,initial.x,initial.y,w,h,initial.scale);
     }
-    if(detailed)ratio=this.previewRatio(w,h,displayRatio,camera.zoom);
-    const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
-    const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
-    const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;
-    const reuse=previous&&!previous.viewportOnly&&camera.zoom===previous.camera.zoom&&
-      Math.abs(shiftPixelsX)<width*ratio*.65&&Math.abs(shiftPixelsY)<height*ratio*.65;
-    const shiftX=shiftPixelsX/ratio,shiftY=shiftPixelsY/ratio;
-    let pose:Camera={zoom:camera.zoom,offset:reuse?
-      {x:previous.camera.offset.x+shiftX,y:previous.camera.offset.y+shiftY}:{x:baseX,y:baseY}};
-    let sections:Scene=[];
-    const resize=()=>{
-      view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
-    };
-    // Align the cache to device pixels; the final crop retains the fractional camera position.
-    if(reuse){
-      this.work="extend";
-      this.repair(previous,query,bitmap);
-      resize();
-      const ctx=canvas.getContext("2d")!;
-      ctx.setTransform(1,0,0,1,0,0);
-      if(transparent)ctx.clearRect(0,0,canvas.width,canvas.height);
-      ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);
-      const frame={canvas,view,camera:pose,width,height,ratio,theme,sections};
-      this.paintEdges(frame,query,bitmap,shiftPixelsX,shiftPixelsY,previous.canvas,previous.sections.length>0);
-      sections=frame.sections;
-    }else{
-      this.work="rebuild";
-      // When zooming out, reserve more world space for subsequent ticks instead
-      // of rebuilding at every edge. Keep the current CSS viewport centered.
-      const full={min:{x:0,y:0},max:{x:width,y:height}};
-      if(zoomOut){
-        const k=nextZoom/camera.zoom;
-        pose={zoom:nextZoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
-      }
-      let scene=this.groups(query,pose,full);
-      sections=scene.filter(group=>group.section);
-      if(pose.zoom!==camera.zoom&&sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,pose.zoom))){
-        pose={zoom:camera.zoom,offset:{x:baseX,y:baseY}};
-        scene=this.groups(query,pose,full);
-        sections=scene.filter(group=>group.section);
-      }
-      if(detailed)ratio=this.previewRatio(w,h,displayRatio,pose.zoom);
-      resize();
-      if((fallback||prepareUntil!==undefined)&&scene.length>=120&&independentBatches(scene,theme)){
-        const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
-        const job={capture,scene,next:0};
-        if(!advance(job,bitmap,deadline)){
-          this.pending=job;
-          return fallback;
+    const paintSurface=()=>{
+      if(detailed)ratio=this.previewRatio(w,h,displayRatio,camera.zoom);
+      const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
+      const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
+      const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;
+      const reuse=previous&&!previous.viewportOnly&&camera.zoom===previous.camera.zoom&&
+        Math.abs(shiftPixelsX)<width*ratio*.65&&Math.abs(shiftPixelsY)<height*ratio*.65;
+      const shiftX=shiftPixelsX/ratio,shiftY=shiftPixelsY/ratio;
+      let pose:Camera={zoom:camera.zoom,offset:reuse?
+        {x:previous.camera.offset.x+shiftX,y:previous.camera.offset.y+shiftY}:{x:baseX,y:baseY}};
+      let sections:Scene=[];
+      const resize=()=>{
+        view.sizePixels(Math.ceil(width*ratio),Math.ceil(height*ratio),ratio);view.setTheme(theme);
+      };
+      // Align the cache to device pixels; the final crop retains the fractional camera position.
+      if(reuse){
+        this.work="extend";
+        this.repair(previous,query,bitmap);
+        resize();
+        const ctx=canvas.getContext("2d")!;
+        ctx.setTransform(1,0,0,1,0,0);
+        if(transparent)ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);
+        const frame={canvas,view,camera:pose,width,height,ratio,theme,sections};
+        this.paintEdges(frame,query,bitmap,shiftPixelsX,shiftPixelsY,previous.canvas,previous.sections.length>0);
+        sections=frame.sections;
+      }else{
+        this.work="rebuild";
+        // When zooming out, reserve more world space for subsequent ticks instead
+        // of rebuilding at every edge. Keep the current CSS viewport centered.
+        const full={min:{x:0,y:0},max:{x:width,y:height}};
+        if(zoomOut){
+          const k=nextZoom/camera.zoom;
+          pose={zoom:nextZoom,offset:{x:width/2+(camera.offset.x-w/2)*k,y:height/2+(camera.offset.y-h/2)*k}};
         }
-      }else view.draw(scene,pose,[],undefined,bitmap);
-    }
-    const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
-    this.captures.unshift(capture);
-    const scale=camera.zoom/pose.zoom;
-    return this.transfer(capture,pose.offset.x-camera.offset.x/scale,pose.offset.y-camera.offset.y/scale,w,h,scale);
+        let scene=this.groups(query,pose,full);
+        sections=scene.filter(group=>group.section);
+        if(pose.zoom!==camera.zoom&&sections.some(group=>compactSection(group,camera.zoom)!==compactSection(group,pose.zoom))){
+          pose={zoom:camera.zoom,offset:{x:baseX,y:baseY}};
+          scene=this.groups(query,pose,full);
+          sections=scene.filter(group=>group.section);
+        }
+        if(detailed)ratio=this.previewRatio(w,h,displayRatio,pose.zoom);
+        resize();
+        if((fallback||prepareUntil!==undefined)&&scene.length>=120&&independentBatches(scene,theme)){
+          const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
+          const job={capture,scene,next:0};
+          if(!advance(job,bitmap,deadline)){
+            this.pending=job;
+            return fallback;
+          }
+        }else view.draw(scene,pose,[],undefined,bitmap);
+      }
+      const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
+      this.captures.unshift(capture);
+      const scale=camera.zoom/pose.zoom;
+      return this.transfer(capture,pose.offset.x-camera.offset.x/scale,pose.offset.y-camera.offset.y/scale,w,h,scale);
+    };
+    return paintSurface();
   }
 
   private groups(query:(region:Rect)=>Scene,camera:Camera,area:Rect){
