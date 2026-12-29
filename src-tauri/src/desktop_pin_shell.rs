@@ -426,7 +426,7 @@ fn other_tabs(hwnd: HWND) -> Vec<RECT> {
 
 // Explorer can host the desktop view under Progman or under one of several
 // WorkerW windows. Never adopt an unrelated process's similarly named view.
-fn desktop_view(hwnd: HWND) -> Option<HWND> {
+pub(crate) fn desktop_view(hwnd: HWND) -> Option<HWND> {
     unsafe {
         let shell = GetShellWindow();
         let mut shell_pid = 0;

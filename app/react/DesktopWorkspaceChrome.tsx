@@ -248,10 +248,15 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
 
 function DesktopWindowControls(){
   const ui=useWorkspace();
+  const embedded=useView(ui.control("desktop-embed"))["aria-pressed"]===true;
   const onTop=useView(ui.control("desktop-always-on-top"))["aria-pressed"]===true;
   const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
   const maximizeLabel=maximized?tr("还原窗口"):tr("最大化");
   return <div className="desktop-window-controls" role="group" aria-label={tr("窗口控制")}>
+    <Control as="button" id="desktop-embed" className="desktop-window-button" type="button"
+      aria-label={tr("嵌入桌面")} aria-pressed={embedded} title={embedded?tr("退出桌面嵌入"):tr("将整个画板嵌入桌面")}>
+      <HeaderGlyph name="display"/>
+    </Control>
     <Control as="button" id="desktop-always-on-top" className="desktop-window-button" type="button"
       aria-label={tr("始终置顶")} aria-pressed={onTop} title={onTop?tr("取消窗口置顶"):tr("始终置顶")}>
       <HeaderGlyph name="sticker-pin"/>
@@ -262,7 +267,7 @@ function DesktopWindowControls(){
     <Control as="button" id="desktop-maximize" className="desktop-window-button" type="button" title={maximizeLabel} aria-label={maximizeLabel}>
       <HeaderGlyph name={maximized?"window-restore":"window-maximize"}/>
     </Control>
-    <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title={tr("关闭窗口")} aria-label={tr("关闭窗口")}>
+    <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title={embedded?tr("关闭编辑窗口后返回桌面"):tr("关闭窗口")} aria-label={embedded?tr("关闭编辑窗口后返回桌面"):tr("关闭窗口")}>
       <HeaderGlyph name="close"/>
     </Control>
   </div>;
@@ -318,8 +323,9 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
   const ui=useWorkspace(),status=useView(ui.control("status"));
   const lite=useView(ui.mode)==="lite";
   const fullscreen=useView(ui.control("fullscreen"))["aria-pressed"]===true;
+  const dragRegion=ui.windows&&!fullscreen?"":undefined;
   return <>
-    <header className="desktop-toolbar" aria-label={tr("工作台菜单")}>
+    <header className="desktop-toolbar" aria-label={tr("工作台菜单")} data-tauri-drag-region={dragRegion}>
       <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title={tr("查看最近画板")}
         aria-label={tr("图个明白，查看最近画板")} aria-haspopup="dialog" aria-controls="desktop-file-center">
         <BrandMark/><BrandWordmark/>
@@ -335,11 +341,11 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
       </div>
-      <div className="desktop-toolbar-project" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined} title={status.caption}>
+      <div className="desktop-toolbar-project" data-tauri-drag-region={dragRegion} title={status.caption}>
         <span className="desktop-name-anchor" style={{display:"contents"}}>
           {ui.projectFiles||ui.offline?<DesktopFileName/>:<ProjectName/>}
         </span>
-        <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={ui.windows&&!fullscreen?"":undefined}>{status["data-save-label"]}</span>
+        <span id={ui.android?"status":undefined} role="status" data-workspace={status["data-workspace"]} className="desktop-save-state" data-tauri-drag-region={dragRegion}>{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label={tr("工作台设置")}>
         {ui.android&&<BoardFindButton/>}

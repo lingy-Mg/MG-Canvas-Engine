@@ -121,8 +121,8 @@ def visible_workbenches(pid):
     return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
-def verify_desktop_pin_host(pid, page):
-    """Inspect only the test HWND and its possible Explorer host. Use WebView input for mode changes."""
+def desktop_attachment(pid, editor):
+    """Inspect only the test HWND and its possible Explorer host."""
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetShellWindow.restype = user.FindWindowExW.restype = user.GetParent.restype = wintypes.HWND
     user.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -143,7 +143,6 @@ def verify_desktop_pin_host(pid, page):
             yield handle
 
     shell = user.GetShellWindow()
-    editor = next(iter(workbench_windows(pid)))
     for host in (shell, *children(None, "WorkerW")):
         if not shell:
             break
@@ -157,17 +156,304 @@ def verify_desktop_pin_host(pid, page):
             return (user.GetParent(child) == view and user.GetWindowLongW(child, -16) & 0x40000000
                     and user.GetWindowLongW(child, -20) & 4)  # WS_CHILD, WS_EX_NOPARENTNOTIFY
 
+        def detached():
+            return user.GetParent(child) != view and not user.GetWindowLongW(child, -16) & 0x40000000
+
         assert attached(), "Compatible desktop must use the real shell view, not bottom placement"
+        return child, attached, detached
+
+
+def verify_desktop_pin_host(pid, page):
+    match = desktop_attachment(pid, next(iter(workbench_windows(pid))))
+    if match:
+        child, attached, detached = match
+        user = ctypes.WinDLL("user32")
+        user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         for mode in ("top", "desk"):
             page.locator("#sheet").click(button="right")
             page.locator("#mode").select_option(mode)
             if mode == "top":
-                wait_for(lambda: user.GetParent(child) != view and user.GetWindowLongW(child, -20) & 8)
+                wait_for(lambda: detached() and user.GetWindowLongW(child, -20) & 8)
             else:
                 wait_for(attached)
         print("Verified the test pin is a SHELLDLL_DefView child, detaches to topmost, then reattaches.")
         return attached
     print("No DPI-compatible Explorer desktop view. Tested desk fallback only.")
+
+
+def verify_embedded_workbench(pid, context, page):
+    """Keep all mouse and keyboard input in the disposable editor's WebView."""
+    hwnd, = wait_for(lambda: visible_workbenches(pid))
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+    user.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+
+    def bounds():
+        before = user.SetThreadDpiAwarenessContext(-4)
+        try:
+            rect = wintypes.RECT()
+            assert user.GetWindowRect(hwnd, ctypes.byref(rect))
+            return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+        finally:
+            if before:
+                user.SetThreadDpiAwarenessContext(before)
+
+    canvas = page.locator("#canvas")
+    embed = page.locator("#desktop-embed")
+    toolbar = page.locator(".desktop-toolbar")
+    session = page.evaluate("window.embedTestSession = crypto.randomUUID()")
+
+    def check_session():
+        assert context.pages == [page] and page.evaluate("window.embedTestSession") == session
+
+    def read():
+        return page.evaluate("""async () => {
+            const {viewport: {zoom, offset}, objects, board} =
+                (await mgCanvasTools.callTool("canvas_read", {detail: "full"})).structuredContent;
+            const c = document.querySelector("#canvas");
+            return {id: board.id, ink: objects.filter(o => o.kind === "ink").map(o => o.id),
+                zoom, x: (c.clientWidth / 2 - offset.x) / zoom, y: (c.clientHeight / 2 - offset.y) / zoom};
+        }""")
+
+    def same_board(expected):
+        check_session()
+
+        def matches():
+            actual = read()
+            assert actual["id"] == expected["id"] and actual["ink"] == expected["ink"], (expected, actual)
+            return actual["zoom"] == expected["zoom"] and all(
+                abs(actual[k] - expected[k]) * actual["zoom"] <= 1 for k in ("x", "y"))
+        wait_for(matches)
+
+    def auto_dock(enabled):
+        page.locator("#desktop-settings-open").click()
+        switch = page.locator("#quick-settings #desktop-auto-dock")
+        expect(switch).to_have_attribute("aria-checked", str(not enabled).lower())
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", str(enabled).lower())
+        value = page.evaluate("localStorage.getItem('mg-canvas:desktop-auto-dock')")
+        assert value == ("on" if enabled else "off")
+        page.keyboard.press("Escape")
+        expect(switch).to_be_hidden()
+
+    def embedded():
+        expect(page.locator("html[data-desktop-embedded]")).to_have_count(1)
+        expect(page.locator("html[data-desktop-editing]")).to_have_count(0)
+        expect(toolbar).to_be_hidden()
+        for selector in ("#desktop-settings-open", "#board-find", "#desktop-history",
+                         "#desktop-announcement-toggle", "#desktop-theme-toggle"):
+            expect(page.locator(selector)).to_be_hidden()
+        expect(canvas).to_be_visible()
+        page.wait_for_function("""() => {
+            const r = document.querySelector("#canvas").getBoundingClientRect();
+            return r.x === 0 && r.y === 0 && Math.abs(r.width - innerWidth) < 1 && Math.abs(r.height - innerHeight) < 1;
+        }""")
+        assert not user.GetWindowLongW(hwnd, -16) & 0x00C40000  # WS_CAPTION | WS_THICKFRAME
+        assert not visible_workbenches(pid)
+        check_session()
+
+    def hover_controls():
+        page.mouse.move(-10, -10)
+        for visible in (False, True):
+            if visible:
+                canvas.hover()
+            page.wait_for_function("""visible => ["embed-grip", "embed-edit", "embed-exit"].every(id =>
+                document.getElementById(id)?.checkVisibility({
+                    checkOpacity: true, checkVisibilityCSS: true
+                }) === visible)""", arg=visible, timeout=5000)
+        expect(page.locator("#embed-actions button:visible")).to_have_count(2)
+
+    def edit_in_window():
+        hover_controls()
+        page.locator("#embed-edit").click()
+        expect(page.locator("html[data-desktop-editing]")).to_have_count(1)
+        expect(toolbar).to_be_visible()
+        expect(embed).to_have_attribute("aria-pressed", "true")
+        wait_for(detached)
+        assert visible_workbenches(pid) == {hwnd}
+        check_session()
+
+    def return_to_desktop():
+        page.locator("#desktop-close").click()
+        embedded()
+        wait_for(attached)
+
+    def check_button_layout():
+        # The canvas controls container spans both corners. Check the actual
+        # buttons and their hit targets, including the nested zoom buttons.
+        buttons = page.evaluate("""() => {
+            const actions = document.querySelector("#embed-actions").getBoundingClientRect();
+            return [...document.querySelectorAll("#canvas-controls button")]
+                .filter(b => b.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}))
+                .map(b => {
+                    const r = b.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+                    const overlap = r.left < actions.right && r.right > actions.left &&
+                        r.top < actions.bottom && r.bottom > actions.top;
+                    return {id:b.id, overlap, reachable:b.disabled || b.contains(hit),
+                        bounds:[r.x, r.y, r.width, r.height], actionsRight:actions.right};
+                });
+        }""")
+        assert {"fit", "zoom-in", "zoom-reset", "zoom-out"} <= {b["id"] for b in buttons}, buttons
+        assert all(not b["overlap"] and b["reachable"] for b in buttons), buttons
+
+    def native_drag(edge, start, end):
+        # Keep exact physical coordinates across different DPI origins. The
+        # isolated WebView invokes the same commands as the captured grip.
+        return page.evaluate("""async ([edge, start, end]) => {
+            const send = (action, point) =>
+                __TAURI_INTERNALS__.invoke("desktop_pins", {action, edge, point});
+            await send("embedBegin", start);
+            try {
+                await send("embedMove", end);
+                return await send("embedEnd", end);
+            } catch (error) {
+                await send("embedCancel");
+                throw error;
+            }
+        }""", [edge, start, end])
+
+    def drag(control, dx, dy, button="left"):
+        control.hover()
+        box = control.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down(button=button)
+        try:
+            page.mouse.move(x + dx, y + dy, steps=6 if control == canvas else 1)
+        finally:
+            page.mouse.up(button=button)
+
+    # Start with a real, unmaximized untitled workbench and room to move.
+    areas = monitor_work_areas()
+    left, top, width, height = areas[0]
+    restore = dict(x=left + width // 12, y=top + height // 12,
+                   width=width * 5 // 6, height=height * 5 // 6, maximized=False)
+    state = page.evaluate("""restore => __TAURI_INTERNALS__.invoke(
+        "desktop_placement", {check:false, restore})""", restore)
+    assert not state.get("key"), "Embedding should also work before the first save"
+    expect(embed).to_have_attribute("aria-pressed", "false")
+    expect(toolbar).to_be_visible()
+    auto_dock(True)
+    initial = bounds()
+    empty = read()
+    assert not empty["ink"]
+    embed.click()
+    embedded()
+    match = desktop_attachment(pid, hwnd)
+    assert match and match[0] == hwnd, "Expected the original editor as a SHELLDLL_DefView child"
+    _, attached, detached = match
+    assert bounds() == initial
+    same_board(empty)
+
+    hover_controls()
+    check_button_layout()
+    edges = page.locator("[data-embed-edge]").evaluate_all("handles => handles.map(e => e.dataset.embedEdge)")
+    assert set(edges) == {"move", "n", "ne", "e", "se", "s", "sw", "w", "nw"}, edges
+    # Aim just inside the 16 DIP dock radius, not at or beyond the boundary.
+    drag(page.locator("#embed-grip"), (left - initial[0]) / page.evaluate("devicePixelRatio") + 8, 18)
+    moved = wait_for(lambda: (r := bounds())[0] == left and r)
+    assert moved[2:] == initial[2:] and attached(), (initial, moved)
+    hover_controls()
+    drag(page.locator('[data-embed-edge="se"]'), -56, -40)
+    resized = wait_for(lambda: (r := bounds())[2] < moved[2] and r[3] < moved[3] and r)
+    assert resized[:2] == moved[:2] and attached(), (moved, resized)
+    embedded()
+
+    scale = page.evaluate("devicePixelRatio")
+
+    def move_from_left(gap):
+        x, y, _, _ = bounds()
+        return native_drag("move", (x + 30, y + 30), (left + round(gap * scale) + 30, y + 30))
+
+    # Breaking an existing lock takes more travel than acquiring one.
+    assert move_from_left(24)["edge"] == "left" and bounds() == resized
+    assert move_from_left(48)["edge"] is None and bounds()[0] == left + round(48 * scale)
+    edit_in_window()
+    auto_dock(False)
+    return_to_desktop()
+    assert move_from_left(8)["edge"] is None and bounds()[0] == left + round(8 * scale)
+    edit_in_window()
+    auto_dock(True)
+    return_to_desktop()
+    wait_for(lambda: bounds() == resized)
+    assert attached()
+
+    # Exercise the narrowest layout, then move this same HWND through each
+    # physical work area. Include portrait and negative-origin monitors.
+    x, y, w, h = resized
+    native_drag("se", (x + w, y + h), (x + 1, y + 1))
+    page.wait_for_function("innerWidth <= 321 && innerHeight <= 241")
+    hover_controls()
+    check_button_layout()
+    before_zoom = read()["zoom"]
+    page.locator("#zoom-in").click()
+    increased = wait_for(lambda: (z := read()["zoom"]) > before_zoom and z)
+    page.locator("#zoom-out").click()
+    wait_for(lambda: read()["zoom"] < increased)
+    page.locator("#zoom-reset").click()
+    wait_for(lambda: read()["zoom"] == 1)
+    for mx, my, mw, mh in areas[1:]:
+        a, b, _, _ = bounds()
+        # Use a zero grip offset so different monitor DPIs cannot round
+        # the return position to a neighboring physical pixel.
+        native_drag("move", (a, b), (mx + mw // 3, my + mh // 3))
+        a, b, cw, ch = bounds()
+        assert mx <= a < a + cw <= mx + mw and my <= b < b + ch <= my + mh, bounds()
+        assert attached()
+        embedded()
+    if len(areas) > 1:
+        a, b, _, _ = bounds()
+        native_drag("move", (a, b), (x, y))
+    a, b, cw, ch = bounds()
+    native_drag("se", (a + cw, b + ch), (x + w, y + h))
+    assert bounds() == resized and attached()
+    page.wait_for_function("([w,h]) => Math.abs(innerWidth*devicePixelRatio - w) < 3 && "
+                           "Math.abs(innerHeight*devicePixelRatio - h) < 3", arg=[w, h])
+    embedded()
+
+    # Edit and navigate the live canvas, then use the same history in the
+    # temporary editor. Center comparisons use world coordinates, not offsets.
+    canvas.press("p")
+    drag(canvas, 75, 34)
+    ink = wait_for(lambda: (s := read())["ink"] and s)
+    assert len(ink["ink"]) == 1
+    canvas.press("Escape")
+    embedded()  # Undo is now available, but its desktop buttons must stay hidden.
+    canvas.hover()
+    page.keyboard.down("Control")
+    try:
+        page.mouse.wheel(0, -160)
+    finally:
+        page.keyboard.up("Control")
+    zoomed = wait_for(lambda: (s := read())["zoom"] > ink["zoom"] and s)
+    drag(canvas, -45, 38, "middle")
+    view = wait_for(lambda: abs((s := read())["x"] - zoomed["x"]) * s["zoom"] > 20 and s)
+
+    edit_in_window()
+    same_board(view)
+    canvas.press("Control+z")
+    wait_for(lambda: not read()["ink"])
+    canvas.press("Control+y")
+    wait_for(lambda: read()["ink"] == ink["ink"])
+    drag(canvas, 50, -30, "middle")
+    edited = wait_for(lambda: abs((s := read())["x"] - view["x"]) * s["zoom"] > 20 and s)
+    return_to_desktop()
+    assert bounds() == resized
+    same_board(edited)
+    hover_controls()
+    page.locator("#embed-exit").click()
+    expect(page.locator("html[data-desktop-embedded], html[data-desktop-editing]")).to_have_count(0)
+    expect(embed).to_have_attribute("aria-pressed", "false")
+    expect(toolbar).to_be_visible()
+    wait_for(lambda: detached() and bounds() == initial)
+    assert visible_workbenches(pid) == {hwnd}
+    same_board(edited)
+    auto_dock(False)
+    print("Verified one unsaved editor, Explorer embedding, docking on/off, narrow controls and movement on",
+          len(areas), "display(s), ink, zoom, pan, undo/redo, return and exit.")
 
 
 def verify_display_restore(pid, page, geometry):
@@ -578,7 +864,7 @@ def verify_deleted_close(page, project, pid, env):
     print("Verified dirty recovery, failed close, deletion, shutdown notification, cancellation and discard.")
 
 
-def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_login_only=False):
+def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_login_only=False, embed_only=False):
     fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
     def project(folder, title, key):
@@ -698,6 +984,13 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
 
     try:
         with sync_playwright() as pw:
+            if embed_only:
+                running, context, main = start(pw)
+                title(main, "未命名")
+                verify_embedded_workbench(running.pid, context, main)
+                close(main)
+                assert running.wait(timeout=15) == 0
+                return
             if pin_login_only:
                 # All registry operations go to the instance's Tests key, never
                 # to the Windows Run key. Every WebView2 profile is disposable.
@@ -1874,9 +2167,10 @@ if __name__ == "__main__":
     parser.add_argument("--persistence-only", action="store_true")
     parser.add_argument("--placement-only", action="store_true")
     parser.add_argument("--pin-login-only", action="store_true")
+    parser.add_argument("--embed-only", action="store_true")
     args = parser.parse_args()
-    if not (args.placement_only or args.pin_login_only) and not args.cli:
-        parser.error("--cli is required unless running --placement-only or --pin-login-only")
+    if not (args.placement_only or args.pin_login_only or args.embed_only) and not args.cli:
+        parser.error("--cli is required unless running --placement-only, --pin-login-only or --embed-only")
     with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
         verify(args.cli and args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory),
-               args.persistence_only, args.placement_only, args.pin_login_only)
+               args.persistence_only, args.placement_only, args.pin_login_only, args.embed_only)

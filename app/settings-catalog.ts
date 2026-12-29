@@ -100,6 +100,9 @@ const catalog=localized(()=>([
       {id:"windowSize",label:tr("窗口大小"),hint:tr("包括最大化状态。窗口设置只保存在本机。"),terms:"最大化 全局共享 按文件"},
       {id:"windowPosition",label:tr("窗口位置"),hint:tr("显示器断开时，窗口会移回可用屏幕。"),terms:"多显示器 全局共享 按文件"},
     ]},
+    {title:tr("桌面嵌入"),items:[
+      {id:"desktopDock",only:["windows"],label:tr("桌面嵌入时自动停靠"),hint:tr("移动或调整大小时靠近屏幕边缘自动吸附，拖远即可解除。"),terms:"嵌入桌面 画板窗口 贴边 吸附 自动停靠 desktop auto dock snap"},
+    ]},
     {title:tr("系统托盘"),macTitle:tr("后台与登录"),items:[
       {id:"prewarm",only:["windows","mac"],label:tr("后台预热"),terms:"快速启动 常驻 驻留 退出 关闭窗口 空画板 内存 开机自启 自动预热"},
       {id:"startAtLogin",only:["windows"],label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
@@ -171,7 +174,7 @@ function subset(all:Catalog,ids:Setting["id"][]):Catalog{
     .filter(group=>group.items.length)})).filter(page=>page.groups.length);
 }
 export function quickSettingsFor(surface:SettingsSurface){
-  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion","boardView","windowSize","windowPosition"])
+  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion","boardView","windowSize","windowPosition","desktopDock"])
     .flatMap(page=>page.groups);
 }
 export function recoverySettings(all:Catalog):Catalog{

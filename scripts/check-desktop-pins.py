@@ -94,6 +94,70 @@ def open_panel(page):
     return panel
 
 
+def check_embedded_controls(browser):
+    with professional_context(browser, locale="zh-CN", viewport=dict(width=920, height=550)) as context:
+        page = mount(context)
+        if page.locator("#practice-dismiss").is_visible():
+            page.locator("#practice-dismiss").click()
+        page.evaluate("""() => {
+          const pinCommand = desktopPinTest;
+          let enterAttempts = 0;
+          window.desktopPinTest = async args => {
+            const {action} = args;
+            if (!action.startsWith("embed")) return pinCommand(args);
+            pinJobs.push(args);
+            if (action === "embedEnter" && ++enterAttempts === 1) throw Error("Desktop unavailable");
+            return {embedded: !["embedEdit", "embedExit"].includes(action), editing: action==="embedEdit"};
+          };
+        }""")
+        toggle = page.locator("#desktop-embed")
+        toggle.click()
+        page.wait_for_function("pinJobs.some(j => j.action === 'embedEnter')")
+        expect(toggle).to_be_visible()
+        expect(page.locator("#embed-controls")).to_be_hidden()
+        toggle.click()
+        expect(page.locator("#embed-controls")).to_be_visible()
+        page.locator("#canvas").hover()
+        for control in ("#embed-settings", "#desktop-settings-open", "#desktop-theme-toggle", "#desktop-history",
+                        "#desktop-announcement-toggle", "#board-find", "#customize-dock", ".dock-history"):
+            expect(page.locator(control)).to_be_hidden()
+        page.locator("#embed-edit").click()
+        expect(page.locator("#board-find")).to_be_visible()
+        page.locator("#desktop-settings-open").click()
+        page.locator('[data-settings-page="project"]').click()
+        dock = page.locator("#desktop-auto-dock")
+        expect(dock).to_have_attribute("aria-checked", "false")
+        dock.click()
+        page.locator("#desktop-settings .settings-close button").click()
+        page.locator("#desktop-close").click()
+        page.wait_for_function("pinJobs.some(j => j.action === 'embedReturn' && j.dock)")
+        page.locator("#canvas").press("Control+f")
+        expect(page.locator("#board-search")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#board-search")).to_be_hidden()
+        page.locator("#canvas").press("p")
+        expect(page.locator("#ink-tools")).to_be_visible()
+        for width in (920, 560, 400, 320):
+            page.set_viewport_size(dict(width=width, height=360))
+            page.mouse.move(80, 180)
+            for control in ("#embed-grip", "#embed-edit", "#embed-exit", "#zoom-in", "#zoom-out", "#fit"):
+                page.locator(control).hover()
+            grip = page.locator("#embed-grip").bounding_box()
+            assert page.locator("#ink-tools").bounding_box()["y"] >= grip["y"] + grip["height"]
+        page.locator("#embed-grip").hover()
+        page.mouse.down()
+        page.mouse.move(95, 70)
+        page.keyboard.press("Escape")
+        page.mouse.up()
+        page.wait_for_function("pinJobs.some(j => j.action === 'embedCancel')")
+        assert not page.evaluate("pinJobs.some(j => ['embedEnd','create'].includes(j.action))")
+        page.locator("#embed-edit").click()
+        expect(toggle).to_have_attribute("aria-pressed", "true")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#embed-controls")).to_be_hidden()
+
+
 def check_picker(browser):
     with browser.new_context(locale="zh-CN", viewport=dict(width=680, height=550)) as context:
         page = mount(context)
@@ -624,6 +688,7 @@ def check_sync(browser):
 
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
+        check_embedded_controls(browser)
         check_picker(browser)
         check_sync(browser)
     print("Windows desktop pin controls, region capture and two-way edits passed in Chrome.")

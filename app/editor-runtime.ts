@@ -45,6 +45,7 @@ import {bindCreationPreferences} from "./creation-preferences.ts";
 import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
 import {desktopPinPicker} from "./desktop-pin-picker.ts";
+import {desktopEmbed} from "./desktop-embed.ts";
 import {desktopPins} from "./desktop-pins.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
@@ -473,6 +474,7 @@ const editor:EditorSession = new EditorSession(startingBoard,{ offset:{ x:0,y:0 
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
+let embedding:ReturnType<typeof desktopEmbed>|undefined;
 let pins:ReturnType<typeof desktopPins>|undefined,pinPicker:ReturnType<typeof desktopPinPicker>|undefined;
 let desktopEncrypted=false,securityBusy=false;
 let archiveBase:Blob|undefined;
@@ -4351,7 +4353,7 @@ function size(initial?:{width:number;height:number}){
   const resized=w!==width||h!==height;
   // The compact guide takes a row after the first render. Refit it on resize
   // only while the user has kept the opening camera.
-  if(resized&&practice?.visible&&editor.camera===practiceCamera&&!editor.busy&&!textOverlay.active&&!pendingView){
+  if(resized&&!embedding?.changing&&!embedding?.embedded&&practice?.visible&&editor.camera===practiceCamera&&!editor.busy&&!textOverlay.active&&!pendingView){
     centerPracticeOnOpen=true;fitPending=true;
   }
   if(resized||ratio!==dpr){
@@ -8596,7 +8598,11 @@ function bindWindowControls(){
     if(!boardFind?.active&&!textOverlay.active&&!document.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
   });
   if(toggleFullscreen)ui.on("fullscreen","click",()=>{
-    if(lockControlsBusy()||closingDesktop)return;
+    if(lockControlsBusy()||closingDesktop||embedding?.changing)return;
+    if(embedding?.embedded){
+      void embedding.popOut().then(opened=>{if(opened)void toggleFullscreen();});
+      return;
+    }
     void toggleFullscreen();
     if(desktopFileCenter?.open||document.activeElement===canvas)return;
     if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
@@ -8624,7 +8630,34 @@ function bindWindowControls(){
       }finally{changingTop=false;}
     }
     runWindowAction(()=>syncWindowTop(false));
-    ui.on(topId,"click",()=>runWindowAction(()=>syncWindowTop(true)));
+    ui.on(topId,"click",()=>runWindowAction(async()=>{
+      if(embedding?.changing||embedding?.embedded&&!await embedding.popOut())return;
+      await syncWindowTop(true);
+    }));
+    if(__DESKTOP_LAYOUT__){
+      const blocked=()=>lockControlsBusy()||closingDesktop||securityBusy||textOverlay.inComposition||
+        composingLayerSearch||root.inert||!!root.querySelector("dialog[open]");
+      embedding=desktopEmbed({
+        root,signal:lifetime.signal,blocked,
+        prepare:async()=>{
+          if(blocked())return false;
+          textOverlay.finishOutside(null);
+          if(textOverlay.active)return false;
+          ui.compactSettings.set(undefined);
+          for(const popup of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popup);
+          if(ui.control("fullscreen").read()["aria-pressed"])await toggleFullscreen?.();
+          return !blocked()&&!ui.control("fullscreen").read()["aria-pressed"];
+        },
+        changed:editing=>{
+          ui.patch("desktop-embed",{"aria-pressed":editing});
+          layoutController?.schedule();
+          size();invalidate();syncMaximized();
+          if(!textOverlay.active&&!root.querySelector("dialog[open]"))canvas.focus({preventScroll:true});
+        },
+        error:message=>clipboardStatus(message,true),
+      });
+      ui.on("desktop-embed","click",embedding.toggle);
+    }
     listen(window,"resize",syncMaximized);
     syncMaximized();
     ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
@@ -11933,7 +11966,7 @@ function openSettings(){
     else openDesktopSettings();
     return;
   }
-  const id=ui.phone.read()?"phone-menu-open":"desktop-settings-open";
+  const id=embedding?.embedded?"embed-edit":ui.phone.read()?"phone-menu-open":"desktop-settings-open";
   ui.compactSettings.set(required(id));
 }
 function workspaceModeBlocked(){
@@ -12142,6 +12175,16 @@ function finishCanvasForClose(){
 }
 async function requestDesktopClose(quitting=false,locking=false){
   if(desktopCloseBlocked(quitting))return;
+  // A temporary editor owns the very same live board. Closing this view
+  // restores its desktop placement without starting a document close.
+  if(!quitting&&!locking){
+    if(embedding?.changing)return;
+    if(embedding?.editing){
+      desktopFileCenter?.close();
+      if(desktopSettings.open)desktopSettings.close();
+      return embedding.returnToDesktop();
+    }
+  }
   closingDesktop=true;
   deletedProjectDialog?.close("cancel");
   const workspace=required("workspace");
@@ -12198,7 +12241,12 @@ async function requestDesktopClose(quitting=false,locking=false){
     }
     // Forced close must not wait for another IPC behind the stalled save.
     if(desktopFiles&&!keepDraft)await rememberDesktop(currentView());
-    if(!quitting&&!locking&&result==="ready"&&await pins?.hide())return true;
+    if(!quitting&&!locking&&result==="ready"&&pins?.list().length){
+      // Area pins retain a hidden owner. Give Tauri a top-level window to
+      // hide so its normal window styles cannot overwrite an Explorer child.
+      if(embedding?.embedded)await embedding.detachForHide();
+      if(await pins.hide())return true;
+    }
     await closeDesktopProject(keepDraft);
     desktopAutosave!.reset();
     return true;

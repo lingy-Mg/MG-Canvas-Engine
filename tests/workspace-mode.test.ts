@@ -82,7 +82,8 @@ test("Pro opens the complete catalog by category while Lite file recovery expose
     const pages=settingsFor(surface),windows=surface==="windows";
     assert.deepEqual(pages.map(page=>page.id),windows?[...base,"project","save","share"]:surface==="android"?[...base,"share"]:base);
     const ids=pages.flatMap(page=>[...visibleSettings(pages,page.id,"").items]);
-    assert.equal(ids.length,windows?44:surface==="android"?32:30);
+    assert.equal(ids.length,windows?45:surface==="android"?32:30);
+    assert.equal(ids.includes("desktopDock"),windows);
     assert.equal(ids.includes("attachmentMode"),windows);
     assert.deepEqual([...visibleSettings(pages,"interaction","画布音效").items],["sounds"]);
     assert.equal(new Set(ids).size,ids.length);
@@ -115,7 +116,8 @@ test("Mac provides login prewarming and Quick Look without Windows shell options
   assert.deepEqual(fields("访达"),["thumbnails"]);
   assert.deepEqual([...visibleSettings(settingsFor("windows"),undefined,"Quick Look").items],[]);
   assert.deepEqual(fields("工程文件图标"),[]);
+  assert.deepEqual(fields("桌面嵌入"),[]);
   assert.deepEqual(fields("托盘"),[]);
-  for(const id of ["prewarm","startAtLogin","thumbnails"])
+  for(const id of ["prewarm","startAtLogin","thumbnails","desktopDock"])
     assert.ok(!quickSettingsFor("mac").some(g=>g.items.some(item=>item.id===id)));
 });

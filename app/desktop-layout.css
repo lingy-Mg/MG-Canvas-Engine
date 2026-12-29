@@ -96,3 +96,82 @@
   #workspace .desktop-toolbar [data-layout-zone]{--button-size:28px;--command-width:28px}
   #workspace .desktop-toolbar [data-layout-zone] .workspace-command{padding-inline:4px}
 }
+
+/* Hide only these entry points. Keyboard editing and the actual undo
+   history stay available, including in customized workbenches. */
+html[data-desktop-embedded] #workspace :is(
+  #desktop-settings-open,.layout-outline-settings,#desktop-announcement-toggle,#desktop-theme-toggle,
+  #desktop-history,.dock-history,#flow-help,#main-tools #undo,#main-tools #redo,#board-find,
+  #customize-dock,#customize-compact-dock,[data-layout-id=undo],[data-layout-id=redo]
+){display:none!important}
+html[data-desktop-embedded] #workspace #main-tools{
+  --dock-start:var(--space);--dock-end:var(--space)
+}
+/* The live canvas keeps all pointer events except for the grip, two actions
+   and a thin, transparent resize target along the outside of each edge. */
+#embed-controls{position:fixed;inset:0;z-index:12;pointer-events:none;user-select:none}
+#embed-controls[hidden]{display:none}
+#embed-controls [data-embed-edge]{position:absolute;pointer-events:auto;touch-action:none}
+#embed-controls :is([data-embed-edge=n],[data-embed-edge=s]){inset-inline:13px;height:6px;cursor:ns-resize}
+#embed-controls :is([data-embed-edge=e],[data-embed-edge=w]){inset-block:13px;width:6px;cursor:ew-resize}
+#embed-controls [data-embed-edge=n]{top:0}
+#embed-controls [data-embed-edge=s]{bottom:0}
+#embed-controls [data-embed-edge=e]{right:0}
+#embed-controls [data-embed-edge=w]{left:0}
+#embed-controls :is([data-embed-edge=nw],[data-embed-edge=se]){width:13px;height:13px;cursor:nwse-resize}
+#embed-controls :is([data-embed-edge=ne],[data-embed-edge=sw]){width:13px;height:13px;cursor:nesw-resize}
+#embed-controls [data-embed-edge=nw]{left:0;top:0}
+#embed-controls [data-embed-edge=ne]{right:0;top:0}
+#embed-controls [data-embed-edge=se]{right:0;bottom:0}
+#embed-controls [data-embed-edge=sw]{left:0;bottom:0}
+#embed-controls #embed-grip{
+  position:static;width:24px;height:30px;cursor:grab;display:grid;place-items:center;color:var(--secondary)
+}
+#embed-grip::before{
+  content:"";width:12px;height:18px;background:radial-gradient(circle,currentColor 1.25px,transparent 1.5px) 0 0/6px 6px
+}
+#embed-controls #embed-grip:active{cursor:grabbing}
+#embed-controls #embed-grip:is(:hover,:active){color:var(--accent-ink)}
+#embed-actions{
+  position:absolute;left:var(--space);top:var(--space);display:flex;align-items:center;gap:2px;padding:3px;
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--toolbar-shadow);
+  pointer-events:auto
+}
+#embed-actions button{
+  display:flex;align-items:center;justify-content:center;gap:6px;height:30px;min-width:30px;
+  border:0;border-radius:8px;background:transparent;color:var(--secondary);font-size:12px;padding:0 7px
+}
+#embed-actions button:hover{color:var(--head);background:var(--hover)}
+#embed-actions .ui-icon{width:16px;height:16px}
+#embed-actions #embed-edit{color:var(--accent-ink)}
+#embed-actions #embed-edit:hover{background:var(--soft)}
+@media(max-width:560px){#embed-edit span{display:none}}
+@media(max-width:396px){
+  #embed-actions{gap:0;padding:2px}
+  #embed-actions button{padding:0;min-width:24px;height:26px}
+  #embed-controls #embed-grip{width:20px;height:26px}
+  html[data-desktop-embedded] #workspace #canvas-controls{--zoom-width:21px;--zoom-height:32px;gap:4px}
+  html[data-desktop-embedded] #zoom-reset{min-width:38px;width:38px}
+}
+/* Match the narrow workbench layout when the upper left corner is occupied. */
+html[data-desktop-embedded] .windows-workspace :is(#mind-tools,#path-tools,#ink-tools,#text-format-bar,#mind-workbench:not([data-open])){
+  top:var(--below-tools);left:var(--space);max-width:calc(100% - 2 * var(--space))
+}
+html[data-desktop-embedded] .windows-workspace #viewport:has(>:is(#mind-tools,#path-tools,#ink-tools,#text-format-bar,#mind-workbench:not([data-open])):not([hidden])){
+  --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
+}
+html[data-desktop-embedded] #workspace[data-layout-active] #viewport{
+  --below-tools:calc(62px + var(--layout-upper,0px))
+}
+html[data-desktop-embedded] :is(#layout-topLeft,#layout-topRight,#layout-center[data-layout-edge=top]){
+  top:calc(54px + var(--slot-offset,0px))
+}
+@media(hover:hover){
+  body:not(:hover) #embed-controls:not(:focus-within,[data-drag]) #embed-actions{visibility:hidden}
+}
+body:has(#canvas:active) #embed-controls:not([data-drag]) #embed-actions{visibility:hidden}
+#embed-controls[data-docked]::after{content:"";position:absolute;background:var(--accent-ink)}
+#embed-controls[data-docked=left]::after{inset:0 auto 0 0;width:2px}
+#embed-controls[data-docked=right]::after{inset:0 0 0 auto;width:2px}
+#embed-controls[data-docked=top]::after{inset:0 0 auto;height:2px}
+#embed-controls[data-docked=bottom]::after{inset:auto 0 0;height:2px}

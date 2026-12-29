@@ -332,6 +332,12 @@ fn place(
     displays_changed: bool,
     normal: Option<NormalSize>,
 ) -> Result<Option<Bounds>, String> {
+    // Embedded bounds belong to the desktop, not normal window placement.
+    // The same workbench temporarily pops out for editing.
+    #[cfg(windows)]
+    if crate::desktop_embed::active(window) {
+        return Ok(None);
+    }
     // Do not store a transient fullscreen rectangle or resize it to the work area.
     if window.is_fullscreen().map_err(|e| e.to_string())? {
         if check && displays_changed && !window.is_minimized().unwrap_or(true) {

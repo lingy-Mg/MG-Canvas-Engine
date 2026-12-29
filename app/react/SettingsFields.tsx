@@ -1,6 +1,7 @@
 import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
 import {englishMode as attachmentEnglish} from "../i18n.ts";
 import {referenceMode,setReferenceMode,subscribeAttachmentMode} from "../attachment-mode.ts";
+import {desktopDockEnabled,setDesktopDockEnabled,subscribeDesktopDock} from "../desktop-embed-preference.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
@@ -372,11 +373,23 @@ function ManageSharing(){
   }}>{tr("管理共享")}<HeaderGlyph name="people"/></button>;
 }
 
+function DesktopDockSwitch({label,hint}:{label:string;hint:string}){
+  const enabled=useSyncExternalStore(subscribeDesktopDock,desktopDockEnabled);
+  const [saved,setSaved]=useState(true);
+  return <button id="desktop-auto-dock" className="settings-row view-snap" type="button" role="switch"
+    aria-checked={enabled} aria-label={label} aria-describedby="desktop-auto-dock-hint"
+    onClick={()=>setSaved(setDesktopDockEnabled(!enabled))}>
+    <span>{label}<small id="desktop-auto-dock-hint" role="status">{saved?hint:tr("无法保存到本机，设置仅在当前窗口有效。")}</small></span>
+    <span className="view-switch" aria-hidden="true"/>
+  </button>;
+}
+
 function DesktopAndStorageSettings({item,compact}:Pick<FieldProps,"item"|"compact">){
   const label=item.label;
   switch(item.id){
     case "boardView":case "windowSize":case "windowPosition":
       return <Choice id={item.id} label={label} hint={compact?undefined:item.hint}><RestoreOptions field={item.id}/></Choice>;
+    case "desktopDock":return <DesktopDockSwitch label={label} hint={item.hint}/>;
     case "startup":return <Choice id="desktop-startup" label={label}>
       <option value="blank">{tr("最近的临时笔记或空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;

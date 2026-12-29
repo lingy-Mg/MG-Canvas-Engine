@@ -47,6 +47,8 @@ mod desktop_shutdown;
 #[cfg(windows)]
 mod desktop_windows;
 #[cfg(windows)]
+mod desktop_embed;
+#[cfg(windows)]
 mod desktop_pin_shell;
 #[cfg(windows)]
 mod desktop_pins;
@@ -453,6 +455,11 @@ mod workbench {
     }
 
     pub(crate) fn activate(window: &WebviewWindow) {
+        #[cfg(windows)]
+        if crate::desktop_embed::embedded(window) {
+            let _ = window.eval("window.dispatchEvent(new Event('mgcanvas-embed-edit'))");
+            return;
+        }
         if !window.is_visible().unwrap_or(true) && window.show().is_err() {
             return;
         }

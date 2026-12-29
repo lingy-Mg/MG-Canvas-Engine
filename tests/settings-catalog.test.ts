@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {quickSettingsFor,visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
+import {desktopDockEnabled,setDesktopDockEnabled,subscribeDesktopDock} from "../app/desktop-embed-preference.ts";
 
 function results(surface:SettingsSurface,query=""):string[]{
   const catalog=settingsFor(surface);
@@ -47,7 +48,7 @@ test("settings expose only the controls available on the current surface",()=>{
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     assert.deepEqual(results(surface,"减少动画"),["motion"]);
-    for(const id of ["boardView","windowSize","windowPosition","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","attachmentMode","saveMode","drafts"])
+    for(const id of ["boardView","windowSize","windowPosition","desktopDock","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","attachmentMode","saveMode","drafts"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
       assert.deepEqual(results(surface,term),["drawingTheme"],term);
@@ -61,6 +62,7 @@ test("search matches labels, aliases, option names and combined terms across cat
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],
+    ["桌面 停靠",["desktopDock"]],["嵌入桌面 吸附",["desktopDock"]],["desktop auto dock",["desktopDock"]],
     ["画布视野",["boardView"]],["管理共享",["name"]],["调整音效",["sounds"]],["Adjust sounds",["sounds"]],
     ["开机自启",["prewarm","startAtLogin"]],["托盘",["prewarm","startAtLogin"]],["登录 Windows",["startAtLogin"]],
   ] as const)assert.deepEqual(results("windows",query),expected,query);
@@ -86,12 +88,54 @@ test("Lite shares general, connector deletion and reopening controls without exp
     const pages=settingsFor(surface),quick=quickSettingsFor(surface);
     const keys=quick.flatMap(group=>group.items.map(item=>item.id));
     const restore=surface==="windows"?["boardView","windowSize","windowPosition"]:[];
-    assert.deepEqual(keys,["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion",...restore]);
+    assert.deepEqual(keys,["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion",...restore,
+      ...(surface==="windows"?["desktopDock"]:[])]);
     assert.deepEqual(quick.filter(group=>group.fold).flatMap(group=>group.items.map(item=>item.id)),restore);
     assert(quick.every(group=>group.items.every(item=>pages.some(page=>page.groups.some(g=>g.items.includes(item))))));
     assert(visibleSettings(pages,"appearance","").items.has("sounds"));
     assert.deepEqual([...visibleSettings(pages,"selection","").items],["marquee","flowDirection","groupClick","outsideOpacity"]);
     assert.deepEqual(results(surface,"窗口位置"),surface==="windows"?["windowPosition"]:[]);
+  }
+});
+
+test("desktop docking defaults off, follows other windows without echo and survives blocked storage",()=>{
+  const key="mg-canvas:desktop-auto-dock",changes:boolean[]=[],writes:string[]=[];
+  let value:string|null=null,blocked=false,reads=0;
+  const localStorage={
+    getItem(k:string){assert.equal(k,key);reads++;return value;},
+    setItem(k:string,v:string){assert.equal(k,key);if(blocked)throw Error("blocked");writes.push(v);value=v;},
+  };
+  const host=Object.assign(new EventTarget(),{localStorage});
+  const restore=Object.getOwnPropertyDescriptor(globalThis,"window");
+  Object.defineProperty(globalThis,"window",{configurable:true,value:host});
+  const unsubscribe=subscribeDesktopDock(()=>changes.push(desktopDockEnabled()));
+  try{
+    assert.equal(desktopDockEnabled(),false);
+    assert.equal(setDesktopDockEnabled(true),true);
+    for(let i=0;i<100;i++)assert.equal(desktopDockEnabled(),true);
+    assert.equal(reads,1);
+    const storage=(k:string|null,v:string|null)=>{
+      if(k===key||k===null)value=v;
+      host.dispatchEvent(Object.assign(new Event("storage"),{key:k,newValue:v,storageArea:localStorage}));
+    };
+    storage("unrelated","off");storage(key,"off");storage(key,"on");storage(null,null);
+    assert.deepEqual(changes,[true,false,true,false]);
+    assert.deepEqual(writes,["on"]);
+    blocked=true;
+    assert.equal(setDesktopDockEnabled(true),false);
+    assert.equal(desktopDockEnabled(),true);
+    unsubscribe();
+    assert.equal(desktopDockEnabled(),true);
+    blocked=false;
+    assert.equal(setDesktopDockEnabled(false),true);
+    assert.deepEqual(changes,[true,false,true,false,true]);
+    assert.deepEqual(writes,["on","off"]);
+    value="on";
+    assert.equal(desktopDockEnabled(),true);
+  }finally{
+    unsubscribe();
+    if(restore)Object.defineProperty(globalThis,"window",restore);
+    else Reflect.deleteProperty(globalThis,"window");
   }
 });
 

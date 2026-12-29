@@ -372,12 +372,20 @@ pub async fn desktop_pins(
     channel: Option<String>,
     point: Option<(i32, i32)>,
     grip: Option<(f64, f64)>,
+    dock: Option<bool>,
+    edge: Option<String>,
 ) -> Result<Value, String> {
     let state = authorize(&webview)?;
     let app = webview.app_handle();
     let owner = app
         .get_webview_window(webview.label())
         .ok_or("工作台已关闭。")?;
+    // Whole-window embedding keeps the existing editor, document and input
+    // session. It never creates a region pin or requires a path on disk.
+    if action.starts_with("embed") {
+        return crate::desktop_embed::command(&owner, &action, dock.unwrap_or(false), edge, point)
+            .await;
+    }
     if action == "displays" {
         return Ok(json!(displays(&owner)?));
     }

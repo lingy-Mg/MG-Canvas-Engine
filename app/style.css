@@ -199,6 +199,14 @@ html[data-board-host=app][data-board-mode=edit] #workspace{
 }
 html[data-board-host=app] .desktop-toolbar{padding-right:max(112px,var(--header-inset))}
 #workspace.windows-workspace{grid-template-areas:"header" "viewport";grid-template-rows:var(--desktop-toolbar-height) minmax(0,1fr)}
+/* Keep the editor mounted. A zero-height header also lets the canvas fill
+   the window while a Zen session or a custom workspace layout is active. */
+html[data-desktop-embedded] body{--desktop-toolbar-height:0px}
+html[data-desktop-embedded] #workspace.windows-workspace[data-zen]{--zen-height:0px}
+html[data-desktop-embedded] #workspace>:is(.desktop-toolbar,#zen-toolbar){display:none!important}
+html[data-desktop-embedded],html[data-desktop-embedded] :is(body,#root,#workspace,#viewport){
+  border:0;border-radius:0;box-shadow:none;outline:none
+}
 .desktop-toolbar{
   --header-inset:var(--desktop-toolbar-inset);--command-width:32px;
   grid-area:header;position:relative;z-index:8;display:flex;align-items:center;gap:8px;
@@ -249,14 +257,14 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   display:flex;align-self:stretch;flex:none;margin-inline-end:calc(-1 * var(--desktop-toolbar-inset))
 }
 .desktop-window-button{
-  display:grid;place-items:center;width:44px;padding:0;border:0;background:transparent;color:var(--secondary)
+  display:grid;place-items:center;width:clamp(24px,4.4vw,44px);padding:0;border:0;background:transparent;color:var(--secondary)
 }
 .desktop-window-button:hover{background:var(--hover);color:var(--head)}
 .desktop-window-button:active{background:var(--well)}
 .desktop-window-button:focus-visible{outline-offset:-3px}
 .desktop-window-button .ui-icon{width:17px;height:17px;stroke-width:1.45}
 #desktop-always-on-top[aria-pressed=false] .ui-icon{transform:rotate(35deg)}
-#desktop-always-on-top[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+:is(#desktop-embed,#desktop-always-on-top)[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
 #desktop-always-on-top[aria-pressed=true] .ui-icon{fill:currentColor}
 .desktop-window-close:hover{background:#b92035;color:#fff}
 .desktop-window-close:active{background:#982233;color:#fff}
@@ -435,7 +443,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   button.desktop-file-name{font-size:12px;padding-inline:0;border:0}
   .desktop-toolbar-tools{padding-inline-start:4px}
   .desktop-toolbar .desktop-icon{padding-inline:5px}
-  .desktop-window-button{width:31px}
 }
 @media(max-width:520px){
   .desktop-file-layout{grid-template-columns:112px minmax(0,1fr)}
@@ -451,7 +458,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .desktop-brand .brand-mark{width:26px;height:26px;margin-block-start:-2px}
   .desktop-toolbar-nav .workspace-command{padding-inline:2px;font-size:12px}
   .desktop-toolbar-project{min-width:12px}
-  .desktop-window-button{width:24px}
+  .desktop-toolbar:has(#desktop-embed){--desktop-toolbar-inset:4px;gap:1px}
+  .desktop-toolbar:has(#desktop-embed) .desktop-toolbar-settings{gap:0}
+  .desktop-toolbar:has(#desktop-embed) .desktop-toolbar-nav .workspace-command{padding-inline:0}
+  .desktop-toolbar:has(#desktop-embed) .desktop-toolbar-tools{padding-inline-start:0}
 }
 @media(max-width:399px){
   body{--desktop-toolbar-inset:4px}
@@ -459,6 +469,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .desktop-toolbar-nav .workspace-command,.desktop-toolbar-project{padding-inline:0}
   .desktop-toolbar-project{min-width:8px}
   .desktop-toolbar-tools{padding-inline-start:0}
+  .desktop-toolbar:has(#desktop-embed){--command-width:20px;--desktop-toolbar-inset:2px}
+  .desktop-toolbar:has(#desktop-embed) .desktop-icon{padding-inline:1px}
+  .desktop-toolbar:has(#desktop-embed) .desktop-toolbar-nav .workspace-command{font-size:11px;border:0}
+  .desktop-window-button{width:20px}
 }
 @media(max-width:360px){
   body{--desktop-toolbar-inset:2px}
@@ -3207,7 +3221,7 @@ details.font-picker>summary{
 .desktop-toolbar-project{justify-content:center;gap:3px}
 @media(min-width:1080px){
   /* Balance the wider file menu against the controls on the right. */
-  .desktop-toolbar-project{padding-inline-end:110px}
+  .desktop-toolbar-project{padding-inline-end:66px}
   .desktop-toolbar:not(:has(.desktop-window-controls)) .desktop-toolbar-project{padding-inline-end:242px}
   #workspace[data-mode=pro]:not([data-layout-active]) .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:min(280px,calc(100vw - 990px))}
   html[data-board-host=app] #workspace[data-mode] .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:120px}
