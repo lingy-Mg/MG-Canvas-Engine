@@ -4,6 +4,7 @@ import type {ChangeSet} from "../core/history.ts";
 import {objectOrigin} from "../session/transform.ts";
 import type {DrawGroup,Scene} from "./board.ts";
 import {MindLayoutMotion} from "./mindmap-motion.ts";
+import type {BranchDrag} from "../features/mindmap-input.ts";
 import {reflowDuration,easeMovement} from "./motion-timing.ts";
 
 type Sample={alpha:number;reveal:number;object?:BoardObject};
@@ -82,7 +83,7 @@ export class SceneMotion{
   }
   transition(before:BoardDocument,after:BoardDocument,change:ChangeSet,old:ReadonlyMap<Id,MotionCapture>,
     group:(id:Id)=>DrawGroup|undefined,region:Rect,now:number,direct:boolean,liveInk:boolean,presentedMap?:Extract<BoardObject,{kind:"mindmap"}>,
-    displayed?:ReadonlyMap<Id,BoardObject>,avoidance=false){
+    displayed?:ReadonlyMap<Id,BoardObject>,avoidance=false,drag?:BranchDrag){
     this.startExits(before,change,old,region,now,liveInk);
     const arriving=[...change.added,...change.updated];
     // The last pointer sample may release pressure before its neighbors
@@ -93,7 +94,10 @@ export class SceneMotion{
     for(const id of arriving){
       const item=after.objects[id],base=before.objects[id],prior=this.tracks.get(id),next=group(id),prev=old.get(id)?.group;
       if(!next||!overlaps(next.bounds,region)&&(!prev||!overlaps(prev.bounds,region))){this.retire(id);continue;}
-      if(base?.kind==="mindmap"&&item.kind==="mindmap"&&base.topics!==item.topics)this.topics.transition(presentedMap?.id===id?presentedMap:base,item,now);
+      if(base?.kind==="mindmap"&&item.kind==="mindmap"&&base.topics!==item.topics){
+        const released=drag?.source.map.id===id?drag:undefined;
+        this.topics.transition(released?.source.map??(presentedMap?.id===id?presentedMap:base),item,now,released);
+      }
       if(direct||(liveInk&&item.kind==="ink")){this.retire(id);continue;}
       const start=displayed?.get(id)??prior?.current.object??base;
       this.startArrival(id,base,item,start,avoidance&&change.updated.length>1,now);

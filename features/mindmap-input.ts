@@ -14,11 +14,26 @@ import {mindSpacing} from "./mindmap-density.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
 
 type TimelinePress={drag:TimelineDrag;start:Point;preview:TimelinePreview;review:(dates?:TopicDates)=>void};
-type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean;timeline?:TimelinePress};
+export type BranchSource=Readonly<{map:MindMap;rows:readonly LocalTopic[];ids:ReadonlySet<Id>;roots:readonly Id[]}>;
+export type BranchDrag=Readonly<{source:BranchSource;offset:Point;screen:Point}>;
+type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean;timeline?:TimelinePress;
+  rows?:readonly LocalTopic[];drag?:BranchDrag};
 type DropAxis="x"|"y";
-type DropPreview=Readonly<{box:Box;drop:TopicDrop;axis:DropAxis;reverse?:boolean;valid:boolean}>;
-export type MindDecor=Readonly<{selected?:Box;range?:readonly Box[];drop?:DropPreview}>;
+type DropPreview=Readonly<{box:Box;drop:TopicDrop;axis:DropAxis;reverse?:boolean;valid:boolean;unchanged?:boolean;slot?:boolean}>;
+export type MindDecor=Readonly<{selected?:Box;range?:readonly Box[];drop?:DropPreview;drag?:BranchDrag;dropFocus?:number}>;
 type TopQuery=(screen:Point,touch?:boolean)=>Id|undefined;
+
+function branchSource(map:MindMap,rows:readonly LocalTopic[],branches:readonly Id[]):BranchSource{
+  // A press can be on a descendant of a selected root. Include each visible topic just once.
+  const index=layoutIndex(rows),ids=new Set<Id>(),pending=[...branches];
+  while(pending.length){
+    const id=pending.pop()!,row=index.get(id);
+    if(!row||ids.has(id))continue;
+    ids.add(id);
+    if(!row.topic.collapsed)for(const child of row.topic.childIds)pending.push(child);
+  }
+  return {map,rows,ids,roots:branches};
+}
 function rowOrder(map:MindMap,row:LocalTopic){
   const scope=row.outerDepth!==undefined&&row.parent?topicStructureView(map,row.parent):
     row.scopeRoot&&row.scopeRoot!==map.rootId?topicStructureView(map,row.scopeRoot):map;
@@ -101,6 +116,9 @@ export class MindMapInput {
   pointer:Pointer|undefined;
   private target?:DropPreview;
   private proposed?:MindMap;
+  private release?:BranchDrag;
+  get releasing(){return this.release;}
+  onReturn?:(drag:BranchDrag)=>void;
   private exact=false;
   private source?:MindMap;
   private navigation=new MindNavigation();
@@ -128,7 +146,19 @@ export class MindMapInput {
     this.reset();this.armed=active;
   }
   private clearDrop(){this.target=undefined;this.proposed=undefined;}
-  cancelPointer(){this.pointer=undefined;this.clearDrop();}
+  private currentMap(pointer:Pointer,map:MindMap){
+    return pointer.generation===this.editor.generation&&getMap(this.editor,map.id)===map&&
+      !this.editor.isLocked(map.id)&&!this.editor.isHidden(map.id)&&this.editor.isInEditingScope(map.id)&&!this.editor.groupAt(map.id);
+  }
+  get drag(){
+    const p=this.pointer,drag=p?.drag;
+    return p?.map&&drag&&(drag.offset.x||drag.offset.y)&&this.currentMap(p,p.map)?drag:undefined;
+  }
+  cancelPointer(animate=false){
+    const drag=animate&&this.drag;
+    this.pointer=undefined;this.clearDrop();
+    if(drag)this.onReturn?.(drag);
+  }
   reset(){this.cancelPointer();this.selected=undefined;this.source=undefined;this.navigation.reset();this.exact=false;this.armed=false;}
   focus(mapId:Id,topicId?:Id,fromTree=false):boolean{
     const map=getMap(this.editor,mapId);
@@ -204,7 +234,7 @@ export class MindMapInput {
     if(!map)return false;
     const range=this.editor.selectedIds.length===1?this.editor.selectedTopics.get(map.id):undefined;
     const branches=range?.has(ref.topicId)?selectedBranchRoots(map,range):[ref.topicId];
-    this.pointer={id,type,start:screen,current:screen,generation,ref,map,branches,moving:false,additive};
+    this.pointer={id,type,start:screen,current:screen,generation,ref,map,branches,moving:false,additive,rows:this.displayedRows?.(map.id)};
     return true;
   }
   move(id:number,screen:Point):boolean{
@@ -225,36 +255,41 @@ export class MindMapInput {
 
   private moveBranches(pointer:Pointer,screen:Point,map:MindMap,topicId:Id,branches:readonly Id[]){
     const zoom=this.editor.camera.zoom, world=screenToWorld(screen,this.editor.camera);
+    if(!this.currentMap(pointer,map)){this.clearDrop();return true;}
+    const shown=this.displayMap(map);
+    const source=pointer.drag?.source??branchSource(shown,pointer.rows??layoutMap(shown),branches);
+    // Keep the pickup pose and grab point even when a previous layout animation is still running.
+    const start=mapLocalPoint(shown,screenToWorld(pointer.start,this.editor.camera)),here=mapLocalPoint(shown,world);
+    pointer.drag={source,offset:{x:here.x-start.x,y:here.y-start.y},screen};
     const under=this.hit(screen,pointer.type==="touch");
-    if((under&&under!==map.id)||getMap(this.editor,map.id)!==map||pointer.generation!==this.editor.generation||
-      this.editor.isLocked(map.id)||this.editor.isHidden(map.id)){this.clearDrop();return true;}
-    const shown=this.displayMap(map),parents=parentIndex(map);
+    if(under&&under!==map.id){this.clearDrop();return true;}
+    const parents=parentIndex(map);
     const parent=parents.get(branches[0]);
     const primary=parent&&isDirectionalMindLayout(parent===map.rootId?map.layout:map.topics[parent].branchStructure?.layout)&&
       branches.every(id=>parents.get(id)===parent)?parent:undefined;
-    const rows=this.displayedRows?.(map.id)??layoutMap(shown);
+    const rows=source.rows;
     const drop=topicDropAt(shown,rows,topicId,branches,world,zoom,primary);
     if(!drop){this.clearDrop();return true;}
     const last=this.target?.drop;
-    if(last?.target!==drop.target||last.place!==drop.place||last.side!==drop.side){
-      const next=!allowsTimelineDrop(map,branches,drop)?undefined:
-        primary&&drop.side&&(drop.target===primary||parents.get(drop.target)===primary&&drop.place!=="child")?
-        planPrimaryDrop(map,branches,drop,primary):planTopicMoves(map,branches,drop);
-      this.proposed=next!==map?next:undefined;
+    const same=last?.target===drop.target&&last.place===drop.place&&last.side===drop.side;
+    if(!same){
+      const beside=primary&&drop.side&&(drop.target===primary||parents.get(drop.target)===primary&&drop.place!=="child");
+      this.proposed=!allowsTimelineDrop(map,branches,drop)?undefined:
+        beside&&!branches.includes(drop.target)?planPrimaryDrop(map,branches,drop,primary)??map:planTopicMoves(map,branches,drop);
     }
     // Keep the hit layout fixed until release. Show the new box on an empty side.
-    const emptySide=primary&&drop.target===primary&&this.proposed;
+    const emptySide=primary&&drop.target===primary&&this.proposed!==map&&this.proposed;
     const target=topicBox(shown,drop.target,rows)!;
-    const box=emptySide?topicBox(this.displayMap(emptySide),topicId)?.box??target.box:target.box;
-    this.target={box,drop,...rowOrder(shown,target),valid:Boolean(this.proposed)};
+    const box=emptySide?topicBox(this.displayMap(emptySide),branches[0])?.box??target.box:target.box;
+    this.target={box,drop,...rowOrder(shown,target),valid:!!this.proposed&&this.proposed!==map,unchanged:this.proposed===map,slot:!!emptySide};
     return true;
   }
   up(id:number,screen:Point):boolean{
     const p=this.pointer;
     if(!p||p.id!==id)return false;
     this.move(id,screen);
-    const next=this.proposed;
-    this.cancelPointer();
+    const next=this.target?.valid?this.proposed:undefined,drag=this.drag;
+    this.cancelPointer(!next);
     if(p.generation!==this.editor.generation)return true;
     if(p.timeline&&p.ref&&p.map){
       const {drag,preview,review}=p.timeline,map=p.map;
@@ -280,12 +315,18 @@ export class MindMapInput {
       }else this.focus(p.ref.mapId,p.ref.topicId);
     }else if(next&&getMap(this.editor,p.ref.mapId)===p.map){
       const range=this.editor.selectedTopics.get(next.id)?.has(p.ref.topicId);
-      const done=this.editor.commitEdit({label:"调整脑图分支位置",patches:[{op:"putObject",value:next}]},p.generation,range?undefined:[next.id]);
+      // Only the synchronous history notification for this edit may consume the release pose.
+      this.release=drag;
+      let done:boolean;
+      try{done=this.editor.commitEdit({label:"调整脑图分支位置",patches:[{op:"putObject",value:next}]},p.generation,range?undefined:[next.id]);}
+      finally{this.release=undefined;}
       if(done&&!range)this.focus(next.id,p.ref.topicId);
     }
     return true;
   }
   decor(previewTopics?:ReadonlyMap<Id,ReadonlySet<Id>>):MindDecor{
+    const drag=this.drag;
+    if(drag)return {drag,drop:this.target};
     const selected=previewTopics?undefined:this.selected;
     const map=selected&&getMap(this.editor,selected.mapId);
     const range:Box[]=[];
@@ -295,6 +336,6 @@ export class MindMapInput {
       for(const topicId of topics){const row=topicBox(shown,topicId,rows);if(row)range.push(row.box);}
     }
     const shown=map&&this.paintedMap(map);
-    return {selected:shown&&selected?topicBox(shown,selected.topicId,this.displayedRows?.(shown.id))?.box:undefined,range,drop:this.target};
+    return {selected:shown&&selected?topicBox(shown,selected.topicId,this.displayedRows?.(shown.id))?.box:undefined,range};
   }
 }

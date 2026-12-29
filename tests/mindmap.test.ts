@@ -385,7 +385,11 @@ test("Shift selects peers and their branches move together under an expanded tar
   assert(mind.down(2,"mouse",from));mind.move(2,invalid);assert.equal(mind.decor().drop?.valid,false);mind.up(2,invalid);
   assert.strictEqual(getMap(e,mapId),before);
   const revision=e.history.revision;
-  assert(mind.down(3,"mouse",from));mind.move(3,destination);assert(mind.decor().drop?.valid);mind.up(3,destination);
+  assert(mind.down(3,"mouse",from));mind.move(3,destination);assert(mind.decor().drop?.valid);
+  const drag=mind.decor().drag!;
+  assert.deepEqual(drag.source.roots,["child-a",other]);
+  assert.deepEqual(drag.source.ids,new Set(["child-a",leaf,other]));
+  mind.up(3,destination);assert(!mind.decor().drag);
   const after=getMap(e,mapId)!;
   assert.equal(e.history.revision,revision+1);
   assert.equal(after.topics[target].collapsed,false);

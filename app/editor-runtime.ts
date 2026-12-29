@@ -509,6 +509,12 @@ const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.d
 const flow = new FlowInput(editor,targetAt,flowCandidates,id=>motion.topics.liveRows(id));
 let menuDrop:ConnectionDrop|undefined;
 const mind = new MindMapInput(editor,targetAt,placeMindMap,topicAppearanceMap,id=>motion.topics.liveRows(id));
+mind.onReturn=drag=>{
+  if(!motionAllowed()||viewportPaused)return;
+  const map=drag.source.map;
+  motion.topics.transition(map,map,performance.now(),drag);
+  scenePatchDirty=true;
+};
 let creationLayout:typeof MIND_LAYOUTS[number]=DEFAULT_MIND_LAYOUT,useMindExample=false;
 const creationMenu=required("mind-create-menu");
 editor.onMarqueeCommit=()=>mind.reset();
@@ -3032,7 +3038,7 @@ cleanups.push(editor.listen((change,origin)=>{
       const region=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
       motion.transition(previousDoc,editor.doc,movement,old,id=>projector.group(id),region,performance.now(),
         previousDrag&&!avoidance?.displayed,writingInk,committingTopic,avoidance?.displayed??paintedLayout,
-        !!avoidance);
+        !!avoidance,mind.releasing);
     }else motion.clear();
   }
 
@@ -3461,7 +3467,7 @@ function displayFrame(timestamp:number,firstFrame=false){
   }
 
   function damageCapabilities(){
-    const dragSurface=simpleContent&&!editor.marquee&&!mindDecor?.range?.length&&!mindDecor?.drop;
+    const dragSurface=simpleContent&&!editor.marquee&&!mindDecor?.range?.length&&!mindDecor?.drag;
     const canDamage=dragSurface&&!guides?.length;
     return {dragSurface,canDamage};
   }
@@ -3623,7 +3629,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
 
     function frameHandles(){
-      const mindDecor=picturePreview||taskLinks.pick.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
+      const topics=picturePreview||taskLinks.pick.active||textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics??visibleBranch());
+      const mindDecor=motion.topics.decorate(topics,Number.isFinite(timestamp)?timestamp:traceStart,!!motionAllowed());
       const resize=taskLinks.pick.active||downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
       const guides=displayedGuides();
       if(frameSnapHint&&editor.preview){
@@ -3921,7 +3928,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     function scheduleNextFrame(){
       if(!content&&!damage&&simpleContent&&!scenePatch.size&&selected===editor.selectedIds&&
         !editor.editingGroup&&!editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
-      if(motion.active||avoidance?.animating)invalidate();
+      if(motion.active||motion.topics.animatingHint||avoidance?.animating)invalidate();
     }
 }
 let componentDrawer:HTMLElement|undefined;
@@ -5457,7 +5464,10 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       if(press?.timeline&&press.map){
         canvas.style.cursor=timelineCursor(press.map,press.timeline.drag.grip,true);
         requestPointerFeedback();
-      }else invalidate();
+      }else{
+        if(mind.drag)canvas.style.cursor="grabbing";
+        invalidate();
+      }
       return true;
     }
     return false;
@@ -5703,12 +5713,12 @@ listen(canvas,"pointerup",event=>{
   }
 
   function finishTopicPress():boolean{
-    if(mind.pointer?.id===event.pointerId&&mind.pointer.timeline){
+    if(mind.pointer?.id===event.pointerId&&(mind.pointer.timeline||mind.drag)){
       canvas.style.cursor="default";
-      if(document.elementFromPoint(event.clientX,event.clientY)!==canvas){mind.cancelPointer();refreshMind();return true;}
+      if(document.elementFromPoint(event.clientX,event.clientY)!==canvas){mind.cancelPointer(true);refreshMind();return true;}
     }
     if(mind.pointer?.id===event.pointerId&&(p.x<0||p.y<0||p.x>=width||p.y>=height)){
-      mind.cancelPointer();refreshMind();return true;
+      mind.cancelPointer(true);refreshMind();return true;
     }
     if(mind.up(event.pointerId,p)){if(mind.active&&flow.mode==="connect")setFlowMode();refreshMind();finishTap?.(event);return true;}
     return false;
@@ -7833,7 +7843,7 @@ listen(document,"keydown",event=>{
       if(multiSelect){editor.cancel();activateSelectionTool();return true;}
       if(nodeTap){nodeTap=undefined;editor.resetPointers();}
       if(textArmed)armText(false);
-      else if(mind.pointer){mind.cancelPointer();refreshMind();}
+      else if(mind.pointer){mind.cancelPointer(true);refreshMind();}
       else if(mind.armed||mind.active)exitMind();
       else if(flow.paletteTool&&flow.working){flow.cancel();updateChrome();invalidate();}
       else if(flow.mode||flow.working||flow.paletteOpen)setFlowMode();

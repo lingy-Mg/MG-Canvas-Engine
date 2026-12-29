@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type {MindMap} from "../core/document.ts";
 import {deleteTopic,planTopicAddition,withTopicInput} from "../features/mindmap.ts";
-import {layoutMap,topicAt} from "../features/mindmap-layout.ts";
+import {layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
+import {MindMapInput} from "../features/mindmap-input.ts";
+import {center} from "../core/similarity.ts";
+import {worldToScreen} from "../core/geometry.ts";
+import {branchDragLayers} from "../scene/selection.ts";
+import {topicPlacement} from "../scene/topic-placement.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {buildScene} from "../scene/board.ts";
 import {MindLayoutMotion} from "../scene/mindmap-motion.ts";
@@ -14,6 +19,72 @@ const basis:MindMap={...mixed.objects["map-a"],origin:{x:0,y:0}};
 const add=(map:MindMap,parent:string,id:string)=>planTopicAddition(map,parent,"child",id)!.map;
 const row=(rows:readonly LocalTopic[],id:string)=>rows.find(r=>r.topic.id===id)!;
 const port=(r:LocalTopic,left:boolean)=>({x:r.box.at.x+(left?0:r.box.width),y:r.box.at.y+r.box.height*(r.depth>=3?1:.5)});
+
+test("the grabbed branch follows the pointer in transformed maps and the final sample hands off to reflow only once",()=>{
+  const map:MindMap={...add(basis,"child-a","leaf"),layout:"org",structureOptions:{orgDirection:"up"},
+    origin:{x:30,y:55},boardTransform:{scale:1.5,rotation:Math.PI/2}};
+  const e=new EditorSession({...mixed,objects:{...mixed.objects,[map.id]:map}},{zoom:2,offset:{x:75,y:98}});
+  const motion=new MindLayoutMotion(),mind=new MindMapInput(e,()=>map.id,()=>{});
+  const at=(id:string)=>worldToScreen(center(topicBox(map,id)!.box),e.camera);
+  const start=at("child-a"),over=at("child-b"),blank={x:start.x+400,y:start.y+330};
+  const before=e.doc;
+  assert(mind.down(1,"touch",start));
+  mind.move(1,{...start,x:start.x+8});assert(!mind.decor().drag);
+  mind.move(1,blank);
+  const drag=mind.decor().drag!;
+  assert(!mind.decor().drop);
+  assert.deepEqual(drag.source.ids,new Set(["child-a","leaf"]));
+  const {base,branch}=branchDragLayers(drag);
+  assert(branch&&base);
+  assert.equal(branch.items.filter(item=>item.kind==="path").length,1);
+  const faded=base.items.filter(item=>item.kind==="nodeLabel"&&item.topicAlpha!==undefined);
+  assert.equal(faded.length,2);
+  for(const id of drag.source.ids){
+    const item=branch.items.find(item=>item.kind==="box"&&item.topicId===id);
+    assert(item?.kind==="box");
+    const p=worldToScreen(center(item.box),e.camera);
+    assert.equal(p.x-at(id).x,400);assert.equal(p.y-at(id).y,330);
+  }
+  mind.move(1,{...over,x:over.x-5});
+  const preview=mind.decor();
+  assert(preview.drop?.valid&&preview.drag);assert.equal(preview.drag.source,drag.source);
+  const again=branchDragLayers(preview.drag);
+  assert.equal(again.base,base);assert.equal(topicPlacement(again.branch!)?.local,topicPlacement(branch)?.local);
+  assert.equal(e.doc,before);
+  e.listen(change=>{
+    if(change&&mind.releasing)motion.transition(map,e.doc.objects[map.id] as MindMap,0,mind.releasing);
+  });
+  mind.up(1,over);
+  assert(!mind.releasing&&!mind.drag);assert.equal(e.history.past.length,1);
+  const initial=motion.liveRows(map.id)!;
+  assert.deepEqual(worldToScreen(center(topicBox(map,"child-a",initial)!.box),e.camera),over);
+  assert.deepEqual(row(initial,"child-b").box,row(layoutMap(map),"child-b").box);
+  motion.tick(70);assert.notDeepEqual(row(motion.liveRows(map.id)!,"leaf").box,row(initial,"leaf").box);
+  motion.tick(reflowDuration);assert(!motion.active);e.undo();assert.equal(e.doc,before);assert(!motion.active);
+});
+
+test("target emphasis reverses without lagging the grab, cancellation glides home and never writes history",()=>{
+  const e=new EditorSession(mixed,{zoom:1,offset:{x:0,y:0}}),map=mixed.objects["map-a"];
+  const mind=new MindMapInput(e,()=>map.id,()=>{}),motion=new MindLayoutMotion();
+  const start=center(topicBox(map,"child-a")!.box),over=center(topicBox(map,"child-b")!.box);
+  mind.onReturn=drag=>motion.transition(map,map,100,drag);
+  assert(mind.down(1,"mouse",start));mind.move(1,over);
+  const hint=mind.decor();
+  assert(hint.drop?.valid);assert.equal(motion.decorate(hint,0,true)?.dropFocus,0);
+  const mid=motion.decorate(hint,35,true)!.dropFocus!;
+  assert(mid>0&&mid<1&&motion.animatingHint);
+  const away={x:1000,y:700};
+  mind.move(1,away);
+  const moving=mind.decor();
+  assert.equal(motion.decorate(moving,40,true)?.dropFocus,mid);
+  assert(motion.decorate(moving,70,true)!.dropFocus!<mid);
+  assert.equal(motion.decorate(hint,80,false)?.dropFocus,1);assert(!motion.animatingHint);
+  mind.up(1,away);assert(!mind.drag);
+  assert.deepEqual(center(topicBox(map,"child-a",motion.liveRows(map.id))!.box),away);
+  motion.tick(100+reflowDuration);assert(!motion.active);assert.equal(e.history.past.length,0);
+  assert(mind.down(2,"mouse",start));mind.move(2,over);mind.cancelPointer(true);
+  assert(!mind.up(2,over));assert(!mind.decor().drag);assert(motion.active);assert.equal(e.history.past.length,0);
+});
 
 test("new themes unfold from the parent's port on either side while siblings and all curve endpoints share the displayed layout",()=>{
   for(const [side,branch] of [["right","child-a"],["left","child-b"]] as const){

@@ -1,9 +1,12 @@
 import type {BoardDocument,Id} from "../core/document.ts";
-import {layoutGroups,layoutMap} from "../features/mindmap-layout.ts";
+import {layoutGroups,layoutMap,type LocalTopic} from "../features/mindmap-layout.ts";
+import type {BranchDrag,BranchSource} from "../features/mindmap-input.ts";
+import {similarity} from "../core/similarity.ts";
+import {placeTopics} from "./topic-placement.ts";
 import {withWireframeContents} from "../features/wireframe-content.ts";
 import type {MindLayoutGroup} from "../features/mindmap-mixed.ts";
-import {buildScene,projectGeometry} from "./board.ts";
-import type {Scene} from "./board.ts";
+import {buildScene,projectGeometry,projectMindMap} from "./board.ts";
+import type {DrawGroup,Scene} from "./board.ts";
 import type {SceneProjection} from "./projector.ts";
 
 /** Keep branch geometry in the axes of its original structure. Mixed layouts
@@ -30,6 +33,25 @@ function selectedGroup(scope:MindLayoutGroup,range:ReadonlySet<Id>):MindLayoutGr
     }
   }
   return rows.length?[{...scope,rows}]:[];
+}
+
+// Build both layers once per gesture. Neither replaces the scene used for hit tests or exports.
+const dragLayers=new WeakMap<BranchSource,{base?:DrawGroup;branch?:DrawGroup}>();
+export function branchDragLayers({source,offset}:BranchDrag){
+  const {map,rows,ids}=source;
+  let layers=dragLayers.get(source);
+  if(!layers){
+    const scopes=layoutGroups(map,rows);
+    const dim=(row:LocalTopic)=>ids.has(row.topic.id)?{...row,alpha:.24}:row;
+    const muted=rows.map(dim);
+    const base=projectMindMap(map,muted,scopes.map(scope=>({...scope,rows:scope.rows===rows?muted:scope.rows.map(dim)})));
+    const local={...map,origin:{x:0,y:0},boardTransform:undefined,summaries:undefined};
+    const branch=projectMindMap(local,rows.filter(row=>ids.has(row.topic.id)),scopes.flatMap(scope=>selectedGroup(scope,ids)));
+    dragLayers.set(source,layers={base,branch});
+  }
+  const pose=map.boardTransform??{rotation:0,scale:1};
+  const origin=similarity(map.origin,pose.rotation,pose.scale).point(offset);
+  return {base:layers.base,branch:layers.branch&&placeTopics(layers.branch,origin,pose)};
 }
 
 /** Preserve stacking, connector endpoints and label placement from the visible board.

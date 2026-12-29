@@ -444,12 +444,12 @@ function drawTopics(builder:Builder,object:MindMap,local:readonly PaintedTopic[]
   return topicIds;
 }
 
-function mapGroup(builder:Builder,object:MindMap,id:Id,preview?:Preview){
-  const {items,picks}=builder;
-  const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
+export function projectMindMap(object:MindMap,local:readonly PaintedTopic[]=layoutMap(object),groups?:readonly MindLayoutGroup[]){
+  const id=object.id,cached=topicGeometry.get(local);
   const language=object.summaries&&sceneLanguage;
   if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors&&
     cached.summaries===object.summaries&&cached.language===language)return placeTopics(cached.group,object.origin,object.boardTransform);
+  const builder=primitiveBuilder(object,object),{items,picks}=builder;
   const prior=previousTaskLayout(local),geometry=prior&&topicGeometry.get(prior);
   const reuse=geometry?.id===id&&geometry.theme===object.theme&&geometry.skin===object.skin&&geometry.colors===object.branchColors?geometry:undefined;
   if(reuse){
@@ -457,7 +457,7 @@ function mapGroup(builder:Builder,object:MindMap,id:Id,preview?:Preview){
     builder.bounds=reuse.branchBounds;
   }
   const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
-  if(!reuse)drawScopes(builder,object,preview?.topicGroups?.get(id)??layoutGroups(object,local),tracks);
+  if(!reuse)drawScopes(builder,object,groups??layoutGroups(object,local),tracks);
   const branchCount=items.length,branchBounds=builder.bounds;
   const topicIds=drawTopics(builder,object,local,prior,reuse?.group,dateBoxes);
   let bounds=builder.bounds;
@@ -577,9 +577,9 @@ function projectObject(context:Projection,object:BoardObject,raw:BoardObject,id:
   if(object.kind==="section")return projectSection(object);
   if(object.kind==="timer")return timerGroup(object);
   if(object.kind==="calendar"||object.kind==="table"||object.kind==="gantt")return gridGroup(object,raw,doc,id,hidden);
+  if(object.kind==="mindmap")return projectMindMap(object,preview?.topicLayouts?.get(id),preview?.topicGroups?.get(id));
   const builder=primitiveBuilder(object,raw);
   if(object.kind==="connector")return connectorGroup(builder,object,id,route);
-  if(object.kind==="mindmap")return mapGroup(builder,object,id,preview);
   if(object.kind==="shape")drawShape(builder,object,doc,id,lookup,action);
   else{
     const complete=drawContent(builder,object,doc,id);

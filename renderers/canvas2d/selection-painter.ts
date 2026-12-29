@@ -1,4 +1,6 @@
 import {canvasThemes,type WorkspaceTheme} from "../../platform/theme.ts";
+import {nodeFont} from "../../platform/text-metrics.ts";
+import {graphemePrefix} from "../../features/text-layout.ts";
 import { boxBounds,worldToScreen } from "../../core/geometry.ts";
 import type { Box,Camera, Point, Rect } from "../../core/geometry.ts";
 import {paintNodeOutline} from "./node-selection.ts";
@@ -30,6 +32,58 @@ function drawTextWidthGrips(c:CanvasRenderingContext2D,box:Box,camera:Camera,vie
     c.strokeStyle=fill;c.lineWidth=4;c.stroke();
   }
   c.restore();
+}
+
+function drawBranchDrop({c,camera,theme,w,h,mind}:Selection){
+  const preview=mind?.drop;
+  if(!preview||preview.unchanged)return;
+  const {box,drop,axis,valid,reverse,slot}=preview,palette=canvasThemes[theme];
+  const color=valid?palette.valid:palette.invalid,z=camera.zoom;
+  const a=worldToScreen(box.at,camera),width=box.width*z,height=box.height*z;
+  const before=(drop.place==="before")!==!!reverse;
+  c.save();c.translate(a.x+width/2,a.y+height/2);c.rotate(box.rotation);
+  c.lineCap="round";c.lineJoin="round";c.strokeStyle=color;c.fillStyle=color;
+  if(drop.place==="child"){
+    c.beginPath();c.roundRect(-width/2-4,-height/2-4,width+8,height+8,Math.min(12,height/2+4));
+    c.globalAlpha=.12;c.lineWidth=8;c.stroke();c.fill();
+    c.globalAlpha=1;c.lineWidth=2.25;
+    if(slot)c.setLineDash([6,4]);
+    c.stroke();
+  }else{
+    const vertical=axis==="x",length=(vertical?height:width)/2+5;
+    if(vertical)c.rotate(-Math.PI/2);
+    c.translate(0,(before?-1:1)*((vertical?width:height)/2+5));
+    c.beginPath();c.moveTo(-length,0);c.lineTo(length,0);
+    c.strokeStyle=palette.bg;c.lineWidth=6;c.stroke();
+    c.strokeStyle=color;c.lineWidth=3;c.stroke();
+    for(const x of [-length,length]){
+      c.beginPath();c.arc(x,0,4,0,Math.PI*2);c.fill();
+    }
+  }
+  c.restore();
+  const drag=mind.drag;
+  if(!drag||slot)return;
+  // The receiving node covers the floating title. Keep a compact label near the pointer.
+  const {roots,map}=drag.source,caption=map.topics[roots[0]].text.trim().split(/\r?\n/,1)[0];
+  const title=graphemePrefix(caption,16),label=title+(title===caption?"":"…")+(roots.length>1?"  +"+(roots.length-1):"");
+  const focus=mind.dropFocus??1;
+  c.save();c.globalAlpha=.5+.5*focus;c.font=nodeFont(13,600);c.textBaseline="middle";c.textAlign="left";
+  const span=Math.min(188,c.measureText(label).width)+36;
+  const x=Math.max(5,Math.min(w-span-5,drag.screen.x-span/2)),y=drag.screen.y;
+  const gap=54+6*focus;
+  c.translate(x,y>85?y-gap:Math.min(h-19,y+gap));
+  c.beginPath();c.roundRect(0,-14,span,28,14);
+  c.fillStyle=color;c.shadowColor="rgba(0,0,0,.18)";c.shadowBlur=8;c.shadowOffsetY=2;c.fill();
+  c.shadowColor="transparent";c.fillStyle=c.strokeStyle=palette.handle;
+  c.lineCap="round";c.lineJoin="round";c.lineWidth=1.8;c.beginPath();
+  if(!valid){
+    c.moveTo(11,-4);c.lineTo(19,4);c.moveTo(11,4);c.lineTo(19,-4);
+  }else if(drop.place==="child"){
+    c.moveTo(10,-5);c.lineTo(10,2);c.lineTo(20,2);c.moveTo(17,-1);c.lineTo(20,2);c.lineTo(17,5);
+  }else{
+    for(const dy of [-4,0,4]){c.moveTo(10,dy);c.lineTo(20,dy);}
+  }
+  c.stroke();if(label)c.fillText(label,26,.5,188);c.restore();
 }
 
 export class SelectionPainter{
@@ -129,7 +183,8 @@ export class SelectionPainter{
     }
     return selectionFrame;
   }
-  private drawTopics({c,camera,r,theme,mind}:Selection){
+  private drawTopics(options:Selection){
+    const {c,camera,r,theme,mind}=options;
     const z=camera.zoom,palette=canvasThemes[theme];
     if(mind?.selected||mind?.drop||mind?.range?.length){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.6;
@@ -146,28 +201,7 @@ export class SelectionPainter{
         for(const box of mind.range)outline(box,palette.accent);
         c.lineWidth=1.6;
       }
-      if(mind.drop){
-        const {box,drop,axis,valid}=mind.drop;
-        const color=valid?palette.valid:palette.invalid;
-        if(drop.place==="child")outline(box,color);
-        else{
-          const a=worldToScreen(box.at,camera),before=(drop.place==="before")!==!!mind.drop.reverse;
-          c.save();
-          if(box.rotation){
-            const cx=a.x+box.width*z/2,cy=a.y+box.height*z/2;
-            c.translate(cx,cy);c.rotate(box.rotation);c.translate(-cx,-cy);
-          }
-          c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();
-          if(axis==="x"){
-            const x=a.x+(before?-5:box.width*z+5);
-            c.moveTo(x,a.y-4);c.lineTo(x,a.y+box.height*z+4);
-          }else{
-            const y=a.y+(before?-5:box.height*z+5);
-            c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);
-          }
-          c.stroke();c.restore();
-        }
-      }
+      if(mind.drop)drawBranchDrop(options);
     }
   }
   draw(options:Selection){

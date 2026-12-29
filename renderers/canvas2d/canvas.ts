@@ -19,6 +19,7 @@ import {TextThumbnails} from "./text-thumbnails.ts";
 import {CardPages} from "./card-pages.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
+import {branchDragLayers} from "../../scene/selection.ts";
 import {tablePrimitives} from "../../scene/table-layout.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {outlineDash,paintConnector} from "./connector.ts";
@@ -388,6 +389,13 @@ export class CanvasView {
       }
       return item;
     };
+    const dragging=mind?.drag&&branchDragLayers(mind.drag);
+    const receiving=mind?.drop&&!mind.drop.unchanged&&!mind.drop.slot;
+    const focus=mind?.dropFocus??(receiving?1:0);
+    const topicOpacity=(group:DrawGroup,item:Primitive)=>{
+      if(group===dragging?.branch&&(item.kind==="nodeLabel"||item.kind==="text"))return 1-focus;
+      return item.topicAlpha;
+    };
     const paintItems=(group:DrawGroup,items:readonly Primitive[],place:Placement,transform:Transform,effect:MotionPaint|undefined)=>{
       let backdrop:string|undefined;
       const editingCard=editing?.objectId===group.id&&editing.card;
@@ -407,8 +415,10 @@ export class CanvasView {
         }
         if(editingCard&&item.kind==="image")continue;
         if(editingText(group,item,colors))continue;
-        const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
-        if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
+        const alpha=topicOpacity(group,item);
+        if(alpha===0)continue;
+        const faded=alpha!==undefined&&alpha<1;
+        if(faded){c.save();c.globalAlpha*=alpha;}
         this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,readBitmap,backdrop,pen,group.drawing,colors,transform?undefined:damage);
         if(editing?.nodeEditing&&group.id===editing.objectId&&item.kind==="box"&&item.topicId===editing.topicId)
           this.outlineEditor(item,z*(transform?.scale??1));
@@ -453,10 +463,10 @@ export class CanvasView {
       paintItems(group,items,place,transform,effect);
       return alpha;
     };
-    const paintGroup=(group:DrawGroup,inside:boolean)=>{
+    const paintGroup=(group:DrawGroup,inside:boolean,clip=group.clip)=>{
       // Establish the clip in world coordinates, before any object-local pose.
-      if(group.clip){
-        const {at,width,height,rotation}=group.clip;
+      if(clip){
+        const {at,width,height,rotation}=clip;
         c.save();c.beginPath();
         if(rotation){
           c.save();c.translate(at.x+width/2,at.y+height/2);c.rotate(rotation);
@@ -477,7 +487,16 @@ export class CanvasView {
       }
       if(alpha!==1)c.restore();
       if(transform)c.restore();
-      if(group.clip)c.restore();
+      if(clip)c.restore();
+    };
+    const paintBranch=()=>{
+      if(!dragging?.branch)return;
+      c.save();c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
+      c.globalAlpha=.90-.52*focus;
+      this.detailScale=detailScale;
+      paintGroup(dragging.branch,false);
+      this.detailScale=detailScale;
+      c.restore();
     };
     const paintScene=()=>{
       for (const group of reuse?.content||reuse?.objects?[]:scene) {
@@ -490,7 +509,10 @@ export class CanvasView {
         const {min,max}=group.bounds;
         const left=min.x*z+o.x,top=min.y*z+o.y,right=max.x*z+o.x,bottom=max.y*z+o.y;
         if(left>w+30||top>h+30||right< -30||bottom< -30)continue;
-        paintGroup(group,left>=0&&top>=0&&right<=w&&bottom<=h);
+        const base=dragging?.base?.id===group.id?dragging.base:undefined;
+        // Slide behind the receiving topics, keeping their labels and edge targets clear.
+        if(base&&receiving)paintBranch();
+        paintGroup(base??group,left>=0&&top>=0&&right<=w&&bottom<=h,group.clip);
         if(trackPainted){
           paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
           paintedRight=Math.max(right,paintedRight);paintedBottom=Math.max(bottom,paintedBottom);
@@ -538,6 +560,7 @@ export class CanvasView {
       if(flow)paintFlowDraft(c,flow,camera,r,palette);
     };
     paintDecorations();
+    if(!receiving)paintBranch();
     const selectionFrame=this.selection.draw({c,camera,r,w,h,theme:this.theme,scene,selected,marquee,mind,reuse,resize,textOutline});
     if(vector?.points.length)this.drawVector(vector,camera);
     if(flow)paintFlowMarkers(c,flow,camera,r,palette,w,h);
