@@ -166,7 +166,7 @@ def verify_desktop_pin_host(pid, page):
             else:
                 wait_for(attached)
         print("Verified the test pin is a SHELLDLL_DefView child, detaches to topmost, then reattaches.")
-        return
+        return attached
     print("No DPI-compatible Explorer desktop view. Tested desk fallback only.")
 
 
@@ -739,7 +739,38 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
                         {detail:"full"})).structuredContent.objects.filter(obj=>obj.kind==="ink").length""")
 
-                def draw_from_pin(child, owner):
+                def check_owner_topmost(owner, child, attached):
+                    # Only inspect the owner revealed by F4. Use the page's
+                    # title-bar control, never global mouse or focus changes.
+                    hwnd, = visible_workbenches(running.pid)
+                    user = ctypes.WinDLL("user32", use_last_error=True)
+                    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+                    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+
+                    def bounds():
+                        rect = wintypes.RECT()
+                        assert user.GetWindowRect(hwnd, ctypes.byref(rect))
+                        return rect.left, rect.top, rect.right, rect.bottom
+
+                    def topmost():
+                        return bool(user.GetWindowLongW(hwnd, -20) & 8)  # WS_EX_TOPMOST
+
+                    button = owner.locator("#desktop-always-on-top")
+                    expect(button).to_have_attribute("aria-pressed", "false")
+                    assert not topmost()
+                    position = bounds()
+                    mode = child.locator("#mode").input_value()
+                    for enabled in (True, False):
+                        button.click()
+                        expect(button).to_have_attribute("aria-pressed", str(enabled).lower())
+                        wait_for(lambda: topmost() == enabled)
+                        assert visible_workbenches(running.pid) == {hwnd}
+                        assert bounds() == position, "Pinning the editor must preserve its position and size"
+                        assert child.locator("#mode").input_value() == mode
+                        if attached:
+                            assert attached(), "Pinning the editor detached its Explorer desktop child"
+
+                def draw_from_pin(child, owner, attached=None):
                     # Send input only to this test WebView. No global input,
                     # desktop rearrangement or Show Desktop shortcut.
                     before = ink_count(owner)
@@ -756,6 +787,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     wait_for(lambda: image.get_attribute("src") != old)
                     child.keyboard.press("F4")
                     wait_for(lambda: visible_workbenches(running.pid))
+                    check_owner_topmost(owner, child, attached)
                     drawn = image.get_attribute("src")
                     owner.locator("#canvas").press("Control+z")
                     wait_for(lambda: ink_count(owner) == before)
@@ -811,8 +843,8 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 other, = [p for p in context.pages if p != main and p not in children.values()]
                 title(other, "工程乙")
                 assert not visible_workbenches(running.pid)
-                verify_desktop_pin_host(running.pid, children["desk"])
-                draw_from_pin(children["desk"], other)
+                attached = verify_desktop_pin_host(running.pid, children["desk"])
+                draw_from_pin(children["desk"], other, attached)
                 assert not ink_count(main)
                 pins(2)
                 change(main, "pinStartAtLogin", False)
@@ -826,7 +858,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 assert running.wait(timeout=15) == 0
                 assert launch("--desktop-pins").wait(timeout=15) == 0
                 print("Verified isolated login, missing files, duplicate launches, two hidden boards, three pins,"
-                      " pen input, undo, close-to-hide and tray quit.")
+                      " owner topmost on/off, pen input, undo, close-to-hide and tray quit.")
                 return
             if placement_only:
                 def geometry(page, restore=None):

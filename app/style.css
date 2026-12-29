@@ -205,6 +205,9 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .desktop-window-button:active{background:var(--well)}
 .desktop-window-button:focus-visible{outline-offset:-3px}
 .desktop-window-button .ui-icon{width:17px;height:17px;stroke-width:1.45}
+#desktop-always-on-top[aria-pressed=false] .ui-icon{transform:rotate(35deg)}
+#desktop-always-on-top[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+#desktop-always-on-top[aria-pressed=true] .ui-icon{fill:currentColor}
 .desktop-window-close:hover{background:#b92035;color:#fff}
 .desktop-window-close:active{background:#982233;color:#fff}
 .desktop-toolbar-popover{inset-inline-start:0}

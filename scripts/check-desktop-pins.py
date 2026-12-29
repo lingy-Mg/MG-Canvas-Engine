@@ -77,6 +77,15 @@ def check_picker(browser):
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
         page.set_viewport_size(dict(width=400, height=420))
+        top = page.get_by_role("button", name="始终置顶", exact=True)
+        expect(top).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#desktop-close")).to_be_in_viewport(ratio=1)
+        top.click()
+        expect(top).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("desktopTestFiles.alwaysOnTop")
+        top.click()
+        expect(top).to_have_attribute("aria-pressed", "false")
+        assert not page.evaluate("desktopTestFiles.alwaysOnTop")
         panel = open_panel(page)
         assert panel.evaluate("node=>node.scrollWidth<=node.clientWidth")
         expect(panel).to_contain_text("未保存的画板会先提示选择保存位置。")
@@ -124,6 +133,8 @@ def check_sync(browser):
     errors = []
     with professional_context(browser, viewport=dict(width=1200, height=800), device_scale_factor=1.5) as context:
         context.on("page", lambda p: p.on("pageerror", lambda error: errors.append(str(error))))
+        context.add_init_script("""if (window === top && location.pathname === '/index.html')
+          localStorage.setItem('mg-canvas:shortcuts:v1', JSON.stringify({'desktop-always-on-top':['Ctrl+Shift+F8']}))""")
         page = mount(context)
         project = {"format": "mg-canvas.project", "version": 3, "id": "pin-test", "objects": [
             {"id": "note", "kind": "shape", "at": {"x": -80, "y": -40},
@@ -159,6 +170,12 @@ def check_sync(browser):
         assert abs((region["y"] + region["height"] / 2) * zoom) < 1
 
         child = open_child(page, job["channel"])
+        owner_top = page.locator("#desktop-always-on-top")
+        expect(owner_top).to_have_attribute("aria-keyshortcuts", "Control+Shift+F8")
+        for state in ("true", "false"):
+            canvas.press("Control+Shift+F8")
+            expect(owner_top).to_have_attribute("aria-pressed", state)
+            assert not page.evaluate("pinJobs.some(j=>j.action==='update')")
         sheet = child.locator("#sheet")
         image = sheet.locator("img")
         expect(image).to_be_visible()

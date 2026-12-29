@@ -1779,6 +1779,8 @@ export const english={
   "共享画板":"Share board",
   "入门练习":"Getting started",
   "关闭窗口":"Close window",
+  "始终置顶":"Always on top",
+  "取消窗口置顶":"Turn off always on top",
   "最小化窗口":"Minimize window",
   "最大化或还原窗口":"Maximize or restore window",
   "实际大小 100%":"Actual size (100%)",

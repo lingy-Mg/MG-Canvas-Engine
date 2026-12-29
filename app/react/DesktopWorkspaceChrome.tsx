@@ -247,9 +247,14 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
 
 function DesktopWindowControls(){
   const ui=useWorkspace();
+  const onTop=useView(ui.control("desktop-always-on-top"))["aria-pressed"]===true;
   const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
   const maximizeLabel=maximized?tr("还原窗口"):tr("最大化");
   return <div className="desktop-window-controls" role="group" aria-label={tr("窗口控制")}>
+    <Control as="button" id="desktop-always-on-top" className="desktop-window-button" type="button"
+      aria-label={tr("始终置顶")} aria-pressed={onTop} title={onTop?tr("取消窗口置顶"):tr("始终置顶")}>
+      <HeaderGlyph name="sticker-pin"/>
+    </Control>
     <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title={tr("最小化")} aria-label={tr("最小化")}>
       <HeaderGlyph name="minus"/>
     </Control>

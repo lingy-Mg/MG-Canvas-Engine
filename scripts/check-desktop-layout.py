@@ -307,7 +307,7 @@ def verify_conflict_and_recovery(page, other):
     for window in (page, other):
         expect(window.locator("[data-layout-id]")).to_have_count(1)
         expect(window.locator("#desktop-settings-open")).to_be_in_viewport()
-        expect(window.locator(".desktop-window-controls button:visible")).to_have_count(3)
+        expect(window.locator(".desktop-window-controls button:visible")).to_have_count(4)
         expect(window.locator("#customize-dock")).to_be_hidden()
     canvas = other.locator("#canvas")
     canvas.press("r")

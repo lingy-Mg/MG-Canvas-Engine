@@ -34,6 +34,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   permissions: [
     "allow-desktop-bridge", "core:app:allow-version", "core:window:allow-set-theme",
     "core:window:allow-minimize", "core:window:allow-is-maximized", "core:window:allow-toggle-maximize",
+    "core:window:allow-is-always-on-top", "core:window:allow-set-always-on-top",
     "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen",
     "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
   ],

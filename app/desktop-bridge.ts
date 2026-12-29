@@ -229,6 +229,8 @@ export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-
 export const isPracticeWindow=()=>getCurrentWindow().label.startsWith("project-practice-");
 export const isEncryptedWindow=()=>getCurrentWindow().label.startsWith("project-secure-");
 export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
+export const desktopAlwaysOnTop=()=>getCurrentWindow().isAlwaysOnTop();
+export const setDesktopAlwaysOnTop=(active:boolean)=>getCurrentWindow().setAlwaysOnTop(active);
 export const desktopMaximized=()=>getCurrentWindow().isMaximized();
 export const toggleDesktopMaximized=()=>getCurrentWindow().toggleMaximize();
 export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();

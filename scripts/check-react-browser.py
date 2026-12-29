@@ -4081,7 +4081,7 @@ def install_windows_bridge(context):
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], draftReads: [], settingsReads: 0, versionReads: 0, exports: {}, themes: [], openCalls: [], closeRequests: 0,
-        maximized: false, fullscreen: false, minimizeRequests: 0,
+        maximized: false, fullscreen: false, alwaysOnTop: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -4128,6 +4128,11 @@ def install_windows_bridge(context):
         if (command === "plugin:app|version") {
           files.versionReads++;
           return Promise.resolve("98.76.54");
+        }
+        if (command === "plugin:window|is_always_on_top") return Promise.resolve(files.alwaysOnTop);
+        if (command === "plugin:window|set_always_on_top") {
+          files.alwaysOnTop = args.value;
+          return Promise.resolve();
         }
         if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
         if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);

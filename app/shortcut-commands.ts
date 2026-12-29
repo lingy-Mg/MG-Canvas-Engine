@@ -62,6 +62,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
   ]);
   else add(tr("文件"),[["open",tr("重开最近保存")]]);
   if(platform==="desktop")add(tr("文件"),[
+    ["desktop-always-on-top",tr("始终置顶"),undefined,all],
     ["desktop-minimize",tr("最小化窗口")],["desktop-maximize",tr("最大化或还原窗口")],
   ]);
   if(platform==="android")add(tr("文件"),[["project-new",tr("新建画板")]]);

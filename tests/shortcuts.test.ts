@@ -16,6 +16,7 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     assert.equal(shortcuts.count,0);
     for(const id of [...arrangeCommands,...shapeModes.map(mode=>"shape-"+mode),"tool-multi","tool-sticky","tool-path","tool-document","tool-table","tool-image","tool-element-notes","zoom-in","zoom-out","zoom-reset","project-export-html"])
       assert.ok(ids.has(id),id);
+    assert.equal(ids.has("desktop-always-on-top"),platform==="desktop");
     assert.equal(ids.has("desktop-save-as"),platform==="desktop"||platform==="mac");
     assert.equal(ids.has("desktop-share"),platform==="desktop"||platform==="mac");
     for(const {id,mask,defaults} of shortcuts.commands){

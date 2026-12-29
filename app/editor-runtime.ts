@@ -257,7 +257,7 @@ import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,listTrashedNotes,moveDesktopNote,migrateDesktopHistory,newDesktopProject,openMacProject,printMacDocument,syncMacMenu,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
+import {copyDesktopImage,desktopAlwaysOnTop,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,setDesktopAlwaysOnTop,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import {alternateCopyButtons,type DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopProjectPreferences,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {acceptAndroidDocument,androidDocumentChanged,androidDocumentStatus,probeAndroidDocument,readAndroidDocument,
@@ -7438,7 +7438,7 @@ listen(document,"keydown",event=>{
       if(onCanvas){event.preventDefault();if(!event.repeat)proHint();}
       return true;
     }
-    if(action==="fullscreen"||action==="zen-mode"||action==="shortcut-settings"){
+    if(action==="fullscreen"||action==="zen-mode"||action==="desktop-always-on-top"||action==="shortcut-settings"){
       // A toolbar button still owns Enter and Space. Allow function keys and
       // modified shortcuts there without stealing text, menu or dialog input.
       if(!onCanvas&&!inOutline&&!(event.ctrlKey||event.metaKey||event.altKey||/^F\d+$/.test(event.key)))return true;
@@ -8572,6 +8572,19 @@ function bindWindowControls(){
         if(!lifetime.signal.aborted){savedHint=tr("窗口操作失败 · ")+String(error);updateStatus();}
       });
     }
+    const topId="desktop-always-on-top";
+    let changingTop=false;
+    async function syncWindowTop(toggle:boolean){
+      if(changingTop)return;
+      changingTop=true;
+      try{
+        if(toggle)await setDesktopAlwaysOnTop(!ui.control(topId).read()["aria-pressed"]);
+        const active=await desktopAlwaysOnTop();
+        if(!lifetime.signal.aborted)ui.patch(topId,{"aria-pressed":active});
+      }finally{changingTop=false;}
+    }
+    runWindowAction(()=>syncWindowTop(false));
+    ui.on(topId,"click",()=>runWindowAction(()=>syncWindowTop(true)));
     listen(window,"resize",syncMaximized);
     syncMaximized();
     ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
