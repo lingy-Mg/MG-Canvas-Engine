@@ -38,6 +38,24 @@ export function WorkspaceDialogs({native,desktop,offline,obsidian=false,android=
         <button className="button" value="close">{tr("关闭工程")}</button>
       </form>
     </dialog>}
+    {projectFiles&&<dialog id="desktop-history-cleanup" className="workspace-dialog" aria-labelledby="desktop-cleanup-title">
+      <div className="workspace-dialog-heading"><h2 id="desktop-cleanup-title">{tr("清理已导入的备份")}</h2></div>
+      <p>{tr("仅删除工程旁已有相同本机副本的旧备份。保留受保护版本、恢复记录和其他文件。本机历史会随保存轮换。")}</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button primary" value="cancel">{tr("取消")}</button>
+        <button className="button" value="clean">{tr("确认清理")}</button>
+      </form>
+    </dialog>}
+    {projectFiles&&<dialog id="desktop-confirm-clear" className="workspace-dialog" aria-labelledby="desktop-clear-title" aria-describedby="desktop-clear-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-clear-title">{tr("画板内容已全部清空")}</h2></div>
+      <p id="desktop-clear-message">{tr("上次保存的对象数")} · <strong id="desktop-clear-count"/>。{tr("要用空白画板覆盖原文件吗？")}</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button" value="cancel">{tr("取消")}</button>
+        <button className="button primary" value="restore">{tr("恢复上次内容")}</button>
+        <button className="button" value="copy">{tr("另存为空白画板")}</button>
+        <button className="button" value="clear">{tr("确认清空")}</button>
+      </form>
+    </dialog>}
     {projectFiles&&<dialog id="desktop-close-wait" className="workspace-dialog" aria-labelledby="desktop-close-wait-title" aria-describedby="desktop-close-wait-message">
       <div className="workspace-dialog-heading"><h2 id="desktop-close-wait-title">{tr("仍在等待保存完成")}</h2></div>
       <p id="desktop-close-wait-message">{tr("可以继续等待，保存完成后会自动关闭。现在关闭可能丢失尚未写入的修改。")}</p>

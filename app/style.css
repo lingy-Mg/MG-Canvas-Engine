@@ -330,6 +330,13 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;
   padding:8px 10px;border:0;border-radius:var(--radius-control);background:transparent;color:var(--text);text-align:start
 }
+.desktop-note-row{display:flex;align-items:center;gap:8px;padding-inline-end:8px}
+.desktop-note-row .desktop-recent-row,.desktop-note-row>span{min-width:0;flex:1}
+.desktop-note-row img{width:100%;height:100%;object-fit:contain}
+.desktop-note-row .button{font-size:12px;white-space:nowrap}
+.desktop-notes>small{color:var(--muted)}
+.desktop-notes h2{margin-block:12px}
+#desktop-confirm-clear .workspace-dialog-actions{flex-wrap:wrap}
 .desktop-recent-row:not(:disabled):hover{background:var(--hover)}
 .desktop-recent-row span:nth-child(2)>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .desktop-recent-row>.ui-icon{transform:rotate(-90deg);color:var(--muted)}

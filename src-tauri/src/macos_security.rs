@@ -26,7 +26,7 @@ impl Project {
         }
         let key = Key::create(password).map_err(|e| e.message)?;
         let sealed = key.seal(Purpose::Project, &[archive]).map_err(|e| e.message)?;
-        let require_clean = || match fs::symlink_metadata(self.path.with_extension(RECOVERY)) {
+        let require_clean = || match fs::symlink_metadata(recovery_path(&self.path)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             _ => Err("请先处理恢复文件，再保存加密画板。".to_string()),
         };
@@ -50,7 +50,7 @@ impl Project {
     pub(super) fn unlock(&mut self, password: &Password) -> Result<Value, String> {
         if !self.encrypted || self.key.is_some() { return Err(SWITCHED.into()); }
         let main = verified(&self.path, DISK_LIMIT, self.base)?;
-        let sidecar = read(&self.path.with_extension(RECOVERY), RECOVERY_LIMIT);
+        let sidecar = read(&recovery_path(&self.path), RECOVERY_LIMIT);
         let mut info = self.info();
         let original = Key::unlock(password, &main, Purpose::Project)
             .map_err(|e| e.message)

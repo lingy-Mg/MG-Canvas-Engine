@@ -90,7 +90,7 @@ const catalog=localized(()=>([
   ]},
   {id:"project",title:tr("工程与启动"),short:tr("工程"),summary:tr("窗口、托盘与文件图标"),icon:"file",windowsOnly:true,groups:[
     {title:tr("打开工程"),items:[
-      {id:"startup",label:tr("启动时"),terms:"新建空白画板 打开上次使用的工程 最近"},
+      {id:"startup",label:tr("启动时"),terms:"最近的临时笔记或空白画板 打开上次使用的工程 最近"},
       {id:"openMode",label:tr("打开不同工程时"),terms:"新窗口 复用当前窗口 多窗口"},
       externalWatch(),
     ]},
@@ -112,10 +112,10 @@ const catalog=localized(()=>([
   ]},
   {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
     {title:tr("自动保存"),items:[
-      {id:"saveMode",label:tr("未命名画板保存位置"),terms:"自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点"},
+      {id:"saveMode",label:tr("未命名画板保存位置"),terms:"临时笔记 保存在应用内 自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点 间隔 自动写回"},
     ]},
     {title:tr("恢复未命名画板"),items:[
-      {id:"drafts",label:tr("恢复草稿"),terms:"恢复文件 异常退出 找回"},
+      {id:"drafts",label:tr("恢复草稿"),terms:"恢复文件 异常退出 找回 回收站 历史版本 备份 临时笔记"},
     ]},
   ]},
   {id:"share",title:tr("共享"),short:tr("共享"),summary:tr("名称与共享管理"),icon:"people",groups:[

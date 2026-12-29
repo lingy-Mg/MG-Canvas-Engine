@@ -59,7 +59,7 @@ impl ProjectFile {
                 main = Some(data);
             }
         }
-        let sidecar = match read_file(&file.path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT) {
+        let sidecar = match read_file(&recovery_path(&file.path), RECOVERY_LIMIT) {
             Ok(Some((data, version))) if data.starts_with(ENCRYPTED_MAGIC) => {
                 file.recovery = Some(version);
                 Some(data)
@@ -162,7 +162,9 @@ impl ProjectFile {
             backup_before_replace(&self.path, self.revision, DISK_LIMIT, hash, &[&sealed])?;
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        history.published();
+        if let Some(history) = history {
+            history.published();
+        }
         self.revision = Some(FileVersion::new(&file, hash));
         self.key = Some(key);
         self.tail = None;
@@ -180,7 +182,7 @@ impl ProjectFile {
     ) -> Result<(), Failure> {
         let (bytes, journal) =
             recovery_bytes(self.key()?, self.revision.map(|v| v.hash), archive, draft)?;
-        let path = self.path.with_extension(RECOVERY_EXT);
+        let path = recovery_path(&self.path);
         self.recovery = Some(replace(
             &path,
             &[&bytes],
@@ -208,7 +210,7 @@ impl ProjectFile {
 
     pub(super) fn publish_protected(&mut self, archive: &[u8]) -> Result<(), Failure> {
         let sealed = self.seal_project(archive)?;
-        let path = self.path.with_extension(RECOVERY_EXT);
+        let path = recovery_path(&self.path);
         let sidecar = verified_file(&path, self.recovery, RECOVERY_LIMIT)?;
         let version = replace(
             &self.path,
@@ -246,6 +248,7 @@ mod tests {
     #[test]
     fn encrypted_checkpoint_draft_fallback_and_missing_original() {
         let dir = tempfile::tempdir().unwrap();
+        crate::desktop_storage::initialize(dir.path().join("profile"));
         let path = dir.path().join("测试.mgcanvas");
         let mut file = ProjectFile::new("1".into(), path.clone());
         file.save_with_password(ONE, &password(), None).unwrap();
@@ -258,7 +261,9 @@ mod tests {
         assert!(file.checkpoint_revision().is_none());
         file.save_private_draft(&fallback, Arc::new(TWO.to_vec()), Some(&draft))
             .unwrap();
-        for p in [&path, &path.with_extension(RECOVERY_EXT), &fallback] {
+        assert!(!path.with_extension(RECOVERY_EXT).exists());
+        assert!(!path.with_extension("mgcanvas-history").exists());
+        for p in [&path, &recovery_path(&path), &fallback] {
             let raw = fs::read(p).unwrap();
             assert!(raw.starts_with(ENCRYPTED_MAGIC));
             assert!(!String::from_utf8_lossy(&raw).contains("private-attachment"));
@@ -279,11 +284,11 @@ mod tests {
         assert_eq!(side.contents, TWO);
         assert_eq!(side.draft, Some(draft.clone()));
         assert!(!side.copy_only);
-        let raw = fs::read(path.with_extension(RECOVERY_EXT)).unwrap();
+        let raw = fs::read(recovery_path(&path)).unwrap();
         reopened
             .checkpoint_archive(Some(Arc::new(ONE.to_vec())), None)
             .unwrap();
-        let saved = fs::read_dir(path.with_extension("mgcanvas-history"))
+        let saved = fs::read_dir(recovery_path(&path).with_extension("mgcanvas-history"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .find(|file| file.extension().is_some_and(|ext| ext == RECOVERY_EXT))

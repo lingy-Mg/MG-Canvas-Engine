@@ -4096,6 +4096,16 @@ def install_windows_bridge(context):
         files.decodes=0;
         window.createImageBitmap=(...args)=>{files.decodes++;return decode(...args);};
         const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+        // Count completed bitmap decodes in the PNG preview worker too.
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(data,...rest){
+          if(data?.source instanceof Blob && data.source.type==="image/png"){
+            this.addEventListener("message",({data})=>{
+              if(data instanceof ImageBitmap || data?.bitmap instanceof ImageBitmap)files.decodes++;
+            },{once:true});
+          }
+          return send.call(this,data,...rest);
+        };
         files.paintedImages = 0;
         CanvasRenderingContext2D.prototype.drawImage = function (...args) {
           drawImage.apply(this, args);
@@ -4204,6 +4214,7 @@ def install_windows_bridge(context):
           return Promise.resolve();
         }
         if (command === "desktop_drafts") {
+          if (args?.action === "trash") return Promise.resolve([]);
           files.draftReads.push(args?.draftId ?? null);
           return Promise.resolve([]);
         }
@@ -4268,8 +4279,9 @@ def verify_desktop_bridge(context, url):
     # The camera can change before the first visible rAF. Only the new viewport needs pixels.
     assert invoke_on(first_frame, "call", name="canvas_view", arguments={"action": "fit", "ids": ["isolated"]})["ok"]
     first_frame.evaluate("desktopTestFiles.show()")
-    wait_media(first_frame, "desktopTestFiles.paintedImages > 0")
-    assert first_frame.evaluate("desktopTestFiles.decodes") == 1
+    # A cached viewport can be drawn before the first image finishes decoding.
+    wait_media(first_frame, "desktopTestFiles.paintedImages > 0 && desktopTestFiles.decodes > 0")
+    assert first_frame.evaluate("desktopTestFiles.decodes") == 1, first_frame.evaluate("[desktopTestFiles.decodes,desktopTestFiles.paintedImages]")
     assert invoke_on(first_frame, "call", name="canvas_view", arguments={"action": "fit", "ids": ["remote"]})["ok"]
     wait_media(first_frame, "desktopTestFiles.decodes === 2")
     first_frame.close()
@@ -4280,7 +4292,7 @@ def verify_desktop_bridge(context, url):
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
     assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
-    assert page.evaluate("desktopTestFiles.draftReads") == []
+    assert page.evaluate("desktopTestFiles.draftReads") == [None]
     verify_native_shell(page)
     assert page.evaluate("desktopTestFiles.draftReads") != []
     verify_windows_file_center(page)
@@ -4317,7 +4329,10 @@ def verify_desktop_bridge(context, url):
     def snapshot():
         reply = invoke("snapshot")
         assert reply["ok"] and reply["fileName"] == FIXTURE.name, reply
-        return reply["revision"], project_payload(reply["encoded"])
+        project = project_payload(reply["encoded"])
+        # The archive writer timestamps each new export of the same revision.
+        project.pop("savedAt", None)
+        return reply["revision"], project
 
     def read():
         return invoke("call", name="canvas_read", arguments={"ids": ["flow-submit", "flow-first", "mind-booking", "qa-picture"]})
@@ -4326,7 +4341,9 @@ def verify_desktop_bridge(context, url):
     assert revision == opened["revision"] == read()["revision"]
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
+    page.evaluate("localStorage.setItem('mg-canvas:untitled-close','desktop')")
     verify_auto_named_desktop(page, invoke_on)
+    page.evaluate("localStorage.removeItem('mg-canvas:untitled-close')")
     verify_calendar_desktop(context, url)
     verify_new_desktop_project(page, invoke_on)
     verify_editable_desktop_save(context, url, invoke_on)
@@ -4340,7 +4357,16 @@ def verify_desktop_bridge(context, url):
     start = damaged.index(b"IDAT") + 4
     damaged[start:start+2] = b"\x00\x00"
     corrupt["assets"][asset_id] = base64.b64encode(damaged).decode()
-    assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt), fileId="invalid-image")["code"] == "INVALID"
+    # A damaged image is recoverable. Open a detached copy and retain the
+    # original bytes without ever binding the damaged file for autosave.
+    rescued = context.new_page()
+    rescued.goto(url + "?window=project-rescue")
+    result = invoke_on(rescued, "open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt), fileId="invalid-image")
+    assert result["ok"] and "恢复副本" in result["fileName"], result
+    assert rescued.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
+    assert project_payload(invoke_on(rescued, "snapshot")["encoded"])["assets"] == corrupt["assets"]
+    rescued.close()
+    page.bring_to_front()
     assert snapshot() == (revision, project)
 
     ops = [{"op": "update", "id": "flow-submit", "fields": {"label": "桌面 API 修改"}}]
@@ -5785,19 +5811,19 @@ def verify_mindmap_completion(page, invoke):
     command("脑图操作", "完成整张脑图")
     all_leaves = hidden_leaves | {"leaf": True}
     assert saved_flags() == all_leaves
-    expect(panel.locator(".mind-commands .topic-count")).to_have_text("已完成 5 / 5")
+    expect(panel.get_by_role("heading", name="脑图操作 已完成 5 / 5", exact=True)).to_be_visible()
 
     exports = {}
     for kind, modules in (("svg", []), ("pdf", ["/app/mindmap-pdf.js"]),
                           ("pptx", ["/app/mindmap-pdf.js", "/app/mindmap-pptx.js"])):
         native_menu(page, "mind-export-" + kind)
         # Autosave can replace the status line while the export notice is still visible.
-        expect(page.locator("#canvas-notice")).to_have_text("已导出脑图 · 完成计划." + kind)
+        expect(page.locator("#canvas-notice")).to_have_text("已导出脑图 · 完成计划." + kind, timeout=12000)
         assert loaded_export_modules() == modules
         exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.exports[kind]", kind))
     svg = ET.fromstring(exports["svg"])
     ns = {"svg": "http://www.w3.org/2000/svg"}
-    assert ["".join(label.itertext()) for label in svg.findall(".//svg:text", ns)] == ["完成计划", "现场准备", "+", "随访"]
+    assert ["".join(label.itertext()) for label in svg.findall(".//svg:text", ns)] == ["完成计划", "现场准备", "+2", "随访"]
     checks = svg.findall(".//svg:polyline", ns)
     assert len(checks) == 3
     root_mark = checks[0]
@@ -5914,6 +5940,125 @@ def verify_calendar_desktop(context, url):
     expect(page.locator("#property-geometry")).to_be_visible()
     expect(page.locator("#mind-panel-title")).to_have_text("日历")
     page.close()
+
+
+def verify_temporary_notes(browser):
+    request, url = desktop_route()
+    errors = []
+    with professional_context(browser) as context:
+        context.route("**/*", request)
+        install_windows_bridge(context)
+        context.add_init_script("""{
+          localStorage.setItem("mg-canvas:book-swap-welcome-v1","seen");
+          const old=window.__TAURI_INTERNALS__.invoke;
+          window.__TAURI_INTERNALS__.invoke=async (cmd,args={},opt)=>{
+            if(cmd!=="desktop_drafts")return old(cmd,args,opt);
+            const note=JSON.parse(localStorage.getItem("test-note")||"null");
+            if(!note)return [];
+            const entry={id:note.draftId,modified:1700000000000,deleted:note.deleted};
+            if(args.action==="move"){
+              note.deleted=args.deleted?undefined:Date.now();
+              localStorage.setItem("test-note",JSON.stringify(note));
+              return true;
+            }
+            if(args.action==="trash")return entry.deleted?[entry]:[];
+            if(!args.draftId)return entry.deleted?[]:[entry];
+            const meta=new TextEncoder().encode(JSON.stringify({draft:note.draft,copyOnly:true}));
+            const bytes=Uint8Array.fromBase64(note.encoded.split(String.fromCharCode(10))[1]);
+            const result=new Uint8Array(4+meta.length+bytes.length);
+            new DataView(result.buffer).setUint32(0,meta.length,true);
+            result.set(meta,4);result.set(bytes,4+meta.length);return result.buffer;
+          };
+        }""")
+
+        def start(suffix=""):
+            page = context.new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(url+suffix)
+            expect(page.locator("#canvas")).to_be_visible()
+            return page
+
+        def call(page, action, **args):
+            return page.evaluate("req=>desktopTest(req)", [action,args])
+
+        page = start()
+        page.locator("#desktop-settings-open").click()
+        settings=page.locator("#desktop-settings")
+        settings.get_by_role("button",name="保存与恢复").click()
+        expect(settings.locator("#close-to-local")).to_be_checked()
+        expect(settings.locator("#desktop-clear-protect")).to_have_attribute("aria-checked","true")
+        expect(settings.locator("#desktop-zip-history")).to_have_attribute("aria-checked","true")
+        settings.locator("#desktop-save-interval").select_option("10")
+        assert page.evaluate("localStorage.getItem('mg-canvas:desktop-save-interval')")== "10"
+        settings.locator("#desktop-save-interval").select_option("5")
+        settings.get_by_role("button",name="关闭设置").click()
+        initial = call(page, "snapshot")
+        result = call(page, "call", name="canvas_edit", arguments={
+            "baseRevision":initial["revision"],"operationId":"note",
+            "operations":[{"op":"node","id":"note","label":"临时会议记录","x":0,"y":0}]})
+        assert result["ok"], result
+        page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+        page.wait_for_function("() => desktopTestFiles.closeRequests===1")
+        assert page.evaluate("desktopTestFiles.keptDraft && !desktopTestFiles.saves.length")
+        page.evaluate("localStorage.setItem('test-note',JSON.stringify(desktopTestFiles.checkpoints.at(-1)))")
+        page.close()
+        page = start("?window=project-blank-second")
+        assert not project_payload(call(page,"snapshot")["encoded"])["document"]["order"]
+        page.locator("#desktop-file").click()
+        expect(page.locator(".desktop-notes strong")).to_have_text("临时会议记录")
+        expect(page.locator(".desktop-notes img")).to_have_count(1)
+        page.get_by_role("button",name="移入回收站").click()
+        page.get_by_role("button",name="恢复",exact=True).click()
+        page.get_by_role("button",name="还原",exact=True).click()
+        expect(page.locator(".desktop-notes strong")).to_have_text("临时会议记录")
+        page.evaluate("""() => {
+            const note=JSON.parse(localStorage.getItem('test-note'));
+            note.draft={target:{kind:"label",id:"note"},value:"还没确认的文字",start:1,end:3};
+            localStorage.setItem('test-note',JSON.stringify(note));
+        }""")
+        page.close()
+        page = start()
+        page.wait_for_function("() => desktopTestFiles.bindings.some(x=>x.draftId?.startsWith('draft-note-'))")
+        field = page.get_by_role("textbox",name="流程节点名称")
+        expect(field).to_have_value("还没确认的文字")
+        expect(field).to_be_focused()
+        assert field.evaluate("e => [e.selectionStart,e.selectionEnd]") == [1,3]
+        field.press("Enter")
+        assert project_payload(call(page,"snapshot")["encoded"])["document"]["order"]==["note"]
+        page.locator("#canvas").press("Control+s")
+        page.wait_for_function("() => desktopTestFiles.saves.length===1")
+        assert page.evaluate("desktopTestFiles.saves[0].mode==='choose'")
+        page.evaluate("desktopTestFiles.finish(null)")
+        expect(page.locator("#status")).to_contain_text("已取消选择保存位置")
+        assert page.evaluate("desktopTestFiles.checkpoints.at(-1).draftId===desktopTestFiles.bindings.at(-1).draftId")
+        page.locator("#canvas").press("Control+s")
+        page.wait_for_function("() => desktopTestFiles.saves.length===2")
+        assert project_payload(page.evaluate("desktopTestFiles.saves[1].encoded"))["document"]["objects"]["note"]["label"] == "还没确认的文字"
+        page.evaluate("desktopTestFiles.finish({fileId:'named',fileName:'会议.mgcanvas'})")
+        expect(page.locator("#status")).to_have_text("已保存到工程文件")
+        canvas = page.locator("#canvas")
+        canvas.press("Control+a")
+        canvas.press("Delete")
+        page.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.fileId==='named'")
+        expect(page.locator("#desktop-confirm-clear")).to_be_visible(timeout=8000)
+        assert page.evaluate("desktopTestFiles.saves.length") == 2
+        page.get_by_role("button",name="取消",exact=True).click()
+        page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+        page.get_by_role("button",name="恢复上次内容").click()
+        expect(page.locator("#workspace")).not_to_have_attribute("inert","")
+        assert project_payload(call(page,"snapshot")["encoded"])["document"]["order"]==["note"]
+        assert page.evaluate("!desktopTestFiles.closeRequests")
+        canvas.press("Control+a")
+        canvas.press("Delete")
+        canvas.press("Control+s")
+        page.get_by_role("button",name="确认清空").click()
+        page.wait_for_function("() => desktopTestFiles.saves.length===3")
+        assert page.evaluate("desktopTestFiles.saves[2].emptyBoard")
+        page.evaluate("desktopTestFiles.finish({fileId:'named',fileName:'会议.mgcanvas'})")
+        expect(page.locator("#status")).to_have_text("已保存到工程文件")
+        assert not errors, errors
+        print("Verified local notes, close, trash, restore, restart, Save As and blank overwrite protection.")
 
 
 def verify_auto_named_desktop(main, invoke):
@@ -6041,7 +6186,7 @@ def verify_new_desktop_project(main, invoke):
     field.press("Enter")
     another.wait_for_function("() => desktopTestFiles.saves.length === 1")
     first = another.evaluate("desktopTestFiles.saves[0]")
-    assert first["mode"] == "desktop" and first["suggestedName"] == "空白画板" and first["encoded"]
+    assert first["mode"] == "choose" and first["suggestedName"] == "空白画板" and first["encoded"]
     another.evaluate("desktopTestFiles.finish({fileId:'blank',fileName:'空白画板.mgcanvas'})")
     expect(another.locator("button.desktop-file-name")).to_have_text("空白画板")
     another.close()
@@ -6052,7 +6197,7 @@ def verify_new_desktop_project(main, invoke):
     project_tab = settings.get_by_role("button", name="工程与启动")
     save_tab = settings.get_by_role("button", name="保存与恢复")
     save_tab.click()
-    expect(settings.locator("#close-to-desktop")).to_be_checked()
+    expect(settings.locator("#close-to-local")).to_be_checked()
     project_tab.click()
     expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
     thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
@@ -6421,6 +6566,7 @@ def desktop_route():
 
 
 def verify_desktop(browser):
+    verify_temporary_notes(browser)
     verify_windows_node_editing(browser)
     request, url = desktop_route()
     with browser.new_context(locale="zh-CN") as context:

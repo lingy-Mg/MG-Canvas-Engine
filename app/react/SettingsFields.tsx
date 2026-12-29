@@ -2,7 +2,6 @@ import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
-import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
 import {backgrounds,dockStyles,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
@@ -271,11 +270,23 @@ function FileIcons({label}:{label:string}){
 
 function SaveMode({label}:{label:string}){
   return <div id="desktop-save-settings">
-    <p>{tr("已有保存位置的画板，停止编辑 ")}{DESKTOP_IDLE_SAVE_MS/1000}{tr(" 秒后自动写回原文件。未确认的文字保留在恢复文件中。")}</p>
+    <label className="settings-row"><span>{tr("自动写回原文件")}<small>{tr("连续编辑时每分钟尝试保存。未确认的文字保留在本机草稿中。")}</small></span>
+      <Control as="select" id="desktop-save-interval" defaultValue="5" aria-label={tr("自动写回原文件")}>
+        <option value="0">{tr("关闭")}</option>
+        {["5","10","30"].map(n=><option key={n} value={n}>{n} {tr("秒")}</option>)}
+      </Control>
+    </label>
+    <Toggle id="desktop-clear-protect" label={tr("防止空白画板覆盖原件")} hint={tr("清空所有对象后，需确认才会覆盖上次保存的内容。")}/>
+    <Toggle id="desktop-zip-history" label={tr("工程内保留最近 3 版")} hint={tr("关闭后，下次写入 ZIP 工程时仅保留当前内容。")}/>
+    <Toggle id="desktop-local-history" label={tr("应用内另存每张画板最近 10 版")} hint={tr("默认关闭。开启后占用本机空间，关闭后保留已有历史。")}/>
     <fieldset className="settings-options">
       <legend>{label}</legend>
       <div className="save-option-list">
-        <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
+        <label><Control as="input" id="close-to-local" type="radio" name="untitled-close" value="local" defaultChecked aria-labelledby="close-local-label" aria-describedby="close-local-hint"/>
+          <span><strong id="close-local-label">{tr("保存在应用内")}</strong><small id="close-local-hint">{tr("关窗保留临时笔记，启动时继续最近一份。按保存键选择文件位置。")}</small></span>
+          <HeaderGlyph name="check"/>
+        </label>
+        <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
           <span><strong id="close-to-desktop-label">{tr("自动保存到桌面")}</strong><small id="close-to-desktop-hint">{tr("确认首节点名称后保存，文件名随节点更新。")}</small></span>
           <HeaderGlyph name="check"/>
         </label>
@@ -289,12 +300,27 @@ function SaveMode({label}:{label:string}){
 }
 
 function Drafts(){
-  const drafts=useView(useWorkspace().desktopDrafts);
-  if(!drafts?.length)return <p className="settings-no-drafts"><HeaderGlyph name="history"/>{drafts?tr("暂无可恢复的草稿"):tr("正在读取草稿…")}</p>;
-  return <ul className="draft-list">{drafts.map(draft=><li key={draft.id} className="settings-row">
-    <span>{tr("未命名画板")}<small>{new Date(draft.modified).toLocaleString()}</small></span>
-    <button className="button" type="button" onClick={draft.restore}>{tr("恢复")}</button>
-  </li>)}</ul>;
+  const ui=useWorkspace(),drafts=useView(ui.desktopDrafts),message=useView(ui.desktopNoteMessage);
+  const size=drafts?.reduce((n,d)=>n+(d.size??0),0)??0;
+  return <>
+    <div className="settings-row"><span>{tr("临时笔记与回收站")}<small>{(size/1024/1024).toFixed(2)} MiB</small></span>
+      <button className="button" type="button" onClick={event=>{
+        event.currentTarget.closest("dialog")?.close();
+        ui.dispatch("board-versions","click",event.nativeEvent);
+      }}>{tr("历史版本")}</button>
+    </div>
+    {ui.windows&&<div className="settings-row">
+      <Control as="button" className="button" type="button" id="desktop-migrate-history">{tr("导入当前工程旁的旧版备份")}</Control>
+      <Control as="button" className="button" type="button" id="desktop-clean-history">{tr("清理已导入的备份")}</Control>
+    </div>}
+    <p role="status">{message}</p>
+    {!drafts?.length?<p className="settings-no-drafts"><HeaderGlyph name="history"/>{drafts?tr("暂无可恢复的草稿"):tr("正在读取草稿…")}</p>:
+      <ul className="draft-list">{drafts.map(draft=><li key={draft.id+(draft.deleted??"")} className="settings-row">
+        <span>{draft.deleted?tr("回收站 · 保留 30 天"):draft.title||tr("未命名画板")}<small>{new Date(draft.modified).toLocaleString()}</small></span>
+        {!draft.deleted&&<button className="button" type="button" onClick={draft.restore}>{tr("恢复")}</button>}
+        <button className="button" type="button" onClick={draft.move}>{draft.deleted?tr("还原"):tr("移入回收站")}</button>
+      </li>)}</ul>}
+  </>;
 }
 
 type FieldProps={item:Setting;surface:SettingsSurface;compact?:boolean;searching:boolean};
@@ -367,7 +393,7 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
     case "boardView":case "windowSize":case "windowPosition":
       return <Choice id={item.id} label={label} hint={compact?undefined:item.hint}><RestoreOptions field={item.id}/></Choice>;
     case "startup":return <Choice id="desktop-startup" label={label}>
-      <option value="blank">{tr("新建空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
+      <option value="blank">{tr("最近的临时笔记或空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;
     case "openMode":return <Choice id="desktop-open-mode" label={label}>
       <option value="newWindow">{tr("在新窗口打开")}</option><option value="reuseWindow">{tr("复用当前窗口")}</option>

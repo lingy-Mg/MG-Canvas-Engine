@@ -123,7 +123,11 @@ export class WorkspaceUI {
   readonly summarySources=new ViewState<import("../mind-summary-editor.ts").SourcePickerView|undefined>(undefined);
   readonly summaryDirectory=new ViewState<import("../mind-summary-editor.ts").SummaryDirectoryView|undefined>(undefined);
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
-  readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
+  readonly desktopDrafts=new ViewState<readonly {
+    id:string;modified:number;size?:number;deleted?:number;title?:string;thumbnail?:string;
+    restore:()=>void;move:()=>void;
+  }[]|undefined>(undefined);
+  readonly desktopNoteMessage=new ViewState("");
   readonly desktopFilePage=new ViewState<DesktopFilePage|undefined>(undefined);
   readonly desktopMenu=new ViewState<DesktopMenu|undefined>(undefined);
   readonly onboarding=new ViewState<"welcome"|PracticeStep|undefined>(undefined);

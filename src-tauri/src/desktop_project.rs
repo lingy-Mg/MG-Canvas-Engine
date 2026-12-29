@@ -55,6 +55,7 @@ use windows_sys::Win32::{
     System::SystemInformation::GetSystemTimeAsFileTime,
 };
 
+use super::desktop_storage::{local_root, recovery_path};
 const RECOVERY_EXT: &str = "mgcanvas-recovery";
 use super::desktop_encryption::{self, Key, Password, Purpose, DISK_LIMIT};
 use mg_canvas_desktop::desktop_control::{encrypted_path, require_unencrypted, ENCRYPTED_MAGIC};
@@ -68,6 +69,7 @@ pub mod versions;
 pub struct DraftEntry {
     pub id: String,
     modified: u64,
+    size: u64,
 }
 
 #[derive(Clone)]
@@ -326,10 +328,13 @@ impl ProjectFile {
     }
 
     pub fn can_save_tail(&self) -> bool {
-        self.tail.is_some()
+        local_root().is_none() && self.tail.is_some()
     }
 
     pub fn protect_before_clear(&self) -> Result<(), Failure> {
+        if local_root().is_some() {
+            return Ok(());
+        }
         let Some(previous) = self.revision else {
             return Ok(());
         };
@@ -339,6 +344,9 @@ impl ProjectFile {
     }
 
     pub fn resume_rotation(&self) {
+        if local_root().is_some() {
+            return;
+        }
         if let Ok(_lock) = lock_project(&self.path) {
             if verify_path(&self.path, self.revision, self.disk_limit()).is_ok() {
                 History::resume_rotation(&self.path);
@@ -391,12 +399,12 @@ impl ProjectFile {
             return Err(Failure::new("INVALID", "请选择 .mgcanvas 工程文件。"));
         }
         if encrypted_path(&path).unwrap_or(false)
-            || encrypted_path(&path.with_extension(RECOVERY_EXT)).unwrap_or(false)
+            || encrypted_path(&recovery_path(&path)).unwrap_or(false)
         {
             return Self::open_locked(id, path).map(|file| (file, None, None));
         }
         let repaired = project_tail::repair(&path);
-        let stored_recovery = read_file(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT);
+        let stored_recovery = read_file(&recovery_path(&path), RECOVERY_LIMIT);
         let unreadable_recovery = stored_recovery.is_err();
         let stored_recovery = stored_recovery.ok().flatten();
         let mut recovery = stored_recovery
@@ -592,11 +600,7 @@ impl ProjectFile {
         }
         verify_path(&self.path, self.revision, self.disk_limit())?;
         if !self.unreadable_recovery {
-            verify_path(
-                &self.path.with_extension(RECOVERY_EXT),
-                self.recovery,
-                RECOVERY_LIMIT,
-            )?;
+            verify_path(&recovery_path(&self.path), self.recovery, RECOVERY_LIMIT)?;
         }
         Ok(())
     }
@@ -661,14 +665,17 @@ impl ProjectFile {
         if History::is_copy(&self.path) {
             return Err(Failure::new("CONFLICT", "请把历史版本恢复为副本。"));
         }
-        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let recovery = recovery_path(&self.path);
         if self.unreadable_recovery && recovery.try_exists().map_err(Failure::io)? {
-            return Err(Failure::new("CONFLICT", "工程旁的恢复文件无法读取。"));
+            return Err(Failure::new("CONFLICT", "工程的恢复文件无法读取。"));
         }
         if let Some(version) = self.recovery.filter(|_| self.journal.is_none()) {
             let mut file = verified_file(&recovery, Some(version), RECOVERY_LIMIT)?
                 .ok_or_else(project_changed)?;
-            History::keep_recovery(&self.path, &mut file, version.hash).map_err(Failure::io)?;
+            let anchor = local_root()
+                .map(|root| root.join(versions::board_id(&self.path)))
+                .unwrap_or_else(|| self.path.clone());
+            History::keep_recovery(&anchor, &mut file, version.hash).map_err(Failure::io)?;
         }
         Ok(())
     }
@@ -678,7 +685,7 @@ impl ProjectFile {
             .journal
             .as_mut()
             .expect("checkpoint frame has a journal");
-        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let recovery = recovery_path(&self.path);
         let mut file = managed_file(&recovery, true)?;
         let current = self.recovery.expect("journal has a file version");
         if !current.agrees(&mut file, RECOVERY_LIMIT)? {
@@ -716,7 +723,7 @@ impl ProjectFile {
         archive: Arc<Vec<u8>>,
         draft: Option<&Value>,
     ) -> Result<(), Failure> {
-        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let recovery = recovery_path(&self.path);
         let (version, journal) = replace_checkpoint(
             &recovery,
             self.recovery,
@@ -803,7 +810,7 @@ impl ProjectFile {
         }
         let original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
         let journal = self.journal.as_ref().expect("verified checkpoint receipt");
-        let path = self.path.with_extension(RECOVERY_EXT);
+        let path = recovery_path(&self.path);
         let mut recovery = managed_file(&path, false)?;
         let version = self.recovery.expect("journal has a file version");
         if !version.agrees(&mut recovery, RECOVERY_LIMIT)? {
@@ -845,6 +852,10 @@ impl ProjectFile {
     }
 
     fn save_tail_locked(&mut self, tail: &[u8]) -> Result<bool, Failure> {
+        // In the single-file desktop store, publish by atomic replacement.
+        if local_root().is_some() {
+            return Ok(false);
+        }
         project_tail::require_idle(&self.path)?;
         let mut original = match project_tail::open_exclusive(&self.path) {
             Ok(file) => file,
@@ -862,7 +873,7 @@ impl ProjectFile {
             return Err(project_changed());
         }
         self.protect_recovery()?;
-        let recovery_path = self.path.with_extension(RECOVERY_EXT);
+        let recovery_path = recovery_path(&self.path);
         let recovery = if let Some(version) = self.recovery {
             let mut file = managed_file(&recovery_path, false)?;
             if !version.agrees(&mut file, RECOVERY_LIMIT)? {
@@ -927,17 +938,14 @@ impl ProjectFile {
         if self.encrypted() {
             self.protect_recovery()?;
             let sealed = self.seal_project(bytes)?;
-            let _sidecar = verified_file(
-                &self.path.with_extension(RECOVERY_EXT),
-                self.recovery,
-                RECOVERY_LIMIT,
-            )?;
+            let _sidecar =
+                verified_file(&recovery_path(&self.path), self.recovery, RECOVERY_LIMIT)?;
             let version = replace(&self.path, &[&sealed], None, DISK_LIMIT, digest(&sealed))?;
             drop(_sidecar);
             self.finish_publication(version);
             return Ok(());
         }
-        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let recovery = recovery_path(&self.path);
         let has_recovery = recovery.try_exists().map_err(Failure::io)?;
         if has_recovery {
             self.protect_recovery()?;
@@ -958,7 +966,7 @@ impl ProjectFile {
         self.observed = None;
         self.journal = None;
         self.journal_uses_tail = false;
-        let path = self.path.with_extension(RECOVERY_EXT);
+        let path = recovery_path(&self.path);
         if let Some(version) = self.recovery {
             if remove_if_current(&path, version).is_ok() {
                 self.recovery = None;
@@ -989,7 +997,9 @@ impl ProjectFile {
         // A recovery created at the destination during staging still belongs to its project.
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        history.published();
+        if let Some(history) = history {
+            history.published();
+        }
         let version = FileVersion::new(&file, hash);
         self.revision = Some(version);
         self.tail = Self::tail_base(version, bytes);
@@ -1008,15 +1018,10 @@ impl ProjectFile {
         };
         let mut original = verified_file(&self.path, self.revision, self.disk_limit())?;
         project_tail::require_idle(&location)?;
-        if self
-            .path
-            .with_extension(RECOVERY_EXT)
+        if recovery_path(&self.path)
             .try_exists()
             .map_err(Failure::io)?
-            || location
-                .with_extension(RECOVERY_EXT)
-                .try_exists()
-                .map_err(Failure::io)?
+            || recovery_path(&location).try_exists().map_err(Failure::io)?
         {
             return Err(Failure::new(
                 "CONFLICT",
@@ -1027,12 +1032,14 @@ impl ProjectFile {
             if location.try_exists().map_err(Failure::io)? {
                 return Err(project_changed());
             }
-            History::copy_for_rename(
-                &location,
-                original.as_mut().ok_or_else(project_changed)?,
-                self.revision.ok_or_else(project_changed)?.hash,
-            )
-            .map_err(Failure::io)?;
+            if local_root().is_none() {
+                History::copy_for_rename(
+                    &location,
+                    original.as_mut().ok_or_else(project_changed)?,
+                    self.revision.ok_or_else(project_changed)?.hash,
+                )
+                .map_err(Failure::io)?;
+            }
             verify_path(&self.path, self.revision, self.disk_limit())?;
             require_no_recovery(&location)?;
         }
@@ -1203,7 +1210,7 @@ fn remove_if_current(path: &Path, version: FileVersion) -> Result<(), Failure> {
 
 fn require_no_recovery(path: &Path) -> Result<(), Failure> {
     project_tail::require_idle(path)?;
-    match fs::symlink_metadata(path.with_extension(RECOVERY_EXT)) {
+    match fs::symlink_metadata(recovery_path(&path)) {
         Ok(_) => Err(Failure::new(
             "CONFLICT",
             "该位置已有恢复文件，请先打开相应工程或选择另一个文件名。",
@@ -1219,10 +1226,14 @@ fn backup_before_replace(
     limit: usize,
     next: Revision,
     parts: &[&[u8]],
-) -> Result<History, Failure> {
+) -> Result<Option<History>, Failure> {
     let mut original = verified_file(path, expected, limit)?;
     let previous = original.as_mut().zip(expected.map(|version| version.hash));
-    let history = History::prepare(path, previous, next, parts).map_err(Failure::io)?;
+    let history = if local_root().is_none() {
+        Some(History::prepare(path, previous, next, parts).map_err(Failure::io)?)
+    } else {
+        None
+    };
     // An external process can rename the file during backup.
     verify_path(path, expected, limit)?;
     Ok(history)
@@ -1237,7 +1248,7 @@ fn replace(
 ) -> Result<FileVersion, Failure> {
     let temp = stage_output_parts(path, parts)?;
     let history = if limit == PROJECT_LIMIT || limit == DISK_LIMIT {
-        Some(backup_before_replace(path, expected, limit, hash, parts)?)
+        backup_before_replace(path, expected, limit, hash, parts)?
     } else {
         verify_path(path, expected, limit)?;
         None
@@ -1304,10 +1315,7 @@ pub fn unused_desktop_project(
                 .with_extension("mgcanvas-history")
                 .try_exists()
                 .map_err(Failure::io)?
-            && !path
-                .with_extension(RECOVERY_EXT)
-                .try_exists()
-                .map_err(Failure::io)?
+            && !recovery_path(&path).try_exists().map_err(Failure::io)?
         {
             return Ok(path);
         }
@@ -1316,10 +1324,7 @@ pub fn unused_desktop_project(
 }
 
 pub fn draft_path(directory: &Path, id: &str) -> Result<PathBuf, Failure> {
-    if !id.starts_with("draft-")
-        || !(7..=100).contains(&id.len())
-        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    if !super::desktop_storage::valid_draft_id(id) {
         return Err(Failure::new("INVALID", "恢复文件编号无效。"));
     }
     Ok(directory.join(id).with_extension(RECOVERY_EXT))
@@ -1344,15 +1349,16 @@ pub fn list_drafts(directory: &Path) -> Result<Vec<DraftEntry>, Failure> {
         {
             continue;
         }
-        let modified = entry
-            .metadata()
+        let metadata = entry.metadata().map_err(Failure::io)?;
+        let modified = metadata
+            .modified()
             .ok()
-            .and_then(|meta| meta.modified().ok())
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |time| time.as_millis() as u64);
         drafts.push(DraftEntry {
             id: id.to_owned(),
             modified,
+            size: metadata.len(),
         });
     }
     drafts.sort_by_key(|entry| std::cmp::Reverse(entry.modified));
@@ -2554,5 +2560,116 @@ mod tests {
             unused_desktop_project(root.path(), "未命名.mgcanvas", None).unwrap(),
             root.path().join("未命名 (3).mgcanvas")
         );
+    }
+
+    #[test]
+    fn two_untitled_notes_keep_independent_text_selection_and_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("recovery");
+        let first = draft_path(&dir, "draft-note-one").unwrap();
+        let second = draft_path(&dir, "draft-note-two").unwrap();
+        let selection = serde_json::json!({"value":"临时输入","start":1,"end":3});
+        save_draft(&first, Arc::new(b"one".to_vec()), Some(&selection)).unwrap();
+        save_draft(&second, Arc::new(b"two".to_vec()), None).unwrap();
+        save_draft(&second, Arc::new(b"newer".to_vec()), None).unwrap();
+        let notes = list_drafts(&dir).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().all(|entry| entry.size > 0));
+        let recovered = read_draft(&first).unwrap();
+        assert_eq!(recovered.draft, Some(selection));
+        assert_eq!(recovered.contents, b"one");
+        assert_eq!(read_draft(&second).unwrap().contents, b"newer");
+    }
+
+    #[test]
+    fn private_store_preserves_drafts_without_adjacent_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let boards = temp.path().join("boards");
+        fs::create_dir(&boards).unwrap();
+        let path = boards.join("notes.mgcanvas");
+        crate::desktop_storage::initialize(temp.path().join("profile"));
+        let mut file = ProjectFile::new("test".into(), path.clone());
+        file.save_as("one").unwrap();
+        file.checkpoint("two", None).unwrap();
+        assert!(recovery_path(&path).is_file());
+        assert_eq!(fs::read_dir(&boards).unwrap().count(), 1);
+        let (mut reopened, _, record) =
+            ProjectFile::open_bytes("again".into(), path.clone()).unwrap();
+        assert_eq!(record.unwrap().contents, b"two");
+        reopened.save("three").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"three");
+        assert!(!recovery_path(&path).exists());
+        assert_eq!(fs::read_dir(&boards).unwrap().count(), 1);
+        let new = boards.join("renamed.mgcanvas");
+        reopened.rename_saved(new.clone()).unwrap();
+        assert_eq!(fs::read_dir(&boards).unwrap().count(), 1);
+        assert!(new.exists());
+    }
+
+    #[test]
+    fn old_sidecar_and_local_recovery_are_independent_of_history_copies() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("old.mgcanvas");
+        let mut file = ProjectFile::new("old".into(), path.clone());
+        file.save_as("first").unwrap();
+        file.checkpoint("edit", None).unwrap();
+        let legacy = path.with_extension(RECOVERY_EXT);
+        assert!(legacy.is_file());
+
+        crate::desktop_storage::initialize(temp.path().join("profile"));
+        let (mut reopened, _, record) =
+            ProjectFile::open_bytes("new".into(), path.clone()).unwrap();
+        assert_eq!(record.unwrap().contents, b"edit");
+        reopened.save("restored").unwrap();
+        assert!(!legacy.exists());
+        reopened.checkpoint("latest", None).unwrap();
+        assert!(!legacy.exists());
+        let private = recovery_path(&path);
+        assert!(private.is_file());
+        let history = private.with_extension("mgcanvas-history");
+        let journal = fs::read_dir(history)
+            .unwrap()
+            .find_map(|entry| {
+                let path = entry.ok()?.path();
+                path.extension()
+                    .is_some_and(|ext| ext == RECOVERY_EXT)
+                    .then_some(path)
+            })
+            .unwrap();
+        let (_, _, record) = ProjectFile::open_bytes("copy".into(), project_path(journal)).unwrap();
+        let copy = record.unwrap();
+        assert!(copy.copy_only);
+        assert_eq!(copy.contents, b"edit");
+
+        fs::write(&path, b"external").unwrap();
+        assert!(reopened
+            .save_checkpoint(&reopened.checkpoint_revision().unwrap())
+            .is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        let (_, _, record) = ProjectFile::open_bytes("conflict".into(), path).unwrap();
+        let copy = record.unwrap();
+        assert!(copy.copy_only);
+        assert_eq!(copy.contents, b"latest");
+    }
+
+    #[test]
+    fn legacy_migration_keeps_originals_until_explicit_verified_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("notes.mgcanvas");
+        let legacy = path.with_extension("mgcanvas-history");
+        let mut file = ProjectFile::new("id".into(), path.clone());
+        file.save_as("first").unwrap();
+        file.protect_before_clear().unwrap();
+        file.save("second").unwrap();
+        fs::write(legacy.join("mine.txt"), "user").unwrap();
+        let local = temp.path().join("versions");
+        crate::desktop_storage::initialize(temp.path().join("profile"));
+        assert_eq!(file.migrate_history(&local, false).unwrap(), 2);
+        assert_eq!(file.migrate_history(&local, false).unwrap(), 0);
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 4);
+        assert_eq!(file.migrate_history(&local, true).unwrap(), 1);
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 3);
+        assert_eq!(fs::read(legacy.join("mine.txt")).unwrap(), b"user");
+        assert_eq!(fs::read(&path).unwrap(), b"second");
     }
 }

@@ -16,7 +16,7 @@ export async function attachBoardThumbnail(archive:Blob,base64:string):Promise<B
   return result;
 }
 
-function render(doc:BoardDocument,hidden:ReadonlySet<Id>,bitmap:(id:Id)=>CanvasImageSource|undefined){
+export function renderBoardThumbnail(doc:BoardDocument,hidden:ReadonlySet<Id>,bitmap:(id:Id)=>CanvasImageSource|undefined){
   const scene=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
   const bounds=groupBounds(scene);
   if(!bounds)return;
@@ -42,7 +42,7 @@ function render(doc:BoardDocument,hidden:ReadonlySet<Id>,bitmap:(id:Id)=>CanvasI
 export async function withBoardThumbnail(archive:Promise<Blob>,doc:BoardDocument,hidden:ReadonlySet<Id>,
     bitmap:(id:Id)=>CanvasImageSource|undefined){
   let png:string|undefined;
-  try{png=render(doc,hidden,bitmap);}catch{return archive;}
+  try{png=renderBoardThumbnail(doc,hidden,bitmap);}catch{return archive;}
   const blob=await archive;
   if(!png)return blob;
   try{return await attachBoardThumbnail(blob,png);}catch{return blob;}

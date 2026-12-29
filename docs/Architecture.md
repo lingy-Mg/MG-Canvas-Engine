@@ -30,7 +30,7 @@
 
 每个工程文件保存一张无限画布。ZIP 容器把压缩的 `BoardDocument` 清单和每份原始图片、附件分开存放。文档结构由 `schemaVersion` 单独标记。工程读取入口同时识别 ZIP、易读 JSON 和旧 JSON。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。Windows 新窗口可在[分段读取工程](Project-Format.md)时先绘制只读布局，校验通过后复用同一份场景投影。位图解码、附件预览和动图播放在首帧后按实际视口启动。原始字节用于工程导出和附件下载。[ZIP 工程](../platform/project-archive.ts) · [资源管理](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
-Windows 在本地 NTFS 上保存符合布局要求的 ZIP 工程时，若资源未变，只传输 `board.json` 并改写 ZIP 尾部。写入前同步 `.mgcanvas-tail`，重新打开工程时用它检查或回滚中断的写入。自动恢复仍从一份独立的完整快照开始，后续清单更新可追加到同一个恢复文件。资源有变化、另存为或文件不满足增量条件时，使用整包保存。[原生保存](../src-tauri/src/desktop_project.rs) · [ZIP 尾部事务](../src-tauri/src/project_tail.rs)
+桌面工作台按首次编辑调度本机恢复记录，按最近编辑时间调度整包写回。同一窗口串行执行两种写入。未命名画板按独立草稿编号保存，已命名工程按路径匹配本机恢复记录。Windows 同步和复核暂存文件后替换原件，保留读取旧版恢复文件与 ZIP 尾部日志的能力。空白覆盖保护以最近成功写入或打开的原件为准，恢复草稿不会重置该基准。[保存调度](../app/desktop-autosave.ts) · [本机存储](../src-tauri/src/desktop_storage.rs) · [原生保存](../src-tauri/src/desktop_project.rs)
 
 Windows 版可按画板设置密码。[工作台](../app/board-security.ts)负责密码输入和风险提示，[原生文件会话](../src-tauri/src/protected_project.rs)负责验证、整包加密、恢复和原子替换。[密钥与容器](../src-tauri/src/desktop_encryption.rs)独立于文档层。加密画板不走首帧预览、增量保存或自动脚本，锁定会关闭当前窗口。见[保护范围与验证方法](Encryption-Design.md)。
 
@@ -69,7 +69,7 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 | 离线 HTML | 构建将同一 bundle 和 CSS 内嵌。CLI 可向 HTML 加入工程。文件来源的存储可用性由浏览器决定，工程导入和导出用于跨来源迁移。 |
 | 绘图技能 | [打包脚本](../scripts/build-board-app.mjs)压缩实际网页构建，随包 Python 通过 `mgcanvas-embed` 提供工程。对话入口与离线编辑器共用工作台。 |
 | Obsidian | [插件](../obsidian-plugin/README.md)打包工作台并管理库内文件，主线提供[共享协议](../platform/obsidian/protocol.ts)。`npm run obsidian:verify` 检查构建、插件回归与宿主模拟。 |
-| Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。整板 HTML、脑图 PDF 和 PowerPoint 的导出代码在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。在新窗口打开工程时，并行读取文件并创建隐藏的 WebView2，准备好画板首帧后再显示窗口。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
+| Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。整板 HTML、脑图 PDF 和 PowerPoint 的导出代码在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。在新窗口打开工程时，并行读取文件并创建隐藏的 WebView2，准备好画板首帧后再显示窗口。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口根据启动偏好和文件关联恢复本机笔记或打开指定工程。 |
 
 [构建脚本](../scripts/build.mjs) · [预览服务器](../scripts/serve.mjs) · [Tauri 启动器](../src-tauri/src/main.rs) · [Tauri 配置](../src-tauri/tauri.conf.json)
 

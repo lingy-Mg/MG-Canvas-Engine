@@ -17,7 +17,7 @@ import uuid
 import winreg
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from project_test_utils import project_payload
+from project_test_utils import desktop_recovery_path, project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -475,7 +475,7 @@ def verify_external_sync(page, project):
     print("Verified external reload, deletion and recreation, modal deferral, invalid files and save conflicts.")
 
 
-def verify_deleted_close(page, project, pid):
+def verify_deleted_close(page, project, pid, env):
     def edit(label):
         result = page.evaluate("""async label => {
             const call = async (name, args) => (await mgCanvasTools.callTool(name, args)).structuredContent;
@@ -488,7 +488,7 @@ def verify_deleted_close(page, project, pid):
     deleted = page.locator("#desktop-project-deleted")
     failed = page.locator("#desktop-close-failed")
     canvas = page.locator("#canvas")
-    sidecar = project.with_suffix(".mgcanvas-recovery")
+    sidecar = desktop_recovery_path(env, project)
     edit("删除前已有修改")
     wait_for(sidecar.exists)
     project.unlink()
@@ -866,7 +866,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 assert running.wait(timeout=15) == 0
                 running, _, main = start(pw, third)
                 title(main, "工程丙")
-                verify_deleted_close(main, third, running.pid)
+                verify_deleted_close(main, third, running.pid, env)
                 assert running.wait(timeout=15) == 0
 
                 # Exercise the actual native binary transfers at the large-project size.
@@ -890,7 +890,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
 
                 running, _, main = start(pw, first)
                 title(main, "工程甲")
-                sidecar = first.with_suffix(".mgcanvas-recovery")
+                sidecar = desktop_recovery_path(env, first)
                 file_id = first.stat().st_ino
 
                 def edit_and_checkpoint(label):
@@ -909,7 +909,10 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                     if manual:
                         main.locator("#canvas").press("Control+s")
                     wait_for(lambda: not sidecar.exists())
-                    assert first.stat().st_ino == file_id, "Expected an in-place ZIP tail save"
+                    assert first.stat().st_ino != file_id, "Expected atomic replacement of the project"
+                    file_id = first.stat().st_ino
+                    assert not first.with_suffix(".mgcanvas-history").exists()
+                    assert not first.with_suffix(".mgcanvas-recovery").exists()
                     with ZipFile(first) as zipped:
                         actual = json.loads(zipped.read("board.json"))
                         assert actual["document"]["objects"]["flow-submit"]["label"] == saved
@@ -956,7 +959,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
                 with main.expect_event("close", timeout=5000):
                     main.locator("#desktop-project-deleted").get_by_role("button", name="关闭工程").click()
                 assert running.wait(timeout=15) == 0 and not first.exists()
-                print("Verified an in-place 45 MiB ZIP save, incremental autosave recovery and full save after asset removal.")
+                print("Verified an atomic 45 MiB ZIP save, incremental autosave recovery and full save after asset removal.")
                 return
             running, context, main = start(pw)
             title(main, "未命名")

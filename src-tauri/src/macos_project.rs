@@ -2,6 +2,7 @@
 //! A selected file stays pending until the editor has validated the whole project.
 use super::desktop_encryption::{self, Key, Password, Purpose, DISK_LIMIT};
 use super::desktop_recovery::{decode_recovery, digest, hex, Journal, Revision, RECOVERY_LIMIT};
+use super::desktop_storage::recovery_path;
 use super::desktop_settings::{OpenMode, PreferenceChange, ProjectSettings};
 use mg_canvas_desktop::project_wire::{ENCRYPTED_MAGIC, PROJECT_LIMIT};
 use objc2::MainThreadMarker;
@@ -161,6 +162,7 @@ fn write_checked(path: &Path, parts: &[&[u8]], expected: Option<Revision>, limit
         file.as_file().set_permissions(permissions).map_err(message)?;
     }
     file.as_file().sync_all().map_err(message)?;
+    mg_canvas_desktop::project_history::verify_written(file.as_file_mut(), parts).map_err(message)?;
     validate(file.path())?;
     if expected.is_some() {
         if version(path, limit)? != expected { return Err(CHANGED.into()); }
@@ -195,7 +197,7 @@ fn name(suggestion: &str) -> String {
 fn unused(dir: &Path, stem: &str) -> Result<PathBuf, String> {
     for index in 1..=10_000 {
         let path = dir.join(if index == 1 { format!("{stem}.mgcanvas") } else { format!("{stem} ({index}).mgcanvas") });
-        if !path.try_exists().map_err(message)? && !path.with_extension(RECOVERY).try_exists().map_err(message)? {
+        if !path.try_exists().map_err(message)? && !recovery_path(&path).try_exists().map_err(message)? {
             return Ok(path);
         }
     }
@@ -203,8 +205,7 @@ fn unused(dir: &Path, stem: &str) -> Result<PathBuf, String> {
 }
 
 fn draft_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
-    if !id.starts_with("draft-") || !(7..=100).contains(&id.len())
-        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+    if !super::desktop_storage::valid_draft_id(id) {
         return Err("恢复文件名无效。".into());
     }
     Ok(dir.join(id).with_extension(RECOVERY))
@@ -237,7 +238,7 @@ impl Project {
     }
     fn clear_recovery(&mut self) {
         if let Some(hash) = self.recovery.take() {
-            remove_owned(&self.path.with_extension(RECOVERY), hash);
+            remove_owned(&recovery_path(&self.path), hash);
         }
     }
     fn rename_saved(&mut self, stem: &str, automatic: bool) -> Result<(), String> {
@@ -269,7 +270,7 @@ impl Session {
         let bytes = read(&path, DISK_LIMIT)?.ok_or("找不到工程文件。")?;
         let mut project = Project::new(path, digest(&bytes));
         if bytes.starts_with(ENCRYPTED_MAGIC)
-            || is_project(&project.path) && encrypted_path(&project.path.with_extension(RECOVERY)).unwrap_or(false) {
+            || is_project(&project.path) && encrypted_path(&recovery_path(&project.path)).unwrap_or(false) {
             project.encrypted = true;
             let info = project.info();
             self.pending = Some(project);
@@ -278,7 +279,7 @@ impl Session {
         if bytes.len() > PROJECT_LIMIT { return Err("文件过大。".into()); }
         let mut info = project.info();
         if project.path.extension().is_some_and(|s| s.eq_ignore_ascii_case("mgcanvas")) {
-            if let Some(data) = read(&project.path.with_extension(RECOVERY), RECOVERY_LIMIT)? {
+            if let Some(data) = read(&recovery_path(&project.path), RECOVERY_LIMIT)? {
                 if let Some((base, record)) = decode_recovery(&data) {
                     let copy_only = base != Some(project.base);
                     if !copy_only { project.recovery = Some(digest(&data)); }
@@ -309,7 +310,11 @@ impl Session {
             Some(file)
         } else { None };
         self.draft = if let Some(path) = draft {
-            version(&path, RECOVERY_LIMIT)?.map(|v| (path, v))
+            let version = version(&path, RECOVERY_LIMIT)?;
+            if version.is_none() && path.file_stem().is_some_and(|name| name.to_string_lossy().starts_with("draft-note-")) {
+                return Err(CHANGED.into());
+            }
+            version.map(|v| (path, v))
         } else { None };
         self.current = current;
         self.pending = None;
@@ -319,7 +324,7 @@ impl Session {
         self.check(args.file_id.as_deref())?;
         if args.manifest { return Err("请保存完整工程。".into()); }
         let (path, prev, base) = if let Some(file) = &self.current {
-            (file.path.with_extension(RECOVERY), file.recovery, Some(file.base))
+            (recovery_path(&file.path), file.recovery, Some(file.base))
         } else {
             let path = draft_path(dir, args.draft_id.as_deref().ok_or(SWITCHED)?)?;
             fs::create_dir_all(dir).map_err(message)?;
@@ -411,7 +416,7 @@ impl Session {
             if disk != Some(file.base) && !(disk.is_none() && args.recreate_missing) { return Err(CHANGED.into()); }
             let bytes = if let Some(receipt) = args.checkpoint {
                 let hash = file.recovery.filter(|&h| hex(h) == receipt).ok_or(CHANGED)?;
-                let path = file.path.with_extension(RECOVERY);
+                let path = recovery_path(&file.path);
                 if file.encrypted {
                     let journal = verified(&path, RECOVERY_LIMIT, hash)?;
                     let (base, record) = desktop_encryption::recover(file.key()?, &journal).map_err(|e| e.message)?;
@@ -423,7 +428,7 @@ impl Session {
             } else { bytes };
             if let Some(bytes) = bytes {
                 let bytes = if file.encrypted {
-                    if version(&file.path.with_extension(RECOVERY), RECOVERY_LIMIT)? != file.recovery {
+                    if version(&recovery_path(&file.path), RECOVERY_LIMIT)? != file.recovery {
                         return Err(CHANGED.into());
                     }
                     file.key()?.seal(Purpose::Project, &[&bytes]).map_err(|e| e.message)?
@@ -446,6 +451,8 @@ impl Session {
         let data = bytes.ok_or("缺少工程数据。")?;
         let (path, expected) = if let Some(path) = chosen {
             let existing = read(&path, PROJECT_LIMIT)?;
+            if args.empty_board == Some(true) && existing.is_some() { return Err("请为空白画板选择新文件名。".into()); }
+            if recovery_path(&path).try_exists().map_err(message)? {return Err("已有恢复记录，请选择其他文件名。".into());}
             if existing.as_ref().is_some_and(|v| v.starts_with(ENCRYPTED_MAGIC)) {
                 return Err("无法覆盖加密画板。".into());
             }
@@ -487,6 +494,7 @@ struct WriteArgs {
     old_password: Option<Password>,
     #[serde(default)]
     manifest: bool,
+    empty_board: Option<bool>,
     #[serde(default)]
     recreate_missing: bool,
 }
@@ -849,7 +857,7 @@ pub async fn desktop_project_data(
     run(webview, move |s, _| {
         let p = s.pending.iter().chain(s.current.iter()).find(|p| p.id == file_id).ok_or(SWITCHED)?;
         let data = if recovery == Some(true) {
-            let bytes = read(&p.path.with_extension(RECOVERY), RECOVERY_LIMIT)?.ok_or(CHANGED)?;
+            let bytes = read(&recovery_path(&p.path), RECOVERY_LIMIT)?.ok_or(CHANGED)?;
             if revision != Some(hex(digest(&bytes))) { return Err(CHANGED.into()); }
             if p.encrypted {
                 desktop_encryption::recover(p.key()?, &bytes).map_err(|e| e.message)?.1.contents
@@ -976,9 +984,26 @@ pub async fn desktop_project_update(webview: Webview, file_id: String, request: 
 }
 
 #[tauri::command]
-pub async fn desktop_drafts(webview: Webview, draft_id: Option<String>, password: Option<Password>) -> Result<Response, String> {
+pub async fn desktop_drafts(webview: Webview, draft_id: Option<String>, password: Option<Password>,
+    action: Option<String>, modified: Option<u64>, deleted: Option<u64>) -> Result<Response, String> {
     let dir = drafts(&webview)?;
     run(webview, move |s, others| {
+        if let Some(action) = action {
+            use super::desktop_storage::{move_note, now, trashed};
+            let result = match action.as_str() {
+                "trash" => json!(trashed(&dir, now())?),
+                "move" => {
+                    let id = draft_id.ok_or(CHANGED)?;
+                    let path = draft_path(&dir, &id)?;
+                    available(others, &path)?;
+                    if s.draft.as_ref().is_some_and(|(p, _)| p == &path) {return Err(CHANGED.into());}
+                    move_note(&dir, &id, modified.ok_or(CHANGED)?, deleted, now())?;
+                    json!(true)
+                }
+                _ => return Err(CHANGED.into()),
+            };
+            return Ok(Response::new(result.to_string()));
+        }
         if let Some(id) = draft_id {
             available(others, &draft_path(&dir, &id)?)?;
             let data = read(&draft_path(&dir, &id)?, RECOVERY_LIMIT)?.ok_or(CHANGED)?;
@@ -1005,8 +1030,10 @@ pub async fn desktop_drafts(webview: Webview, draft_id: Option<String>, password
                 {
                     continue;
                 }
-                let Ok(time) = entry.metadata().and_then(|m| m.modified()) else { continue; };
-                list.push(json!({"id":id,"modified":time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()}));
+                let Ok(meta) = entry.metadata() else { continue; };
+                if !meta.is_file() { continue; }
+                let Ok(time) = meta.modified() else { continue; };
+                list.push(json!({"id":id, "size":meta.len(), "modified":time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()}));
             }
         }
         list.sort_by_key(|item| std::cmp::Reverse(item["modified"].as_u64()));
@@ -1077,19 +1104,25 @@ mod tests {
     fn encrypted_save_as_checkpoint_password_rotation_and_reopen() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
+        crate::desktop_storage::initialize(dir.join("profile"));
         let original = dir.join("明文 原件.mgcanvas");
         fs::write(&original, b"original").unwrap();
         let mut s = Session::default();
         open(&mut s, &original);
         let (path, id) = encrypted_copy(dir, &mut s);
         let before = fs::read(&path).unwrap();
-        let side = path.with_extension(RECOVERY);
+        let side = recovery_path(&path);
         let mut pending = Session::default();
         let picked = pending.select(path.clone()).unwrap();
         assert!(pending.bind(None, picked["fileId"].as_str(), None).is_err());
         assert_eq!(fs::read(&original).unwrap(), b"original");
         let checkpoint = s.checkpoint(dir, args(json!({"fileId":id})), Some(LAST.into())).unwrap();
         assert_sealed(&side);
+        assert!(!path.with_extension(RECOVERY).exists());
+        let mut recovering = Session::default();
+        recovering.select(path.clone()).unwrap();
+        let info = recovering.pending.as_mut().unwrap().unlock(&PASSWORD.to_owned().into()).unwrap();
+        assert_eq!(info["recovery"]["key"], checkpoint["checkpoint"]);
         let rotate = |s: &mut Session, old: &str| s.save(dir, args(json!({
             "fileId":id, "mode":"current", "password":NEXT_PASSWORD,"oldPassword":old
         })), Some(LAST.into()), None);
@@ -1123,7 +1156,7 @@ mod tests {
         let dir = temp.path();
         let mut writer = Session::default();
         let (path, id) = encrypted_copy(dir, &mut writer);
-        let side = path.with_extension(RECOVERY);
+        let side = recovery_path(&path);
         fs::write(&side, b"another session").unwrap();
         let checkpoint = |s: &mut Session| s.checkpoint(dir, args(json!({
             "fileId":id,"draftId":"draft-fallback","draft":{"value":"draft-secret"}
@@ -1173,7 +1206,7 @@ mod tests {
         let last = s.checkpoint(dir.path(), args(json!({"fileId":id})), Some(b"last".to_vec())).unwrap();
         save(&mut s, &last["checkpoint"]).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"last");
-        assert!(!path.with_extension(RECOVERY).exists());
+        assert!(!recovery_path(&path).exists());
     }
 
     #[test]
@@ -1193,7 +1226,7 @@ mod tests {
         fs::remove_file(&path).unwrap();
         assert!(save(&mut s).is_err());
         assert!(!path.exists());
-        let journal = fs::read(path.with_extension(RECOVERY)).unwrap();
+        let journal = fs::read(recovery_path(&path)).unwrap();
         assert_eq!(decode_recovery(&journal).unwrap().1.contents, b"local");
     }
 

@@ -17,7 +17,7 @@ import type desktopLinks from "./desktop-links.json";
 type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;shared?:Promise<ArrayBuffer|undefined>;prefix?:Map<number,Promise<Blob>>;recovery?:Promise<Blob>};
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
-export type DesktopDraft=Readonly<{id:string;modified:number}>;
+export type DesktopDraft=Readonly<{id:string;modified:number;size?:number;deleted?:number}>;
 export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;placementKey?:string;tailSave?:boolean;
   encrypted?:boolean;warning?:boolean;unlock?:(password:string)=>Promise<DesktopOpen>;
   startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;originalsChecked?:boolean}}>;
@@ -346,6 +346,9 @@ export async function readDesktopProjectData(fileId:string,revision?:string,tran
   return new Blob([await transport<ArrayBuffer>("desktop_project_data",{fileId,revision,recovery,...startupTail&&{startupTail}})]);
 }
 export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
+export const listTrashedNotes=()=>invoke<DesktopDraft[]>("desktop_drafts",{action:"trash"});
+export const moveDesktopNote=({id,modified,deleted}:DesktopDraft)=>invoke<boolean>("desktop_drafts",{action:"move",draftId:id,modified,deleted});
+export const migrateDesktopHistory=(fileId:string,cleanup=false)=>invoke<number>("desktop_drafts",{action:cleanup?"cleanup":"migrate",draftId:fileId});
 export async function readDesktopDraft(draftId:string,password?:string):Promise<DesktopRecovery>{
   const frame=await invoke<ArrayBuffer>("desktop_drafts",{draftId,password});
   if(frame.byteLength<4)throw new Error("无法读取恢复文件。");

@@ -113,20 +113,36 @@ function RecentProjects(){
   </section>;
 }
 
+function NoteList({recent=false}:{recent?:boolean}){
+  const ui=useWorkspace(),all=useView(ui.desktopDrafts),message=useView(ui.desktopNoteMessage);
+  const notes=all?.filter(item=>!item.deleted),trash=all?.filter(item=>item.deleted);
+  if(recent&&!notes?.length)return null;
+  return <section className="desktop-file-section desktop-notes">
+    <h2>{tr("临时笔记")}</h2>
+    {notes?.length?<ul className="desktop-recent-list">
+      {notes.map(draft=><li key={draft.id} className="desktop-note-row">
+        <button type="button" className="desktop-recent-row" onClick={event=>{
+          event.currentTarget.closest("dialog")?.close();draft.restore();
+        }}>
+          <span className="desktop-action-glyph">{draft.thumbnail?<img alt="" src={"data:image/png;base64,"+draft.thumbnail}/>:<HeaderGlyph name="history"/>}</span>
+          <span><strong dir="auto">{draft.title||tr("恢复未命名画板")}</strong><small>{new Date(draft.modified).toLocaleString()}</small></span>
+          <HeaderGlyph name="chevron"/>
+        </button>
+        <button type="button" className="button" onClick={draft.move}>{tr("移入回收站")}</button>
+      </li>)}
+    </ul>:<p className="desktop-file-empty">{all?tr("没有可恢复的未命名画板。"):tr("正在读取恢复文件…")}</p>}
+    <small role="status">{message}</small>
+    {!recent&&!!trash?.length&&<><h2>{tr("回收站 · 保留 30 天")}</h2>
+      <ul className="desktop-recent-list">{trash.map(note=><li key={note.id+note.deleted} className="desktop-note-row">
+        <span>{tr("临时笔记")} · {new Date(note.modified).toLocaleString()}</span>
+        <button type="button" className="button" onClick={note.move}>{tr("还原")}</button>
+      </li>)}</ul></>}
+  </section>;
+}
+
 function RecoverProjects(){
-  const ui=useWorkspace(),drafts=useView(ui.desktopDrafts);
   return <>
-    <section className="desktop-file-section" aria-labelledby="desktop-drafts-title">
-      <h2 id="desktop-drafts-title">{tr("未命名画板")}</h2>
-      {drafts?.length?<ul className="desktop-recent-list">
-        {drafts.map(draft=><li key={draft.id}><button type="button" className="desktop-recent-row" onClick={event=>{
-          event.currentTarget.closest("dialog")?.close();
-          draft.restore();
-        }}><span className="desktop-action-glyph"><HeaderGlyph name="history"/></span>
-          <span><strong>{tr("恢复未命名画板")}</strong><small>{new Date(draft.modified).toLocaleString()}</small></span>
-        </button></li>)}
-      </ul>:<p className="desktop-file-empty">{drafts?tr("没有可恢复的未命名画板。"):tr("正在读取恢复文件…")}</p>}
-    </section>
+    <NoteList/>
     <div className="desktop-file-cards">
       <DesktopAction command="desktop-legacy-open" label={tr("打开旧版现场")} glyph="history" description={tr("读取此设备上的旧版保存记录")}/>
     </div>
@@ -214,7 +230,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
               {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
             </div>}
           </header>
-          {(page==="start"||page==="recover")&&(!ui.projectFiles?<BrowserCopies history={page==="recover"}/>:page==="start"?<RecentProjects/>:<RecoverProjects/>)}
+          {(page==="start"||page==="recover")&&(!ui.projectFiles?<BrowserCopies history={page==="recover"}/>:page==="start"?<><NoteList recent/><RecentProjects/></>:<RecoverProjects/>)}
           {page==="export"&&<ExportProjects/>}
           {page==="ai"&&<DesktopAiGuide/>}
         </div>

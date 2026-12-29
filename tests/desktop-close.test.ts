@@ -44,3 +44,16 @@ test("a stalled write can be left running or explicitly abandoned, and Escape ne
     assert.equal(await prepareDesktopClose(async()=>"ready",async()=>"force"),"ready");
   }
 });
+
+test("a confirmation dialog delays the slow-save prompt without disabling it",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const slow=t.mock.fn(async()=>"cancel");
+  let choosing=true;
+  const closing=prepareDesktopClose(()=>new Promise<"ready">(()=>{}),slow,()=>choosing);
+  t.mock.timers.tick(DESKTOP_CLOSE_WAIT_MS);
+  assert.equal(slow.mock.callCount(),0);
+  choosing=false;
+  t.mock.timers.tick(DESKTOP_CLOSE_WAIT_MS);
+  assert.equal(await closing,"cancel");
+  assert.equal(slow.mock.callCount(),1);
+});

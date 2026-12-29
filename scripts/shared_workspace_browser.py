@@ -599,10 +599,11 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(action(host, 3, "主持")).to_be_visible()
     expect(third.locator(".share-notice")).to_have_count(0)
     third.locator("#canvas").press("Escape")
-    third.set_viewport_size({"width": 400, "height": 420})
+    # The Pro theme button is available at 840 px and wider.
     theme = third.locator("#desktop-theme-toggle")
     if third.locator("html").get_attribute("data-workspace-theme") != "dark":
         theme.click()
+    third.set_viewport_size({"width": 400, "height": 420})
     third.locator("#share-roster-toggle").click()
     expect(person(third, 1)).to_contain_text("10.0.0.2")
     expect(third.locator("html")).to_have_attribute("data-workspace-theme", "dark")
@@ -613,8 +614,8 @@ def verify_shared_workbench(context, url, invoke, encoded):
     }""")
     third.screenshot(path="dist/qa/sharing/roster-small-dark.png")
     third.keyboard.press("Escape")
-    theme.click()
     third.set_viewport_size({"width": 880, "height": 620})
+    theme.click()
     action(host, 1, "跟随").click()
     expect(host.locator(".share-notice")).to_contain_text("林同学 #1")
     wheel(guest, True)

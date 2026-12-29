@@ -18,3 +18,14 @@ def project_payload(source):
         assets = {asset_id: base64.b64encode(archive.read(f"assets/{quote(asset_id, safe='')}.bin")).decode()
                   for asset_id in package["document"]["assets"]}
         return {**package, "format": "mg-canvas.project", "assets": assets}
+
+
+def desktop_recovery_path(env, project):
+    """Mirror the Windows host's canonical, case-preserving project key."""
+    import hashlib
+    from pathlib import Path
+    instance = hashlib.sha256(env["MGCANVAS_INSTANCE"].encode()).hexdigest()
+    name = str(project.resolve())
+    name = name[0].upper() + name[1:]
+    key = hashlib.sha256(name.encode("utf-16-le")).hexdigest()
+    return Path(env["TEMP"]) / "mgcanvas-instances" / instance / "recovery" / "projects" / (key + ".mgcanvas-recovery")

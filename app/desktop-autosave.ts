@@ -7,8 +7,23 @@ const CHECKPOINT_DELAY=300;
 const RETRY_DELAY=5000;
 export const DESKTOP_IDLE_SAVE_MS=5000;
 export const DESKTOP_CLOSE_SETTING="mg-canvas:untitled-close";
-export type UntitledClose="desktop"|"choose";
-export const untitledClose=(value:unknown):UntitledClose=>value==="choose"?"choose":"desktop";
+export const DESKTOP_INTERVAL_SETTING="mg-canvas:desktop-save-interval";
+export const DESKTOP_MAX_SAVE_MS=60_000;
+export type UntitledClose="local"|"desktop"|"choose";
+export const untitledClose=(value:unknown):UntitledClose=>value==="choose"||value==="desktop"?value:"local";
+export const saveInterval=(value:unknown)=>["0","5","10","30"].includes(String(value))?Number(value)*1000:DESKTOP_IDLE_SAVE_MS;
+export const needsClearConfirmation=(previous:number,current:number)=>previous>0&&current===0;
+
+export function noteName(doc:BoardDocument,uncommitted?:string){
+  const line=(value?:string)=>Array.from(value?.trim().split(/\r?\n/,1)[0]??"").slice(0,48).join("");
+  for(const id of doc.order){
+    const item=doc.objects[id];
+    const title=line(item.kind==="mindmap"?item.topics[item.rootId].text:
+      item.kind==="text"?item.text:"label" in item?item.label:undefined);
+    if(title)return title;
+  }
+  return line(uncommitted);
+}
 
 export function desktopFileStem(input:string){
   const name=input.trim().replace(/\.mgcanvas$/i,"").trim();
@@ -37,6 +52,17 @@ export class DesktopAutosave {
   private revision=0;
   private durable=0;
   private idleAt=0;
+  private firstAt?:number;
+  private interval=DESKTOP_IDLE_SAVE_MS;
+  setInterval(ms:number){
+    if(ms===this.interval)return;
+    this.interval=ms;
+    if(!this.publish)return;
+    this.stopTimer();
+    if(!ms)this.idleAt=0;
+    else if(this.firstAt!==undefined)this.idleAt=Math.min(Date.now()+ms,this.firstAt+DESKTOP_MAX_SAVE_MS);
+    this.schedule();
+  }
   private timer?:ReturnType<typeof setTimeout>;
   private running?:Promise<boolean>;
   private epoch=0;
@@ -55,7 +81,11 @@ export class DesktopAutosave {
   changed(){
     if(!this.pending)this.stopTimer();
     this.revision++;
-    if(this.publish)this.idleAt=Date.now()+DESKTOP_IDLE_SAVE_MS;
+    if(this.publish){
+      const now=Date.now();
+      this.firstAt??=now;
+      if(this.interval)this.idleAt=Math.min(now+this.interval,this.firstAt+DESKTOP_MAX_SAVE_MS);
+    }
     this.schedule();
   }
   schedule(){
@@ -79,7 +109,7 @@ export class DesktopAutosave {
     return this.track(Promise.resolve().then(this.write).then(fallback=>{
       if(epoch===this.epoch){
         this.durable=revision;this.error=undefined;this.fallback=fallback??undefined;
-        if(fallback&&revision===this.revision)this.idleAt=0;
+        if(fallback&&revision===this.revision){this.idleAt=0;this.firstAt=undefined;}
       }
       return true;
     },error=>{
@@ -88,12 +118,12 @@ export class DesktopAutosave {
     }));
   }
   private publishWhenIdle(){
-    this.idleAt=0;
+    this.idleAt=0;this.firstAt=undefined;
     const epoch=this.epoch,revision=this.revision;
     const task=this.publish?.();
     if(!task)return;
     if(task==="busy"){
-      this.idleAt=Date.now()+RETRY_DELAY;this.schedule();return;
+      if(this.interval)this.idleAt=Date.now()+RETRY_DELAY;this.schedule();return;
     }
     this.track(task.then(()=>{
       if(epoch===this.epoch)this.fallback=undefined;
@@ -101,7 +131,7 @@ export class DesktopAutosave {
     },error=>{
       if(epoch===this.epoch&&revision===this.revision){
         this.fallback=tr("写回工程失败 · ")+(error instanceof Error?error.message:String(error));
-        this.idleAt=Date.now()+RETRY_DELAY;
+        if(this.interval)this.idleAt=Date.now()+RETRY_DELAY;
       }
       // A flush only requires the recovery checkpoint, which is already durable.
       return true;
@@ -116,7 +146,7 @@ export class DesktopAutosave {
     return !this.stopped;
   }
   reset(){
-    this.stopTimer();this.idleAt=0;this.epoch++;this.durable=++this.revision;this.error=undefined;this.fallback=undefined;
+    this.stopTimer();this.firstAt=undefined;this.idleAt=0;this.epoch++;this.durable=++this.revision;this.error=undefined;this.fallback=undefined;
   }
   dispose(){this.stopped=true;this.reset();}
 }

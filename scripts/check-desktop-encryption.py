@@ -12,7 +12,7 @@ import tempfile
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
-from project_test_utils import project_payload
+from project_test_utils import desktop_recovery_path, project_payload
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
 ROOT, wait_for, file_command = (helpers[key] for key in ("ROOT", "wait_for", "file_command"))
@@ -93,8 +93,8 @@ def verify(folder, gui, interop):
     shutil.copyfile(ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas", source)
     before = source.read_bytes()
     project = folder / "protected.mgcanvas"
-    sidecar = project.with_suffix(".mgcanvas-recovery")
     env = os.environ | {"MGCANVAS_INSTANCE": "encryption-" + str(uuid.uuid4()), "TEMP": str(folder), "TMP": str(folder)}
+    sidecar = desktop_recovery_path(env, project)
     errors = []
 
     def password(page, *values):

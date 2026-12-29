@@ -14,7 +14,7 @@ import tempfile
 import time
 import uuid
 
-from project_test_utils import project_payload
+from project_test_utils import desktop_recovery_path, project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -155,12 +155,12 @@ def read_legacy_checkpoint(data):
 def verify(cli, gui, directory, shots):
     project = directory / "强制结束 恢复检查.mgcanvas"
     shutil.copyfile(ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas", project)
-    sidecar = project.with_suffix(".mgcanvas-recovery")
     original = project.read_bytes()
     temporary = directory / "temp"
     temporary.mkdir()
     env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-recovery-test-{uuid.uuid4()}",
                         "TEMP": str(temporary), "TMP": str(temporary)}
+    sidecar = desktop_recovery_path(env, project)
     processes = []
 
     def command(*args, data=None):

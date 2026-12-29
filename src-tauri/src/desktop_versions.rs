@@ -233,6 +233,98 @@ pub fn list(directory: &Path, board: Option<&str>) -> Result<Vec<Entry>, Failure
 }
 
 impl ProjectFile {
+    // Import exact on-disk snapshots under their original timestamps. Cleanup is
+    // separate, explicit and never removes a pinned or unverified file.
+    pub fn migrate_history(&self, directory: &Path, cleanup: bool) -> Result<usize, Failure> {
+        let _project = lock_project(&self.path)?;
+        self.verify()?;
+        let source = self.path.with_extension(HISTORY_EXT);
+        if !source.try_exists().map_err(Failure::io)? {
+            return Ok(0);
+        }
+        check_root(&source)?;
+        fs::create_dir_all(directory).map_err(Failure::io)?;
+        check_root(directory)?;
+        let destination = anchor(directory, &board_id(&self.path));
+        let _lock = lock_project(&destination)?;
+        let target = destination.with_extension(HISTORY_EXT);
+        fs::create_dir_all(&target).map_err(Failure::io)?;
+        check_root(&target)?;
+        let mut imported = 0;
+        for item in fs::read_dir(&source).map_err(Failure::io)? {
+            let path = item.map_err(Failure::io)?.path();
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some((_, hash)) = History::version_name(name) else {
+                continue;
+            };
+            let out = target.join(name);
+            if cleanup {
+                if source
+                    .join(format!("keep-v1-{hash}.ref"))
+                    .try_exists()
+                    .unwrap_or(true)
+                    || path
+                        .with_extension(RECOVERY_EXT)
+                        .try_exists()
+                        .unwrap_or(true)
+                    || path
+                        .with_extension("mgcanvas-tail")
+                        .try_exists()
+                        .unwrap_or(true)
+                    || recovery_path(&path).try_exists().unwrap_or(true)
+                {
+                    continue;
+                }
+                let Ok(mut local) = open_version(&out) else {
+                    continue;
+                };
+                let version = hash_snapshot(&mut local, DISK_LIMIT)?;
+                if hex(version.hash) != hash {
+                    continue;
+                }
+                let mut original = managed_file(&path, false)?;
+                if hex(hash_snapshot(&mut original, DISK_LIMIT)?.hash) != hash {
+                    continue;
+                }
+                delete_open_file(&original).map_err(Failure::io)?;
+                imported += 1;
+                continue;
+            }
+            if out.try_exists().map_err(Failure::io)? {
+                continue;
+            }
+            let mut file = open_version(&path)?;
+            let (bytes, rev) = read_snapshot(&mut file, DISK_LIMIT)?;
+            if hex(rev.hash) != hash
+                || (!bytes.starts_with(ENCRYPTED_MAGIC)
+                    && (self.encrypted() || !valid_project_bytes(&bytes)))
+            {
+                continue;
+            }
+            stage_output(&out, &bytes)?
+                .publish_new_durably()
+                .map_err(Failure::io)?;
+            imported += 1;
+        }
+        if cleanup && imported > 0 {
+            // An empty folder may be removed. Never recurse or touch user files.
+            let _ = fs::remove_dir(&source);
+        }
+        if !cleanup && imported > 0 && !self.encrypted() {
+            let label = target.join(NAME);
+            if !label.try_exists().map_err(Failure::io)? {
+                if let Some(name) = self.path.file_name().and_then(|s| s.to_str()) {
+                    stage_output(&label, name.as_bytes())?
+                        .publish_new_durably()
+                        .map_err(Failure::io)?;
+                }
+            }
+        }
+        Ok(imported)
+    }
+
     // Only the successfully published bytes can enter the version store.
     // A concurrent external change causes a warning, never a stale backup.
     pub fn archive_version(&self, directory: &Path) -> Result<(), Failure> {
@@ -302,7 +394,7 @@ pub fn open_with_fallback(
         Ok((_, Some(bytes), _)) if !bytes.iter().all(u8::is_ascii_whitespace) => return result,
         _ => {
             encrypted_path(&path).unwrap_or(false)
-                || encrypted_path(&path.with_extension(RECOVERY_EXT)).unwrap_or(false)
+                || encrypted_path(&recovery_path(&path)).unwrap_or(false)
         }
     };
     if let Ok(entries) = list(&directory, Some(&board_id(&path))) {

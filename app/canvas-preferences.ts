@@ -10,6 +10,8 @@ export type GroupIsolationPreferences=Readonly<{doubleClick:GroupDoubleClickMode
 
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
+  "desktop-clear-protect":{key:"mg-canvas:clear-protection",initial:true,on:"on",off:"off"},
+  "desktop-zip-history":{key:"mg-canvas:zip-history",initial:true,on:"on",off:"off"},
   "programmable-controls":{key:"mg-canvas:programmable-controls",initial:true,on:"on",off:"off"},
   "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
   "object-avoidance":{key:"mg-canvas:workspace-object-avoidance",initial:false,on:"on",off:"off"},

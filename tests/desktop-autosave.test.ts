@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {DESKTOP_IDLE_SAVE_MS,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
+import {DESKTOP_IDLE_SAVE_MS,saveInterval,needsClearConfirmation,noteName,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {shapePreset} from "../features/flow.ts";
 
@@ -48,7 +48,7 @@ test("a failed checkpoint remains pending and a durable fallback can be reported
   saves.changed();assert(!await saves.flush());assert(saves.pending);assert.equal(saves.error,"disk busy");
   fail=false;assert(await saves.flush());assert(!saves.pending);assert.equal(saves.error,undefined);
   assert.equal(saves.fallback,"saved as a separate draft");saves.reset();assert.equal(saves.fallback,undefined);
-  assert.equal(untitledClose(undefined),"desktop");assert.equal(untitledClose("choose"),"choose");
+  assert.equal(untitledClose(undefined),"local");assert.equal(untitledClose("choose"),"choose");
   saves.dispose();
 });
 
@@ -122,4 +122,44 @@ test("fallback drafts, manual save, switching and disposal leave no idle write b
   saves.changed();assert(await saves.flush());saves.reset();t.mock.timers.tick(60000);
   saves.changed();assert(await saves.flush());saves.dispose();t.mock.timers.tick(60000);
   assert.equal(writes,0);
+});
+
+test("local notes are the default and first-line titles never become filesystem paths",()=>{
+  assert.equal(untitledClose("local"),"local");
+  assert.equal(untitledClose("desktop"),"desktop");
+  assert.equal(untitledClose("unknown"),"local");
+  const node={...shapePreset("process",{x:0,y:0},"a"),label:"  草稿 / A\n下一行"};
+  const doc:BoardDocument={schemaVersion:1,id:"b",theme:"paper",assets:{},order:["a"],objects:{a:node}};
+  assert.equal(noteName(doc),"草稿 / A");
+  assert.equal(desktopFileStem(noteName(doc)),undefined);
+  assert.equal(noteName({...doc,order:[]},"正在输入\n后文"),"正在输入");
+  assert.equal(needsClearConfirmation(9,0),true);
+  assert.equal(needsClearConfirmation(0,0),false);
+  assert.equal(needsClearConfirmation(9,1),false);
+});
+
+test("continuous editing cannot postpone the next write beyond a minute",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  let writes=0;
+  const saves=new DesktopAutosave(async()=>null,()=>false,()=>{},async()=>{writes++});
+  for(let n=0;n<60;n++){
+    saves.changed();t.mock.timers.tick(300);await saves.waitForWrite();
+    assert.equal(writes,0);t.mock.timers.tick(700);
+  }
+  await saves.waitForWrite();assert.equal(writes,1);
+  saves.dispose();
+});
+
+test("manual file mode keeps recovery active, enabling file saves publishes the pending revision",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  let writes=0,checks=0;
+  const saves=new DesktopAutosave(async()=>{checks++;return null;},()=>false,()=>{},async()=>{writes++});
+  assert.equal(saveInterval(null),5000);
+  saves.setInterval(saveInterval("0"));saves.changed();t.mock.timers.tick(300);await saves.waitForWrite();
+  t.mock.timers.tick(120000);assert.equal(checks,1);assert.equal(writes,0);
+  saves.setInterval(saveInterval("10"));t.mock.timers.tick(1);await saves.waitForWrite();assert.equal(writes,1);
+  saves.changed();t.mock.timers.tick(300);await saves.waitForWrite();
+  t.mock.timers.tick(9699);assert.equal(writes,1);
+  t.mock.timers.tick(1);await saves.waitForWrite();assert.equal(writes,2);
+  saves.dispose();
 });

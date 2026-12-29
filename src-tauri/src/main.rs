@@ -31,6 +31,8 @@ mod desktop_queue;
 mod desktop_recovery;
 #[cfg(any(windows, target_os = "macos"))]
 mod desktop_settings;
+#[cfg(any(windows, target_os = "macos"))]
+mod desktop_storage;
 #[cfg(target_os = "macos")]
 #[path = "workbench/placement.rs"]
 mod placement;
@@ -940,6 +942,9 @@ mod workbench {
                 }
             };
             workbenches.check_save(&window, &location)?;
+            if choose && empty_board == Some(true) && location.path.try_exists().map_err(Failure::io)? {
+                return Err(Failure::new("CONFLICT", "请为空白画板选择新文件名。"));
+            }
             if password.is_some() && !changing && location.path.try_exists().map_err(Failure::io)? {
                 return Err(Failure::new(
                     "CONFLICT",
@@ -1168,10 +1173,59 @@ mod workbench {
         webview: Webview,
         draft_id: Option<String>,
         password: Option<Password>,
+        action: Option<String>,
+        modified: Option<u64>,
+        deleted: Option<u64>,
     ) -> Result<InvokeResponseBody, String> {
-        authorize(&webview)?;
+        let state = authorize(&webview)?;
         let workbenches = webview.state::<Workbenches>();
         let directory = drafts_directory(&webview)?;
+        if let Some(action) = action {
+            let owner = webview.clone();
+            let file = if action == "migrate" || action == "cleanup" {
+                state.files.lock().await.current.clone()
+            } else {
+                None
+            };
+            return tokio::task::spawn_blocking(move || {
+                use super::desktop_storage::{move_note, now, trashed};
+                let windows = owner.state::<Workbenches>();
+                let _guard = windows.disk_writes.lock().unwrap();
+                let value = match action.as_str() {
+                    "trash" => json!(trashed(&directory, now())?),
+                    "move" => {
+                        let id = draft_id.ok_or("缺少笔记编号")?;
+                        if windows.claimed_drafts().contains(&id) {
+                            return Err("请先关闭这份笔记。".to_owned());
+                        }
+                        move_note(
+                            &directory,
+                            &id,
+                            modified.ok_or("缺少笔记时间")?,
+                            deleted,
+                            now(),
+                        )?;
+                        json!(true)
+                    }
+                    "migrate" | "cleanup" => {
+                        let file = file.ok_or("请先打开原工程。")?;
+                        if draft_id.as_deref() != Some(&file.id) {
+                            return Err("工程已切换。".into());
+                        }
+                        json!(file
+                            .migrate_history(
+                                &versions_directory(owner.app_handle())?,
+                                action == "cleanup"
+                            )
+                            .map_err(|e| e.message)?)
+                    }
+                    _ => return Err("无效的笔记操作。".into()),
+                };
+                Ok(InvokeResponseBody::Json(value.to_string()))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        }
         let claimed = workbenches.claimed_drafts();
         tokio::task::spawn_blocking(move || {
             if let Some(id) = draft_id {
@@ -1363,6 +1417,13 @@ mod workbench {
             )
         } else {
             if let Some(id) = draft_id.as_deref() {
+                let _guard = workbenches.disk_writes.lock().unwrap();
+                if id.starts_with("draft-note-") {
+                    let path = draft_path(&drafts_directory(&webview)?, id).map_err(|e| e.message)?;
+                    if !path.is_file() {
+                        return Err("笔记已移动，请刷新后重试。".into());
+                    }
+                }
                 workbenches.claim_draft(&state, id)?;
             }
             workbenches
@@ -2120,6 +2181,9 @@ mod workbench {
         request: Request,
         background: bool,
     ) -> Option<(PathBuf, bool)> {
+        if let Some(dir) = instance_storage(app.path().app_local_data_dir().ok()) {
+            super::desktop_storage::initialize(dir);
+        }
         let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
         let workbenches = app.state::<Workbenches>();
         workbenches.init_settings(settings);
@@ -2449,8 +2513,14 @@ fn main() {
         .manage(std::sync::Mutex::new(workbench_menu::MenuPreferences::default()))
         .setup(move |app| {
             use tauri::Manager;
-            let file = app.path().app_local_data_dir().ok().map(|dir| dir.join("project-settings.json"));
-            let settings = desktop_settings::ProjectSettings::for_app(file, app.path().home_dir().ok());
+            desktop_storage::initialize(app.path().app_local_data_dir()?);
+            let file = app
+                .path()
+                .app_local_data_dir()
+                .ok()
+                .map(|dir| dir.join("project-settings.json"));
+            let settings =
+                desktop_settings::ProjectSettings::for_app(file, app.path().home_dir().ok());
             if background && !settings.preferences().prewarm {
                 app.handle().exit(0);
                 return Ok(());
