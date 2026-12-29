@@ -83,6 +83,8 @@ pub enum PreferenceChange {
 struct StoredSettings {
     #[serde(flatten)]
     preferences: ProjectPreferences,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_directory: Option<PathBuf>,
     last_project: Option<PathBuf>,
     recent_projects: Vec<PathBuf>,
 }
@@ -189,6 +191,59 @@ impl ProjectSettings {
             return Ok(false);
         }
         self.login()?.registered()
+    }
+
+    fn default_recovery(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.join("recovery"))
+    }
+
+    pub fn recovery_directory(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .unwrap()
+            .stored
+            .recovery_directory
+            .clone()
+            .filter(|dir| dir.is_absolute() && dir.ends_with(crate::desktop_storage::CUSTOM_FOLDER))
+            .or_else(|| self.default_recovery())
+    }
+
+    pub fn custom_recovery(&self) -> bool {
+        self.recovery_directory() != self.default_recovery()
+    }
+
+    // Only called with a native picker result, under the host's disk lock.
+    pub fn set_recovery_directory(&self, parent: Option<PathBuf>) -> Result<bool, String> {
+        use crate::desktop_storage::{relocate, CUSTOM_FOLDER};
+        let _write = self.writes.lock().unwrap();
+        let old = self.recovery_directory().ok_or("找不到应用数据目录。")?;
+        let selected = match parent {
+            Some(path) => {
+                if !path.is_absolute() || !path.is_dir() || path.to_str().is_none() {
+                    return Err("请选择可用的本机文件夹。".into());
+                }
+                Some(if path.ends_with(CUSTOM_FOLDER) {
+                    path
+                } else {
+                    path.join(CUSTOM_FOLDER)
+                })
+            }
+            None => None,
+        };
+        let next = selected
+            .clone()
+            .or_else(|| self.default_recovery())
+            .ok_or("找不到应用数据目录。")?;
+        if next == old {
+            return Ok(false);
+        }
+        let mut candidate = self.state.lock().unwrap().stored.clone();
+        candidate.recovery_directory = selected.clone();
+        relocate(&old, &next, || self.write(&candidate))?;
+        let mut state = self.state.lock().unwrap();
+        state.stored.recovery_directory = selected;
+        state.durable = candidate;
+        Ok(true)
     }
 
     pub fn startup_project(&self) -> Option<PathBuf> {

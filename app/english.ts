@@ -1,5 +1,12 @@
 // English UI copy. Chinese source labels are the type-checked message IDs.
 export const english={
+  "自动保存位置":"Autosave location",
+  "应用数据目录（默认）":"App data folder (default)",
+  "选择文件夹…":"Choose folder…",
+  "更改时会迁移临时笔记、回收站和工程恢复记录。自定义位置使用 MG-Canvas-Recovery 子文件夹，原工程仍在原处保存。":"Temporary notes, trash and project recovery files move with this setting. Custom locations use an MG-Canvas-Recovery subfolder. Projects keep their original paths.",
+  "正在检查自动保存位置…":"Checking autosave location…",
+  "自动保存位置已更新":"Autosave location updated",
+  "无法更改自动保存位置 · ":"Could not change autosave location · ",
   "清理已导入的备份":"Clean up imported backups",
   "已清理的重复备份数量 · ":"Duplicate backups removed · ",
   "仅删除工程旁已有相同本机副本的旧备份。保留受保护版本、恢复记录和其他文件。本机历史会随保存轮换。":"Only legacy backups with identical local copies will be removed. Protected versions, recovery records and other files will stay. Local versions rotate on save.",

@@ -276,6 +276,13 @@ mod tests {
                 .draft,
             Some(draft.clone())
         );
+        let old_root = crate::desktop_storage::drafts_root().unwrap();
+        let old_record = recovery_path(&path);
+        let encrypted_bytes = fs::read(&old_record).unwrap();
+        let next = dir.path().join("moved");
+        crate::desktop_storage::relocate(&old_root, &next, || Ok(())).unwrap();
+        assert!(!old_record.exists());
+        assert_eq!(fs::read(recovery_path(&path)).unwrap(), encrypted_bytes);
         let mut reopened = pending(&path);
         let (main, side, warning) = reopened.unlock(&password()).unwrap();
         assert!(!warning);

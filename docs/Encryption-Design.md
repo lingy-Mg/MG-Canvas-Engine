@@ -57,7 +57,7 @@
 
 ## 保存、恢复与冲突
 
-桌面版[自动保存调度](../app/desktop-autosave.ts)从首个变更起约 300 毫秒安排一次恢复写入，默认停笔 5 秒后写回工程，连续编辑时约每分钟尝试一次。[Windows](../src-tauri/src/main.rs) 和 [macOS](../src-tauri/src/macos_project.rs) 在应用数据目录的 recovery/projects 下保存加密恢复记录，失败时会尝试写入独立的应用草稿。**两条路径都必须先加密，任何失败都不能触发明文保存。**
+桌面版[自动保存调度](../app/desktop-autosave.ts)从首个变更起约 300 毫秒安排一次恢复写入，默认停笔 5 秒后写回工程，连续编辑时约每分钟尝试一次。[Windows](../src-tauri/src/main.rs) 和 [macOS](../src-tauri/src/macos_project.rs) 在自动保存位置的 projects 子目录中保存加密恢复记录，默认使用应用数据目录下的 recovery。更改位置时直接迁移密文。写入失败时会尝试写入独立的应用草稿。**两条路径都必须先加密，任何失败都不能触发明文保存。**
 
 | 环节 | 接入与约束 |
 | --- | --- |

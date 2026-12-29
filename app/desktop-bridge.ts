@@ -31,6 +31,7 @@ type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsA
 type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"deleted"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
+  recoveryDirectory?:string;customRecovery?:boolean;
   trayActive:boolean;startAtLogin:boolean|null;loginApproval?:boolean;loginMoved?:boolean;loginError?:string|null;
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean;versionHistory:boolean}>;
 export type DesktopPreferenceChange=
@@ -243,8 +244,8 @@ export const printMacDocument=(widthMm:number,heightMm:number)=>
   invoke<void>("desktop_export_document",{widthMm,heightMm});
 export const syncMacMenu=(english:boolean,custom:string[])=>
   invoke<void>("desktop_project_settings",{menu:{english,custom}});
-export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
-  invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
+export const desktopProjectPreferences=(change?:DesktopPreferenceChange,recoveryLocation?:"choose"|"default")=>
+  invoke<DesktopProjectPreferences>("desktop_project_settings",{change,recoveryLocation});
 export const openDesktopFile=(copy=false,recent?:string)=>invoke<CanvasToolPayload>("desktop_open_project",{copy,recent});
 export async function openMacProject(options:{copy?:boolean;recent?:string;pending?:boolean;markdownOnly?:boolean}={}){
   type Entry={fileId:string;fileName:string;encrypted?:boolean;hasData?:boolean;warning?:boolean;openError?:string;restoreLast?:boolean;recovery?:{key:string;draft?:unknown;copyOnly:boolean}};

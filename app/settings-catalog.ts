@@ -112,7 +112,7 @@ const catalog=localized(()=>([
   ]},
   {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
     {title:tr("自动保存"),items:[
-      {id:"saveMode",label:tr("未命名画板保存位置"),terms:"临时笔记 保存在应用内 自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点 间隔 自动写回"},
+      {id:"saveMode",label:tr("未命名画板保存位置"),terms:"临时笔记 保存在应用内 自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点 间隔 自动写回 自动保存位置 目录 选择文件夹 自定义 恢复默认 迁移"},
     ]},
     {title:tr("恢复未命名画板"),items:[
       {id:"drafts",label:tr("恢复草稿"),terms:"恢复文件 异常退出 找回 回收站 历史版本 备份 临时笔记"},

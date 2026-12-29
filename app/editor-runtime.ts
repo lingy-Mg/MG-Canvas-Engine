@@ -10135,13 +10135,28 @@ function desktopLoginHint(p:DesktopProjectPreferences){
     tr("登录 Mac 时只在后台准备空画板，不打开工程或显示窗口。");
 }
 let projectSettingsTask=Promise.resolve();
-function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:ReturnType<typeof desktopProjectPreferences>){
+let customRecovery=false,recoveryDirectory:string|undefined;
+function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:ReturnType<typeof desktopProjectPreferences>,
+    location?:"choose"|"default"){
   const target=change?.key==="thumbnails"?desktopFileId:undefined;
   projectSettingsTask=projectSettingsTask.then(async()=>{
     if(lifetime.signal.aborted)return;
     try{
-      const preferences=await (initial??desktopProjectPreferences(change));
+      if(location){
+        ui.patch("desktop-recovery-choose",{disabled:true});
+        ui.patch("desktop-recovery-default",{disabled:true});
+        ui.patch("desktop-recovery-status",{hidden:false,caption:tr("正在检查自动保存位置…")});
+      }
+      const preferences=await (initial??desktopProjectPreferences(change,location));
       if(lifetime.signal.aborted)return;
+      const changed=recoveryDirectory!==undefined&&preferences.recoveryDirectory!==recoveryDirectory;
+      customRecovery=!!preferences.customRecovery;
+      recoveryDirectory=preferences.recoveryDirectory;
+      const label=customRecovery?"":tr("应用数据目录（默认）");
+      ui.patch("desktop-recovery-path",{caption:[label,recoveryDirectory].filter(Boolean).join(" · "),title:recoveryDirectory});
+      ui.patch("desktop-recovery-default",{disabled:!customRecovery});
+      if(location||changed)ui.patch("desktop-recovery-status",{hidden:!changed,caption:tr("自动保存位置已更新")});
+      if(changed&&(desktopSettings.open||desktopFileCenter?.open))void refreshDesktopDrafts();
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
       ui.patch("desktop-local-history",{"aria-checked":windows?!!preferences.versionHistory:versionsEnabled()});
@@ -10175,6 +10190,10 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
         tr("保存时嵌入画板预览，小图标沿用上方样式。"):tr("请在 Windows 安装版中更改文件显示方式。")});
       if(change)ui.patch("file-display-error",{hidden:true});
     }catch(error){
+      if(location){
+        ui.patch("desktop-recovery-status",{hidden:false,caption:tr("无法更改自动保存位置 · ")+String(error)});
+        return;
+      }
       if(change?.key==="prewarm"||change?.key==="startAtLogin"){
         ui.patch("desktop-prewarm",{disabled:false});
         ui.patch("desktop-start-login",{disabled:ui.control("desktop-prewarm").read()["aria-checked"]!==true});
@@ -10191,10 +10210,17 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
         mac&&String(error)==="请先开启后台预热。"?tr("需先开启后台预热。关闭后台预热时会一并取消开机预热。"):String(error);
       if(desktopSettings.open&&!lifetime.signal.aborted)ui.patch("desktop-settings-status",{
         hidden:false,caption:(change?tr("无法保存设置 · "):tr("无法读取设置 · "))+reason});
+    }finally{
+      if(location&&!lifetime.signal.aborted){
+        ui.patch("desktop-recovery-choose",{disabled:false});
+        ui.patch("desktop-recovery-default",{disabled:!customRecovery});
+      }
     }
   });
 }
 if(desktopFiles){
+  ui.on("desktop-recovery-choose","click",()=>syncDesktopProjectSettings(undefined,undefined,"choose"));
+  ui.on("desktop-recovery-default","click",()=>syncDesktopProjectSettings(undefined,undefined,"default"));
   for(const field of restoreFields){
     const sync=()=>ui.patch(field,{value:preference(field)});
     sync();

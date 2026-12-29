@@ -37,8 +37,8 @@ use windows::{
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileDialog,
             IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
-            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_STRICTFILETYPES,
-            SIGDN_FILESYSPATH,
+            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS,
+            FOS_STRICTFILETYPES, SIGDN_FILESYSPATH,
         },
     },
 };
@@ -1410,6 +1410,7 @@ fn project_changed() -> Failure {
 }
 
 pub enum ProjectDialog {
+    RecoveryFolder,
     Open,
     Import,
     Save(String),
@@ -1439,11 +1440,18 @@ fn show_dialog(
     start_in: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
+    let folder_picker = matches!(purpose, ProjectDialog::RecoveryFolder);
     let attachment = matches!(
         purpose,
         ProjectDialog::ExportDocument(DocumentExportFormat::Attachment, _)
     );
     let (title, extension, filter, save_name) = match &purpose {
+        ProjectDialog::RecoveryFolder => (
+            w!("选择自动保存文件夹"),
+            w!(""),
+            COMDLG_FILTERSPEC::default(),
+            None,
+        ),
         ProjectDialog::Save(name) => (
             w!("选择工程文件的保存位置"),
             w!("mgcanvas"),
@@ -1496,17 +1504,23 @@ fn show_dialog(
             open.into()
         };
         let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
-        if !attachment {
+        if folder_picker {
+            options |= FOS_PICKFOLDERS;
+        } else if !attachment {
             options |= FOS_STRICTFILETYPES;
         }
-        if save_name.is_some() {
+        if folder_picker {
+            dialog.SetOptions(options)?;
+        } else if save_name.is_some() {
             dialog.SetOptions(options | FOS_OVERWRITEPROMPT)?;
         } else {
             dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
         }
         dialog.SetTitle(title)?;
-        dialog.SetFileTypes(&[filter])?;
-        if !attachment && !matches!(purpose, ProjectDialog::ImportMindMap) {
+        if !folder_picker {
+            dialog.SetFileTypes(&[filter])?;
+        }
+        if !folder_picker && !attachment && !matches!(purpose, ProjectDialog::ImportMindMap) {
             dialog.SetDefaultExtension(extension)?;
         }
         if let Some(folder) = start_in {
@@ -1534,6 +1548,7 @@ fn show_dialog(
     .map_err(|error| error.to_string())?;
     let export_extension;
     let allowed: &[&str] = match purpose {
+        ProjectDialog::RecoveryFolder => return Ok(path),
         ProjectDialog::Save(_) => &["mgcanvas"],
         ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
         ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],
@@ -2560,6 +2575,90 @@ mod tests {
             unused_desktop_project(root.path(), "未命名.mgcanvas", None).unwrap(),
             root.path().join("未命名 (3).mgcanvas")
         );
+    }
+
+    #[test]
+    fn custom_location_preserves_live_journal_notes_trash_and_settings() {
+        use crate::desktop_settings::ProjectSettings;
+        use crate::desktop_storage::{drafts_root, move_note, now, trashed};
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("profile");
+        let settings_file = profile.join("project-settings.json");
+        let load = || ProjectSettings::load(Some(settings_file.clone()));
+        let settings = load();
+        crate::desktop_storage::initialize(profile.clone());
+        let old = drafts_root().unwrap();
+        assert!(!settings.custom_recovery());
+        assert_eq!(old, profile.join("recovery"));
+        let board = temp.path().join("board.mgcanvas");
+        let mut file = ProjectFile::new("file".into(), board.clone());
+        file.save_as("before").unwrap();
+        file.checkpoint("after", None).unwrap();
+        let receipt = file.checkpoint_revision().unwrap();
+        let draft = draft_path(&old, "draft-note-a").unwrap();
+        save_draft(&draft, Arc::new(b"first".to_vec()), None).unwrap();
+        let entry = list_drafts(&old).unwrap().remove(0);
+        let time = now();
+        move_note(&old, &entry.id, entry.modified, None, time).unwrap();
+        let live = draft_path(&old, "draft-note-b").unwrap();
+        save_draft(&live, Arc::new(b"next".to_vec()), None).unwrap();
+        fs::write(old.join("other.txt"), "user").unwrap();
+        let parent = temp.path().join("自定义 位置");
+        fs::create_dir(&parent).unwrap();
+        assert!(settings
+            .set_recovery_directory(Some(parent.clone()))
+            .unwrap());
+        let dir = drafts_root().unwrap();
+        assert_eq!(dir, parent.join("MG-Canvas-Recovery"));
+        assert_eq!(load().recovery_directory().unwrap(), dir);
+        assert!(load().custom_recovery());
+        assert_eq!(fs::read(old.join("other.txt")).unwrap(), b"user");
+        assert!(!live.exists());
+        assert_eq!(
+            read_draft(&draft_path(&dir, "draft-note-b").unwrap())
+                .unwrap()
+                .contents,
+            b"next"
+        );
+        assert_eq!(trashed(&dir, time).unwrap().len(), 1);
+        assert!(recovery_path(&board).starts_with(&dir));
+        assert_eq!(
+            ProjectFile::open_bytes("resume".into(), board.clone())
+                .unwrap()
+                .2
+                .unwrap()
+                .contents,
+            b"after"
+        );
+        file.save_checkpoint(&receipt).unwrap();
+        assert_eq!(fs::read(&board).unwrap(), b"after");
+        assert!(settings.set_recovery_directory(None).unwrap());
+        assert_eq!(drafts_root().unwrap(), old);
+        assert!(!load().custom_recovery());
+        assert_eq!(read_draft(&live).unwrap().contents, b"next");
+        move_note(&old, &entry.id, entry.modified, Some(time), time).unwrap();
+        assert_eq!(read_draft(&draft).unwrap().contents, b"first");
+    }
+
+    #[test]
+    fn failed_relocation_keeps_recovery_and_never_overwrites_destination() {
+        use crate::desktop_storage::{drafts_root, relocate};
+        let temp = tempfile::tempdir().unwrap();
+        crate::desktop_storage::initialize(temp.path().to_owned());
+        let old = drafts_root().unwrap();
+        let next = temp.path().join("other");
+        let first = draft_path(&old, "draft-note-first").unwrap();
+        let second = draft_path(&next, "draft-note-first").unwrap();
+        save_draft(&first, Arc::new(b"old".to_vec()), None).unwrap();
+        assert!(relocate(&old, &next, || Err("settings not writable".into())).is_err());
+        assert!(first.exists() && !second.exists());
+        save_draft(&second, Arc::new(b"other".to_vec()), None).unwrap();
+        assert!(relocate(&old, &next, || panic!("must not commit")).is_err());
+        assert_eq!(read_draft(&first).unwrap().contents, b"old");
+        assert_eq!(read_draft(&second).unwrap().contents, b"other");
+        assert_eq!(drafts_root().unwrap(), old);
+        assert!(relocate(&old, &second, || panic!("file is not a directory")).is_err());
+        assert!(relocate(&old, &old.join("nested"), || panic!("nested path")).is_err());
     }
 
     #[test]

@@ -308,6 +308,12 @@
 #file-thumbnails:disabled{opacity:1}
 #file-thumbnails:disabled .view-switch,.file-icons label:has(:disabled) img{opacity:.55}
 .file-icons label{flex-direction:column}
+.settings-field .recovery-location{flex-wrap:wrap;row-gap:6px}
+.recovery-location>span{flex:1 1 200px;min-width:0}
+.recovery-location>div{display:flex;gap:8px;flex-wrap:wrap}
+.recovery-location>small{flex-basis:100%}
+#desktop-recovery-path,#desktop-recovery-status{overflow-wrap:anywhere;user-select:text}
+#desktop-recovery-status{color:var(--head)}
 .save-option-list{display:grid;gap:10px}
 .save-option-list label{justify-content:space-between;font-size:14px}
 .save-option-list .ui-icon{visibility:hidden}

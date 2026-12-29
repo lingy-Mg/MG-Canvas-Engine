@@ -105,6 +105,7 @@ mod workbench {
     use super::desktop_queue::Job;
     use super::desktop_settings::{instance_storage, PreferenceChange, ProjectSettings};
     use super::desktop_shutdown::watch_session_end;
+    use super::desktop_storage::{drafts_root, LocationAction};
     use super::desktop_windows::{
         closed_workbench, OpenOrigin, OpenRoute, OpeningProject, PendingProject, ProjectFiles,
         ProjectUpload, ProjectWindow, Workbenches,
@@ -131,12 +132,6 @@ mod workbench {
         UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR},
     };
 
-    fn drafts_directory(webview: &Webview) -> Result<PathBuf, String> {
-        instance_storage(webview.path().app_local_data_dir().ok())
-            .map(|path| path.join("recovery"))
-            .ok_or_else(|| "找不到恢复文件目录。".into())
-    }
-
     fn versions_directory(app: &AppHandle) -> Result<PathBuf, String> {
         instance_storage(app.path().app_local_data_dir().ok())
             .map(|path| path.join("versions"))
@@ -144,9 +139,11 @@ mod workbench {
     }
 
     fn release_draft(webview: &Webview, state: &Arc<ProjectWindow>, remove: bool) {
-        let key = webview.state::<Workbenches>().take_draft(state);
+        let windows = webview.state::<Workbenches>();
+        let _guard = remove.then(|| windows.disk_writes.lock().unwrap());
+        let key = windows.take_draft(state);
         if let Some(key) = key.filter(|_| remove) {
-            if let Ok(path) = drafts_directory(webview)
+            if let Ok(path) = drafts_root()
                 .and_then(|dir| draft_path(&dir, &key).map_err(|failure| failure.message))
             {
                 let _ = fs::remove_file(path);
@@ -518,13 +515,42 @@ mod workbench {
     async fn desktop_project_settings(
         webview: Webview,
         change: Option<PreferenceChange>,
+        recovery_location: Option<LocationAction>,
     ) -> Result<Value, String> {
         let state = authorize(&webview)?;
+        let windows = webview.state::<Workbenches>();
+        let settings = windows.project_settings();
+        let location = match recovery_location {
+            Some(LocationAction::Choose) => {
+                let start = settings
+                    .recovery_directory()
+                    .and_then(|p| p.parent().map(std::path::Path::to_owned));
+                choose_path(webview.window(), ProjectDialog::RecoveryFolder, start)
+                    .await?
+                    .map(Some)
+            }
+            Some(LocationAction::Default) => Some(None),
+            None => None,
+        };
+        let relocated = if let Some(parent) = location {
+            let writes = windows.disk_writes.clone();
+            let config = settings.clone();
+            tokio::task::spawn_blocking(move || {
+                let _guard = writes.lock().unwrap();
+                config.set_recovery_directory(parent)
+            })
+            .await
+            .map_err(|e| e.to_string())??
+        } else {
+            false
+        };
         let (preferences, changed, login) = standby::preferences(webview.app_handle(), change).await?;
-        if changed {
+        if changed || relocated {
             notify_project_settings(webview.app_handle(), Some(webview.label()));
         }
         Ok(json!({
+            "recoveryDirectory": settings.recovery_directory(),
+            "customRecovery": settings.custom_recovery(),
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
             "prewarm": preferences.prewarm,
@@ -1138,13 +1164,14 @@ mod workbench {
             });
         }
         let checkpoint = if files.current.is_none() || error.is_some() {
-            let directory = drafts_directory(&webview)?;
-            let path = draft_path(&directory, &draft_id).map_err(|failure| failure.message)?;
             let archive = archive.ok_or("恢复副本需要完整的工程。")?;
+            draft_path(&drafts_root()?, &draft_id).map_err(|failure| failure.message)?;
             workbenches.claim_draft(&state, &draft_id)?;
             let writes = workbenches.disk_writes.clone();
             tokio::task::spawn_blocking(move || {
                 let _guard = writes.lock().unwrap();
+                let directory = drafts_root().map_err(|e| Failure::new("IO", e))?;
+                let path = draft_path(&directory, &draft_id)?;
                 if let Some(file) = private {
                     file.save_private_draft(&path, archive, draft.as_ref())
                 } else {
@@ -1178,8 +1205,6 @@ mod workbench {
         deleted: Option<u64>,
     ) -> Result<InvokeResponseBody, String> {
         let state = authorize(&webview)?;
-        let workbenches = webview.state::<Workbenches>();
-        let directory = drafts_directory(&webview)?;
         if let Some(action) = action {
             let owner = webview.clone();
             let file = if action == "migrate" || action == "cleanup" {
@@ -1191,6 +1216,7 @@ mod workbench {
                 use super::desktop_storage::{move_note, now, trashed};
                 let windows = owner.state::<Workbenches>();
                 let _guard = windows.disk_writes.lock().unwrap();
+                let directory = drafts_root()?;
                 let value = match action.as_str() {
                     "trash" => json!(trashed(&directory, now())?),
                     "move" => {
@@ -1226,8 +1252,11 @@ mod workbench {
             .await
             .map_err(|e| e.to_string())?;
         }
-        let claimed = workbenches.claimed_drafts();
         tokio::task::spawn_blocking(move || {
+            let windows = webview.state::<Workbenches>();
+            let _guard = windows.disk_writes.lock().unwrap();
+            let directory = drafts_root()?;
+            let claimed = windows.claimed_drafts();
             if let Some(id) = draft_id {
                 if claimed.contains(&id) {
                     return Err("这个恢复文件正由另一窗口使用。".into());
@@ -1389,7 +1418,7 @@ mod workbench {
         current_file(&files, previous_id.as_deref())?;
         let workbenches = webview.state::<Workbenches>();
         if let Some(id) = draft_id.as_deref() {
-            draft_path(&drafts_directory(&webview)?, id).map_err(|failure| failure.message)?;
+            draft_path(&drafts_root()?, id).map_err(|failure| failure.message)?;
         }
         let candidate = if let Some(id) = file_id {
             let file = files
@@ -1419,7 +1448,7 @@ mod workbench {
             if let Some(id) = draft_id.as_deref() {
                 let _guard = workbenches.disk_writes.lock().unwrap();
                 if id.starts_with("draft-note-") {
-                    let path = draft_path(&drafts_directory(&webview)?, id).map_err(|e| e.message)?;
+                    let path = draft_path(&drafts_root()?, id).map_err(|e| e.message)?;
                     if !path.is_file() {
                         return Err("笔记已移动，请刷新后重试。".into());
                     }
@@ -2181,10 +2210,10 @@ mod workbench {
         request: Request,
         background: bool,
     ) -> Option<(PathBuf, bool)> {
-        if let Some(dir) = instance_storage(app.path().app_local_data_dir().ok()) {
-            super::desktop_storage::initialize(dir);
-        }
         let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+        if let Some(dir) = settings.recovery_directory() {
+            super::desktop_storage::install(dir);
+        }
         let workbenches = app.state::<Workbenches>();
         workbenches.init_settings(settings);
         // Login must not read the last file, claim a draft or consume onboarding.
@@ -2513,14 +2542,13 @@ fn main() {
         .manage(std::sync::Mutex::new(workbench_menu::MenuPreferences::default()))
         .setup(move |app| {
             use tauri::Manager;
-            desktop_storage::initialize(app.path().app_local_data_dir()?);
-            let file = app
-                .path()
-                .app_local_data_dir()
-                .ok()
-                .map(|dir| dir.join("project-settings.json"));
+            let dir = app.path().app_local_data_dir()?;
+            let file = Some(dir.join("project-settings.json"));
             let settings =
                 desktop_settings::ProjectSettings::for_app(file, app.path().home_dir().ok());
+            desktop_storage::install(
+                settings.recovery_directory().unwrap_or_else(|| dir.join("recovery")),
+            );
             if background && !settings.preferences().prewarm {
                 app.handle().exit(0);
                 return Ok(());

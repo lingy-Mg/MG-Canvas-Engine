@@ -5952,6 +5952,16 @@ def verify_temporary_notes(browser):
           localStorage.setItem("mg-canvas:book-swap-welcome-v1","seen");
           const old=window.__TAURI_INTERNALS__.invoke;
           window.__TAURI_INTERNALS__.invoke=async (cmd,args={},opt)=>{
+            if(cmd==="desktop_project_settings"){
+              const result=await old(cmd,args,opt);
+              if(args.recoveryLocation==="choose"){
+                if(window.pickLocation==="error")throw Error("空间不足");
+                if(window.pickLocation)localStorage.setItem("test-directory",window.pickLocation+"/MG-Canvas-Recovery");
+              }
+              if(args.recoveryLocation==="default")localStorage.removeItem("test-directory");
+              const path=localStorage.getItem("test-directory");
+              return {...result,recoveryDirectory:path||"AppData/recovery",customRecovery:!!path};
+            }
             if(cmd!=="desktop_drafts")return old(cmd,args,opt);
             const note=JSON.parse(localStorage.getItem("test-note")||"null");
             if(!note)return [];
@@ -5989,6 +5999,28 @@ def verify_temporary_notes(browser):
         expect(settings.locator("#close-to-local")).to_be_checked()
         expect(settings.locator("#desktop-clear-protect")).to_have_attribute("aria-checked","true")
         expect(settings.locator("#desktop-zip-history")).to_have_attribute("aria-checked","true")
+        path = settings.locator("#desktop-recovery-path")
+        choose = settings.locator("#desktop-recovery-choose")
+        reset = settings.locator("#desktop-recovery-default")
+        expect(path).to_contain_text("AppData/recovery")
+        expect(reset).to_be_disabled()
+        choose.click()  # Cancel the native folder picker.
+        expect(path).to_contain_text("AppData/recovery")
+        page.evaluate("window.pickLocation='D:/个人 笔记'")
+        choose.click()
+        expect(path).to_have_text("D:/个人 笔记/MG-Canvas-Recovery")
+        expect(reset).to_be_enabled()
+        page.evaluate("window.pickLocation='error'")
+        choose.click()
+        expect(settings.locator("#desktop-recovery-status")).to_contain_text("空间不足")
+        expect(path).to_have_text("D:/个人 笔记/MG-Canvas-Recovery")
+        page.reload()
+        page.locator("#desktop-settings-open").click()
+        settings.get_by_role("button", name="保存与恢复").click()
+        expect(path).to_have_text("D:/个人 笔记/MG-Canvas-Recovery")
+        reset.click()
+        expect(path).to_contain_text("应用数据目录（默认）")
+        expect(reset).to_be_disabled()
         settings.locator("#desktop-save-interval").select_option("10")
         assert page.evaluate("localStorage.getItem('mg-canvas:desktop-save-interval')")== "10"
         settings.locator("#desktop-save-interval").select_option("5")
@@ -6058,7 +6090,7 @@ def verify_temporary_notes(browser):
         page.evaluate("desktopTestFiles.finish({fileId:'named',fileName:'会议.mgcanvas'})")
         expect(page.locator("#status")).to_have_text("已保存到工程文件")
         assert not errors, errors
-        print("Verified local notes, close, trash, restore, restart, Save As and blank overwrite protection.")
+        print("Verified custom recovery folders, reset, local notes, close, trash, restore, restart, Save As and blank overwrite protection.")
 
 
 def verify_auto_named_desktop(main, invoke):

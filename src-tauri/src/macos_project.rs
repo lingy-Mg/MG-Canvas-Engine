@@ -2,7 +2,7 @@
 //! A selected file stays pending until the editor has validated the whole project.
 use super::desktop_encryption::{self, Key, Password, Purpose, DISK_LIMIT};
 use super::desktop_recovery::{decode_recovery, digest, hex, Journal, Revision, RECOVERY_LIMIT};
-use super::desktop_storage::recovery_path;
+use super::desktop_storage::{drafts_root, recovery_path, LocationAction};
 use super::desktop_settings::{OpenMode, PreferenceChange, ProjectSettings};
 use mg_canvas_desktop::project_wire::{ENCRYPTED_MAGIC, PROJECT_LIMIT};
 use objc2::MainThreadMarker;
@@ -513,10 +513,6 @@ fn parse(request: Request<'_>) -> Result<(WriteArgs, Option<Vec<u8>>), String> {
     }
 }
 
-fn drafts(view: &Webview) -> Result<PathBuf, String> {
-    Ok(view.path().app_local_data_dir().map_err(message)?.join("recovery"))
-}
-
 // File I/O never holds the AppKit thread. Inactive windows can still finish
 // their own autosave, but only the focused workbench may present a picker.
 async fn run<T: Send + 'static>(
@@ -588,16 +584,54 @@ fn record_file(app: &tauri::AppHandle, label: &str, file: &Project) {
     }
 }
 
+async fn change_recovery_location(view: &Webview, action: LocationAction) -> Result<bool, String> {
+    super::macos::authorize(view)?;
+    let directory = match action {
+        LocationAction::Default => None,
+        LocationAction::Choose => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            view.run_on_main_thread(move || {
+                let panel = NSOpenPanel::openPanel(MainThreadMarker::new().unwrap());
+                panel.setCanChooseFiles(false);
+                panel.setCanChooseDirectories(true);
+                panel.setCanCreateDirectories(true);
+                let path = if panel.runModal() == 1 { panel.URL().and_then(|u| u.to_file_path()) } else { None };
+                let _ = tx.send(path);
+            }).map_err(message)?;
+            let Some(path) = rx.await.map_err(message)? else { return Ok(false); };
+            Some(path)
+        }
+    };
+    let app = view.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let projects = app.state::<Projects>();
+        let mut sessions = projects.sessions.lock().map_err(message)?;
+        if !app.state::<ProjectSettings>().set_recovery_directory(directory)? { return Ok(false); }
+        let dir = drafts_root()?;
+        for session in sessions.values_mut() {
+            if let Some((path, _)) = &mut session.draft {
+                if let Some(name) = path.file_name() { *path = dir.join(name); }
+            }
+        }
+        Ok(true)
+    }).await.map_err(message)?
+}
+
 #[tauri::command]
 pub async fn desktop_project_settings(
     webview: Webview,
     change: Option<PreferenceChange>,
+    recovery_location: Option<LocationAction>,
     menu: Option<super::workbench_menu::MenuPreferences>,
 ) -> Result<Value, String> {
     if let Some(menu) = menu {
         super::workbench_menu::sync_menu(&webview, menu)?;
         return Ok(Value::Null);
     }
+    let relocated = match recovery_location {
+        Some(action) => change_recovery_location(&webview, action).await?,
+        None => false,
+    };
     let app = webview.app_handle().clone();
     let host = app.clone();
     let (settings, changed) = run(webview, move |s, _| {
@@ -617,12 +651,14 @@ pub async fn desktop_project_settings(
         result["trayActive"] = json!(false);
         result["fileDisplayInstalled"] = json!(objc2::available!(macos = 10.15));
         result["recentProjects"] = json!(settings.recent_projects());
+        result["recoveryDirectory"] = json!(settings.recovery_directory());
+        result["customRecovery"] = json!(settings.custom_recovery());
         result["blankStart"] = json!(!host.state::<super::macos_standby::Standby>().inactive()
             && s.pending.is_none() && s.current.is_none() && settings.startup_project().is_none()
             && host.state::<Projects>().opened.lock().unwrap().is_empty());
         Ok((result, changed))
     }).await?;
-    if changed {
+    if changed || relocated {
         super::workbench_menu::notify_settings(&app);
     }
     Ok(settings)
@@ -886,12 +922,12 @@ fn update_title(window: &tauri::Window, path: Option<&Path>) {
 
 #[tauri::command]
 pub async fn desktop_bind_project(webview: Webview, previous_id: Option<String>, file_id: Option<String>, draft_id: Option<String>) -> Result<(), String> {
-    let dir = drafts(&webview)?;
     let app = webview.app_handle().clone();
     let label = webview.label().to_owned();
-    let draft = draft_id.as_deref().map(|id| draft_path(&dir, id)).transpose()?;
     let window = webview.window();
     let path = run(webview, move |s, others| {
+        let dir = drafts_root()?;
+        let draft = draft_id.as_deref().map(|id| draft_path(&dir, id)).transpose()?;
         if let (Some(_), Some(p)) = (&file_id, &s.pending) {
             available(others, &p.path)?;
             if p.encrypted && app.state::<super::macos_share::Shares>().active(&label) {
@@ -909,9 +945,8 @@ pub async fn desktop_bind_project(webview: Webview, previous_id: Option<String>,
 
 #[tauri::command]
 pub async fn desktop_checkpoint(webview: Webview, request: Request<'_>) -> Result<Value, String> {
-    let dir = drafts(&webview)?;
     let (args, data) = parse(request)?;
-    run(webview, move |s, _| s.checkpoint(&dir, args, data)).await
+    run(webview, move |s, _| s.checkpoint(&drafts_root()?, args, data)).await
 }
 
 #[tauri::command]
@@ -986,8 +1021,8 @@ pub async fn desktop_project_update(webview: Webview, file_id: String, request: 
 #[tauri::command]
 pub async fn desktop_drafts(webview: Webview, draft_id: Option<String>, password: Option<Password>,
     action: Option<String>, modified: Option<u64>, deleted: Option<u64>) -> Result<Response, String> {
-    let dir = drafts(&webview)?;
     run(webview, move |s, others| {
+        let dir = drafts_root()?;
         if let Some(action) = action {
             use super::desktop_storage::{move_note, now, trashed};
             let result = match action.as_str() {

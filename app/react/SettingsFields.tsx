@@ -270,6 +270,15 @@ function FileIcons({label}:{label:string}){
 
 function SaveMode({label}:{label:string}){
   return <div id="desktop-save-settings">
+    <div className="settings-row recovery-location">
+      <span>{tr("自动保存位置")}<Control as="small" id="desktop-recovery-path" dir="auto">{tr("应用数据目录（默认）")}</Control></span>
+      <div>
+        <Control as="button" type="button" className="button" id="desktop-recovery-choose">{tr("选择文件夹…")}</Control>
+        <Control as="button" type="button" className="button" id="desktop-recovery-default" disabled>{tr("恢复默认")}</Control>
+      </div>
+      <small>{tr("更改时会迁移临时笔记、回收站和工程恢复记录。自定义位置使用 MG-Canvas-Recovery 子文件夹，原工程仍在原处保存。")}</small>
+      <Control as="small" id="desktop-recovery-status" role="status" hidden/>
+    </div>
     <label className="settings-row"><span>{tr("自动写回原文件")}<small>{tr("连续编辑时每分钟尝试保存。未确认的文字保留在本机草稿中。")}</small></span>
       <Control as="select" id="desktop-save-interval" defaultValue="5" aria-label={tr("自动写回原文件")}>
         <option value="0">{tr("关闭")}</option>
