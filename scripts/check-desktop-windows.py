@@ -1419,9 +1419,26 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 draw_from_pin(children["top"], main)
                 assert launch("--desktop-pins").wait(timeout=15) == 0
                 assert not visible_workbenches(running.pid)
-                assert launch().wait(timeout=15) == 0
+                # A shortcut must create an independent untitled editor even
+                # when every existing workbench is hidden for desktop pins.
+                with context.expect_page(timeout=8000) as opened:
+                    assert launch().wait(timeout=15) == 0
+                blank = opened.value
+                title(blank, "未命名")
                 wait_for(lambda: len(visible_workbenches(running.pid)) == 1)
-                pins()
+                assert blank.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+                    {detail:"full"})).structuredContent.objects.length""") == 0
+                title(main, "工程甲")
+                close(blank)
+                wait_for(lambda: not visible_workbenches(running.pid))
+                assert pins() == children
+                # Opening the pinned file explicitly still brings back the
+                # original editor. This also works for click-through pins.
+                assert launch(first).wait(timeout=15) == 0
+                wait_for(lambda: len(visible_workbenches(running.pid)) == 1)
+                title(main, "工程甲")
+                assert pins() == children
+                print("Verified shortcut opens an empty window while the pinned file reuses its hidden editor.")
                 change(main, "prewarm", True)
                 change(main, "startAtLogin", True)
                 tray_action(running.pid, "退出图个明白", "工作台使用中")

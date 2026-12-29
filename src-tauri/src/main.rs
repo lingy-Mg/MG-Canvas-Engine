@@ -2153,22 +2153,9 @@ mod workbench {
         }
         let request = match request {
             Request::NewWindow | Request::Join { .. } => {
-                // A desktop shortcut remains an escape hatch if every pin is
-                // click-through and the optional tray is disabled.
-                if matches!(request, Request::NewWindow) {
-                    let workbenches = app.state::<Workbenches>();
-                    if let Some(window) = workbenches
-                        .active_label()
-                        .filter(|label| {
-                            workbenches.get(label)
-                                .is_some_and(|s| s.hidden_for_pins.load(Ordering::Acquire))
-                        })
-                        .and_then(|label| app.get_webview_window(&label))
-                    {
-                        activate(&window);
-                        return json!({"ok":true});
-                    }
-                }
+                // A shortcut requests a fresh editor even if the only remaining
+                // workbenches are hidden pin owners. F4 and an explicit file
+                // open still activate the owner without duplicating the board.
                 let invitation = match request {
                     Request::Join { link } => match Invite::parse(&link) {
                         Ok(invite) => Some(invite),
