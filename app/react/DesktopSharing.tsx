@@ -193,9 +193,41 @@ function HostSettings({state}:{state:ShareView}){
   </>;
 }
 
+function ShareStatus({state}:{state:ShareView}){
+  const ui=useWorkspace();
+  const {mode,info}=state,invitation=mode==="invitation",joining=mode==="joining",review=mode==="review",guest=mode==="guest";
+  return <>
+    {guest&&state.readOnly&&<div className="share-local-note"><Icon name="eye"/>{tr("只读共享")}</div>}
+    {invitation&&<p>{info?.localOnly?tr("将以独立成员身份加入本机窗口。"):tr("请核对地址，只加入可信的邀请。")}{tr("其他成员可看到你的名称、连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。")}</p>}
+    {joining&&<p role="status">{tr("正在连接主持人并读取画板…")}</p>}
+    {(review||guest)&&state.versionWarning&&<div className="share-version" role="alert"><Icon name="info"/>{state.versionWarning}</div>}
+    {invitation&&info?.external&&<div className="share-external">{tr("外网 TCP ")}<code>{info.external.ip}:{info.external.port}</code></div>}
+    {invitation&&info?.forward&&<div className="share-external">{tr("优先连接 ")}<code>{info.forward.address}</code>{tr("。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。")}</div>}
+    {ui.webGuest&&invitation&&<div className="share-external"><code>{location.host}</code> · {tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div>}
+    {info&&!review&&!ui.webGuest&&<details className="share-addresses" open={invitation}>
+      <summary><Icon name="link"/>{tr("端口 ")}{info.port} · {info.ips.length}{tr(" 个网络地址")}<Icon name="arrow"/></summary>
+      {info.ips.map(ip=><code key={ip}>{ip}</code>)}
+    </details>}
+  </>;
+}
+
+function ShareMembers({state}:{state:ShareView}){
+  const ui=useWorkspace();
+  const {mode,people,me}=state,host=mode==="host",guest=mode==="guest";
+  return <section className="share-members">
+    <div><strong>{tr("在线成员 · ")}{people.length}</strong>
+      {host&&!ui.android&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>{tr("在本机添加成员")}</Control>}
+    </div>
+    <ul className="share-people" aria-label={tr("在线成员")}>{people.map(({id})=>
+      <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&tr("（我）")}</bdi></li>)}</ul>
+    {host&&people.map(p=>p.versionWarning&&<div key={p.id} className="share-version"><Icon name="info"/>{p.versionWarning}</div>)}
+    {guest&&<p>{state.readOnly?tr("你可以浏览画板、跟随成员，也可以保存副本。离开共享后可编辑副本。"):tr("离开后仍可编辑并保存本地副本。")}</p>}
+  </section>;
+}
+
 function ShareDialog({view}:{view:ViewState<ShareView>}){
   const ui=useWorkspace(),state=useView(view),title=useView(ui.control("project-title")).caption;
-  const {mode,people,me,info,message}=state;
+  const {mode,info,message}=state;
   const [join,setJoin]=useState(false);
   const invitation=mode==="invitation",joining=mode==="joining",review=mode==="review",host=mode==="host",guest=mode==="guest";
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
@@ -220,26 +252,8 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
     {host&&<><SharePermission state={state}/><HostSettings state={state}/></>}
-    {guest&&state.readOnly&&<div className="share-local-note"><Icon name="eye"/>{tr("只读共享")}</div>}
-    {invitation&&<p>{info?.localOnly?tr("将以独立成员身份加入本机窗口。"):tr("请核对地址，只加入可信的邀请。")}{tr("其他成员可看到你的名称、连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。")}</p>}
-    {joining&&<p role="status">{tr("正在连接主持人并读取画板…")}</p>}
-    {(review||guest)&&state.versionWarning&&<div className="share-version" role="alert"><Icon name="info"/>{state.versionWarning}</div>}
-    {invitation&&info?.external&&<div className="share-external">{tr("外网 TCP ")}<code>{info.external.ip}:{info.external.port}</code></div>}
-    {invitation&&info?.forward&&<div className="share-external">{tr("优先连接 ")}<code>{info.forward.address}</code>{tr("。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。")}</div>}
-    {ui.webGuest&&invitation&&<div className="share-external"><code>{location.host}</code> · {tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div>}
-    {info&&!review&&!ui.webGuest&&<details className="share-addresses" open={invitation}>
-      <summary><Icon name="link"/>{tr("端口 ")}{info.port} · {info.ips.length}{tr(" 个网络地址")}<Icon name="arrow"/></summary>
-      {info.ips.map(ip=><code key={ip}>{ip}</code>)}
-    </details>}
-    {(host||guest)&&<section className="share-members">
-      <div><strong>{tr("在线成员 · ")}{people.length}</strong>
-        {host&&!ui.android&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>{tr("在本机添加成员")}</Control>}
-      </div>
-      <ul className="share-people" aria-label={tr("在线成员")}>{people.map(({id})=>
-        <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&tr("（我）")}</bdi></li>)}</ul>
-      {host&&people.map(p=>p.versionWarning&&<div key={p.id} className="share-version"><Icon name="info"/>{p.versionWarning}</div>)}
-      {guest&&<p>{state.readOnly?tr("你可以浏览画板、跟随成员，也可以保存副本。离开共享后可编辑副本。"):tr("离开后仍可编辑并保存本地副本。")}</p>}
-    </section>}
+    <ShareStatus state={state}/>
+    {(host||guest)&&<ShareMembers state={state}/>}
     {message&&<div role="status" className="share-message">{message}</div>}
     {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
       {state.replaceBoard&&<p className="share-replace">{tr("加入成功后，当前画板会保存在应用内，可从最近画板重新打开。")}</p>}

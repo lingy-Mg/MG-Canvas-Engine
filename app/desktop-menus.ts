@@ -45,7 +45,7 @@ export function alignDesktopTopics(editor:EditorSession,topic:TopicRef|undefined
 export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,context:Context,only?:ReadonlySet<string>):Section[]{
   const {cells,topic,waypoint,placing,groups}=context;
   const selected=!placing&&editor.selectedIds.length>0,locked=editor.selectionLocked;
-  if(kind==="edit"){
+  function editMenu():Section[]{
     const canWrite=selected&&!locked,root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId;
     const remove=cells?tr("清空单元格"):waypoint?tr("删除拐点"):root?tr("选择整图"):topic?tr("删除分支"):tr("删除");
     return [
@@ -64,21 +64,26 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
       ]},
     ];
   }
+  if(kind==="edit")return editMenu();
   const objects=selected&&!cells&&!waypoint&&!topic&&!editor.selectedTopics.size,geometry=objects;
   const actions=(commands:readonly ArrangeMenuCommand[],enabled:boolean)=>commands.map(([command,label])=>({
     command,label,disabled:!enabled||!!only&&!only.has(command)||!canArrange(editor,command),
   }));
-  const grouping:Item[]=[];
-  const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")};
-  for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
-    grouping.push({command,label:labels[command],disabled:!geometry});
-  if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});
-  if(editor.prepareAvoidance)grouping.push({command:"separate",label:tr("分开已有重叠…"),disabled:placing||cells||waypoint||!!editor.selectedTopics.size});
-  const locks:Item[]=[];
-  const all=selected&&editor.lockedSelectionCount===editor.selectedIds.length;
-  locks.push({command:"lock",label:all?tr("解锁所选对象"):tr("锁定所选对象"),disabled:!objects||!!editor.selectedTopics.size});
-  if(locked&&!all)locks.push({command:"unlock",label:tr("解锁所选对象"),disabled:!objects});
-  if(editor.lockCount)locks.push({command:"unlock-all",label:tr("解锁全部对象"),disabled:placing});
+  function groupAndLockItems(){
+    const grouping:Item[]=[];
+    const labels={group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")};
+    for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
+      grouping.push({command,label:labels[command],disabled:!geometry});
+    if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});
+    if(editor.prepareAvoidance)grouping.push({command:"separate",label:tr("分开已有重叠…"),disabled:placing||cells||waypoint||!!editor.selectedTopics.size});
+    const locks:Item[]=[];
+    const all=selected&&editor.lockedSelectionCount===editor.selectedIds.length;
+    locks.push({command:"lock",label:all?tr("解锁所选对象"):tr("锁定所选对象"),disabled:!objects||!!editor.selectedTopics.size});
+    if(locked&&!all)locks.push({command:"unlock",label:tr("解锁所选对象"),disabled:!objects});
+    if(editor.lockCount)locks.push({command:"unlock-all",label:tr("解锁全部对象"),disabled:placing});
+    return [...grouping,...locks];
+  }
+  const groupActions=groupAndLockItems();
   const [front,forward,backward,back]=actions(layerArrangeGroup,objects);
   const targets=selected&&!cells&&!waypoint?topicTargets(editor,topic):undefined;
   const layers:Section={title:tr("图层顺序"),hint:!selected?tr("请先选择对象"):undefined,
@@ -98,6 +103,6 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     {items:distribute},
     {title:tr("匹配尺寸"),hint:tr("以首选对象为准"),layout:"align",items:size},
     {layout:"layers",items:stack},
-    {items:[...grouping,...locks,wrap]},
+    {items:[...groupActions,wrap]},
   ];
 }

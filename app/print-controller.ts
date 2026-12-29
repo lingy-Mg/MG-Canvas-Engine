@@ -184,15 +184,19 @@ export function mountPrintPreview(root:HTMLDialogElement,source:PrintSource){
       const scale=mode==="fit"?"fit":select("ratio").value==="budget"?{columns:2,rows:2}:number("ratio")/100;
       plan=printPlan(bounds,{...options,scale});
       const {width,height,count:total}=plan,{margin}=options;
-      start=Math.max(0,Math.min(total-1,Math.floor(offset)||0));end=Math.min(total,start+limit());
-      const batch=start>0||total>limit();
-      columns=batch?Math.min(4,plan.columns,end-start):plan.columns;
-      rows=Math.ceil((end-start)/columns);
-      $("batch").hidden=mode==="fit"||total<=1;
-      first.value=String(start+1);
-      $<HTMLButtonElement>("prev").disabled=!start;
-      $<HTMLButtonElement>("next").disabled=end===total;
-      $("skip").hidden=end===total;
+      function updateBatch(){
+        start=Math.max(0,Math.min(total-1,Math.floor(offset)||0));end=Math.min(total,start+limit());
+        const batch=start>0||total>limit();
+        columns=batch?Math.min(4,plan.columns,end-start):plan.columns;
+        rows=Math.ceil((end-start)/columns);
+        $("batch").hidden=mode==="fit"||total<=1;
+        first.value=String(start+1);
+        $<HTMLButtonElement>("prev").disabled=!start;
+        $<HTMLButtonElement>("next").disabled=end===total;
+        $("skip").hidden=end===total;
+        return batch;
+      }
+      const batch=updateBatch();
       const paper=select("paper").selectedOptions[0].dataset.paper!;
       const direction=width>height?"landscape":"portrait";
       const orientation=select("orientation"),label=orientation.querySelector<HTMLOptionElement>('[value="'+direction+'"]')!.text;

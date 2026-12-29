@@ -626,6 +626,12 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     Object.assign(marker.style,{top:rect.top+3+"px",left:over.left-1+"px",height:rect.height-6+"px"});
     document.body.append(marker);
   }
+  function pickTool(e:PointerEvent,id:string){
+    if(e.target instanceof Node&&workspace.contains(e.target)){
+      if(!organize.hidden&&["center","toolbox"].includes(zoneOf(draft,id)??""))organizer.select(id);
+      else{selectItem(id);rows.get(id)?.pick.focus({preventScroll:true});}
+    }
+  }
   function up(e:PointerEvent){
     if(!drag||e.pointerId!==drag.pointer){
       if(e.target instanceof Element&&workspace.contains(e.target)&&!e.target.closest(".desktop-window-controls"))e.stopImmediatePropagation();
@@ -644,13 +650,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       if(active&&x>=0&&x<innerWidth&&y>=0&&y<innerHeight)setPanel(target.panel,x<innerWidth/2?"left":"right");
       show("layout");return;
     }
-    if(!active){
-      if(e.target instanceof Node&&workspace.contains(e.target)){
-        if(!organize.hidden&&["center","toolbox"].includes(zoneOf(draft,target.id)??""))organizer.select(target.id);
-        else{selectItem(target.id);rows.get(target.id)?.pick.focus({preventScroll:true});}
-      }
-      return;
-    }
+    if(!active)return pickTool(e,target.id);
     if(drop){organizer.commit(target.id,drop);return;}
     if(remove){
       selectItem(target.id);change(hideLayoutItem(draft,target.id));
@@ -672,36 +672,23 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     }
     if(e.cancelable)e.preventDefault();
   }
-  function key(e:KeyboardEvent){
-    const el=e.target;
-    if(!(el instanceof Element)||el.closest(".desktop-window-controls"))return;
-    if(!dialog.contains(el)&&!workspace.contains(el)&&el!==document.body)return;
-    if(organize.contains(el)&&!e.ctrlKey&&!e.metaKey&&e.key!=="Escape"&&e.key!=="Tab")return;
-    e.stopImmediatePropagation();
-    if(e.isComposing||e.keyCode===229||e.getModifierState("AltGraph"))return;
-    const field=el instanceof HTMLInputElement&&el.type!=="checkbox";
-    const command=e.ctrlKey||e.metaKey;
+  function dialogKey(e:KeyboardEvent,el:Element){
     if(e.key==="Escape"){
       e.preventDefault();
       if(drag)stopDrag();
       else if(el===search&&search.value){search.value="";refreshRows();}
       else if(editing&&!library.hidden)editPreset();
       else if(!e.repeat)exit();
-      return;
-    }
-    if(e.key==="Tab"){
+    }else if(e.key==="Tab"){
       const controls=Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled),input,select"))
         .filter(n=>n.tabIndex>=0&&n.getClientRects().length);
       if(!dialog.contains(el)||el===controls[e.shiftKey?0:controls.length-1]){
         e.preventDefault();controls[e.shiftKey?controls.length-1:0]?.focus();
       }
-      return;
-    }
-    if(drag){e.preventDefault();return;}
-    if(!field&&command&&!e.altKey&&/^[yz]$/i.test(e.key)){
-      e.preventDefault();step(e.shiftKey||e.key.toLowerCase()==="y"?1:-1);return;
-    }
-    if(command||e.altKey||e.shiftKey)return;
+    }else return false;
+    return true;
+  }
+  function toolKey(e:KeyboardEvent,el:Element){
     const tool=el.closest<HTMLElement>("[data-le-tool],[data-layout-id]");
     const id=tool?.dataset.leTool??tool?.dataset.layoutId;
     if(id||el===search){
@@ -726,6 +713,23 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       }
     }
     if(workspace.contains(el))e.preventDefault();
+  }
+  function key(e:KeyboardEvent){
+    const el=e.target;
+    if(!(el instanceof Element)||el.closest(".desktop-window-controls"))return;
+    if(!dialog.contains(el)&&!workspace.contains(el)&&el!==document.body)return;
+    if(organize.contains(el)&&!e.ctrlKey&&!e.metaKey&&e.key!=="Escape"&&e.key!=="Tab")return;
+    e.stopImmediatePropagation();
+    if(e.isComposing||e.keyCode===229||e.getModifierState("AltGraph"))return;
+    const field=el instanceof HTMLInputElement&&el.type!=="checkbox";
+    const command=e.ctrlKey||e.metaKey;
+    if(dialogKey(e,el))return;
+    if(drag){e.preventDefault();return;}
+    if(!field&&command&&!e.altKey&&/^[yz]$/i.test(e.key)){
+      e.preventDefault();step(e.shiftKey||e.key.toLowerCase()==="y"?1:-1);return;
+    }
+    if(command||e.altKey||e.shiftKey)return;
+    toolKey(e,el);
   }
   function dispose(){
     if(signal.aborted)return;

@@ -140,6 +140,25 @@ function migrate(old:unknown):LayoutSnapshot{
   return {layout,custom:isCustom(layout),revision:0};
 }
 
+function restoreToolbox(raw:Record<string,unknown>,seen:Set<string>,ids:ReadonlySet<string>){
+  // The box has no separate desktop row. Older snapshots only know the
+  // seven workspace zones, so their missing toolbox gets its full contents.
+  const box:string[]=[];
+  if(Array.isArray(raw.toolbox))for(const id of raw.toolbox){
+    if(!ids.has(id)||seen.has(id)||!canBox(id))continue;
+    seen.add(id);box.push(id);
+  }
+  if(Array.isArray(raw.toolbox))for(const id of ["tool-todo","tool-tier"] as const){
+    if(!seen.has(id)){includeTool(box,id);seen.add(id);}
+  }
+  const hidden=new Set<string>();
+  for(const id of defaultToolbox)if(!seen.has(id)){
+    box.push(id);seen.add(id);
+    if(Array.isArray(raw.toolbox))hidden.add(id);
+  }
+  return {box,hidden};
+}
+
 function repair(raw:unknown):DesktopLayout{
   const result=defaultLayout();
   if(!record(raw)||!record(raw.zones))return result;
@@ -157,21 +176,7 @@ function repair(raw:unknown):DesktopLayout{
     }
     zones[key]=accepted;
   }
-  // The box has no separate desktop row. Older snapshots only know the
-  // seven workspace zones, so their missing toolbox gets its full contents.
-  const box:string[]=[];
-  if(Array.isArray(raw.toolbox))for(const id of raw.toolbox){
-    if(!ids.has(id)||seen.has(id)||!canBox(id))continue;
-    seen.add(id);box.push(id);
-  }
-  if(Array.isArray(raw.toolbox))for(const id of ["tool-todo","tool-tier"] as const){
-    if(!seen.has(id)){includeTool(box,id);seen.add(id);}
-  }
-  const hidden=new Set<string>();
-  for(const id of defaultToolbox)if(!seen.has(id)){
-    box.push(id);seen.add(id);
-    if(Array.isArray(raw.toolbox))hidden.add(id);
-  }
+  const {box,hidden}=restoreToolbox(raw,seen,ids);
   result.toolbox=box;
   if(Array.isArray(raw.hidden))for(const value of raw.hidden){
     const id=value==="save"?"cmd:save":value;

@@ -286,40 +286,43 @@ export function webLayer(editor:EditorSession,viewport:HTMLElement,canvas:HTMLCa
       for(let i=0;i<groups.length;i++)if(isWeb(editor.doc.objects[groups[i].id]))indices.push(i);
       webIndices.set(groups,indices);
     }
-    for(let n=0;n<(indices?.length??groups.length);n++){
-      const i=indices?indices[n]:n;
+    function placePage(page:Page,group:DrawGroup,origin:ReturnType<typeof worldToScreen>,right:ReturnType<typeof worldToScreen>,selected:boolean){
+      const bounds=group.bounds;
+      const view=page.view,inset=selected?5:1;
+      page.visible=true;
+      view.style.clipPath=group.clip?widgetClip(group.clip,{x:bounds.min.x+inset/zoom,y:bounds.min.y+inset/zoom}):"";
+      view.style.width=Math.max(1,(right.x-origin.x-2*inset)/zoom)+"px";
+      view.style.height=Math.max(1,(right.y-origin.y-2*inset)/zoom)+"px";
+      view.style.transform="translate("+(origin.x+inset)+"px,"+(origin.y+inset)+"px) scale("+zoom+")";
+    }
+    function showToolbar(page:Page|undefined,item:WebObject,origin:ReturnType<typeof worldToScreen>,using:boolean){
+      toolbar=true;
+      const noBack=!page||page.history.length<2;
+      if(back.hidden!==noBack)back.hidden=noBack;
+      const empty=item.web.kind==="empty"||item.web.kind==="project"&&!item.web.entry;
+      const hideSettings=using||empty||!!viewport.querySelector("#mind-quick-panel:not([hidden]) .web-properties");
+      if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
+      const label=using?tr("返回画布"):empty?tr("设置内容"):page?.display==="live"?tr("操作网页"):tr("加载网页");
+      if(toggle.textContent!==label)toggle.textContent=label;
+      bar.style.left=Math.min(Math.max(8,origin.x+8),Math.max(8,width-160))+"px";
+      bar.style.top=Math.min(height-46,origin.y>54?origin.y-48:Math.max(6,origin.y+8))+"px";
+    }
+    function placeGroup(i:number){
       const group=groups[i],id=group.id,item=editor.doc.objects[id];
-      if(!isWeb(item))continue;
+      if(!isWeb(item))return;
       const page=pages.get(id),using=id===active;
-      if(!page&&selection!==item)continue;
+      if(!page&&selection!==item)return;
       const bounds=group.bounds,origin=worldToScreen(bounds.min,camera),right=worldToScreen(bounds.max,camera);
-      if(right.x<=0||right.y<=0||origin.x>=width||origin.y>=height)continue;
+      if(right.x<=0||right.y<=0||origin.x>=width||origin.y>=height)return;
       const selected=usable&&editor.selectedIds.length===1&&editor.selection===id&&!editor.selectionLocked&&!editor.groupAt(id);
       if(page&&!item.rotation&&zoom>.12){
         // A DOM document can't participate in Canvas 2D's paint order. Restore the
         // static face while covered, without throwing away the running document.
-        if(using||!webCovered(groups,i,view,include)){
-          const view=page.view,inset=selected?5:1;
-          page.visible=true;
-          view.style.clipPath=group.clip?widgetClip(group.clip,{x:bounds.min.x+inset/zoom,y:bounds.min.y+inset/zoom}):"";
-          view.style.width=Math.max(1,(right.x-origin.x-2*inset)/zoom)+"px";
-          view.style.height=Math.max(1,(right.y-origin.y-2*inset)/zoom)+"px";
-          view.style.transform="translate("+(origin.x+inset)+"px,"+(origin.y+inset)+"px) scale("+zoom+")";
-        }
+        if(using||!webCovered(groups,i,view,include))placePage(page,group,origin,right,selected);
       }
-      if(selected||using){
-        toolbar=true;
-        const noBack=!page||page.history.length<2;
-        if(back.hidden!==noBack)back.hidden=noBack;
-        const empty=item.web.kind==="empty"||item.web.kind==="project"&&!item.web.entry;
-        const hideSettings=using||empty||!!viewport.querySelector("#mind-quick-panel:not([hidden]) .web-properties");
-        if(settings.hidden!==hideSettings)settings.hidden=hideSettings;
-        const label=using?tr("返回画布"):empty?tr("设置内容"):page?.display==="live"?tr("操作网页"):tr("加载网页");
-        if(toggle.textContent!==label)toggle.textContent=label;
-        bar.style.left=Math.min(Math.max(8,origin.x+8),Math.max(8,width-160))+"px";
-        bar.style.top=Math.min(height-46,origin.y>54?origin.y-48:Math.max(6,origin.y+8))+"px";
-      }
+      if(selected||using)showToolbar(page,item,origin,using);
     }
+    for(let n=0;n<(indices?.length??groups.length);n++)placeGroup(indices?indices[n]:n);
     if(bar.hidden===toolbar)bar.hidden=!toolbar;
     for(const page of pages.values())if(page.view.hidden===page.visible)page.view.hidden=!page.visible;
   }

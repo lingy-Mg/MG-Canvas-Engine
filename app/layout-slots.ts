@@ -168,17 +168,20 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     const focused=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const wasMore=all.find(s=>s.more===focused);
     const saved=focused?.closest<HTMLElement>("[data-layout-id]");
-    // Widths are read in one batch after restoring the full rows. No resize
-    // observer runs per button and neither drawing nor panning calls this path.
-    for(const s of all){
-      hidePopup(s.menu);
-      s.more.hidden=false;
-      for(const n of s.nodes)if(n.parentElement!==s.el)s.el.insertBefore(n,s.more);
-      if(s.nodes.includes(control("settings")!)){
-        const settings=control("settings")!,after=s.nodes[s.nodes.indexOf(settings)+1]??s.more;
-        if(settings.nextElementSibling!==after)s.el.insertBefore(settings,after);
+    function restoreRows(){
+      // Widths are read in one batch after restoring the full rows. No resize
+      // observer runs per button and neither drawing nor panning calls this path.
+      for(const s of all){
+        hidePopup(s.menu);
+        s.more.hidden=false;
+        for(const n of s.nodes)if(n.parentElement!==s.el)s.el.insertBefore(n,s.more);
+        if(s.nodes.includes(control("settings")!)){
+          const settings=control("settings")!,after=s.nodes[s.nodes.indexOf(settings)+1]??s.more;
+          if(settings.nextElementSibling!==after)s.el.insertBefore(settings,after);
+        }
       }
     }
+    restoreRows();
     const view=viewport.getBoundingClientRect(),toolbar=bar.getBoundingClientRect();
     lastWidth=view.width;lastHeight=view.height;
     const panel=getComputedStyle(viewport);
@@ -216,37 +219,44 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     const available=width-2*(side?side+18:0);
     const split=!!side&&!!wanted(center)&&available<Math.min(330,wanted(center)+12);
     limits.set(center,Math.max(80,(split?width:available)-10));
-    let fallback:HTMLElement|undefined;
-    for(const s of all){
-      const {el,menu,more,nodes}=s,limit=limits.get(s)!;
-      const row=measurements.get(s)!,settings=nodes.indexOf(control("settings")!);
-      const count=editing?nodes.length:visibleItems(row.sizes,limit,settings,row.more);
-      for(let i=count;i<nodes.length;i++)if(nodes[i].dataset.layoutId!=="settings"){
-        if(saved===nodes[i])fallback=more;
-        menu.append(nodes[i]);
+    function placeOverflow(){
+      let fallback:HTMLElement|undefined;
+      for(const s of all){
+        const {el,menu,more,nodes}=s,limit=limits.get(s)!;
+        const row=measurements.get(s)!,settings=nodes.indexOf(control("settings")!);
+        const count=editing?nodes.length:visibleItems(row.sizes,limit,settings,row.more);
+        for(let i=count;i<nodes.length;i++)if(nodes[i].dataset.layoutId!=="settings"){
+          if(saved===nodes[i])fallback=more;
+          menu.append(nodes[i]);
+        }
+        more.hidden=!menu.childElementCount;
+        // Reuse the measured height of the frame and the remaining children.
+        // Reading the row after moving overflow items would force a second layout.
+        if(nodes.length&&!editing){
+          const frameHeight=row.height-Math.max(row.moreHeight,...row.heights);
+          row.height=frameHeight+Math.max(more.hidden?0:row.moreHeight,row.heights[settings]??0,...row.heights.slice(0,count));
+        }
+        el.style.maxWidth=Math.max(42,Math.floor(limit)+(s===menuLeft||s===menuRight?0:10))+"px";
+        el.hidden=!editing&&!nodes.length;
+        if(wasMore===s&&more.hidden)fallback=el.querySelector<HTMLElement>("button:enabled,summary")??undefined;
       }
-      more.hidden=!menu.childElementCount;
-      // Reuse the measured height of the frame and the remaining children.
-      // Reading the row after moving overflow items would force a second layout.
-      if(nodes.length&&!editing){
-        const frameHeight=row.height-Math.max(row.moreHeight,...row.heights);
-        row.height=frameHeight+Math.max(more.hidden?0:row.moreHeight,row.heights[settings]??0,...row.heights.slice(0,count));
-      }
-      el.style.maxWidth=Math.max(42,Math.floor(limit)+(s===menuLeft||s===menuRight?0:10))+"px";
-      el.hidden=!editing&&!nodes.length;
-      if(wasMore===s&&more.hidden)fallback=el.querySelector<HTMLElement>("button:enabled,summary")??undefined;
+      return fallback;
     }
-    const height=(s:Slot)=>measurements.get(s)!.height;
-    const upper=Math.max(height(topLeft),height(topRight)),lower=Math.max(height(bottomLeft),height(bottomRight));
-    const gap=split?(top?upper:lower)+8:0;
-    const h=height(center)+gap;
-    for(const s of [topLeft,bottomLeft])s.el.style.left=left+10+"px";
-    for(const s of [topRight,bottomRight])s.el.style.right=right+10+"px";
-    center.el.style.left=left+10+"px";
-    center.el.style.right=right+10+"px";
-    center.el.style.setProperty("--slot-offset",gap+"px");
-    viewport.style.setProperty("--layout-upper",Math.max(top?h:0,upper)+"px");
-    viewport.style.setProperty("--layout-lower",Math.max(top?0:h,lower)+"px");
+    const fallback=placeOverflow();
+    function alignRows(){
+      const height=(s:Slot)=>measurements.get(s)!.height;
+      const upper=Math.max(height(topLeft),height(topRight)),lower=Math.max(height(bottomLeft),height(bottomRight));
+      const gap=split?(top?upper:lower)+8:0;
+      const h=height(center)+gap;
+      for(const s of [topLeft,bottomLeft])s.el.style.left=left+10+"px";
+      for(const s of [topRight,bottomRight])s.el.style.right=right+10+"px";
+      center.el.style.left=left+10+"px";
+      center.el.style.right=right+10+"px";
+      center.el.style.setProperty("--slot-offset",gap+"px");
+      viewport.style.setProperty("--layout-upper",Math.max(top?h:0,upper)+"px");
+      viewport.style.setProperty("--layout-lower",Math.max(top?0:h,lower)+"px");
+    }
+    alignRows();
     placeAnnouncement();
     if(fallback)fallback.focus({preventScroll:true});
     else if(saved&&focused&&focused.getClientRects().length&&!focused.matches(":focus"))focused.focus({preventScroll:true});

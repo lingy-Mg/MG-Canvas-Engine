@@ -364,8 +364,8 @@ export class CardEditor{
     this.record(next,pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
   }
   dispose(){this.disposed=true;this.rich?.destroy();this.view.close();}
-  place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string,palette?:DrawingPalette){
-    const large=largeMarkdown(this.item),{frame,sheet}=this;
+  private layoutPaper(camera:Camera,area:ScreenArea){
+    const large=largeMarkdown(this.item);
     const item=large?this.item:fittedCard(this.item),p=worldToScreen(item.at,camera),z=camera.zoom;
     const readable=Math.min(1,14/item.content.fontSize);
     // Only a paper wider than the whole viewport needs the compact editor. Keep its wrap width if legible.
@@ -383,9 +383,10 @@ export class CardEditor{
       Math.max(1,Math.min(h,(area.bottom-area.top-24)/scale));
     const x=anchored?p.x:Math.max(area.left+4,Math.min(p.x,area.right-w*scale-4));
     const y=anchored?p.y+clip*scale:Math.max(area.top+4,Math.min(p.y,area.bottom-visibleH*scale-4));
-    frame.style.left=x+"px";frame.style.top=y+"px";frame.style.width=w+"px";frame.style.height=visibleH+"px";
-    frame.style.transform="scale("+scale+")";
-    if(item.rotation&&anchored)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
+    return {item,paper,x,y,w,h,visibleH,anchored,clip,scale};
+  }
+  private paintPaper(item:CardObject,anchored:boolean,theme:WorkspaceTheme,backdrop?:string,palette?:DrawingPalette){
+    const {frame,sheet}=this;
     const fill=palette?(item.content.kind==="sticky"?palette.note:palette.card):labelSurface(item.fill,theme);
     frame.style.color=palette?.ink??cardInk(item,theme,backdrop);
     frame.style.backgroundColor=item.fill==="transparent"&&anchored?"transparent":fill;
@@ -394,6 +395,14 @@ export class CardEditor{
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     if(this.view.rich)frame.style.setProperty("--mg-card-font",frame.style.fontFamily);
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
+  }
+  place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string,palette?:DrawingPalette){
+    const {frame,sheet}=this;
+    const {item,paper,x,y,w,h,visibleH,anchored,clip,scale}=this.layoutPaper(camera,area);
+    frame.style.left=x+"px";frame.style.top=y+"px";frame.style.width=w+"px";frame.style.height=visibleH+"px";
+    frame.style.transform="scale("+scale+")";
+    if(item.rotation&&anchored)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
+    this.paintPaper(item,anchored,theme,backdrop,palette);
     if(this.calculator){
       const resized=this.fieldSize?.width!==w||this.fieldSize.height!==visibleH;
       this.fieldSize={width:w,height:visibleH};

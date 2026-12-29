@@ -177,42 +177,48 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
     }
     mark();
   }
-  try{
-    local=editable();
-    legacy=local!==c;
-    original=componentSource(e.doc,local);
-    code.value=prior?.text??original;
-    if(prior&&prior.original!==original){
-      code.readOnly=conflict=true;
-      status.textContent=tr("源脚本已变化。请先复制草稿内容，再点「还原」查看最新脚本。");
-    }
-    if(c.definition){
-      note.textContent=tr("关联「")+c.definition+tr("」。独立保存将解除关联。同步会更新定义和所有关联组件的脚本，各自保留参数和数据。");
-    }else if(legacy){
-      const source=c.aliases?.[moduleLinks(c).instance!];
-      const entry=source&&scriptObjects(e.doc).identify(source);
-      note.textContent=tr("沿用「")+(entry?.name||entry?.id||tr("原件"))+tr("」的脚本。编辑后只改这份，并解除与原件的关联。");
-      if(source)note.append(btn(tr("查看原件"),()=>jump(1,source.id)));
-    }else if(timelineScript(c)){
-      const others=appDependents(e.doc,id).length-1;
-      if(others)note.textContent=tr("另有 ")+others+tr(" 个按钮引用此脚本，保存后也会使用新版。");
-    }
-  }catch(error){
-    failed=code.readOnly=true;
-    code.value=prior?.text??"";
-    code.placeholder=tr("无法读取原始脚本");
-    status.textContent=(error as Error).message;
-  }
-  if(app(c)&&!failed)try{
-    const info=inspectProgram(e.doc,id,{},available);
-    if("events" in info&&info.events&&info.legacy===legacy&&!moduleLinks(local).uses.length){
-      for(const {event,line,target} of info.events){
-        const entry=target&&scriptObjects(e.doc).identify({id:target});
-        const name=event==="press"?tr("主按钮"):event==="reset"?tr("复位"):entry&&entry.name||event;
-        picker.add(new Option(name+" · "+tr("第 {n} 行").replace("{n}",String(line)),String(line)));
+  function loadDraft(){
+    try{
+      local=editable();
+      legacy=local!==c;
+      original=componentSource(e.doc,local);
+      code.value=prior?.text??original;
+      if(prior&&prior.original!==original){
+        code.readOnly=conflict=true;
+        status.textContent=tr("源脚本已变化。请先复制草稿内容，再点「还原」查看最新脚本。");
       }
+      if(c.definition){
+        note.textContent=tr("关联「")+c.definition+tr("」。独立保存将解除关联。同步会更新定义和所有关联组件的脚本，各自保留参数和数据。");
+      }else if(legacy){
+        const source=c.aliases?.[moduleLinks(c).instance!];
+        const entry=source&&scriptObjects(e.doc).identify(source);
+        note.textContent=tr("沿用「")+(entry?.name||entry?.id||tr("原件"))+tr("」的脚本。编辑后只改这份，并解除与原件的关联。");
+        if(source)note.append(btn(tr("查看原件"),()=>jump(1,source.id)));
+      }else if(timelineScript(c)){
+        const others=appDependents(e.doc,id).length-1;
+        if(others)note.textContent=tr("另有 ")+others+tr(" 个按钮引用此脚本，保存后也会使用新版。");
+      }
+    }catch(error){
+      failed=code.readOnly=true;
+      code.value=prior?.text??"";
+      code.placeholder=tr("无法读取原始脚本");
+      status.textContent=(error as Error).message;
     }
-  }catch{/* Keep malformed scripts editable. */}
+  }
+  loadDraft();
+  function listEvents(){
+    if(app(c)&&!failed)try{
+      const info=inspectProgram(e.doc,id,{},available);
+      if("events" in info&&info.events&&info.legacy===legacy&&!moduleLinks(local).uses.length){
+        for(const {event,line,target} of info.events){
+          const entry=target&&scriptObjects(e.doc).identify({id:target});
+          const name=event==="press"?tr("主按钮"):event==="reset"?tr("复位"):entry&&entry.name||event;
+          picker.add(new Option(name+" · "+tr("第 {n} 行").replace("{n}",String(line)),String(line)));
+        }
+      }
+    }catch{/* Keep malformed scripts editable. */}
+  }
+  listEvents();
   refresh();
   function goToLine(line:number){
     if(failed)return;
@@ -223,6 +229,12 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
     }
     code.dispatchEvent(new CustomEvent("script-error",{detail:tr("第 {n} 行").replace("{n}",String(line))}));
     code.scrollIntoView({block:"center"});
+  }
+  function reportSaveError(error:unknown){
+    if(!box.isConnected||e.generation!==generation)return;
+    status.textContent=(error as Error).message;refresh();
+    const origin=(error as {scriptOrigin?:{id?:string;library?:string}}).scriptOrigin;
+    if(!origin?.id&&!origin?.library)code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
   }
   async function commit(shared=false){
     const doc=e.doc,text=code.value;
@@ -247,10 +259,7 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions,dr
       host.notify(shared?tr("已同步「")+c.definition+tr("」的脚本"):patches.length>1?tr("已保存，并为 ")+(patches.length-1)+tr(" 个副本补齐参数"):
         next.trigger?tr("已保存并在本次打开期间启用"):tr("已保存组件脚本"));
     }catch(error){
-      if(!box.isConnected||e.generation!==generation)return;
-      status.textContent=(error as Error).message;refresh();
-      const origin=(error as {scriptOrigin?:{id?:string;library?:string}}).scriptOrigin;
-      if(!origin?.id&&!origin?.library)code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
+      reportSaveError(error);
     }
   }
   code.oninput=refresh;

@@ -368,51 +368,9 @@ function ManageSharing(){
   }}>{tr("管理共享")}<HeaderGlyph name="people"/></button>;
 }
 
-const FieldControl=memo(function FieldControl({item,surface,compact,searching}:FieldProps){
+function DesktopAndStorageSettings({item,compact}:Pick<FieldProps,"item"|"compact">){
   const label=item.label;
   switch(item.id){
-    case "theme":return <Appearance/>;
-    case "sounds":return <SoundSettings searching={searching}/>;
-    case "marquee":return <MarqueeChoices label={label} directionHint={item.hint}/>;
-    case "flowDirection":return <Choice id="flow-creation-direction" label={label} hint={item.hint}>
-      <option value="default">{tr("默认")}</option>
-      <option value="pointer">{tr("鼠标朝向")}</option>
-    </Choice>;
-    case "groupClick":return <Choice id="group-double-click" label={label}>
-      <option value="isolate">{tr("进入隔离（默认）")}</option>
-      <option value="direct">{tr("直接选中元素，保留全画布")}</option>
-    </Choice>;
-    case "outsideOpacity":return <IsolationOpacity label={label}/>;
-    case "dockStyle":return <DockStyleChoices label={label} compact={compact}/>;
-    case "noteStyle":return <NoteStyleChoices label={label}/>;
-    case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
-    case "language":return <LanguageChoice label={compact?tr("语言"):label} compact={compact}/>;
-    case "dock":return <DockEntry label={label}/>;
-    case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
-    case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
-    case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
-    case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
-      <option value="pan">{tr("平移画布")}</option><option value="zoom">{tr("缩放画布")}</option>
-    </Choice>;
-    case "smoothZoom":return <Toggle id="smooth-zoom" label={label} hint={item.hint}/>;
-    case "programming":return <Toggle id="programmable-controls" label={label} hint={item.hint}/>;
-    case "avoidance":return <Toggle id="object-avoidance" label={label} hint={item.hint}/>;
-    case "deleteConnectedLines":return <Toggle id="delete-connected-lines" label={label} hint={item.hint}/>;
-    case "snap":return <Toggle id="settings-drag-snap" label={label} hint={surface==="android"?undefined:surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
-    case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>
-      {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
-    </Choice>;
-    case "motion":return <Toggle id="reduce-motion" label={label} hint={item.hint}/>;
-    case "performance":return <Performance label={label} hint={item.hint}/>;
-    case "doubleClick":return <Choice id="canvas-double-click" label={label} hint={item.hint}>
-      <option value="text">{tr("创建文本")}</option><option value="sticky">{tr("创建便签")}</option>
-    </Choice>;
-    case "keepEmpty":return <Toggle id="keep-empty-text" label={label} hint={item.hint}/>;
-    case "defaultFont":return <DefaultFontSetting label={label}/>;
-    case "styles":return <DefaultStyles label={label}/>;
-    case "shortcuts":return <ShortcutEntry/>;
-    case "pressure":return <PressureEntry/>;
-    case "latex":return <LatexEntry/>;
     case "boardView":case "windowSize":case "windowPosition":
       return <Choice id={item.id} label={label} hint={compact?undefined:item.hint}><RestoreOptions field={item.id}/></Choice>;
     case "startup":return <Choice id="desktop-startup" label={label}>
@@ -446,4 +404,60 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
     case "drafts":return <Drafts/>;
     case "name":return <><ShareName/><ManageSharing/></>;
   }
+}
+
+const FieldControl=memo(function FieldControl({item,surface,compact,searching}:FieldProps){
+  const label=item.label;
+  switch(item.id){
+    case "theme":return <Appearance/>;
+    case "sounds":return <SoundSettings searching={searching}/>;
+    case "marquee":return <MarqueeChoices label={label} directionHint={item.hint}/>;
+    case "flowDirection":return <Choice id="flow-creation-direction" label={label} hint={item.hint}>
+      <option value="default">{tr("默认")}</option>
+      <option value="pointer">{tr("鼠标朝向")}</option>
+    </Choice>;
+    case "groupClick":return <Choice id="group-double-click" label={label}>
+      <option value="isolate">{tr("进入隔离（默认）")}</option>
+      <option value="direct">{tr("直接选中元素，保留全画布")}</option>
+    </Choice>;
+    case "outsideOpacity":return <IsolationOpacity label={label}/>;
+    case "dockStyle":return <DockStyleChoices label={label} compact={compact}/>;
+    case "noteStyle":return <NoteStyleChoices label={label}/>;
+    case "drawingTheme":return <DrawingChoices label={label} hint={item.hint}/>;
+    case "language":return <LanguageChoice label={compact?tr("语言"):label} compact={compact}/>;
+    case "dock":return <DockEntry label={label}/>;
+    case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
+    default:return <CanvasSettings item={item} surface={surface} compact={compact}/>;
+  }
 });
+
+function CanvasSettings({item,surface,compact}:Omit<FieldProps,"searching">){
+  const label=item.label;
+  switch(item.id){
+    case "gridSnap":return <Toggle id="settings-grid-snap" label={label} hint={item.hint}/>;
+    case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
+    case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
+      <option value="pan">{tr("平移画布")}</option><option value="zoom">{tr("缩放画布")}</option>
+    </Choice>;
+    case "smoothZoom":return <Toggle id="smooth-zoom" label={label} hint={item.hint}/>;
+    case "programming":return <Toggle id="programmable-controls" label={label} hint={item.hint}/>;
+    case "avoidance":return <Toggle id="object-avoidance" label={label} hint={item.hint}/>;
+    case "deleteConnectedLines":return <Toggle id="delete-connected-lines" label={label} hint={item.hint}/>;
+    case "snap":return <Toggle id="settings-drag-snap" label={label} hint={surface==="android"?undefined:surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
+    case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>
+      {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
+    </Choice>;
+    case "motion":return <Toggle id="reduce-motion" label={label} hint={item.hint}/>;
+    case "performance":return <Performance label={label} hint={item.hint}/>;
+    case "doubleClick":return <Choice id="canvas-double-click" label={label} hint={item.hint}>
+      <option value="text">{tr("创建文本")}</option><option value="sticky">{tr("创建便签")}</option>
+    </Choice>;
+    case "keepEmpty":return <Toggle id="keep-empty-text" label={label} hint={item.hint}/>;
+    case "defaultFont":return <DefaultFontSetting label={label}/>;
+    case "styles":return <DefaultStyles label={label}/>;
+    case "shortcuts":return <ShortcutEntry/>;
+    case "pressure":return <PressureEntry/>;
+    case "latex":return <LatexEntry/>;
+    default:return <DesktopAndStorageSettings item={item} compact={compact}/>;
+  }
+}

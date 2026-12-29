@@ -251,7 +251,7 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
     function render(){
       for(const tab of tabs.children)tab.setAttribute("aria-pressed",String(tab.textContent===kind));
       const query=search.value.trim().toLowerCase(),terms=query.split(/\s+/u);
-      const rows:HTMLElement[]=[],targets:TaskPoint[]=[];
+      const rows:HTMLElement[]=[];
       route.replaceChildren();
       const where=scope&&snapshot.objects[scope.id];
       if(scope&&where?.kind==="mindmap"){
@@ -259,31 +259,36 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
         route.append(button("全部脑图",()=>narrow()));
         for(const key of routeKeys.slice(-3))route.append(element("span","","›"),button(where.topics[key].text,()=>narrow({id:where.id,key})));
       }
-      for(const id of snapshot.order){
-        const o=snapshot.objects[id];
-        if(!usable(o)||scope&&id!==scope.id||kind!=="全部"&&kind!==taskKind(o))continue;
-        if(ref&&v&&!query&&!offset&&(o.kind==="calendar"||o.kind==="gantt")){
-          const date=input("新建日程日期",v.date??(o.kind==="calendar"&&!localDay().startsWith(o.month)?o.month+"-01":localDay()),"date");
-          const row=element("div","tl-new");
-          row.append(identity(o,o.kind==="calendar"?"新建日程":"新增任务行",taskLabel(o)));
-          if(o.kind==="calendar")row.append(date);
-          row.append(button("添加",()=>connect(ref,o.kind==="calendar"?{kind:"calendar",id,day:date.value}:{kind:"gantt",id}),"tl-add"));
-          rows.push(row);
-        }
-        if(o.kind==="mindmap"){
-          const tree=taskTree(o);
-          for(const r of tree.find(query,scope?.key)){
-            const point={id,key:r.key};
-            if(available(point)||!query&&r.end>r.index+1)targets.push(point);
+      function collectTargets(){
+        const targets:TaskPoint[]=[];
+        for(const id of snapshot.order){
+          const o=snapshot.objects[id];
+          if(!usable(o)||scope&&id!==scope.id||kind!=="全部"&&kind!==taskKind(o))continue;
+          if(ref&&v&&!query&&!offset&&(o.kind==="calendar"||o.kind==="gantt")){
+            const date=input("新建日程日期",v.date??(o.kind==="calendar"&&!localDay().startsWith(o.month)?o.month+"-01":localDay()),"date");
+            const row=element("div","tl-new");
+            row.append(identity(o,o.kind==="calendar"?"新建日程":"新增任务行",taskLabel(o)));
+            if(o.kind==="calendar")row.append(date);
+            row.append(button("添加",()=>connect(ref,o.kind==="calendar"?{kind:"calendar",id,day:date.value}:{kind:"gantt",id}),"tl-add"));
+            rows.push(row);
           }
-          continue;
+          if(o.kind==="mindmap"){
+            const tree=taskTree(o);
+            for(const r of tree.find(query,scope?.key)){
+              const point={id,key:r.key};
+              if(available(point)||!query&&r.end>r.index+1)targets.push(point);
+            }
+            continue;
+          }
+          for(const key of candidates(o)){
+            const value=taskValue(o,key);
+            if(!value||!available({id,key})||query&&!terms.every(t=>[value.text,value.owner,value.date,value.endDate,taskLabel(o)].some(s=>s?.toLowerCase().includes(t))))continue;
+            targets.push({id,key});
+          }
         }
-        for(const key of candidates(o)){
-          const value=taskValue(o,key);
-          if(!value||!available({id,key})||query&&!terms.every(t=>[value.text,value.owner,value.date,value.endDate,taskLabel(o)].some(s=>s?.toLowerCase().includes(t))))continue;
-          targets.push({id,key});
-        }
+        return targets;
       }
+      const targets=collectTargets();
       const total=targets.length;
       count.textContent=query?total+" 个结果":scope?"本层 "+total+" 项":kind==="脑图"?"从分支逐层选择，搜索包含折叠节点":"";
       route.append(count);

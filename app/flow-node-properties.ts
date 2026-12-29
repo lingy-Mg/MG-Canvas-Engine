@@ -16,6 +16,11 @@ import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from
 import {liveProperties,type LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 
+function arrangementHint(i:number,label:string,command:string,disabled:boolean,dimensions:string){
+  return i<2?label:disabled?tr("请选可调整尺寸的独立对象，检查旋转、最小尺寸和图片比例锁定"):
+    (command==="stack-y"?tr("统一宽高、左对齐、垂直等距"):command==="stack-x"?tr("统一宽高、顶对齐、水平等距"):label)+tr(" · 以先选对象为准 ")+dimensions;
+}
+
 export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:()=>boolean,shortcutLabel:(id:string)=>string|undefined,compact=false){
   const grid=compact?customFields(parent,"spacing",tr("间距与对齐")):propertySection(parent,tr("对齐与分布")),hint=document.createElement("span");
   hint.className=compact?"custom-value":"property-info";grid.previousElementSibling!.append(hint);
@@ -38,8 +43,7 @@ export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:
     const row=document.createElement("div");row.className=i?"node-distribution":"node-alignment";grid.append(row);
     for(const [command,label] of commands){
       const disabled=i===0?!align:i===1?!distribute:!canArrange(editor,command);
-      const detail=i<2?label:disabled?tr("请选可调整尺寸的独立对象，检查旋转、最小尺寸和图片比例锁定"):
-        (command==="stack-y"?tr("统一宽高、左对齐、垂直等距"):command==="stack-x"?tr("统一宽高、顶对齐、水平等距"):label)+tr(" · 以先选对象为准 ")+dimensions;
+      const detail=arrangementHint(i,label,command,disabled,dimensions);
       const b=propertyWidget(row,{kind:"action",label:i?label.replace(tr("分布"),""):"",glyph:command,
         title:label,disabled,className:"arrange-object",
         run:()=>{if(enabled()&&canArrange(editor,command))arrangeSelection(editor,command);}},parent);

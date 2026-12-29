@@ -176,6 +176,16 @@ function DesktopFileCenter(){
   </dialog>;
 }
 
+function StartFileActions({lite}:{lite:boolean}){
+  const ui=useWorkspace();
+  return <div className="desktop-file-actions">
+    {!lite&&ui.projectFiles&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
+    {ui.android&&<DesktopAction command="android-pick" label={tr("打开原文件")} glyph="file"/>}
+    <DesktopAction command="open-project" label={ui.android?tr("导入为副本"):tr("打开文件")} glyph={ui.android?"import":"file"}/>
+    {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
+  </div>;
+}
+
 function FileCenterContent({page}:{page:DesktopFilePage}){
   const ui=useWorkspace(),title=useView(ui.control("project-title")).caption;
   const lite=useView(ui.mode)==="lite";
@@ -223,12 +233,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
         <div className="desktop-file-inner">
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
-            {page==="start"&&<div className="desktop-file-actions">
-              {!lite&&ui.projectFiles&&<DesktopAction command="project-open" label={tr("导入为副本")} glyph="import"/>}
-              {ui.android&&<DesktopAction command="android-pick" label={tr("打开原文件")} glyph="file"/>}
-              <DesktopAction command="open-project" label={ui.android?tr("导入为副本"):tr("打开文件")} glyph={ui.android?"import":"file"}/>
-              {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="project-new" label={tr("新建画板")} glyph="plus"/>}
-            </div>}
+            {page==="start"&&<StartFileActions lite={lite}/>}
           </header>
           {(page==="start"||page==="recover")&&(!ui.projectFiles?<BrowserCopies history={page==="recover"}/>:page==="start"?<><NoteList recent/><RecentProjects/></>:<RecoverProjects/>)}
           {page==="export"&&<ExportProjects/>}

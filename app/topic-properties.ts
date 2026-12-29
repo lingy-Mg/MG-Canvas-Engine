@@ -356,111 +356,133 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const whole=(desktop?!ref:root)?mapStyleControls(editor,map,live,section,actions):undefined;
   const branch=desktop&&ref&&!root&&topic.childIds.length?branchSelection(map,new Set([topic.id])):undefined;
   const appearance=ref?section("appearance",desktop?tr("本主题"):root?tr("根节点外观"):tr("节点外观")):undefined;
-  // A center is a topic. Only an explicit map selection owns the global layout.
-  const structure=!desktop?section("structure",root?tr("脑图操作"):tr("分支操作")):
-    branch?section("structure",tr("整个分支")):appearance??whole!.themeBody;
+  function structureGroup(){
+    // A center is a topic. Only an explicit map selection owns the global layout.
+    return !desktop?section("structure",root?tr("脑图操作"):tr("分支操作")):
+      branch?section("structure",tr("整个分支")):appearance??whole!.themeBody;
+  }
+  const structure=structureGroup();
   const local=desktop&&appearance?appearance:structure;
   if(!desktop||ref)topicDateControl(editor,live,local,target,actions);
   const branchFields=!root&&(!desktop||branch||topic.branchStructure)?
     branchStructureControls(editor,live,structure,target,actions.revealLayout,desktop):undefined;
-  let topicReset:ReturnType<typeof topicAppearanceControls>,branchReset:ReturnType<typeof topicAppearanceControls>;
-  if(ref&&appearance){
-    if(!actions.editing&&!actions.outlineMode&&actions.picture&&(!desktop||topic.image)){
-      const picture=desktop?mindGroup(appearance,"picture",tr("图片设置"),{fold:"picture",open:!!topic.image?.only}):appearance;
-      actions.picture(picture,ref);
-    }
-    if(!desktop||!topic.image?.only){
-      if(desktop)mindFontSlot(appearance,"appearance");
-      topicReset=topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},desktop);
+  function addAppearance(){
+    if(ref&&appearance){
+      if(!actions.editing&&!actions.outlineMode&&actions.picture&&(!desktop||topic.image)){
+        const picture=desktop?mindGroup(appearance,"picture",tr("图片设置"),{fold:"picture",open:!!topic.image?.only}):appearance;
+        actions.picture(picture,ref);
+      }
+      if(!desktop||!topic.image?.only){
+        if(desktop)mindFontSlot(appearance,"appearance");
+        return topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},desktop);
+      }
     }
   }
+  const topicReset=addAppearance();
 
-  // Parent-side controls belong to the owning balanced map, not to the
-  // independent layout this topic may use for its own descendants.
-  const canChooseSide=parentId&&(parentId===map.rootId||map.topics[parentId].branchStructure)&&topicStructureView(map,parentId).layout==="balanced";
-  if((whole||!root)&&(topic.childIds.length||canChooseSide)){
-    const levels=!canChooseSide&&branchFields?branchFields:
-      mindGroup(whole?.layout??structure,"levels",canChooseSide?tr("层级与位置"):tr("显示层级"));
-    if(canChooseSide){
-      const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
-      const group=propertyWidget(levels,{kind:"radio",name:"topicSide",caption:tr("主分支位置"),
-        values:[["left",tr("左侧")],["auto",tr("自动")],["right",tr("右侧")]],initial:topic.side??"auto",
-        change:input=>{if(input.checked&&live.write(input,tr("修改主分支位置"),d=>withTopicSide(get(d),topic.id,
-          input.value==="left"||input.value==="right"?input.value:undefined),false))actions.reveal(target);}});
-      live.watch(()=>{
-        const current=get(editor.doc);
-        for(const input of group.querySelectorAll("input"))input.checked=input.value===(current.topics[topic.id].side??"auto");
-      });
+  function addLevels(){
+    // Parent-side controls belong to the owning balanced map, not to the
+    // independent layout this topic may use for its own descendants.
+    const canChooseSide=parentId&&(parentId===map.rootId||map.topics[parentId].branchStructure)&&topicStructureView(map,parentId).layout==="balanced";
+    if((whole||!root)&&(topic.childIds.length||canChooseSide)){
+      const levels=!canChooseSide&&branchFields?branchFields:
+        mindGroup(whole?.layout??structure,"levels",canChooseSide?tr("层级与位置"):tr("显示层级"));
+      if(canChooseSide){
+        const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
+        const group=propertyWidget(levels,{kind:"radio",name:"topicSide",caption:tr("主分支位置"),
+          values:[["left",tr("左侧")],["auto",tr("自动")],["right",tr("右侧")]],initial:topic.side??"auto",
+          change:input=>{if(input.checked&&live.write(input,tr("修改主分支位置"),d=>withTopicSide(get(d),topic.id,
+            input.value==="left"||input.value==="right"?input.value:undefined),false))actions.reveal(target);}});
+        live.watch(()=>{
+          const current=get(editor.doc);
+          for(const input of group.querySelectorAll("input"))input.checked=input.value===(current.topics[topic.id].side??"auto");
+        });
+      }
+      levelControls(editor,map,live,levels,target,actions.revealLayout);
     }
-    levelControls(editor,map,live,levels,target,actions.revealLayout);
   }
+  addLevels();
   if(desktop&&!ref){
     mapActionControls(editor,map,live,structure,actions);
     return {...live,sections,syncTheme:()=>live.sync()};
   }
+  let branchReset:ReturnType<typeof topicAppearanceControls>;
   if(branch){
     mindFontSlot(structure,"structure");
     branchReset=topicAppearanceControls(editor,new Map([[map.id,[...branch.all]]]),live,structure,undefined,desktop,true);
   }
 
-  const shortcuts=mindGroup(local,"actions",tr("快捷操作"),desktop?{fold:"actions"}:undefined);
-  if(!ref)command(shortcuts,tr("编辑脑图"),()=>actions.focus(target),"edit");
-  else if(!desktop)command(shortcuts,tr("编辑节点文字"),()=>actions.rename(target),"edit");
-  const add=root?shortcuts:mindPair(shortcuts);
-  command(add,tr("新增子主题"),()=>actions.add(target,"child"),"child");
-  if(!root)command(add,tr("新增同级主题"),()=>actions.add(target,"sibling"),"sibling");
-  if(desktop&&ref&&actions.note&&!actions.editing)
-    command(shortcuts,topic.note?tr("编辑备注"):tr("添加备注"),()=>actions.note?.(ref),"note");
-  const branchActions=branch?mindGroup(structure,"actions",tr("快捷操作"),{fold:"actions"}):shortcuts;
-  topicReset?.(shortcuts);
-  branchReset?.(branchActions);
-  if(!desktop||!root){
-    const canFold=topic.childIds.length>0;
-    const state=canFold?mindPair(branchActions):branchActions;
-    if(canFold){
-      const label=root?topic.collapsed?tr("展开脑图"):tr("折叠脑图"):topic.collapsed?tr("展开分支"):tr("折叠分支");
-      const fold=command(state,label,()=>{if(foldTopic(editor,target))actions.reveal(target);},topic.collapsed?"plus":"fold");
-      if(root)fold.id="fold";
-    }
-    const completion=topicCompletionAction(map,topic);
-    command(state,optionLabel(completion.label),()=>actions.complete(target,completion.complete),completion.complete?"check":"reset").dataset.topicAction="completion";
+  function addShortcuts(){
+    const shortcuts=mindGroup(local,"actions",tr("快捷操作"),desktop?{fold:"actions"}:undefined);
+    if(!ref)command(shortcuts,tr("编辑脑图"),()=>actions.focus(target),"edit");
+    else if(!desktop)command(shortcuts,tr("编辑节点文字"),()=>actions.rename(target),"edit");
+    const add=root?shortcuts:mindPair(shortcuts);
+    command(add,tr("新增子主题"),()=>actions.add(target,"child"),"child");
+    if(!root)command(add,tr("新增同级主题"),()=>actions.add(target,"sibling"),"sibling");
+    if(desktop&&ref&&actions.note&&!actions.editing)
+      command(shortcuts,topic.note?tr("编辑备注"):tr("添加备注"),()=>actions.note?.(ref),"note");
+    const branchActions=branch?mindGroup(structure,"actions",tr("快捷操作"),{fold:"actions"}):shortcuts;
+    topicReset?.(shortcuts);
+    branchReset?.(branchActions);
+    return {shortcuts,branchActions};
   }
-  if(!root&&parentId)command(shortcuts,tr("返回上级主题"),()=>{
-    const parent={mapId:map.id,topicId:parentId};actions.focus(parent);actions.reveal(parent);
-  },"locate",actions.outlineMode==="multiple");
-  if(!desktop&&ref&&actions.selectMap)
-    command(shortcuts,tr("选择整张脑图"),()=>actions.selectMap?.(ref),"topic-center").dataset.topicAction="select-map";
-  if(!root&&(!desktop||!actions.outlineMode)){
-    const peers=canvasSiblings(map,topic.id),index=peers.indexOf(topic.id);
-    const across=canvasOrder(map,topic.id).axis==="x";
-    const move=(delta:-1|1)=>{if(reorderTopic(editor,target,delta))actions.reveal(target);};
-    const level=(indent:boolean)=>{if(changeTopicLevel(editor,target,indent))actions.reveal(target);};
-    const orderable=index>=0&&peers.length>1,up=levelDrop(map,topic.id,false),down=levelDrop(map,topic.id,true);
-    if(orderable||up||down){
-      const positions=mindGroup(structure,"move",tr("排序与层级"),{fold:"move",count:orderable?(index+1)+" / "+peers.length:undefined});
-      if(orderable){
-        const order=mindPair(positions);
-        command(order,across?tr("左移"):tr("上移"),()=>move(-1),undefined,!!actions.outlineMode||index===0);
-        command(order,across?tr("右移"):tr("下移"),()=>move(1),undefined,!!actions.outlineMode||index>=peers.length-1);
+  const {shortcuts,branchActions}=addShortcuts();
+  function addBranchActions(){
+    if(!desktop||!root){
+      const canFold=topic.childIds.length>0;
+      const state=canFold?mindPair(branchActions):branchActions;
+      if(canFold){
+        const label=root?topic.collapsed?tr("展开脑图"):tr("折叠脑图"):topic.collapsed?tr("展开分支"):tr("折叠分支");
+        const fold=command(state,label,()=>{if(foldTopic(editor,target))actions.reveal(target);},topic.collapsed?"plus":"fold");
+        if(root)fold.id="fold";
       }
-      if(up||down){
-        const hierarchy=mindPair(positions);
-        command(hierarchy,tr("提升一级"),()=>level(false),undefined,!!actions.outlineMode||!up);
-        command(hierarchy,tr("降级为子主题"),()=>level(true),undefined,!!actions.outlineMode||!down);
+      const completion=topicCompletionAction(map,topic);
+      command(state,optionLabel(completion.label),()=>actions.complete(target,completion.complete),completion.complete?"check":"reset").dataset.topicAction="completion";
+    }
+    if(!root&&parentId)command(shortcuts,tr("返回上级主题"),()=>{
+      const parent={mapId:map.id,topicId:parentId};actions.focus(parent);actions.reveal(parent);
+    },"locate",actions.outlineMode==="multiple");
+    if(!desktop&&ref&&actions.selectMap)
+      command(shortcuts,tr("选择整张脑图"),()=>actions.selectMap?.(ref),"topic-center").dataset.topicAction="select-map";
+  }
+  addBranchActions();
+  function addOrdering(){
+    if(!root&&(!desktop||!actions.outlineMode)){
+      const peers=canvasSiblings(map,topic.id),index=peers.indexOf(topic.id);
+      const across=canvasOrder(map,topic.id).axis==="x";
+      const move=(delta:-1|1)=>{if(reorderTopic(editor,target,delta))actions.reveal(target);};
+      const level=(indent:boolean)=>{if(changeTopicLevel(editor,target,indent))actions.reveal(target);};
+      const orderable=index>=0&&peers.length>1,up=levelDrop(map,topic.id,false),down=levelDrop(map,topic.id,true);
+      if(orderable||up||down){
+        const positions=mindGroup(structure,"move",tr("排序与层级"),{fold:"move",count:orderable?(index+1)+" / "+peers.length:undefined});
+        if(orderable){
+          const order=mindPair(positions);
+          command(order,across?tr("左移"):tr("上移"),()=>move(-1),undefined,!!actions.outlineMode||index===0);
+          command(order,across?tr("右移"):tr("下移"),()=>move(1),undefined,!!actions.outlineMode||index>=peers.length-1);
+        }
+        if(up||down){
+          const hierarchy=mindPair(positions);
+          command(hierarchy,tr("提升一级"),()=>level(false),undefined,!!actions.outlineMode||!up);
+          command(hierarchy,tr("降级为子主题"),()=>level(true),undefined,!!actions.outlineMode||!down);
+        }
       }
     }
   }
-  if(!desktop||!root){
-    const transfer=mindGroup(structure,"transfer",tr("导入与导出"),{fold:"transfer"});
-    command(transfer,tr("粘贴导入"),()=>actions.pasteOutline(target),"paste");
-    command(transfer,tr("复制为 Markdown"),()=>actions.copyMarkdown(target),"copy");
-    if(root)command(transfer,tr("转换为 Markdown 文档"),()=>actions.toMarkdown(map.id),"document");
+  addOrdering();
+  function addTransferAndDelete(){
+    if(!desktop||!root){
+      const transfer=mindGroup(structure,"transfer",tr("导入与导出"),{fold:"transfer"});
+      command(transfer,tr("粘贴导入"),()=>actions.pasteOutline(target),"paste");
+      command(transfer,tr("复制为 Markdown"),()=>actions.copyMarkdown(target),"copy");
+      if(root)command(transfer,tr("转换为 Markdown 文档"),()=>actions.toMarkdown(map.id),"document");
+    }
+    if(!root){
+      const danger=desktop?branchActions:mindGroup(structure,"danger","");
+      const label=branch?tr("删除整个分支")+" ("+branch.all.size+")":topic.childIds.length?tr("删除此分支"):tr("删除主题");
+      command(danger,label,()=>actions.remove(target),"delete",actions.outlineMode==="multiple").dataset.topicAction="delete";
+    }
   }
-  if(!root){
-    const danger=desktop?branchActions:mindGroup(structure,"danger","");
-    const label=branch?tr("删除整个分支")+" ("+branch.all.size+")":topic.childIds.length?tr("删除此分支"):tr("删除主题");
-    command(danger,label,()=>actions.remove(target),"delete",actions.outlineMode==="multiple").dataset.topicAction="delete";
-  }
+  addTransferAndDelete();
   return {...live,sections,syncTheme(theme:WorkspaceTheme){workspace=theme;live.sync();}};
 }
 

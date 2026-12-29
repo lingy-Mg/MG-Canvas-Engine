@@ -517,7 +517,7 @@ export function componentSurface(host:Host,actions:ComponentActions){
     }
     // The layer clips in screen pixels. Move its contents as one unit, keeping
     // widget coordinates close to zero even on boards far from the origin.
-    if(showFaces){
+    function placePlane(){
       let p=worldToScreen(base,camera);
       if(!cells.size||Math.abs(p.x)>4096||Math.abs(p.y)>4096){
         base=screenToWorld({x:0,y:0},camera);
@@ -525,39 +525,44 @@ export function componentSurface(host:Host,actions:ComponentActions){
       }
       plane.style.transform="translate("+p.x+"px,"+p.y+"px) scale("+z+")";
     }
+    if(showFaces)placePlane();
     const clips=showFaces?widgetClips(e):undefined;
-    if(showFaces)for(const id of candidates(w,h)){
+    function syncFace(id:string){
       const item=e.doc.objects[id];
-      if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))continue;
+      if(!isComponent(item)||!e.isInEditingScope(id)||e.isHidden(id)||host.covered(id))return;
       const preview=drag?undefined:e.preview?.objects.get(id);
       const box=isComponent(preview)?preview:item;
       const {width,height,rotation}=box,origin=rotation?localToWorld({x:0,y:0},box):box.at;
       const point=drag&&movers.has(id)?{x:origin.x+drag.delta.x,y:origin.y+drag.delta.y}:origin;
       const at=worldToScreen(point,camera);
       const radius=rotation?Math.hypot(width,height)*z:0;
-      if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)continue;
+      if(at.x-radius>w||at.y-radius>h||at.x+width*z+radius<0||at.y+height*z+radius<0)return;
       faces.add(id);
-      let cell=cells.get(id);
-      if(!cell){
-        const node=el("div","","mc-widget");
-        node.dataset.id=id;
-        plane.append(node);cell={node,item};cells.set(id,cell);
+      function updateCell(item:Component){
+        let cell=cells.get(id);
+        if(!cell){
+          const node=el("div","","mc-widget");
+          node.dataset.id=id;
+          plane.append(node);cell={node,item};cells.set(id,cell);
+        }
+        const node=cell.node;
+        if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
+          renderComponent(node,item);cell.item=item;
+        }
+        node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
+        const clip=clips?.get(id);
+        if(clip||node.style.clipPath)node.style.clipPath=clip?widgetClip(clip,point,rotation):"";
+        if(cell.width!==width){node.style.width=width+"px";cell.width=width;}
+        if(cell.height!==height){node.style.height=height+"px";cell.height=height;}
+        const x=point.x-base.x,y=point.y-base.y;
+        if(cell.x!==x||cell.y!==y||cell.angle!==rotation){
+          node.style.transform="translate("+x+"px,"+y+"px) rotate("+rotation+"rad)";
+          cell.x=x;cell.y=y;cell.angle=rotation;
+        }
       }
-      const node=cell.node;
-      if(!node.childElementCount||item!==cell.item||dirty||sourceChanged(item)&&!node.querySelector("textarea:focus,input:focus:not([type=checkbox],[type=radio],[type=range],[role=combobox])")){
-        renderComponent(node,item);cell.item=item;
-      }
-      node.classList.toggle("selected",selected?.has(id)??selection.includes(id));
-      const clip=clips?.get(id);
-      if(clip||node.style.clipPath)node.style.clipPath=clip?widgetClip(clip,point,rotation):"";
-      if(cell.width!==width){node.style.width=width+"px";cell.width=width;}
-      if(cell.height!==height){node.style.height=height+"px";cell.height=height;}
-      const x=point.x-base.x,y=point.y-base.y;
-      if(cell.x!==x||cell.y!==y||cell.angle!==rotation){
-        node.style.transform="translate("+x+"px,"+y+"px) rotate("+rotation+"rad)";
-        cell.x=x;cell.y=y;cell.angle=rotation;
-      }
+      updateCell(item);
     }
+    if(showFaces)for(const id of candidates(w,h))syncFace(id);
     for(const [id,{node}] of cells)if(!faces.has(id)){node.remove();cells.delete(id);}
     host.nativeFaces(faces);
     if(enabled)playback.syncControls();

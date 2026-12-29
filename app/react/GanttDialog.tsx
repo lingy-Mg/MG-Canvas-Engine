@@ -124,6 +124,18 @@ function Gantt({view}:{view:GanttView}){
   }
   function history(redo:boolean){setResolving(false);setMessage("");view.history(redo);}
   const title=plan.title||"未命名项目";
+  function footer(){
+    return <footer className="gantt-footer">
+      <span>{rows.length} / {plan.rows.length} 行</span>
+      <span className="gantt-legend"><i/>任务 <b/>里程碑 <em/>汇总</span>
+      <output role="status">{message||(locked?"当前项目为只读":selected?
+        [selected.topic.text,selected.topic.task?.owner,selected.start,selected.finish!==selected.start&&selected.finish,selected.status,selected.progress+"%"].filter(Boolean).join(" · "):
+        "点击名称编辑，拖动任务条改期，拖动两端调整工期")}</output>
+      {(source||map.kind==="mindmap")&&selected&&!locked&&<button className="gantt-locate" onClick={()=>{
+        if(!view.locate(selected.topic.id))setMessage("任务当前无法定位。");
+      }}>{source?"定位来源":"定位到脑图"}</button>}
+    </footer>;
+  }
   return <div className="gantt" ref={container} onKeyDown={e=>{
     if(e.nativeEvent.isComposing||e.keyCode===229||task||e.altKey)return;
     const input=e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement;
@@ -206,16 +218,7 @@ function Gantt({view}:{view:GanttView}){
       {typeof changes!=="string"&&changes.size>0&&<button className="gantt-add" onClick={()=>apply({kind:"resolve"})}>确认顺延</button>}
     </div>}
     <GanttGrid {...{plan,rows,folded,filtering,locked,scale,links,focus,active,select:setActive,locate,fold,edit:setTask,commit:apply,notice:setMessage,editable:view.editable,refs:source?.refs,picture:view.picture}}/>
-    <footer className="gantt-footer">
-      <span>{rows.length} / {plan.rows.length} 行</span>
-      <span className="gantt-legend"><i/>任务 <b/>里程碑 <em/>汇总</span>
-      <output role="status">{message||(locked?"当前项目为只读":selected?
-        [selected.topic.text,selected.topic.task?.owner,selected.start,selected.finish!==selected.start&&selected.finish,selected.status,selected.progress+"%"].filter(Boolean).join(" · "):
-        "点击名称编辑，拖动任务条改期，拖动两端调整工期")}</output>
-      {(source||map.kind==="mindmap")&&selected&&!locked&&<button className="gantt-locate" onClick={()=>{
-        if(!view.locate(selected.topic.id))setMessage("任务当前无法定位。");
-      }}>{source?"定位来源":"定位到脑图"}</button>}
-    </footer>
+    {footer()}
     {task&&<GanttTaskDialog plan={plan} target={task} close={()=>setTask(undefined)} commit={commit}/>}
   </div>;
 }

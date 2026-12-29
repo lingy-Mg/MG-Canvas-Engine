@@ -168,28 +168,31 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
         if(all||memberOf(o,key))place({id,key});
       }
     }
-    if(editor.doc.schemaVersion>=13&&editor.camera.zoom>=.38)for(const id of linked){
-      const o=editor.doc.objects[id];
-      if(o.kind==="gantt"){if(o!==chosen)rows(id,false);}
-      else if(o.kind==="mindmap"){
-        if(locked(id))continue;
-        const map=displayMap(o),rows=layoutMap(map);
-        let cache=maps.get(map);
-        if(cache?.rows!==rows){
-          cache={rows,boxes:[]};
-          for(const {key} of o.taskLinks!){
-            const box=topicBox(map,key,rows)?.box;
-            if(box)cache.boxes.push({ref:{id,key},box});
+    function placeLinks(){
+      for(const id of linked){
+        const o=editor.doc.objects[id];
+        if(o.kind==="gantt"){if(o!==chosen)rows(id,false);}
+        else if(o.kind==="mindmap"){
+          if(locked(id))continue;
+          const map=displayMap(o),rows=layoutMap(map);
+          let cache=maps.get(map);
+          if(cache?.rows!==rows){
+            cache={rows,boxes:[]};
+            for(const {key} of o.taskLinks!){
+              const box=topicBox(map,key,rows)?.box;
+              if(box)cache.boxes.push({ref:{id,key},box});
+            }
+            maps.set(map,cache);
           }
-          maps.set(map,cache);
-        }
-        const min=screenToWorld({x:-80,y:-40},editor.camera),max=screenToWorld({x:w+80,y:h+40},editor.camera);
-        for(const {ref,box} of cache.boxes){
-          if(!box.rotation&&(box.at.x>max.x||box.at.y>max.y||box.at.x+box.width<min.x||box.at.y+box.height<min.y))continue;
-          place(ref,box);
-        }
-      }else if(o.kind!=="calendar")for(const {key} of o.taskLinks!)place({id,key});
+          const min=screenToWorld({x:-80,y:-40},editor.camera),max=screenToWorld({x:w+80,y:h+40},editor.camera);
+          for(const {ref,box} of cache.boxes){
+            if(!box.rotation&&(box.at.x>max.x||box.at.y>max.y||box.at.x+box.width<min.x||box.at.y+box.height<min.y))continue;
+            place(ref,box);
+          }
+        }else if(o.kind!=="calendar")for(const {key} of o.taskLinks!)place({id,key});
+      }
     }
+    if(editor.doc.schemaVersion>=13&&editor.camera.zoom>=.38)placeLinks();
     if(selected)place(selected);
     if(chosen?.kind==="gantt")rows(chosen.id,true);
     for(const [key,b] of badges)if(!keep.has(key)){b.remove();badges.delete(key);}

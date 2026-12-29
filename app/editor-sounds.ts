@@ -33,6 +33,10 @@ function objectChange(a:BoardObject,b:BoardObject):SoundCue{
   }
   if(a.kind==="path"&&b.kind==="path"&&b.vertices.length!==a.vertices.length)
     return b.vertices.length>a.vertices.length?"place":"remove";
+  return geometryChange(a,b);
+}
+
+function geometryChange(a:BoardObject,b:BoardObject):SoundCue{
   if("width" in a&&"width" in b&&(a.width!==b.width||a.height!==b.height||a.rotation!==b.rotation))return "resize";
   if("at" in a&&"at" in b&&(a.at.x!==b.at.x||a.at.y!==b.at.y))return "move";
   return "adjust";

@@ -109,20 +109,23 @@ export function openProgramStudio(host:Host,runtime:Session,selected?:string){
     code.placeholder=module!==undefined?"export const double = (n: number) => n * 2":
       web?'// load · click · change · message\nconsole.log(event.type, event.name, event.data)\nif (event.type === "message") {\n  self.send("reply", event.data)\n}':
       id?"self.data.count = (self.data.count ?? 0) + 1\nconsole.log(self.data.count)":"globals.currency = 'CNY'\nconsole.log(globals.currency)";
-    variableFields.length=0;table.replaceChildren();
-    const labels=row(el("small",tr("变量名")),el("small",tr("当前值")),...(id?[el("small",tr("默认值"))]:[]),el("span"));
-    labels.classList.add("mg-js-field");
-    const insert=btn(tr("＋ 添加变量"),()=>{addField();variableFields.at(-1)!.key.focus();});
-    const reset=btn(tr("恢复默认值"),()=>{
-      for(const f of variableFields)f.value.value=f.initial.value;
-      dirty=true;
-    });
-    table.append(row(insert,...(id?[reset]:[])),labels);
-    for(const k of new Set([...Object.keys(n.data??{}),...Object.keys(n.defaults??{})])){
-      const initial=JSON.stringify(n.defaults?.[k])??"";
-      addField(k,JSON.stringify(n.data?.[k])??"",initial);
+    function loadVariables(){
+      variableFields.length=0;table.replaceChildren();
+      const labels=row(el("small",tr("变量名")),el("small",tr("当前值")),...(id?[el("small",tr("默认值"))]:[]),el("span"));
+      labels.classList.add("mg-js-field");
+      const insert=btn(tr("＋ 添加变量"),()=>{addField();variableFields.at(-1)!.key.focus();});
+      const reset=btn(tr("恢复默认值"),()=>{
+        for(const f of variableFields)f.value.value=f.initial.value;
+        dirty=true;
+      });
+      table.append(row(insert,...(id?[reset]:[])),labels);
+      for(const k of new Set([...Object.keys(n.data??{}),...Object.keys(n.defaults??{})])){
+        const initial=JSON.stringify(n.defaults?.[k])??"";
+        addField(k,JSON.stringify(n.data?.[k])??"",initial);
+      }
+      if(!variableFields.length)addField();
     }
-    if(!variableFields.length)addField();
+    loadVariables();
     dirty=false;d.error("");browse();tab(page);
   }
   function parse(text:string){

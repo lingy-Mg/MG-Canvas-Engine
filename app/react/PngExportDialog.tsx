@@ -78,10 +78,14 @@ function ExportDialog({source}:{source:PngSource}){
   const options=useMemo(()=>optionsFor(active),[optionsFor,active]);
   const {frame}=options;
   const items=useMemo(()=>selected.map(target=>({target,options:optionsFor(target)})),[selected,optionsFor]);
-  const over=settingsValid?items.find(item=>pngAvailability(item.options.frame)):undefined;
-  const limit=over?(batch?over.target.name+" · ":"")+pngAvailability(over.options.frame):"";
-  const issue=!validPadding?tr("留白请输入 0 至 4096 的整数。"):!validSize?tr("宽高请输入正整数。"):
-    !items.length?tr("请至少选择一个导出范围。"):limit||(kind==="solid"&&!hex?tr("请输入六位色值，例如 #FFFFFF。"):"");
+  function validateOptions(){
+    const over=settingsValid?items.find(item=>pngAvailability(item.options.frame)):undefined;
+    const limit=over?(batch?over.target.name+" · ":"")+pngAvailability(over.options.frame):"";
+    const issue=!validPadding?tr("留白请输入 0 至 4096 的整数。"):!validSize?tr("宽高请输入正整数。"):
+      !items.length?tr("请至少选择一个导出范围。"):limit||(kind==="solid"&&!hex?tr("请输入六位色值，例如 #FFFFFF。"):"");
+    return {limit,issue};
+  }
+  const {limit,issue}=validateOptions();
   const tiled=tilePng(frame);
   useLayoutEffect(()=>{
     const node=dialog.current!;
@@ -121,6 +125,92 @@ function ExportDialog({source}:{source:PngSource}){
       onChange={e=>setSize({axis,pixels:e.target.valueAsNumber})}/>
     <span>px</span>
   </label>;
+  function proof(){
+    return <div className="png-proof">
+      <Preview key={active.id+JSON.stringify(bounds)} source={source} area={active}
+        options={settingsValid&&!limit?options:undefined} matte={matte} fit={limit?fit:undefined}/>
+      <div className="png-caption">
+        <HeaderGlyph name="image"/><strong id="png-export-size" role="status">{validSize&&validPadding?
+          frame.width+" × "+frame.height+tr(" 像素"):"—"}</strong>
+        {tiled&&!issue?<span>{tr("分块生成单张 PNG")}</span>:!bounds?<span>{tr("空白画板")}</span>:null}
+        {!batch&&active.kind==="crop"&&<button type="button" disabled={busy} id="png-reframe"
+          onClick={()=>scopes.choose("crop")}>{tr("重新框选…")}</button>}
+      </div>
+      {batch&&<PngBatch state={scopes} frame={frameFor} disabled={busy}/>}
+    </div>;
+  }
+  function backgroundFields(){
+    return <section>
+      <h3 id="png-background-label">{tr("背景")}</h3>
+      <div className="png-modes" role="group" aria-labelledby="png-background-label">
+        {([["current",tr("当前背景")],["solid",tr("纯色")],["transparent",tr("透明")]] as const).map(([value,label])=>
+          <button key={value} id={"png-background-"+value} type="button" aria-pressed={kind===value}
+            onClick={()=>{setKind(value);setError("");}}>
+            <i aria-hidden="true" data-matte={value==="transparent"?"checker":undefined}
+              data-pattern={value==="current"?pattern:undefined} style={{backgroundColor:value==="current"?
+                paper?.paper??canvasThemes[source.workspaceTheme].bg:value==="solid"?hex:undefined}}/>{label}
+          </button>)}
+      </div>
+      <div className="png-context">
+        {kind==="current"?(pattern==="none"?tr("当前画布没有背景图案。"):
+          <label><input type="checkbox" id="png-export-grid" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
+            {tr("保留背景图案")} · {backgrounds.find(([key])=>key===pattern)?.[1]}</label>):
+        kind==="solid"?<>
+          <label className="png-picker"><input type="color" value={hex??"#ffffff"} aria-label={tr("选择自定义背景色")}
+            onChange={e=>setColor(e.target.value)}/></label>
+          <input type="text" id="png-export-color" aria-label={tr("背景色")} spellCheck={false} maxLength={7}
+            value={color} onChange={e=>setColor(e.target.value)} onBlur={()=>{if(hex)setColor(hex.toUpperCase());}}/>
+          {["#ffffff","#fff6e2","#dceeff","#191919"].map(value=><button key={value} className="png-color" type="button"
+            aria-label={value} style={{backgroundColor:value}} onClick={()=>{setError("");setColor(value.toUpperCase());}}/>)}
+        </>:<>
+          <span>{tr("预览底色")}</span>
+          {([["checker",tr("棋盘格")],["white",tr("白色")],["black",tr("黑色")]] as const).map(([value,label])=>
+            <button className="png-color" type="button" key={value} aria-label={label} title={label} data-matte={value}
+              aria-pressed={matte===value} onClick={()=>setMatte(value)}/>)}
+          <span>{tr("仅预览")}</span>
+        </>}
+      </div>
+    </section>;
+  }
+  function resolutionFields(){
+    return <>
+      <section className="png-resolution">
+        <PngPresets scale={scale} valid={settingsValid&&!limit} report={setError}
+          settings={{size,padding:+padding,kind,color:hex??"#ffffff",grid}}
+          choose={v=>{
+            if(v==="custom"){setSize({axis:"width",pixels:frame.width});width.current?.select();}
+            else setSize(v);
+          }}
+          apply={p=>{setKind(p.kind);setGrid(p.grid);setSize(p.size);setColor(p.color);setPadding(String(p.padding));}}/>
+        <div className="png-dimensions">
+          {dimension("width",tr("宽"))}<span title={tr("锁定比例")}><HeaderGlyph name="lock"/></span>{dimension("height",tr("高"))}
+        </div>
+      </section>
+      <section>
+        <div className="png-margin">
+          <label htmlFor="png-export-padding">{tr("四周留白")}</label>
+          <label className="png-number"><input id="png-export-padding" value={padding} disabled={!batch&&!bounds}
+            type="number" inputMode="numeric" min={0} max={MAX_PNG_PADDING} onChange={e=>setPadding(e.target.value)}/><span>px</span></label>
+        </div>
+        <small>{batch?tr("所有图片共用设置，按各自比例缩放后打包为 ZIP。"):
+          !bounds?tr("空白画板可直接设置宽高。"):"scene" in active?tr("按 1× 设置，随导出倍率一起缩放。"):
+          tr("按范围裁切，留白加在边界外。")}</small>
+      </section>
+    </>;
+  }
+  function footer(){
+    return <footer className="workspace-dialog-actions">
+      <div id="png-export-status" role="status" data-error={!!(error||issue)}>
+        {saving?tr("请选择保存位置。"):busy?<>{tr("正在生成 PNG…")}
+          {batch&&" "+Math.min(items.length,Math.floor(progress*items.length)+1)+" / "+items.length}
+          {(tiled||batch)&&" · "+Math.floor(progress*100)+"%"}
+          <progress value={tiled||batch?progress:undefined} max={1}/></>:issue||error}
+      </div>
+      <button id="png-export-cancel" className="button" type="button" disabled={saving} onClick={cancel}>{busy?tr("停止"):tr("取消")}</button>
+      <button id="png-export-submit" className="button primary" disabled={busy||!!issue} type="submit">
+        {batch?tr("导出 ZIP")+" ("+items.length+")…":tr("导出…")}</button>
+    </footer>;
+  }
   return <dialog ref={dialog} id="png-export-dialog" className="workspace-dialog" aria-labelledby="png-export-title"
     onCancel={event=>{if(event.target===event.currentTarget){event.preventDefault();cancel();}}}>
     <form id="png-export-form" noValidate onSubmit={e=>{e.preventDefault();void submit();}} onChange={()=>setError("")}>
@@ -130,85 +220,13 @@ function ExportDialog({source}:{source:PngSource}){
       </header>
       <PngScopes state={scopes} disabled={busy}/>
       <div className="png-body">
-        <div className="png-proof">
-          <Preview key={active.id+JSON.stringify(bounds)} source={source} area={active}
-            options={settingsValid&&!limit?options:undefined} matte={matte} fit={limit?fit:undefined}/>
-          <div className="png-caption">
-            <HeaderGlyph name="image"/><strong id="png-export-size" role="status">{validSize&&validPadding?
-              frame.width+" × "+frame.height+tr(" 像素"):"—"}</strong>
-            {tiled&&!issue?<span>{tr("分块生成单张 PNG")}</span>:!bounds?<span>{tr("空白画板")}</span>:null}
-            {!batch&&active.kind==="crop"&&<button type="button" disabled={busy} id="png-reframe"
-              onClick={()=>scopes.choose("crop")}>{tr("重新框选…")}</button>}
-          </div>
-          {batch&&<PngBatch state={scopes} frame={frameFor} disabled={busy}/>}
-        </div>
+        {proof()}
         <fieldset className="png-fields" disabled={busy}>
-          <section>
-            <h3 id="png-background-label">{tr("背景")}</h3>
-            <div className="png-modes" role="group" aria-labelledby="png-background-label">
-              {([["current",tr("当前背景")],["solid",tr("纯色")],["transparent",tr("透明")]] as const).map(([value,label])=>
-                <button key={value} id={"png-background-"+value} type="button" aria-pressed={kind===value}
-                  onClick={()=>{setKind(value);setError("");}}>
-                  <i aria-hidden="true" data-matte={value==="transparent"?"checker":undefined}
-                    data-pattern={value==="current"?pattern:undefined} style={{backgroundColor:value==="current"?
-                      paper?.paper??canvasThemes[source.workspaceTheme].bg:value==="solid"?hex:undefined}}/>{label}
-                </button>)}
-            </div>
-            <div className="png-context">
-              {kind==="current"?(pattern==="none"?tr("当前画布没有背景图案。"):
-                <label><input type="checkbox" id="png-export-grid" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
-                  {tr("保留背景图案")} · {backgrounds.find(([key])=>key===pattern)?.[1]}</label>):
-              kind==="solid"?<>
-                <label className="png-picker"><input type="color" value={hex??"#ffffff"} aria-label={tr("选择自定义背景色")}
-                  onChange={e=>setColor(e.target.value)}/></label>
-                <input type="text" id="png-export-color" aria-label={tr("背景色")} spellCheck={false} maxLength={7}
-                  value={color} onChange={e=>setColor(e.target.value)} onBlur={()=>{if(hex)setColor(hex.toUpperCase());}}/>
-                {["#ffffff","#fff6e2","#dceeff","#191919"].map(value=><button key={value} className="png-color" type="button"
-                  aria-label={value} style={{backgroundColor:value}} onClick={()=>{setError("");setColor(value.toUpperCase());}}/>)}
-              </>:<>
-                <span>{tr("预览底色")}</span>
-                {([["checker",tr("棋盘格")],["white",tr("白色")],["black",tr("黑色")]] as const).map(([value,label])=>
-                  <button className="png-color" type="button" key={value} aria-label={label} title={label} data-matte={value}
-                    aria-pressed={matte===value} onClick={()=>setMatte(value)}/>)}
-                <span>{tr("仅预览")}</span>
-              </>}
-            </div>
-          </section>
-          <section className="png-resolution">
-            <PngPresets scale={scale} valid={settingsValid&&!limit} report={setError}
-              settings={{size,padding:+padding,kind,color:hex??"#ffffff",grid}}
-              choose={v=>{
-                if(v==="custom"){setSize({axis:"width",pixels:frame.width});width.current?.select();}
-                else setSize(v);
-              }}
-              apply={p=>{setKind(p.kind);setGrid(p.grid);setSize(p.size);setColor(p.color);setPadding(String(p.padding));}}/>
-            <div className="png-dimensions">
-              {dimension("width",tr("宽"))}<span title={tr("锁定比例")}><HeaderGlyph name="lock"/></span>{dimension("height",tr("高"))}
-            </div>
-          </section>
-          <section>
-            <div className="png-margin">
-              <label htmlFor="png-export-padding">{tr("四周留白")}</label>
-              <label className="png-number"><input id="png-export-padding" value={padding} disabled={!batch&&!bounds}
-                type="number" inputMode="numeric" min={0} max={MAX_PNG_PADDING} onChange={e=>setPadding(e.target.value)}/><span>px</span></label>
-            </div>
-            <small>{batch?tr("所有图片共用设置，按各自比例缩放后打包为 ZIP。"):
-              !bounds?tr("空白画板可直接设置宽高。"):"scene" in active?tr("按 1× 设置，随导出倍率一起缩放。"):
-              tr("按范围裁切，留白加在边界外。")}</small>
-          </section>
+          {backgroundFields()}
+          {resolutionFields()}
         </fieldset>
       </div>
-      <footer className="workspace-dialog-actions">
-        <div id="png-export-status" role="status" data-error={!!(error||issue)}>
-          {saving?tr("请选择保存位置。"):busy?<>{tr("正在生成 PNG…")}
-            {batch&&" "+Math.min(items.length,Math.floor(progress*items.length)+1)+" / "+items.length}
-            {(tiled||batch)&&" · "+Math.floor(progress*100)+"%"}
-            <progress value={tiled||batch?progress:undefined} max={1}/></>:issue||error}
-        </div>
-        <button id="png-export-cancel" className="button" type="button" disabled={saving} onClick={cancel}>{busy?tr("停止"):tr("取消")}</button>
-        <button id="png-export-submit" className="button primary" disabled={busy||!!issue} type="submit">
-          {batch?tr("导出 ZIP")+" ("+items.length+")…":tr("导出…")}</button>
-      </footer>
+      {footer()}
     </form>
     {scopes.picker}
   </dialog>;

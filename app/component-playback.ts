@@ -243,42 +243,50 @@ export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefi
   function submit(p:Instance,a:Action){
     const {id,track}=p,control=e.doc.objects[a.key]?.interaction;
     if(!usable(id,p.config)||!usable(a.key,control)||p.frame?.disabled.has(a.key))throw new Error(tr("控件暂不可用"));
-    // No script runs on file open. A first click may reveal an initially
-    // disabled control. Publish that frame without running its event handler.
-    if(a.kind==="event"&&!p.frame&&p.program.app?.hasDisabled){
-      const initial=sample(p);
-      if(initial.disabled.has(a.key)){
-        p.frame=initial;recent=id;errors.delete(id);
-        publish();
-        host.notify("「"+title(a.key)+tr("」当前不可用，请先满足应用设置的条件"),true);
-        return;
+    function initiallyDisabled(){
+      // No script runs on file open. A first click may reveal an initially
+      // disabled control. Publish that frame without running its event handler.
+      if(a.kind==="event"&&!p.frame&&p.program.app?.hasDisabled){
+        const initial=sample(p);
+        if(initial.disabled.has(a.key)){
+          p.frame=initial;recent=id;errors.delete(id);
+          publish();
+          host.notify("「"+title(a.key)+tr("」当前不可用，请先满足应用设置的条件"),true);
+          return true;
+        }
       }
+      return false;
     }
+    if(initiallyDisabled())return;
     if(a.kind==="reset"&&!track.app){finish(id);return;}
     const old={time:p.time,started:p.started,playing:p.playing,last:p.last,frame:p.frame};
     const prior={state:track.state,trace:track.trace,inputs:track.inputs};
     let intents:readonly Intent[]=[];
     try{
-      if(a.kind==="seek"){
-        if(track.seek!==a.key)throw new Error(tr("请检查时间轴滑块"));
-        const min=control?.min??0,max=control?.max??100;
-        if(!(max>min)||!Number.isFinite(Number(a.value)))throw new Error(tr("时间轴范围无效"));
-        p.time=Math.min(1,Math.max(0,(Number(a.value)-min)/(max-min)))*track.duration;
-        p.playing=false;p.started=true;
-      }else if(a.kind==="reset"){
-        p.time=0;p.playing=p.started=false;track.dispatch("reset");
-      }else if(a.kind==="press"){
-        const begin=!p.started||!track.duration||p.time>=track.duration;
-        if(begin)p.time=0;
-        if(begin&&track.app)intents=track.dispatch("press","",p.time).writes??[];
-        if(track.duration){p.started=true;p.playing=!p.playing;p.last=performance.now();}
-      }else{
-        const alias=track.events.get(a.key);
-        if(!alias)throw new Error(tr("事件入口已变化"));
-        intents=track.dispatch(alias,a.value??"",p.time,p.playing).writes??[];
+      function dispatchAction(){
+        if(a.kind==="seek"){
+          if(track.seek!==a.key)throw new Error(tr("请检查时间轴滑块"));
+          const min=control?.min??0,max=control?.max??100;
+          if(!(max>min)||!Number.isFinite(Number(a.value)))throw new Error(tr("时间轴范围无效"));
+          p.time=Math.min(1,Math.max(0,(Number(a.value)-min)/(max-min)))*track.duration;
+          p.playing=false;p.started=true;
+        }else if(a.kind==="reset"){
+          p.time=0;p.playing=p.started=false;track.dispatch("reset");
+        }else if(a.kind==="press"){
+          const begin=!p.started||!track.duration||p.time>=track.duration;
+          if(begin)p.time=0;
+          if(begin&&track.app)intents=track.dispatch("press","",p.time).writes??[];
+          if(track.duration){p.started=true;p.playing=!p.playing;p.last=performance.now();}
+        }else{
+          const alias=track.events.get(a.key);
+          if(!alias)throw new Error(tr("事件入口已变化"));
+          intents=track.dispatch(alias,a.value??"",p.time,p.playing).writes??[];
+        }
       }
+      dispatchAction();
       p.frame=sample(p);
-      if(intents.length){
+      if(intents.length)commitWrites(intents);
+      function commitWrites(intents:readonly Intent[]){
         if(a.kind==="seek"||a.kind==="reset"||control?.kind!=="button")throw new Error(tr("仅按钮可保存数据"));
         const tx=runtimeCommit(e.doc,p.config,intents,available);
         if(tx&&!e.commitEdit(tx,p.generation))throw new Error(tr("未能保存数据，请检查当前编辑、锁定或隐藏状态"));

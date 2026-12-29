@@ -258,6 +258,22 @@ export class ImageCache {
     return available;
   }
   /** IDs come from bitmap lookups performed by this paint, including cache hits. */
+  private nextDecode(ids:ReadonlySet<Id>,vault:AssetVault,limit:number,available:number){
+    // Missing pictures take precedence over upgrading an existing poster
+    // when switching to full screen. Keep the original visible until swap.
+    let request:{id:Id;pixels:number;previous?:Bitmap}|undefined;
+    for(const id of ids){
+      const previous=this.images.get(id);
+      if(this.failed.has(id)||previous&&(limit===MAX_BITMAP_PIXELS||request||this.upgradesFailed.has(previous)))continue;
+      const meta=vault.metadata(id);if(!isImageAsset(meta))continue;
+      const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight,limit),pixels=w*h;
+      if(pixels>available)continue;
+      if(previous&&pixels<=area(previous))continue;
+      request={id,pixels,previous};
+      if(!previous)break;
+    }
+    return request;
+  }
   updateVisible(ids:ReadonlySet<Id>,vault:AssetVault,batch=1):void{
     this.visible=ids;
     const limit=this.limit=this.viewportLimit(vault);
@@ -278,19 +294,7 @@ export class ImageCache {
     }
     if(missing&&this.large.size&&limit===MAX_BITMAP_PIXELS&&available<limit)available=this.reclaim(available);
     if(available<=0){this.scaler.close();return;}
-    // Missing pictures take precedence over upgrading an existing poster
-    // when switching to full screen. Keep the original visible until swap.
-    let request:{id:Id;pixels:number;previous?:Bitmap}|undefined;
-    for(const id of ids){
-      const previous=this.images.get(id);
-      if(this.failed.has(id)||previous&&(limit===MAX_BITMAP_PIXELS||request||this.upgradesFailed.has(previous)))continue;
-      const meta=vault.metadata(id);if(!isImageAsset(meta))continue;
-      const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight,limit),pixels=w*h;
-      if(pixels>available)continue;
-      if(previous&&pixels<=area(previous))continue;
-      request={id,pixels,previous};
-      if(!previous)break;
-    }
+    const request=this.nextDecode(ids,vault,limit,available);
     if(request){
       const payload=vault.get(request.id);
       if(payload&&isImageAsset(payload.meta)&&this.makeRoom(request.pixels)){

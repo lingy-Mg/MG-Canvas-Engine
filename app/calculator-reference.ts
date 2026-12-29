@@ -3,39 +3,40 @@ import {language,tr} from "./i18n.ts";
 // Examples stay together when the sheet wraps on a phone. Symbols are shared
 // by both languages so the examples can be used in the same saved board.
 export function calculatorReference(en:boolean){
+  const label=(english:string,chinese:string)=>en?english:chinese;
   return [
-    {title:en?"Expressions":"常用写法",example:en?"# Comment":"# 注释",rows:[
-      [en?"Variables":"变量与引用","r = 3","2r + 1","Ans ÷ r"],
-      [en?"Operators":"基本运算","+","−","×","÷","/","( )","%","‰","!","17 mod 5"],
-      [en?"Products":"乘法","2*3","2x3","2X3","2(3 + 4)",en?"area = πr²":"面积 = πr²"],
-      [en?"Powers":"乘方与根","2^3","2**3","2³","2⁻³","√9","∛8"],
-      [en?"Constants":"常数","π (pi)","e","c₀ (c0)","g₀ (g0)"],
-      [en?"Numbers":"数字与金额","1,200.50","2.99e8","1.5万","¥50 × 85%"],
-      [en?"Yuan totals":"金额合计","200 元 + 3000 + 2000","sum(¥50, 30)"],
-      [en?"Square the number":"数值平方","200² 元","¥200²"],
-      [en?"Dates":"日期与时长","2026-12-25 + 7d","1h30min"],
+    {title:label("Expressions","常用写法"),example:label("# Comment","# 注释"),rows:[
+      [label("Variables","变量与引用"),"r = 3","2r + 1","Ans ÷ r"],
+      [label("Operators","基本运算"),"+","−","×","÷","/","( )","%","‰","!","17 mod 5"],
+      [label("Products","乘法"),"2*3","2x3","2X3","2(3 + 4)",label("area = πr²","面积 = πr²")],
+      [label("Powers","乘方与根"),"2^3","2**3","2³","2⁻³","√9","∛8"],
+      [label("Constants","常数"),"π (pi)","e","c₀ (c0)","g₀ (g0)"],
+      [label("Numbers","数字与金额"),"1,200.50","2.99e8","1.5万","¥50 × 85%"],
+      [label("Yuan totals","金额合计"),"200 元 + 3000 + 2000","sum(¥50, 30)"],
+      [label("Square the number","数值平方"),"200² 元","¥200²"],
+      [label("Dates","日期与时长"),"2026-12-25 + 7d","1h30min"],
     ]},
-    {title:en?"Functions":"函数",example:"round(1.235, 2)",rows:[
-      [en?"Numbers":"数值处理","abs","ceil","floor","round","mod"],
-      [en?"Powers":"幂与根","pow","sqrt","cbrt","hypot"],
-      [en?"Logs":"指数与对数","exp","ln","log","lg","log2","log10"],
-      [en?"Trig":"三角函数","sin","cos","tan","asin","acos","atan"],
-      [en?"Totals":"求和与平均","sum","avg","mean","=SUM(1,2,3)"],
-      [en?"Statistics":"统计量","min","max","median","std","stdev"],
-      [en?"Bases":"进制","bin","oct","dec","hex","0b11","0o7","0xFF"],
+    {title:label("Functions","函数"),example:"round(1.235, 2)",rows:[
+      [label("Numbers","数值处理"),"abs","ceil","floor","round","mod"],
+      [label("Powers","幂与根"),"pow","sqrt","cbrt","hypot"],
+      [label("Logs","指数与对数"),"exp","ln","log","lg","log2","log10"],
+      [label("Trig","三角函数"),"sin","cos","tan","asin","acos","atan"],
+      [label("Totals","求和与平均"),"sum","avg","mean","=SUM(1,2,3)"],
+      [label("Statistics","统计量"),"min","max","median","std","stdev"],
+      [label("Bases","进制"),"bin","oct","dec","hex","0b11","0o7","0xFF"],
     ]},
-    {title:en?"Units":"单位",example:en?"36 km/h to m/s":"36 km/h 转 m/s",rows:[
-      [en?"Length":"长度","mm","cm","m","km","in","ft","mi"],
-      [en?"Area":"面积","mm²","cm²","m²","km²","in²","ft²","mi²"],
-      [en?"Volume":"体积与容积","mm³","cm³","m³","km³","in³","ft³","mi³","L","mL"],
-      [en?"Mass":"质量","mg","g","kg","t","斤","两"],
-      [en?"Time":"时长","ms","s","min","h","d","周"],
-      [en?"Motion":"速度与加速度","m/s","km/h","m/s²"],
-      [en?"Angle / temp":"角度与温度","°","rad","K","°C","°F"],
-      [en?"Science":"物理与化学","N","Pa","Hz","mol","mmol","kg·m/s²"],
-      [en?"Electrical":"电学与能量","A","V","Ω","J","W","kW","kWh"],
-      [en?"Storage":"数据容量","B","KB","MB","GB","TB","KiB","MiB","GiB","TiB"],
-      [en?"Currency":"人民币","元","千元","万元","亿元","CNY"],
+    {title:label("Units","单位"),example:label("36 km/h to m/s","36 km/h 转 m/s"),rows:[
+      [label("Length","长度"),"mm","cm","m","km","in","ft","mi"],
+      [label("Area","面积"),"mm²","cm²","m²","km²","in²","ft²","mi²"],
+      [label("Volume","体积与容积"),"mm³","cm³","m³","km³","in³","ft³","mi³","L","mL"],
+      [label("Mass","质量"),"mg","g","kg","t","斤","两"],
+      [label("Time","时长"),"ms","s","min","h","d","周"],
+      [label("Motion","速度与加速度"),"m/s","km/h","m/s²"],
+      [label("Angle / temp","角度与温度"),"°","rad","K","°C","°F"],
+      [label("Science","物理与化学"),"N","Pa","Hz","mol","mmol","kg·m/s²"],
+      [label("Electrical","电学与能量"),"A","V","Ω","J","W","kW","kWh"],
+      [label("Storage","数据容量"),"B","KB","MB","GB","TB","KiB","MiB","GiB","TiB"],
+      [label("Currency","人民币"),"元","千元","万元","亿元","CNY"],
     ]},
   ];
 }

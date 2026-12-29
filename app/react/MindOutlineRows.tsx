@@ -36,6 +36,36 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
   const date=topic.date&&(topic.endDate?topic.date+" – "+topic.endDate:topic.date);
   const progressText=checkLabel&&progress?tr("已完成 ")+progress.done+" / "+progress.total+tr(" 项任务，含折叠和隐藏项"):undefined;
   const interactive=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest("button,label,input,textarea"));
+  function leadingControls(){
+    return <>
+      {depth>1&&<span className="mind-outline-lines" aria-hidden="true"/>}
+      {open===undefined?<span className="mind-outline-spacer"/>:
+        <button type="button" className="mind-outline-caret" tabIndex={-1}
+          aria-label={(open?tr("折叠"):tr("展开"))+" "+caption} onClick={()=>commands.fold(id)}><HeaderGlyph name="chevron"/></button>}
+      {checkLabel&&<label className="mind-outline-check" title={checkLabel+(progress?tr("（含折叠和隐藏的任务）"):"")}>
+        <input type="checkbox" tabIndex={-1} checked={complete} disabled={locked||editing}
+          ref={el=>{if(el)el.indeterminate=mixed;}} aria-checked={mixed?"mixed":complete}
+          aria-label={checkLabel+" · "+caption} onChange={()=>commands.complete(id)}/>
+      </label>}
+    </>;
+  }
+  function rowActions(){
+    if(editing)return null;
+    return <>
+      {checkLabel&&progress&&<span className="mind-outline-progress" data-partial={mixed?"":undefined}
+        title={progressText}>{progress.done}/{progress.total}</span>}
+      {!filtered&&open===false&&<span className="mind-outline-hidden" title={tr("收起的主题数")}>+{row.end-row.start-1}</span>}
+      {topic.image&&<button type="button" className="mind-outline-note" aria-label={tr("查看原图")+" · "+caption}
+        title={tr("查看原图")} onClick={()=>commands.picture(id)}><HeaderGlyph name="image"/></button>}
+      {topic.note&&<button type="button" className="mind-outline-note" tabIndex={-1} aria-label={tr("查看备注 · ")+caption}
+        title={tr("查看备注")} onClick={e=>commands.note(id,e.currentTarget)}><HeaderGlyph name="note"/></button>}
+      <button type="button" className="mind-outline-more" tabIndex={-1} aria-haspopup="menu"
+        aria-label={tr("主题操作 · ")+caption} title={tr("主题操作")} onClick={e=>commands.menu(e.currentTarget,id)}><HeaderGlyph name="more"/></button>
+      {depth>0&&canDrag&&!locked&&<button type="button" tabIndex={-1} className="mind-outline-grip"
+        aria-label={tr("拖动 ")+caption} title={tr("拖到条目上下沿排序，拖到中间设为子主题")}
+        onPointerDown={e=>commands.startDrag(e.nativeEvent,id)}>⠿</button>}
+    </>;
+  }
   const note=query&&topic.note&&layerQuery(topic.note).includes(query)?topic.note:undefined;
   return <div role="treeitem" className="mind-outline-row" data-outline-topic={id}
     data-root={depth===0?"":undefined} data-main={depth===1?"":undefined} data-editing={editing?"":undefined}
@@ -51,15 +81,7 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
       e.preventDefault();commands.menu(e.currentTarget,id,"row",{x:e.clientX,y:e.clientY});
     }}
     onKeyDown={e=>{if(e.target===e.currentTarget)commands.key(e.nativeEvent,id,e.currentTarget);}}>
-    {depth>1&&<span className="mind-outline-lines" aria-hidden="true"/>}
-    {open===undefined?<span className="mind-outline-spacer"/>:
-      <button type="button" className="mind-outline-caret" tabIndex={-1}
-        aria-label={(open?tr("折叠"):tr("展开"))+" "+caption} onClick={()=>commands.fold(id)}><HeaderGlyph name="chevron"/></button>}
-    {checkLabel&&<label className="mind-outline-check" title={checkLabel+(progress?tr("（含折叠和隐藏的任务）"):"")}>
-      <input type="checkbox" tabIndex={-1} checked={complete} disabled={locked||editing}
-        ref={el=>{if(el)el.indeterminate=mixed;}} aria-checked={mixed?"mixed":complete}
-        aria-label={checkLabel+" · "+caption} onChange={()=>commands.complete(id)}/>
-    </label>}
+    {leadingControls()}
     {editing?<div className="mind-outline-field">
       <textarea aria-label={tr("大纲主题文字")} defaultValue={topic.text} rows={1}/>
       <button type="button" aria-label={tr("完成编辑")} title={tr("完成编辑")} onClick={()=>commands.finish()}><HeaderGlyph name="check"/></button>
@@ -68,18 +90,7 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
       {date&&<span className="mind-outline-date" title={tr("排期 · ")+date}>{date}</span>}
       {note&&<span className="mind-outline-excerpt" dir="auto"><Highlight text={note} query={query} excerpt/></span>}
     </div>}
-    {!editing&&checkLabel&&progress&&<span className="mind-outline-progress" data-partial={mixed?"":undefined}
-      title={progressText}>{progress.done}/{progress.total}</span>}
-    {!editing&&!filtered&&open===false&&<span className="mind-outline-hidden" title={tr("收起的主题数")}>+{row.end-row.start-1}</span>}
-    {!editing&&topic.image&&<button type="button" className="mind-outline-note" aria-label={tr("查看原图")+" · "+caption}
-      title={tr("查看原图")} onClick={()=>commands.picture(id)}><HeaderGlyph name="image"/></button>}
-    {!editing&&topic.note&&<button type="button" className="mind-outline-note" tabIndex={-1} aria-label={tr("查看备注 · ")+caption}
-      title={tr("查看备注")} onClick={e=>commands.note(id,e.currentTarget)}><HeaderGlyph name="note"/></button>}
-    {!editing&&<button type="button" className="mind-outline-more" tabIndex={-1} aria-haspopup="menu"
-      aria-label={tr("主题操作 · ")+caption} title={tr("主题操作")} onClick={e=>commands.menu(e.currentTarget,id)}><HeaderGlyph name="more"/></button>}
-    {depth>0&&canDrag&&!locked&&!editing&&<button type="button" tabIndex={-1} className="mind-outline-grip"
-      aria-label={tr("拖动 ")+caption} title={tr("拖到条目上下沿排序，拖到中间设为子主题")}
-      onPointerDown={e=>commands.startDrag(e.nativeEvent,id)}>⠿</button>}
+    {rowActions()}
   </div>;
 });
 

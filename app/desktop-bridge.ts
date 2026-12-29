@@ -76,6 +76,40 @@ function prefixSize(args:Record<string,unknown>){
   return args.firstFrame===true&&!args.recovery&&args.hasData===true&&typeof size==="number"&&Number.isSafeInteger(size)&&size>0?size:0;
 }
 
+async function openProject(job:Job,args:Record<string,unknown>,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
+  const {fileName}=readProjectNames(args);
+  const encoded=typeof args.encoded==="string"?args.encoded:undefined;
+  const fileId=args.fileId;
+  if(!fileName||typeof fileId!=="string")
+    return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+  const firstFrame=args.firstFrame===true;
+  const placementKey=firstFrame&&typeof args.placementKey==="string"&&/^[0-9a-f]{64}$/.test(args.placementKey)?args.placementKey:undefined;
+  const opening={fileName,fileId,firstFrame,placementKey,restoreLast:args.restoreLast===true};
+  if(args.encrypted===true){
+    return await hooks.open({...opening,encrypted:true,async unlock(password){
+      const result=await transport<{hasData:boolean;warning:boolean;recovery?:{draft?:unknown;copyOnly:boolean}}>(
+        "desktop_unlock_project",{fileId,password});
+      const recovery=result.recovery?{...result.recovery,read:()=>readDesktopProjectData(fileId,undefined,transport,true)}:undefined;
+      return {...opening,encrypted:true,warning:result.warning,recovery,
+        read:result.hasData?()=>readDesktopProjectData(fileId,undefined,transport):undefined};
+    }});
+  }
+  const entry=args.recovery;
+  let recovery:DesktopRecovery|undefined;
+  if(isRecord(entry)){
+    const previous=entry.encoded;
+    const read=entry.hasData===true?()=>job.recovery??=readDesktopProjectData(fileId,undefined,transport,true):
+      typeof previous==="string"?()=>previous:undefined;
+    if(read)recovery={read,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true};
+  }
+  if(encoded===undefined&&!recovery&&args.hasData!==true)
+    return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+  const size=prefixSize(args);
+  const startup=size?{...startupArchive(job,fileId,size,transport),originalsChecked:args.originalsChecked===true}:undefined;
+  const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport,undefined,Boolean(startup)):undefined;
+  return await hooks.open({...opening,encoded,read,recovery,tailSave:args.tailSave===true,startup});
+}
+
 async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
   const args=job.args;
   try{
@@ -88,39 +122,7 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
       case "call":
         if(typeof args.name!=="string")return {ok:false,code:"INVALID",message:"桌面请求缺少工具名称。"};
         return (await hooks.tools.callTool(args.name,args.arguments,hooks.signal)).structuredContent;
-      case "open":{
-        const {fileName}=readProjectNames(args);
-        const encoded=typeof args.encoded==="string"?args.encoded:undefined;
-        const fileId=args.fileId;
-        if(!fileName||typeof fileId!=="string")
-          return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        const firstFrame=args.firstFrame===true;
-        const placementKey=firstFrame&&typeof args.placementKey==="string"&&/^[0-9a-f]{64}$/.test(args.placementKey)?args.placementKey:undefined;
-        const opening={fileName,fileId,firstFrame,placementKey,restoreLast:args.restoreLast===true};
-        if(args.encrypted===true){
-          return await hooks.open({...opening,encrypted:true,async unlock(password){
-            const result=await transport<{hasData:boolean;warning:boolean;recovery?:{draft?:unknown;copyOnly:boolean}}>(
-              "desktop_unlock_project",{fileId,password});
-            const recovery=result.recovery?{...result.recovery,read:()=>readDesktopProjectData(fileId,undefined,transport,true)}:undefined;
-            return {...opening,encrypted:true,warning:result.warning,recovery,
-              read:result.hasData?()=>readDesktopProjectData(fileId,undefined,transport):undefined};
-          }});
-        }
-        const entry=args.recovery;
-        let recovery:DesktopRecovery|undefined;
-        if(isRecord(entry)){
-          const previous=entry.encoded;
-          const read=entry.hasData===true?()=>job.recovery??=readDesktopProjectData(fileId,undefined,transport,true):
-            typeof previous==="string"?()=>previous:undefined;
-          if(read)recovery={read,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true};
-        }
-        if(encoded===undefined&&!recovery&&args.hasData!==true)
-          return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        const size=prefixSize(args);
-        const startup=size?{...startupArchive(job,fileId,size,transport),originalsChecked:args.originalsChecked===true}:undefined;
-        const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport,undefined,Boolean(startup)):undefined;
-        return await hooks.open({...opening,encoded,read,recovery,tailSave:args.tailSave===true,startup});
-      }
+      case "open":return await openProject(job,args,hooks,transport);
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
     }

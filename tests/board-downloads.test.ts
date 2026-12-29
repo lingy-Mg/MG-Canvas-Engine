@@ -3,10 +3,22 @@ import assert from "node:assert/strict";
 import {BoardDownloads} from "../app/board-downloads.ts";
 import {projectDownload} from "../app/project-transfer.ts";
 import {createHistory} from "../core/history.ts";
+import {blobBytes} from "../platform/blob.ts";
 import {decodeProject} from "../platform/project.ts";
 import type {ProjectWork} from "../platform/project-worker.ts";
 import {cacheFixture} from "./fixtures/cache-images.ts";
 import {mixed} from "./fixtures/mixed.ts";
+
+test("Blob inputs preserve subarray limits and snapshot shared memory",async()=>{
+  for(const buffer of [new ArrayBuffer(6),new SharedArrayBuffer(6)]){
+    const source=new Uint8Array(buffer);
+    source.set([1,2,3,4,5,6]);
+    const bytes=blobBytes(source.subarray(2,5));
+    if(buffer instanceof SharedArrayBuffer)source.fill(0);
+    else assert.equal(bytes.buffer,buffer);
+    assert.deepEqual([...await new Blob([bytes]).bytes()],[3,4,5]);
+  }
+});
 
 test("each requested download clicks a link while a version reuses bytes through cancellation and expiry",t=>{
   const clicks:{url:string;name:string}[]=[],created:Blob[]=[],revoked:string[]=[];

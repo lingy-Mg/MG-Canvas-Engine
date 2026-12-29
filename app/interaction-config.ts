@@ -33,25 +33,33 @@ export function configure(optionsIn:Options){
   if(request.id&&!isComponent(item)||seed?.kind==="hotspot"||seed?.kind==="gantt")return host.notify(tr("只能编辑独立组件"),true);
   const savedConfig=item?.interaction,key=item?.id??"",existing=seed??savedConfig;
   if(existing?.kind==="variable"&&savedConfig?.kind!=="variable")return host.notify(tr("此旧版模板仅可用于原组件"),true);
-  const d=dialog(host,tr("组件高级设置"),"mc-advanced-panel");
-  const preset=existing?.kind??"button";
-  if(existing?.template)d.body.append(el("small",existing.template.name+" · v"+existing.template.version));
-  const types=Object.fromEntries(families.filter(f=>f.entry.variant==="default").map(f=>[f.entry.kind,f.label]));
-  const control=choose(item&&existing?{[preset]:componentName(existing)}:types,preset);
-  control.disabled=!!item;
-  const label=input(item?.kind==="shape"?item.label:tr("确认完成"));
-  const labelRow=labelled(tr("显示名称"),label);
-  const command=choose(commands,existing?commandKind(existing):"complete");
-  const target=codeReference(host,existing?.target,tr("目标表达式"));
-  const field=choose(names,existing?controlField(existing):"completed");
-  const value=el("textarea");value.rows=2;value.value=existing?.value??"";
-  const prefs=preferences(existing?.settings);
-  const options=el("textarea");options.rows=3;options.value=existing?.options?.map((id,i)=>{
-    const p=existing!.settings,match=p?.match?.[i],text=p?.labels?.[i];
-    return id+(match||text?"|"+(text??""):"")+(match?"|"+match:"");
-  }).join("\n")??"todo\nactive\nblocked\ndone";
-  const min=input(String(existing?.min??0),"number"),max=input(String(existing?.max??100),"number"),step=input(String(existing?.step??1),"number");
-  const range=row(labelled(tr("最小值"),min),labelled(tr("最大值"),max),labelled(tr("步长"),step));
+  function commandFields(){
+    const d=dialog(host,tr("组件高级设置"),"mc-advanced-panel");
+    const preset=existing?.kind??"button";
+    if(existing?.template)d.body.append(el("small",existing.template.name+" · v"+existing.template.version));
+    const types=Object.fromEntries(families.filter(f=>f.entry.variant==="default").map(f=>[f.entry.kind,f.label]));
+    const control=choose(item&&existing?{[preset]:componentName(existing)}:types,preset);
+    control.disabled=!!item;
+    const label=input(item?.kind==="shape"?item.label:tr("确认完成"));
+    const labelRow=labelled(tr("显示名称"),label);
+    const command=choose(commands,existing?commandKind(existing):"complete");
+    const target=codeReference(host,existing?.target,tr("目标表达式"));
+    const field=choose(names,existing?controlField(existing):"completed");
+    return {d,types,control,label,labelRow,command,target,field};
+  }
+  const {d,types,control,label,labelRow,command,target,field}=commandFields();
+  function valueFields(){
+    const value=el("textarea");value.rows=2;value.value=existing?.value??"";
+    const prefs=preferences(existing?.settings);
+    const options=el("textarea");options.rows=3;options.value=existing?.options?.map((id,i)=>{
+      const p=existing!.settings,match=p?.match?.[i],text=p?.labels?.[i];
+      return id+(match||text?"|"+(text??""):"")+(match?"|"+match:"");
+    }).join("\n")??"todo\nactive\nblocked\ndone";
+    const min=input(String(existing?.min??0),"number"),max=input(String(existing?.max??100),"number"),step=input(String(existing?.step??1),"number");
+    const range=row(labelled(tr("最小值"),min),labelled(tr("最大值"),max),labelled(tr("步长"),step));
+    return {value,prefs,options,min,max,step,range};
+  }
+  const {value,prefs,options,min,max,step,range}=valueFields();
   const cmdLabel=labelled(tr("点击时"),command),fieldRow=labelled(tr("字段"),field);
   const valueRow=labelled(tr("写入内容 / 初始值"),value),optionsRow=labelled(tr("每行一个选项 · 编号|显示名|上级值，状态编号为 todo / active / blocked / done"),options);
   const disabled=input("","checkbox");disabled.checked=!!existing?.disabled;
@@ -218,28 +226,32 @@ export function configure(optionsIn:Options){
 
   function render(reset=false){
     const k=control.value as ControlKind,button=k==="button",check=k==="checkbox"||k==="switch"||k==="task";
-    if(reset){
+    function defaults(){
       if(!item)label.value=k==="task"?"新任务":check?tr("完成任务"):button?tr("确认完成"):k==="select"?tr("工作状态"):types[k];
       if(button)command.value="complete";
       field.value=check||button?"completed":k==="select"||k==="radio"?"status":k==="date"?"date":
         ["number","range","progress"].includes(k)?"progress":"text";
     }
+    if(reset)defaults();
     const dest=target.read();
-    presets.hidden=!button||!dest;
-    if(!presets.hidden&&dest){
-      presetAction.replaceChildren(new Option(tr("按目标选择…"),""));
-      for(const [i,[title,cmd,key]] of common.entries())if(readField(lookup(doc),dest,key)!==undefined&&
-        (cmd!=="outline"||dest.topicId)&&(cmd!=="toggle"||["checkbox","switch"].includes(doc.objects[dest.id].interaction?.kind??""))&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
-        presetAction.add(new Option(title,String(i)));
+    function actions(){
+      presets.hidden=!button||!dest;
+      if(!presets.hidden&&dest){
+        presetAction.replaceChildren(new Option(tr("按目标选择…"),""));
+        for(const [i,[title,cmd,key]] of common.entries())if(readField(lookup(doc),dest,key)!==undefined&&
+          (cmd!=="outline"||dest.topicId)&&(cmd!=="toggle"||["checkbox","switch"].includes(doc.objects[dest.id].interaction?.kind??""))&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
+          presetAction.add(new Option(title,String(i)));
+      }
+      if(button&&["complete","reopen","toggle"].includes(command.value))field.value=command.value==="toggle"&&dest&&
+        readField(lookup(doc),dest,"completed")===undefined?"value":"completed";
+      if(k==="dates"||button&&["shift","milestone"].includes(command.value))field.value="date";
+      if(button&&["cycle","reset"].includes(command.value))field.value="value";
+      if(button&&["locate","child","gantt","outline","focus","filter"].includes(command.value))field.value="text";
+      if(!button||["set","append","replace","add","clear"].includes(command.value))
+        compatible(field,target.read(),k!=="display",check?["completed","value"]:undefined);
     }
-    if(button&&["complete","reopen","toggle"].includes(command.value))field.value=command.value==="toggle"&&dest&&
-      readField(lookup(doc),dest,"completed")===undefined?"value":"completed";
-    if(k==="dates"||button&&["shift","milestone"].includes(command.value))field.value="date";
-    if(button&&["cycle","reset"].includes(command.value))field.value="value";
-    if(button&&["locate","child","gantt","outline","focus","filter"].includes(command.value))field.value="text";
+    actions();
     const isScript=button&&command.value==="script";
-    if(!button||["set","append","replace","add","clear"].includes(command.value))
-      compatible(field,target.read(),k!=="display",check?["completed","value"]:undefined);
     toggle(target.box,!["form","task"].includes(k));
     toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","form"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
     toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));toggle(sourceOptions.box,!optionsRow.hidden);
@@ -256,98 +268,126 @@ export function configure(optionsIn:Options){
   control.onchange=()=>render(true);command.onchange=()=>{render();if(command.value==="script")page(1);};
   target.select.addEventListener("change",()=>render());
   render();
-  const library=btn(tr("模板库"),()=>templates(host,savedConfig?[key]:[],value=>{
-    if(value.kind==="hotspot")return d.error(tr("请在兼容的元素上套用此模板"));
-    d.close();configure({...optionsIn,seed:value});
-  },d.close));
-  automation.append(btn(tr("脚本手册"),()=>scriptHelp(host)));
-  extras.append(library);
-  const saved=savedConfig?btn(tr("试用已保存控件"),()=>{d.close();run(key);}):undefined;
-  if(saved)extras.append(row(saved,btn(tr("预演已保存控件"),()=>{d.close();run(key,true);}),btn(tr("解除联动"),()=>{
-    if(doc!==e.doc||!item)return d.error(tr("画板已更新"));
-    if(item.interaction?.task&&!window.confirm(tr("解除后将移除独立任务数据，保留图形。")))return;
-    const next=replaceEntry(item,undefined);
-    if(e.commitEdit({label:tr("解除联动"),patches:[{op:"putObject",value:next}]},generation))d.close();
-    else d.error(tr("未能解除，请检查锁定状态"));
-  })));
-  if(item?.interaction?.kind==="checkbox"&&item.interaction.target?.topicId)extras.append(btn(tr("复制为独立任务"),()=>{
-    try{
-      if(e.doc!==doc)throw new Error(tr("画板已更新"));
-      if(!window.confirm(tr("将此复选框换成主题任务副本，现有指向原主题的控件保持不变。")))return;
-      if(!e.commitEdit(detachTask(doc,item.id),generation))throw new Error(tr("请检查锁定状态"));
-      d.close();
-    }catch(error){d.error(error);}
-  }));
+  function appendSavedActions(){
+    const library=btn(tr("模板库"),()=>templates(host,savedConfig?[key]:[],value=>{
+      if(value.kind==="hotspot")return d.error(tr("请在兼容的元素上套用此模板"));
+      d.close();configure({...optionsIn,seed:value});
+    },d.close));
+    automation.append(btn(tr("脚本手册"),()=>scriptHelp(host)));
+    extras.append(library);
+    const saved=savedConfig?btn(tr("试用已保存控件"),()=>{d.close();run(key);}):undefined;
+    if(saved)extras.append(row(saved,btn(tr("预演已保存控件"),()=>{d.close();run(key,true);}),btn(tr("解除联动"),()=>{
+      if(doc!==e.doc||!item)return d.error(tr("画板已更新"));
+      if(item.interaction?.task&&!window.confirm(tr("解除后将移除独立任务数据，保留图形。")))return;
+      const next=replaceEntry(item,undefined);
+      if(e.commitEdit({label:tr("解除联动"),patches:[{op:"putObject",value:next}]},generation))d.close();
+      else d.error(tr("未能解除，请检查锁定状态"));
+    })));
+    if(item?.interaction?.kind==="checkbox"&&item.interaction.target?.topicId)extras.append(btn(tr("复制为独立任务"),()=>{
+      try{
+        if(e.doc!==doc)throw new Error(tr("画板已更新"));
+        if(!window.confirm(tr("将此复选框换成主题任务副本，现有指向原主题的控件保持不变。")))return;
+        if(!e.commitEdit(detachTask(doc,item.id),generation))throw new Error(tr("请检查锁定状态"));
+        d.close();
+      }catch(error){d.error(error);}
+    }));
+  }
+  appendSavedActions();
   let busy=false;
   const save=async(preview=false)=>{
     if(busy)return;
     busy=true;
     try{
-      const kind=control.value as ControlKind,ref=target.box.hidden?undefined:target.read();
-      const settings=prefs.read();
-      if(kind==="form"&&!settings.group)throw new Error(tr("请为表单和成员填写相同的表单组名"));
-      const button=kind==="button",check=kind==="checkbox"||kind==="switch"||kind==="task";
-      const f=(kind==="task"?"completed":ref?field.value:"value") as Field;
-      const cmd=(button?command.value:check?"toggle":"set") as Interaction["command"];
-      const isScript=cmd==="script",onChange=!autoLine.hidden&&automatic.checked;
-      if(onChange&&!ref)throw new Error(tr("请选择要监听的目标和字段"));
-      const parameters=isScript||onChange?JSON.parse(params.value.trim()||"{}"):{};
-      if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error(tr("参数应为 JSON 对象"));
-      if(ref?.lost)throw new Error(tr("请重新指定失效的绑定目标"));
-      if(!ref&&button&&!isScript&&cmd!=="toggle")throw new Error(tr("请先选择操作目标"));
-      if((cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
-        throw new Error(tr("甘特图只能引用脑图任务或独立任务"));
-      if(cmd==="focus"&&(!ref||!doc.objects[ref.id].interaction))throw new Error(tr("请选择输入控件"));
-      if((cmd==="child"||cmd==="outline")&&!ref?.topicId)throw new Error(tr("请选择父主题"));
-      if(!isScript&&cmd!=="locate"&&cmd!=="focus"&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error(tr("该目标不支持所选字段，请检查绑定"));
-      if(check&&ref&&f!=="completed"&&f!=="value")throw new Error(tr("复选框和开关需要绑定完成状态或开关值"));
-      if(f==="count"&&kind!=="display")throw new Error(tr("完成数只能用于动态文本"));
+      function readCommand(){
+        const kind=control.value as ControlKind,ref=target.box.hidden?undefined:target.read();
+        const settings=prefs.read();
+        if(kind==="form"&&!settings.group)throw new Error(tr("请为表单和成员填写相同的表单组名"));
+        const button=kind==="button",check=kind==="checkbox"||kind==="switch"||kind==="task";
+        const f=(kind==="task"?"completed":ref?field.value:"value") as Field;
+        const cmd=(button?command.value:check?"toggle":"set") as Interaction["command"];
+        const isScript=cmd==="script",onChange=!autoLine.hidden&&automatic.checked;
+        if(onChange&&!ref)throw new Error(tr("请选择要监听的目标和字段"));
+        const parameters=isScript||onChange?JSON.parse(params.value.trim()||"{}"):{};
+        if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error(tr("参数应为 JSON 对象"));
+        return {kind,ref,settings,button,check,f,cmd,isScript,onChange,parameters};
+      }
+      const {kind,ref,settings,button,check,f,cmd,isScript,onChange,parameters}=readCommand();
+      function validateTarget(){
+        if(ref?.lost)throw new Error(tr("请重新指定失效的绑定目标"));
+        if(!ref&&button&&!isScript&&cmd!=="toggle")throw new Error(tr("请先选择操作目标"));
+        if((cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
+          throw new Error(tr("甘特图只能引用脑图任务或独立任务"));
+        if(cmd==="focus"&&(!ref||!doc.objects[ref.id].interaction))throw new Error(tr("请选择输入控件"));
+        if((cmd==="child"||cmd==="outline")&&!ref?.topicId)throw new Error(tr("请选择父主题"));
+        if(!isScript&&cmd!=="locate"&&cmd!=="focus"&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error(tr("该目标不支持所选字段，请检查绑定"));
+        if(check&&ref&&f!=="completed"&&f!=="value")throw new Error(tr("复选框和开关需要绑定完成状态或开关值"));
+        if(f==="count"&&kind!=="display")throw new Error(tr("完成数只能用于动态文本"));
+      }
+      validateTarget();
       if(item?.interaction?.task&&kind!=="task"&&!window.confirm(tr("切换类型会移除这项独立任务的排期与进度，继续吗？")))return;
 
-      const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
-      const liveOptions=optionsRow.hidden?undefined:sourceOptions.read();
-      if(liveOptions&&(onChange||isScript||e.isLocked(liveOptions.id)||e.isHidden(liveOptions.id)))throw new Error(tr("动态选项需要可用的表格和无脚本选择控件"));
-      const entries=liveOptions?columnOptions(lookup(doc),liveOptions,kind==="multi").map(v=>[v]):optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
-      if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error(tr("请检查选项编号，多选编号不能包含顿号"));
-      const branches=existing?.settings?.branches?.filter(name=>aliases.has(name));
-      const prefsValue={...settings,...(branches?.length?{branches}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
-        ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
-      if(kind==="form"&&actions.some(a=>!a.click))throw new Error(tr("表单动作请选择「本控件提交」"));
+      function readEffectsAndOptions(){
+        const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
+        const liveOptions=optionsRow.hidden?undefined:sourceOptions.read();
+        if(liveOptions&&(onChange||isScript||e.isLocked(liveOptions.id)||e.isHidden(liveOptions.id)))throw new Error(tr("动态选项需要可用的表格和无脚本选择控件"));
+        const entries=liveOptions?columnOptions(lookup(doc),liveOptions,kind==="multi").map(v=>[v]):optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
+        if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error(tr("请检查选项编号，多选编号不能包含顿号"));
+        const branches=existing?.settings?.branches?.filter(name=>aliases.has(name));
+        const prefsValue={...settings,...(branches?.length?{branches}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
+          ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
+        if(kind==="form"&&actions.some(a=>!a.click))throw new Error(tr("表单动作请选择「本控件提交」"));
+        return {actions,liveOptions,entries,prefsValue};
+      }
+      const {actions,liveOptions,entries,prefsValue}=readEffectsAndOptions();
       const useV2=!!liveOptions||!!existing?.links||(isScript||onChange)&&(extended.checked||!!retain.value||usesOperations(script.value));
+      function savedBinding(){
+        return {
+            ...(existing?.links?{links:existing.links}:{}),
+            ...(useV2&&retain.value&&(isScript||onChange)?{retain:retain.value as "reuse"|"stop",
+              ...(!forget.checked&&existing?.outputs&&existing.script===script.value&&JSON.stringify(existing.target)===JSON.stringify(ref)&&
+                JSON.stringify(existing.aliases??{})===JSON.stringify(Object.fromEntries(aliases))?{outputs:existing.outputs}:{})}:{}),...(ref?{target:ref}:{}),
+            ...(kind==="task"?{task:existing?.task??{}}:{}),
+        };
+      }
+      function fieldValues():Partial<Interaction>{
+        return {
+            ...(disabled.checked?{disabled:true}:{}),
+            ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:
+              !ref&&existing?.value!==undefined&&["progress","display","dates","button"].includes(kind)?{value:existing.value}:{}),
+            ...(!optionsRow.hidden?{options:entries.map(r=>r[0])}:{}),
+            ...(Object.keys(prefsValue).length?{settings:prefsValue}:{}),...(aliases.size||liveOptions?{aliases:{...Object.fromEntries(aliases),...(liveOptions?{optionsFrom:liveOptions}:{})}}:{}),
+            ...(!range.hidden?{min:Number(min.value),max:Number(max.value),step:Number(step.value)}:{}),
+            ...(existing?.template?{template:existing.template}:{}),
+        };
+      }
       const config:Interaction={kind,version:useV2?2:1,field:f,command:cmd,
-        ...(existing?.links?{links:existing.links}:{}),
-        ...(useV2&&retain.value&&(isScript||onChange)?{retain:retain.value as "reuse"|"stop",
-          ...(!forget.checked&&existing?.outputs&&existing.script===script.value&&JSON.stringify(existing.target)===JSON.stringify(ref)&&
-            JSON.stringify(existing.aliases??{})===JSON.stringify(Object.fromEntries(aliases))?{outputs:existing.outputs}:{})}:{}),...(ref?{target:ref}:{}),
-        ...(kind==="task"?{task:existing?.task??{}}:{}),
-
-        ...(disabled.checked?{disabled:true}:{}),
-        ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:
-          !ref&&existing?.value!==undefined&&["progress","display","dates","button"].includes(kind)?{value:existing.value}:{}),
-        ...(!optionsRow.hidden?{options:entries.map(r=>r[0])}:{}),
-        ...(Object.keys(prefsValue).length?{settings:prefsValue}:{}),...(aliases.size||liveOptions?{aliases:{...Object.fromEntries(aliases),...(liveOptions?{optionsFrom:liveOptions}:{})}}:{}),
-        ...(!range.hidden?{min:Number(min.value),max:Number(max.value),step:Number(step.value)}:{}),
-        ...(existing?.template?{template:existing.template}:{}),
+        ...savedBinding(),...fieldValues(),
         ...(isScript||onChange?{script:script.value,aliases:Object.fromEntries(aliases),
           ...(onChange?{trigger:"change" as const}:{}),...(Object.keys(parameters).length?{parameters}:{})}:{}),...(actions.length?{effects:actions}:{})};
-      if(config.options&&config.value&&!ref&&config.value.split("、").some(v=>!config.options!.includes(v)))throw new Error(tr("当前值已不在选项中，请映射或清空"));
-      if(config.options&&!config.options.length)throw new Error(tr("请填写可选项"));
-      if(!validInteraction(config))throw new Error(tr("检查选项是否重复、数值范围、脚本长度和引用名称"));
+      function validateConfig(){
+        if(config.options&&config.value&&!ref&&config.value.split("、").some(v=>!config.options!.includes(v)))throw new Error(tr("当前值已不在选项中，请映射或清空"));
+        if(config.options&&!config.options.length)throw new Error(tr("请填写可选项"));
+        if(!validInteraction(config))throw new Error(tr("检查选项是否重复、数值范围、脚本长度和引用名称"));
+      }
+      validateConfig();
       if(isScript||onChange){
         trial.textContent="";d.message.textContent="";
         if(config.version===2){
           const program=await compileExtended(config,lookup(doc),d.signal);
           if(config.trigger)activateProgram(config,program);
           if(preview){
-            const inputs=contextFor(config,lookup(doc));
-            if(config.trigger){
-              const current=inputs.target[f];
-              inputs.event={old:current,value:typeof current==="boolean"?!current:current,field:f};
-            }
-            const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,{inputs,automatic:!!config.trigger,selection:host.selection});
-            const result=e.prepareConfirmation(staged.tx);
-            trial.textContent=[...staged.details,...[...staged.writes,...staged.rangeWrites].map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
-              tr("新增 ")+result.change.added.length+tr(" · 修改 ")+result.change.updated.length+tr(" · 移除 ")+result.change.removed.length].join("\n");
+            const previewProgram=()=>{
+              const inputs=contextFor(config,lookup(doc));
+              if(config.trigger){
+                const current=inputs.target[f];
+                inputs.event={old:current,value:typeof current==="boolean"?!current:current,field:f};
+              }
+              const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,{inputs,automatic:!!config.trigger,selection:host.selection});
+              const result=e.prepareConfirmation(staged.tx);
+              trial.textContent=[...staged.details,...[...staged.writes,...staged.rangeWrites].map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
+                tr("新增 ")+result.change.added.length+tr(" · 修改 ")+result.change.updated.length+tr(" · 移除 ")+result.change.removed.length].join("\n");
+            };
+            previewProgram();
             return;
           }
         }else{
@@ -360,15 +400,18 @@ export function configure(optionsIn:Options){
         }
         }
       }
-      if(doc!==e.doc||d.signal.aborted)throw new Error(tr("画板已更新，请重新打开联动面板"));
-      const id=item?.id??allocateId("control");
-      const next:BoardObject=item?replaceEntry({...item,...(item.kind==="shape"?{label:label.value}:{})},undefined,config):
-        {kind:"shape",shape:"rect",id,label:label.value,width:178,height:46,rotation:0,cornerRadius:9,
-          fill:button?"#FFE9DA":"#F6F9FE",stroke:button?"#E37E42":"#88A6D1",interaction:config,
-          at:{x:Math.round(request.point.x-89),y:Math.round(request.point.y-23)}};
-      const committed=e.commitEdit({label:tr("配置控件与联动"),patches:[{op:"putObject",value:next}]},generation,[id]);
-      if(!committed&&JSON.stringify(next)!==JSON.stringify(item))throw new Error(tr("未能保存，请检查锁定、隐藏或字段限制"));
-      d.close();
+      function commit(){
+        if(doc!==e.doc||d.signal.aborted)throw new Error(tr("画板已更新，请重新打开联动面板"));
+        const id=item?.id??allocateId("control");
+        const next:BoardObject=item?replaceEntry({...item,...(item.kind==="shape"?{label:label.value}:{})},undefined,config):
+          {kind:"shape",shape:"rect",id,label:label.value,width:178,height:46,rotation:0,cornerRadius:9,
+            fill:button?"#FFE9DA":"#F6F9FE",stroke:button?"#E37E42":"#88A6D1",interaction:config,
+            at:{x:Math.round(request.point.x-89),y:Math.round(request.point.y-23)}};
+        const committed=e.commitEdit({label:tr("配置控件与联动"),patches:[{op:"putObject",value:next}]},generation,[id]);
+        if(!committed&&JSON.stringify(next)!==JSON.stringify(item))throw new Error(tr("未能保存，请检查锁定、隐藏或字段限制"));
+        d.close();
+      }
+      commit();
     }catch(error){d.error(error);if(!scripting.hidden)assistant.error(error);}
     finally{busy=false;}
   };

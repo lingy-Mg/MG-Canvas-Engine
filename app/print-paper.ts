@@ -45,7 +45,44 @@ function reinforceRule(rule:SVGRectElement,mm:number){
   rule.setAttribute(span,String(weight));
 }
 
+function isFrame(el:SVGElement,fill:string|null){
+  return el.matches("rect[stroke],polygon[stroke],rect[fill]")||visible(fill)&&el.matches("path[stroke],polyline[stroke]");
+}
+
 // Apply to detached SVG copies, leaving scene items and clipboard exports intact.
+function paintPaperShape(el:SVGElement,role:string|undefined,mm:number,enhance:boolean,fill:string|null,stroke:string|null,color:string|null){
+  const frame=isFrame(el,fill);
+  const dark=frame&&visible(fill)&&(contrastRatio(fill,white)??1)>=4.5;
+  if(visible(color)){
+    el.classList.add("paper-text");
+  }
+  if(visible(fill)&&fill!=="currentColor"){
+    el.classList.add(frame?"paper-fill":"paper-ink");
+    if(frame&&el instanceof SVGRectElement)addMarker(el,familyMarks(fill),mm);
+  }
+  const width=Number(el.getAttribute("stroke-width")??1);
+  const border=frame&&visible(fill)&&fill!==white&&el.matches("rect[stroke],polygon[stroke]");
+  // A borderless tinted panel only needs the outline when its fill is
+  // replaced with white. Keep its original color view borderless.
+  if(border&&width===0)el.setAttribute("stroke","none");
+  if(visible(stroke)&&width>0||border){
+    const floor=frame||role==="grid"||role==="guide" ? minimumLineMm : .25;
+    // Formula paths have their own nested coordinate systems. Never apply
+    // a world-space hairline directly to font outlines.
+    const formula=el.closest("[data-paper-math]");
+    const adjusted=enhance&&el.matches("rect,polygon")?paperStroke(width,mm,floor):width;
+    if(!formula){
+      const weight=Math.max(adjusted,floor/mm);
+      el.setAttribute("stroke-width",String(weight));
+      if(dark||role==="active"){
+        el.classList.add("paper-dark");
+        el.style.setProperty("--mono-width",String(Math.max(weight,width*1.5,(role==="active"?.55:.4)/mm)));
+      }
+    }
+    el.classList.add("paper-stroke");
+  }
+}
+
 export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
   svg.setAttribute("text-rendering","geometricPrecision");
   svg.querySelector(":scope > rect")?.setAttribute("fill",white);
@@ -90,36 +127,7 @@ export function preparePaper(svg:SVGSVGElement,mmPerUnit:number,enhance=false){
       el.classList.add("paper-track");
       el.style.setProperty("--track-dash",.35/mm+" "+.8/mm);
     }
-    const frame=el.matches("rect[stroke],polygon[stroke],rect[fill]")||visible(fill)&&el.matches("path[stroke],polyline[stroke]");
-    const dark=frame&&visible(fill)&&(contrastRatio(fill,white)??1)>=4.5;
-    if(visible(color)){
-      el.classList.add("paper-text");
-    }
-    if(visible(fill)&&fill!=="currentColor"){
-      el.classList.add(frame?"paper-fill":"paper-ink");
-      if(frame&&el instanceof SVGRectElement)addMarker(el,familyMarks(fill),mm);
-    }
-    const width=Number(el.getAttribute("stroke-width")??1);
-    const border=frame&&visible(fill)&&fill!==white&&el.matches("rect[stroke],polygon[stroke]");
-    // A borderless tinted panel only needs the outline when its fill is
-    // replaced with white. Keep its original color view borderless.
-    if(border&&width===0)el.setAttribute("stroke","none");
-    if(visible(stroke)&&width>0||border){
-      const floor=frame||role==="grid"||role==="guide" ? minimumLineMm : .25;
-      // Formula paths have their own nested coordinate systems. Never apply
-      // a world-space hairline directly to font outlines.
-      const formula=el.closest("[data-paper-math]");
-      const adjusted=enhance&&el.matches("rect,polygon")?paperStroke(width,mm,floor):width;
-      if(!formula){
-        const weight=Math.max(adjusted,floor/mm);
-        el.setAttribute("stroke-width",String(weight));
-        if(dark||role==="active"){
-          el.classList.add("paper-dark");
-          el.style.setProperty("--mono-width",String(Math.max(weight,width*1.5,(role==="active"?.55:.4)/mm)));
-        }
-      }
-      el.classList.add("paper-stroke");
-    }
+    paintPaperShape(el,role,mm,enhance,fill,stroke,color);
   }
   if(enhance)for(const rule of svg.querySelectorAll<SVGRectElement>("g[fill=currentColor] > rect:not([rx]),[data-paper-row] > rect"))
     reinforceRule(rule,mmPerUnit);

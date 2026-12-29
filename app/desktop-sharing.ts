@@ -244,50 +244,87 @@ export function attachSharing(hooks:Hooks){
       if(image.width!==meta.pixelWidth||image.height!==meta.pixelHeight)throw Error(tr("图片尺寸不一致。"));
     }
   }
-  async function receive(r:Room,peer:number,message:Message,stream:ShareStream,size=stream.receivedLength){
-    if(!r.host&&!r.guest){
-      if(message.kind!=="welcome"||!validMember(message.me)||!message.me)return fail(r);
-      const warning=versionWarning(r.version,message.version);
-      if(warning&&!r.review){
-        clearTimeout(joinTimer);
-        r.review={welcome:message,queued:[],size:0};
-        display({mode:"review",versionWarning:warning});
-        show();
-        return;
-      }
-      const access=readShareAccess(message.access);
-      const snapshot=message.snapshot as Snapshot;
-      const project=openSnapshot(snapshot);
-      await checkImages(r,project.assets);
-      if(room!==r)return;
-      if(!canJoin()||hooks.blocked()||editor.generation!==r.generation)return stop(tr("当前窗口已有修改，未替换画板。请重新打开邀请。"));
-      const people=readMembers(message.people,undefined,message.me,r.ip,r.localIp);
-      if(ui.android){
-        const saved=await hooks.saveBeforeJoin();
-        if(room!==r)return;
-        if(!saved||!canJoin()||hooks.blocked()||editor.generation!==r.generation)
-          return stop(tr("未能保留当前画板，已取消加入。"));
-      }
-      r.offered=stream.realtime&&message.views===1;
-      applying=true;
-      try{
-        hooks.adopt(project);r.generation=editor.generation;
-        r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime,access);
-        r.accessRevision=access?.revision;
-        hooks.setReadOnly(!!access?.readOnly);
-      }finally{applying=false;}
+  async function welcome(r:Room,peer:number,message:Message,stream:ShareStream){
+    if(message.kind!=="welcome"||!validMember(message.me)||!message.me)return fail(r);
+    const warning=versionWarning(r.version,message.version);
+    if(warning&&!r.review){
       clearTimeout(joinTimer);
-      display({mode:"guest",me:message.me,message:undefined,info:undefined,people,readOnly:!!access?.readOnly});
-      r.views.update(message.me,people);
-      if(stream.realtime&&message.fileScroll===1){
-        r.files.enable(peer,stream,editor.doc);
-        r.files.receive(peer,editor.doc,{initial:message.filePositions});
-      }
-      if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,fileScroll:r.files.enabled(peer)?1:undefined,
-        name:r.offered&&message.names===1?r.name:undefined});
-      dialog.close();canvas.focus({preventScroll:true});notify(access?.readOnly?tr("已加入只读共享。"):tr("已加入共享画板。"));
+      r.review={welcome:message,queued:[],size:0};
+      display({mode:"review",versionWarning:warning});
+      show();
       return;
     }
+    const access=readShareAccess(message.access);
+    const snapshot=message.snapshot as Snapshot;
+    const project=openSnapshot(snapshot);
+    await checkImages(r,project.assets);
+    if(room!==r)return;
+    if(!canJoin()||hooks.blocked()||editor.generation!==r.generation)return stop(tr("当前窗口已有修改，未替换画板。请重新打开邀请。"));
+    const people=readMembers(message.people,undefined,message.me,r.ip,r.localIp);
+    if(ui.android){
+      const saved=await hooks.saveBeforeJoin();
+      if(room!==r)return;
+      if(!saved||!canJoin()||hooks.blocked()||editor.generation!==r.generation)
+        return stop(tr("未能保留当前画板，已取消加入。"));
+    }
+    r.offered=stream.realtime&&message.views===1;
+    applying=true;
+    try{
+      hooks.adopt(project);r.generation=editor.generation;
+      r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime,access);
+      r.accessRevision=access?.revision;
+      hooks.setReadOnly(!!access?.readOnly);
+    }finally{applying=false;}
+    clearTimeout(joinTimer);
+    display({mode:"guest",me:message.me,message:undefined,info:undefined,people,readOnly:!!access?.readOnly});
+    r.views.update(message.me,people);
+    if(stream.realtime&&message.fileScroll===1){
+      r.files.enable(peer,stream,editor.doc);
+      r.files.receive(peer,editor.doc,{initial:message.filePositions});
+    }
+    if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,fileScroll:r.files.enabled(peer)?1:undefined,
+      name:r.offered&&message.names===1?r.name:undefined});
+    dialog.close();canvas.focus({preventScroll:true});notify(access?.readOnly?tr("已加入只读共享。"):tr("已加入共享画板。"));
+  }
+  function updateMembers(r:Room,peer:number,message:Message,size:number){
+    const me=view.read().me!;
+    const people=readMembers(message.people,r.offered?message.details:undefined,me,r.ip,r.localIp);
+    const access=readShareAccess(message.access);
+    if(access&&access.revision!==r.accessRevision){
+      if(r.accessRevision===undefined||access.revision!==r.accessRevision+1)throw Error();
+      r.accessRevision=access.revision;
+      // Stop input immediately, even during a gesture. Reconcile outstanding
+      // proposals and resume editing in order with commits already in the inbox.
+      if(access.readOnly){
+        hooks.setReadOnly(true);display({readOnly:true});
+        notify(tr("发起人已开启只读共享，未确认的修改不会同步。"));
+      }
+      r.inbox.push({peer,message:{kind:"access",access},size});
+      if(room!==r)return;
+    }
+    const self=people.find(p=>p.id===me)!;
+    if(r.stopping!==undefined&&self.following===r.stopping)self.following=undefined;
+    else r.stopping=undefined;
+    updatePeople(r,people);
+    // Seed newly visible members. Do not rewind a preview that overtook the roster.
+    if(r.offered)for(const [member,sample] of readViews(message.views,0))
+      if(!r.views.screens.has(member))r.views.accept(member,sample);
+  }
+  function enqueueEdit(r:Room,peer:number,message:Message,stream:ShareStream,size:number){
+    if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject"&&message.kind!=="ack")throw Error();
+    const edit=message as Proposal;
+    // Stamp legacy proposals on arrival so queued edits cannot cross a lock/unlock.
+    if(r.host){
+      if(edit.accessRevision===undefined)edit.accessRevision=r.host.access.revision;
+      const denied=r.host.denied(edit);
+      if(denied){stream.send(denied);return;}
+    }
+    const images=(message.kind==="edit"||message.kind==="commit")&&edit.delta.assets.some(isImageAsset);
+    r.inbox.push({peer,message,size,
+      prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
+  }
+  async function receive(r:Room,peer:number,message:Message,stream:ShareStream,size=stream.receivedLength){
+    if(!r.host&&!r.guest)return welcome(r,peer,message,stream);
     if(message.kind==="ready"&&r.host&&stream.realtime){
       // The initial snapshot may have taken seconds. Seed the latest positions,
       // never the ones that were current when encoding started.
@@ -315,48 +352,14 @@ export function attachSharing(hooks:Hooks){
       if(!validMember(member)||!view.read().people.some(p=>p.id===member)||member===view.read().me)return;
       pointer(r,member,readPresence(message.presence));return;
     }
-    if(!r.host&&message.kind==="members"){
-      const me=view.read().me!;
-      const people=readMembers(message.people,r.offered?message.details:undefined,me,r.ip,r.localIp);
-      const access=readShareAccess(message.access);
-      if(access&&access.revision!==r.accessRevision){
-        if(r.accessRevision===undefined||access.revision!==r.accessRevision+1)throw Error();
-        r.accessRevision=access.revision;
-        // Stop input immediately, even during a gesture. Reconcile outstanding
-        // proposals and resume editing in order with commits already in the inbox.
-        if(access.readOnly){
-          hooks.setReadOnly(true);display({readOnly:true});
-          notify(tr("发起人已开启只读共享，未确认的修改不会同步。"));
-        }
-        r.inbox.push({peer,message:{kind:"access",access},size});
-        if(room!==r)return;
-      }
-      const self=people.find(p=>p.id===me)!;
-      if(r.stopping!==undefined&&self.following===r.stopping)self.following=undefined;
-      else r.stopping=undefined;
-      updatePeople(r,people);
-      // Seed newly visible members. Do not rewind a preview that overtook the roster.
-      if(r.offered)for(const [member,sample] of readViews(message.views,0))
-        if(!r.views.screens.has(member))r.views.accept(member,sample);
-      return;
-    }
+    if(!r.host&&message.kind==="members")return updateMembers(r,peer,message,size);
     if(r.host&&message.kind==="link"){
       const people=view.read().people;
       const next=linkViews(people,peer,message.action,message.target);
       if(next!==people)roster(r,next);
       return;
     }
-    if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject"&&message.kind!=="ack")throw Error();
-    const edit=message as Proposal;
-    // Stamp legacy proposals on arrival so queued edits cannot cross a lock/unlock.
-    if(r.host){
-      if(edit.accessRevision===undefined)edit.accessRevision=r.host.access.revision;
-      const denied=r.host.denied(edit);
-      if(denied){stream.send(denied);return;}
-    }
-    const images=(message.kind==="edit"||message.kind==="commit")&&edit.delta.assets.some(isImageAsset);
-    r.inbox.push({peer,message,size,
-      prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
+    enqueueEdit(r,peer,message,stream,size);
   }
   async function continueJoin(){
     const r=room,review=r?.review,stream=r?.streams.get(0);
@@ -409,6 +412,14 @@ export function attachSharing(hooks:Hooks){
     clearTimeout(joinTimer);
     joinTimer=window.setTimeout(()=>{if(room===r&&!r.guest)fail(r);},45_000);
   }
+  function previewPointers(r:Room,peer:number,stream:ShareStream,data:string){
+    if(!stream.realtime||!r.host&&!r.guest)return;
+    const samples=decodePointers(data);
+    if(r.host&&(samples.length!==1||samples[0].member!==peer))throw Error();
+    for(const {member,presence} of samples){
+      if(view.read().people.some(p=>p.id===member)&&member!==view.read().me)pointer(r,member,presence,true);
+    }
+  }
   async function poll(r:Room){
     try{
       while(room===r){
@@ -432,12 +443,7 @@ export function attachSharing(hooks:Hooks){
               if(!stream.realtime||!(r.host?view.read().people.some(p=>p.id===peer&&p.views):r.offered))continue;
               for(const [id,sample] of readViews(JSON.parse(event.data),peer))r.views.accept(id,sample);
             }else if(event.kind==="preview"){
-              if(!stream.realtime||!r.host&&!r.guest)continue;
-              const samples=decodePointers(event.data);
-              if(r.host&&(samples.length!==1||samples[0].member!==peer))throw Error();
-              for(const {member,presence} of samples){
-                if(view.read().people.some(p=>p.id===member)&&member!==view.read().me)pointer(r,member,presence,true);
-              }
+              previewPointers(r,peer,stream,event.data);
             }else{
               const message=stream.receive(event.data);
               if(!r.host&&!r.guest&&!r.review&&event.data.length>=16*1024)joinDeadline(r);
@@ -458,7 +464,7 @@ export function attachSharing(hooks:Hooks){
       }
     }catch{fail(r);}
   }
-  async function start(invitation?:Invitation){
+  function prepareStart(invitation?:Invitation){
     if(!invitation&&editor.doc.schemaVersion===16)return display({message:tr("共享前请将外部引用转为附加。")});
     if(room||signal.aborted)return;
     const name=invitation?shareName(dialog.querySelector<HTMLInputElement>("#share-name")?.value):undefined;
@@ -468,6 +474,12 @@ export function attachSharing(hooks:Hooks){
     const draft=view.read(),localOnly=!invitation&&!!draft.localOnly;
     const manual=localOnly||invitation?undefined:draft.manual;
     if(manual&&!manual.address.trim())return display({manual:{...manual,error:tr("请填写服务器地址和外部端口。")}});
+    return {name,draft,localOnly,manual};
+  }
+  async function start(invitation?:Invitation){
+    const ready=prepareStart(invitation);
+    if(!ready)return;
+    const {name,draft,localOnly,manual}=ready;
     const id=allocateId("share");
     const events=new AbortController();
     const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),

@@ -41,6 +41,35 @@ function selectionGuard(source:WorkbenchSource,action:string){
 /** Only the deferred workbench can translate an approved request into a native UI action. */
 export function workbenchHost(source:WorkbenchSource):Host{
   const {editor,ui,tables,canvas,signal,notify,outlineEditor,hit,mask,native}=source;
+  function editSelection(action:"edit"|"convert-text"|"convert-markdown"){
+    const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
+    if(!item||editor.selectionLocked||editor.isHidden(item.id))return false;
+    if(action==="edit"){
+      if(item.kind==="table")tables.startEdit();
+      else if(["calendar","shape","text","section","connector"].includes(item.kind))source.editCaption(item);
+      else return false;
+    }else{
+      if(action==="convert-text"?!textConversionTarget(item):item.kind!=="mindmap"&&(!isCard(item)||item.content.kind!=="markdown"))return false;
+      source.shortcut(action,new KeyboardEvent("keydown"));
+    }
+    return true;
+  }
+  function shortcut(action:"layout-downstream"|"copy-markdown"|"select-section-contents"|"board-notes"){
+    const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
+    if(action==="layout-downstream"&&(item?.kind!=="shape"||editor.selectionLocked)||
+      action==="copy-markdown"&&!item||action==="select-section-contents"&&item?.kind!=="section")return false;
+    source.shortcut(action,new KeyboardEvent("keydown"));
+    return true;
+  }
+  function dispatchControl(action:Parameters<Host["request"]>[0]){
+    const mapFile=action.startsWith("mind-export-");
+    if((action.startsWith("desktop-")||mapFile)&&!source.desktop||mapFile&&!source.canExport()||
+      action==="desktop-share"&&!source.sharing)return false;
+    const state=ui.control(action).read();
+    if(state.disabled||action==="mind-add-time"&&state.hidden)return false;
+    ui.dispatch(action,"click",new Event("click"));
+    return true;
+  }
   return {editor,canvas,signal,notify,hit,mask,native,showGantt:source.showGantt,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
     workspaceMode:source.workspaceMode,reserveDrawer:source.reserveDrawer,componentDock:source.componentDock,prepareComponentDrag:source.prepareComponentDrag,drawPrototype:source.drawPrototype,
     componentGeometry:source.componentGeometry,componentInspector:source.componentInspector,componentBitmap:source.componentBitmap,componentVault:source.componentVault,
@@ -68,34 +97,13 @@ export function workbenchHost(source:WorkbenchSource):Host{
       if(action==="attachment"){
         if(!attachment)return false;
         source.download(attachment);
-      }else if(action==="edit"||action==="convert-text"||action==="convert-markdown"){
-        const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
-        if(!item||editor.selectionLocked||editor.isHidden(item.id))return false;
-        if(action==="edit"){
-          if(item.kind==="table")tables.startEdit();
-          else if(["calendar","shape","text","section","connector"].includes(item.kind))source.editCaption(item);
-          else return false;
-        }else{
-          if(action==="convert-text"?!textConversionTarget(item):item.kind!=="mindmap"&&(!isCard(item)||item.content.kind!=="markdown"))return false;
-          source.shortcut(action,new KeyboardEvent("keydown"));
-        }
-      }else if(action==="duplicate"||action==="cut"||action==="copy"||action==="paste"||action==="copy-board-markdown"){
+      }else if(action==="edit"||action==="convert-text"||action==="convert-markdown")return editSelection(action);
+      else if(action==="duplicate"||action==="cut"||action==="copy"||action==="paste"||action==="copy-board-markdown"){
         if((action==="cut"||action==="duplicate")&&(!editor.selectedIds.length||editor.selectionLocked))return false;
         source.command(action);
       }else if(action==="tool-text")source.text();
-      else if(action==="layout-downstream"||action==="copy-markdown"||action==="select-section-contents"||action==="board-notes"){
-        const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
-        if(action==="layout-downstream"&&(item?.kind!=="shape"||editor.selectionLocked)||
-          action==="copy-markdown"&&!item||action==="select-section-contents"&&item?.kind!=="section")return false;
-        source.shortcut(action,new KeyboardEvent("keydown"));
-      }else{
-        const mapFile=action.startsWith("mind-export-");
-        if((action.startsWith("desktop-")||mapFile)&&!source.desktop||mapFile&&!source.canExport()||
-          action==="desktop-share"&&!source.sharing)return false;
-        const state=ui.control(action).read();
-        if(state.disabled||action==="mind-add-time"&&state.hidden)return false;
-        ui.dispatch(action,"click",new Event("click"));
-      }
+      else if(action==="layout-downstream"||action==="copy-markdown"||action==="select-section-contents"||action==="board-notes")return shortcut(action);
+      else return dispatchControl(action);
       return true;
     }
   };

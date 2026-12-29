@@ -96,7 +96,7 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
       option.title=value;
       option.append(el("small",detail.slice(0,40)));rows.push(option);
     }
-    if(modules){
+    function moduleOptions(){
       const available=(id:string)=>!e.isHidden(id)&&!e.isLocked(id)&&!host.covered(id);
       for(const [name,source] of Object.entries(doc.scriptLibrary??{})){
         const names=moduleSignatures(source);
@@ -129,8 +129,8 @@ export function attachRuntimeAuthoring(code:HTMLTextAreaElement,host:Host,item:C
         }catch{/* A malformed or unavailable provider cannot be offered. */}
       }
       matches.replaceChildren(...(rows.length?rows:[el("p",tr("可在代码库中新建模块，或引用其他应用里的 fn 函数和 action 动作。"))]));
-      return;
     }
+    if(modules)return moduleOptions();
     const labels=parameterLabels(doc,c);
     for(const [key,value] of Object.entries(c.parameters??{})){
       offer("param."+key,labels?.[key]??key,"param."+key+" = "+JSON.stringify(value));

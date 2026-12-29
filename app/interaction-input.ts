@@ -61,20 +61,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       });
       if(form&&p?.when)onGate(()=>{block.hidden=!allowed();});
       if(p?.help)block.append(el("p",p.help));
-      let read:()=>string,last:(()=>string)|undefined;
-      if(a.kind==="dates"){
-        const [first,lastDate]=value.split("/");
-        const start=input(first,"date"),end=input(reset?"":a.target?readField(get,ref,"endDate"):lastDate,"date");
-        block.append(row(labelled(label+tr(" · 开始日"),start),labelled(tr("结束日"),end)),btn(tr("设为里程碑"),()=>{end.value="";touched=true;refresh(key);}));
-        read=()=>start.value;last=()=>end.value;
-      }else if(a.kind==="checkbox"||a.kind==="switch"){
-        const check=input("","checkbox");check.checked=value==="true";
-        if(!reset&&a.kind==="checkbox"&&!a.target&&value==="mixed")check.indeterminate=true;
-        if(!reset&&field==="completed"&&!check.checked){const count=readField(get,ref,"count");check.indeterminate=!!count&&!count.startsWith("0/");}
-        if(a.kind==="switch")check.setAttribute("role","switch");
-        block.append(labelled(label,check));
-        read=()=>String(check.checked);
-      }else if(["radio","select","multi"].includes(a.kind)){
+      function choiceInput(){
         const list=dynamic.get(key)??a.options??[];
         const entries=list.map((k,i)=>[k,p?.labels?.[i]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
         const search=input("","search",tr("查找选项"));
@@ -93,7 +80,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
             }
           };
           search.oninput=filter;onGate(filter);
-          block.append(labelled(label,select));read=()=>select.value;
+          block.append(labelled(label,select));return ()=>select.value;
         }else{
           const heading=row(el("strong",label)),options=row();
           heading.classList.add("mc-choice-head");options.classList.add("mc-choices");
@@ -119,9 +106,10 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
             touched=true;refresh(key);
           }));
           if(!p?.required||a.kind==="multi")heading.append(btn(tr("清空"),()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
-          read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
+          return ()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
-      }else{
+      }
+      function plainInput(){
         const variant=p?.variant??"";
         const type=a.kind==="text"&&["search","tel","url","email","time","week","month","datetime"].includes(variant)?
           variant==="datetime"?"datetime-local":variant:a.kind==="variable"?"text":a.kind;
@@ -135,8 +123,27 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         if(a.kind==="range"){
           const out=el("span",edit.value);line.append(out);edit.oninput=()=>out.textContent=edit.value;
         }
-        read=()=>edit.value;
+        return ()=>edit.value;
       }
+      function createInput(){
+        let read:()=>string,last:(()=>string)|undefined;
+        if(a.kind==="dates"){
+          const [first,lastDate]=value.split("/");
+          const start=input(first,"date"),end=input(reset?"":a.target?readField(get,ref,"endDate"):lastDate,"date");
+          block.append(row(labelled(label+tr(" · 开始日"),start),labelled(tr("结束日"),end)),btn(tr("设为里程碑"),()=>{end.value="";touched=true;refresh(key);}));
+          read=()=>start.value;last=()=>end.value;
+        }else if(a.kind==="checkbox"||a.kind==="switch"){
+          const check=input("","checkbox");check.checked=value==="true";
+          if(!reset&&a.kind==="checkbox"&&!a.target&&value==="mixed")check.indeterminate=true;
+          if(!reset&&field==="completed"&&!check.checked){const count=readField(get,ref,"count");check.indeterminate=!!count&&!count.startsWith("0/");}
+          if(a.kind==="switch")check.setAttribute("role","switch");
+          block.append(labelled(label,check));
+          read=()=>String(check.checked);
+        }else if(["radio","select","multi"].includes(a.kind))read=choiceInput();
+        else read=plainInput();
+        return {read,last};
+      }
+      const {read,last}=createInput();
       values.set(key,read);
       d.body.append(block);
       readers.push(()=>{

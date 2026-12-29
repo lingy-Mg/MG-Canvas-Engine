@@ -169,20 +169,19 @@ function mount(host:Host){
       if(!enabled(get,id,c)||c.settings?.readOnly||c.settings?.feedback==="loading")throw new Error(tr("控件只读或条件不满足"));
       if(!preview&&automation.handle(id,inline?.value))return;
       const cmd=commandKind(c),activation=e.prepareInteraction;
-      if(cmd==="outline"||cmd==="focus"||cmd==="filter"){
+      const openTarget=async(command:"outline"|"focus"|"filter")=>{
         if(!c.target||c.target.lost||!available(c.target.id))throw new Error(tr("目标已失效、锁定或隐藏"));
-        if(preview){report(tr("仅预演 · ")+({outline:tr("打开主题大纲"),focus:tr("打开输入控件"),filter:tr("筛选甘特图")})[cmd]);return;}
-        if(cmd==="outline")host.outline(c.target);
-        else if(cmd==="filter")gantt(c);
+        if(preview){report(tr("仅预演 · ")+({outline:tr("打开主题大纲"),focus:tr("打开输入控件"),filter:tr("筛选甘特图")})[command]);return;}
+        if(command==="outline")host.outline(c.target);
+        else if(command==="filter")gantt(c);
         else{
           const destination=get(c.target.id)?.interaction;
           if(!destination||destination.command&&destination.command!=="set"||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(destination.kind))
             throw new Error(tr("请选择有效的输入控件"));
           host.locate(c.target);await run(c.target.id);
         }
-        return;
-      }
-      if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"&&cmd!=="script"||cmd==="child"){
+      };
+      const showTask=()=>{
         if(preview){report(tr("仅预演 · ")+(cmd==="locate"?tr("定位"):"child"===cmd?tr("新增子任务"):tr("打开甘特图")));return;}
         if(c.target?.lost)throw new Error(tr("目标已失效"));
         if(cmd==="locate"&&c.target)host.locate(c.target);
@@ -195,9 +194,10 @@ function mount(host:Host){
             d.close();
           },"primary"));name.focus();
         }else gantt(c);
-        return;
-      }
-      if(cmd==="script"){
+      };
+      if(cmd==="outline"||cmd==="focus"||cmd==="filter"){await openTarget(cmd);return;}
+      if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"&&cmd!=="script"||cmd==="child")return showTask();
+      const runScript=async()=>{
         if(timelineScript(c)){
           await surface.playback.play(id,c,preview);
           return;
@@ -208,7 +208,7 @@ function mount(host:Host){
         d.body.append(code,el("p",tr("只会在确认后应用本次改动。")));
         d.foot.append(btn(tr("取消"),d.close));
         try{
-          if(c.version===2){
+          const previewExtended=async()=>{
             const program=await compileExtended(c,get,d.signal);
             if(!d.panel.open)return;
             if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
@@ -257,8 +257,8 @@ function mount(host:Host){
                 }
               }catch(error){d.error(error);}
             },"primary"));
-            return;
-          }
+          };
+          if(c.version===2){await previewExtended();return;}
           const writes=await evaluateScript(c,get,available,d.signal);
           if(!d.panel.open)return;
           const tx=transactionFor(get,writes,tr("脚本联动"));
@@ -276,8 +276,8 @@ function mount(host:Host){
             }catch(err){d.error(err);}
           },"primary"));
         }catch(err){d.error(err);}
-        return;
-      }
+      };
+      if(cmd==="script"){await runScript();return;}
       const send=(writes:Write[],done?:()=>void)=>{
         if(!available(id)||doc!==e.doc)throw new Error(tr("画板已变化，请重试"));
         const commit=()=>{

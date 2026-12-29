@@ -74,9 +74,7 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
       </button>)}
   </Control>;
 }
-export function WorkspaceApp({source}:{source:WorkspaceSource}){
-  // Refresh labels without remounting the viewport, editor or text inputs.
-  useSyncExternalStore(subscribeLanguage,language);
+function workspacePlatform(source:WorkspaceSource){
   const native=usesNativeWorkspace(source);
   const android=isAndroidApp();
   const obsidian=source.kind==="local"?source.portable?.obsidian:undefined;
@@ -86,6 +84,13 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const windows=native&&usesWindowsProjectFiles();
   const mac=native&&isMacApp();
   const desktop=windows||mac||!native&&!obsidian;
+  return {native,android,obsidian,webGuest,offline,windows,mac,desktop};
+}
+
+export function WorkspaceApp({source}:{source:WorkspaceSource}){
+  // Refresh labels without remounting the viewport, editor or text inputs.
+  useSyncExternalStore(subscribeLanguage,language);
+  const {native,android,obsidian,webGuest,offline,windows,mac,desktop}=workspacePlatform(source);
   const [ui]=useState(()=>{
     const state=new WorkspaceUI(offline?"offline":windows?"desktop":mac?"mac":native?"native":android?"android":"web");
     state.webGuest=webGuest;

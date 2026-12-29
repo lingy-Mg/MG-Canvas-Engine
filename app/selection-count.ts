@@ -24,22 +24,26 @@ export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,vi
     if(box.width&&box.height)obstacles.push({left:box.left-origin.left,top:box.top-origin.top,right:box.right-origin.left,bottom:box.bottom-origin.top});
   }
   const clear=(x:number,y:number)=>obstacles.every(o=>x+w+gap<=o.left||x>=o.right+gap||y+h+gap<=o.top||y>=o.bottom+gap);
-  let x=left,y=above;
-  if(!clear(x,y)){
-    // Keep the label on the same corner when the floating toolbar occupies the space above it.
-    const beside=fitX(frame.min.x-w-gap),inside=fitY(frame.min.y+gap);
-    if(beside+w<=frame.min.x-gap&&clear(beside,inside)){x=beside;y=inside;}
-    else if(clear(x,inside))y=inside;
-    else{
-      const xs=[left,...obstacles.flatMap(o=>[fitX(o.left-w-gap),fitX(o.right+gap)])];
-      const ys=[above,inside,...obstacles.flatMap(o=>[fitY(o.top-h-gap),fitY(o.bottom+gap)])];
-      let nearest=Infinity;
-      for(const px of xs)for(const py of ys){
-        const distance=(px-left)**2+(py-above)**2;
-        if(distance<nearest&&clear(px,py)){nearest=distance;x=px;y=py;}
+  function labelPosition(){
+    let x=left,y=above;
+    if(!clear(x,y)){
+      // Keep the label on the same corner when the floating toolbar occupies the space above it.
+      const beside=fitX(frame.min.x-w-gap),inside=fitY(frame.min.y+gap);
+      if(beside+w<=frame.min.x-gap&&clear(beside,inside)){x=beside;y=inside;}
+      else if(clear(x,inside))y=inside;
+      else{
+        const xs=[left,...obstacles.flatMap(o=>[fitX(o.left-w-gap),fitX(o.right+gap)])];
+        const ys=[above,inside,...obstacles.flatMap(o=>[fitY(o.top-h-gap),fitY(o.bottom+gap)])];
+        let nearest=Infinity;
+        for(const px of xs)for(const py of ys){
+          const distance=(px-left)**2+(py-above)**2;
+          if(distance<nearest&&clear(px,py)){nearest=distance;x=px;y=py;}
+        }
       }
     }
+    return {x,y};
   }
+  const {x,y}=labelPosition();
   label.style.left=Math.round(x)+"px";label.style.top=Math.round(y)+"px";
   if(!actions)return;
   actions.hidden=false;

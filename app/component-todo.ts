@@ -170,19 +170,25 @@ export function drawTodo(ctx:TodoContext){
         event.preventDefault();enter();
       }
     };
-    field.onkeydown=event=>{
-      if(blocked||event.isComposing||event.keyCode===229)return;
-      const plain=!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey;
-      const step=event.key==="ArrowUp"?-1:event.key==="ArrowDown"?1:0;
-      if(index!==undefined&&event.altKey&&!event.ctrlKey&&!event.metaKey&&step){
+    function arrow(event:KeyboardEvent,step:1|-1,plain:boolean){
+      if(index!==undefined&&event.altKey&&!event.ctrlKey&&!event.metaKey){
         const to=adjacent(index,step);
         if(rows[to])move(index,to);
-      }else if(plain&&step&&field.selectionStart===field.selectionEnd&&
+      }else if(plain&&field.selectionStart===field.selectionEnd&&
         (field.clientHeight<=34||field.selectionStart===(step<0?0:field.value.length))){
         const to=adjacent(index??(step<0?insertion:insertion-1),step);
         if(rows[to])save({focus:{part:"text",index:to,caret:step<0?"end":"start"}});
         else if(index!==undefined&&step>0)save({focus:{part:"add",index:items.length}});
-        else return;
+        else return false;
+      }else return false;
+      return true;
+    }
+    field.onkeydown=event=>{
+      if(blocked||event.isComposing||event.keyCode===229)return;
+      const plain=!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey;
+      const step=event.key==="ArrowUp"?-1:event.key==="ArrowDown"?1:0;
+      if(step){
+        if(!arrow(event,step,plain))return;
       }else if(plain&&event.key==="Backspace"&&!field.value){
         if(!event.repeat){
           if(index!==undefined)removeEmptyRow(index);

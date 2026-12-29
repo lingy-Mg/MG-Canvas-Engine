@@ -73,6 +73,57 @@ export function StickerManager({actions,initial,close}:{actions:StickerActions;i
   const tools=<><label className="st-find"><Icon name="search"/><input type="search" value={query}
     placeholder={tr("搜索贴画或分组")} aria-label={tr("搜索贴画或分组")} onChange={e=>{search(e.target.value);select([]);}}/></label>
     <button type="button" onClick={()=>setModal("upload")}><Icon name="upload"/>{tr("上传")}</button></>;
+  function actionMenu(){
+    return <>
+      {modal==="group"&&group&&<StickerDialog kind="prompt" title={group.name} icon="sticker-folder" close={dismiss} busy={busy} error={error}>
+        <div className="st-choice">
+          <button type="button" onClick={()=>setModal("rename")}><Icon name="edit"/>{tr("重命名")}</button>
+          <button type="button" disabled={busy||library.groups[0]===group} onClick={()=>apply({kind:"sortGroup",id:scope,before:library.groups[0]?.id})}>
+            <Icon name="sticker-up"/>{tr("移到最前")}
+          </button>
+          <button type="button" className="st-danger" onClick={()=>setModal("deleteGroup")}><Icon name="sticker-trash"/>{tr("删除分组")}</button>
+        </div>
+      </StickerDialog>}
+      {modal==="actions"&&<StickerDialog kind="prompt" title={tr("更多操作")} icon="sticker" close={dismiss} busy={busy} error={error}>
+        <div className="st-choice">
+          <button type="button" disabled={busy} onClick={()=>apply({kind:"favorite",ids:selected,on:!favorites})}>
+            <Icon name="sticker-starred"/>{favorites?tr("取消收藏"):tr("收藏")}</button>
+          {group&&selected.length===1&&<button type="button" disabled={busy||selected[0]===group.items[0]}
+            onClick={()=>apply({kind:"sort",id:selected[0],group:scope,before:group.items[0]})}><Icon name="sticker-up"/>{tr("移到最前")}</button>}
+          {single&&<>
+            <button type="button" onClick={()=>setModal("name")}><Icon name="edit"/>{tr("重命名")}</button>
+            <button type="button" onClick={()=>setModal("replace")}><Icon name="image"/>{tr("替换贴画")}</button>
+          </>}
+          {own&&<button type="button" className="st-danger" onClick={()=>setModal("delete")}><Icon name="sticker-trash"/>{tr("删除贴画")}</button>}
+        </div>
+      </StickerDialog>}
+    </>;
+  }
+  function editDialog(){
+    return <>
+      {(modal==="new"||modal==="rename"||modal==="name")&&<NameDialog busy={busy} error={error} close={dismiss}
+        title={modal==="new"?tr("新建分组"):modal==="rename"?tr("重命名分组"):tr("重命名")}
+        initial={modal==="new"?"":modal==="name"?single?.name:current.name}
+        accept={name=>{
+          const id=modal==="new"?allocateId("album"):scope;
+          void apply(modal==="name"?{kind:"rename",id:selected[0],name}:{kind:modal==="new"?"addGroup":"nameGroup",id,name},id);
+        }}/>}
+      {(modal==="delete"||modal==="deleteGroup")&&<StickerDialog kind="prompt" title={modal==="delete"?tr("删除贴画"):tr("删除分组")}
+        icon="sticker-trash" close={dismiss} busy={busy} error={error}>
+        <p>{modal==="deleteGroup"?tr("删除「{name}」后，上传的贴画仍会保留。").replace("{name}",()=>current.name):
+          tr("从本机贴画库和所有分组中删除所选贴画？已放置的图片保持不变。")}</p>
+        {affected.length>0&&<p className="st-muted">{tr("涉及分组")} · {affected.join("、")}</p>}
+        <footer>
+          <button type="button" onClick={dismiss}>{tr("取消")}</button>
+          <button type="button" disabled={busy} className="st-danger" onClick={()=>modal==="delete"?
+            apply({kind:"delete",ids:selected}):apply({kind:"deleteGroup",id:scope},"uploads")}>{tr("删除")}</button>
+        </footer>
+      </StickerDialog>}
+      {(modal==="join"||modal==="move")&&<GroupChoice actions={actions} ids={selected} from={modal==="move"?scope:undefined} close={dismiss} done={navigate}/>}
+      {(modal==="upload"||modal==="replace")&&<StickerUpload actions={actions} target={group?.id??""} replace={modal==="replace"?single:undefined}
+        done={id=>navigate(modal==="replace"?scope:id||"uploads")} close={dismiss}/>}
+    </>;
+  }
   return <StickerDialog kind="manager" title={tr("管理贴画")} tools={tools} icon="sticker-manage" close={close} busy={busy} error={!modal?error:""}>
     <div className="st-manage">
       <aside>
@@ -127,48 +178,7 @@ export function StickerManager({actions,initial,close}:{actions:StickerActions;i
         </footer>
       </div>
     </div>
-    {modal==="group"&&group&&<StickerDialog kind="prompt" title={group.name} icon="sticker-folder" close={dismiss} busy={busy} error={error}>
-      <div className="st-choice">
-        <button type="button" onClick={()=>setModal("rename")}><Icon name="edit"/>{tr("重命名")}</button>
-        <button type="button" disabled={busy||library.groups[0]===group} onClick={()=>apply({kind:"sortGroup",id:scope,before:library.groups[0]?.id})}>
-          <Icon name="sticker-up"/>{tr("移到最前")}
-        </button>
-        <button type="button" className="st-danger" onClick={()=>setModal("deleteGroup")}><Icon name="sticker-trash"/>{tr("删除分组")}</button>
-      </div>
-    </StickerDialog>}
-    {modal==="actions"&&<StickerDialog kind="prompt" title={tr("更多操作")} icon="sticker" close={dismiss} busy={busy} error={error}>
-      <div className="st-choice">
-        <button type="button" disabled={busy} onClick={()=>apply({kind:"favorite",ids:selected,on:!favorites})}>
-          <Icon name="sticker-starred"/>{favorites?tr("取消收藏"):tr("收藏")}</button>
-        {group&&selected.length===1&&<button type="button" disabled={busy||selected[0]===group.items[0]}
-          onClick={()=>apply({kind:"sort",id:selected[0],group:scope,before:group.items[0]})}><Icon name="sticker-up"/>{tr("移到最前")}</button>}
-        {single&&<>
-          <button type="button" onClick={()=>setModal("name")}><Icon name="edit"/>{tr("重命名")}</button>
-          <button type="button" onClick={()=>setModal("replace")}><Icon name="image"/>{tr("替换贴画")}</button>
-        </>}
-        {own&&<button type="button" className="st-danger" onClick={()=>setModal("delete")}><Icon name="sticker-trash"/>{tr("删除贴画")}</button>}
-      </div>
-    </StickerDialog>}
-    {(modal==="new"||modal==="rename"||modal==="name")&&<NameDialog busy={busy} error={error} close={dismiss}
-      title={modal==="new"?tr("新建分组"):modal==="rename"?tr("重命名分组"):tr("重命名")}
-      initial={modal==="new"?"":modal==="name"?single?.name:current.name}
-      accept={name=>{
-        const id=modal==="new"?allocateId("album"):scope;
-        void apply(modal==="name"?{kind:"rename",id:selected[0],name}:{kind:modal==="new"?"addGroup":"nameGroup",id,name},id);
-      }}/>}
-    {(modal==="delete"||modal==="deleteGroup")&&<StickerDialog kind="prompt" title={modal==="delete"?tr("删除贴画"):tr("删除分组")}
-      icon="sticker-trash" close={dismiss} busy={busy} error={error}>
-      <p>{modal==="deleteGroup"?tr("删除「{name}」后，上传的贴画仍会保留。").replace("{name}",()=>current.name):
-        tr("从本机贴画库和所有分组中删除所选贴画？已放置的图片保持不变。")}</p>
-      {affected.length>0&&<p className="st-muted">{tr("涉及分组")} · {affected.join("、")}</p>}
-      <footer>
-        <button type="button" onClick={dismiss}>{tr("取消")}</button>
-        <button type="button" disabled={busy} className="st-danger" onClick={()=>modal==="delete"?
-          apply({kind:"delete",ids:selected}):apply({kind:"deleteGroup",id:scope},"uploads")}>{tr("删除")}</button>
-      </footer>
-    </StickerDialog>}
-    {(modal==="join"||modal==="move")&&<GroupChoice actions={actions} ids={selected} from={modal==="move"?scope:undefined} close={dismiss} done={navigate}/>}
-    {(modal==="upload"||modal==="replace")&&<StickerUpload actions={actions} target={group?.id??""} replace={modal==="replace"?single:undefined}
-      done={id=>navigate(modal==="replace"?scope:id||"uploads")} close={dismiss}/>}
+    {actionMenu()}
+    {editDialog()}
   </StickerDialog>;
 }

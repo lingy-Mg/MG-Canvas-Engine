@@ -86,17 +86,22 @@ export class TopicTree{
     }
     this.term=term;
     if(query){this.page=0;if(term)this.opened=true;}
-    // Reorders can move the same ID across a page without changing the selection.
-    const keptFocus=structure&&!reset&&!query&&focusedId&&this.outline!.byId.has(focusedId)?focusedId:undefined;
-    const target=keptFocus??(selected||reset||query&&!term||structure&&activeWasListed?active:undefined);
-    const unfolded=target&&!term&&this.revealAncestors(target);
-    if(structure||query||unfolded)this.list();
+    const focusTarget=()=>{
+      // Reorders can move the same ID across a page without changing the selection.
+      const keptFocus=structure&&!reset&&!query&&focusedId&&this.outline!.byId.has(focusedId)?focusedId:undefined;
+      return keptFocus??(selected||reset||query&&!term||structure&&activeWasListed?active:undefined);
+    };
+    this.showTarget(focusTarget(),structure||query);
+    this.render();
+    if(reset&&hadFocus)this.actions.search();
+  }
+  private showTarget(target:Id|undefined,refresh:boolean){
+    const unfolded=target&&!this.term&&this.revealAncestors(target);
+    if(refresh||unfolded)this.list();
     if(target){
       const index=this.rows.findIndex(row=>row.topic.id===target);
       if(index>=0){this.page=Math.floor(index/TOPIC_PAGE_SIZE);this.cursor=target;}
     }
-    this.render();
-    if(reset&&hadFocus)this.actions.search();
   }
   private branch(row:OutlineRow){
     if(this.term||!row.topic.childIds.length)return;
@@ -127,6 +132,19 @@ export class TopicTree{
       action==="outline-first"?"Home":action==="outline-last"?"End":action==="outline-close"?"Escape":
       action==="mind-edit"?"F2":action==="mind-child"?"Tab":action==="mind-sibling"?"Enter":
       event.key===" "&&!event.altKey&&!event.metaKey&&!event.ctrlKey?" ":"";
+    if(key==="Escape"){event.preventDefault();this.actions.canvas();return;}
+    if(key===" "||key==="Enter"||key==="F2"||key==="Tab")return this.editRow(event,key,ref);
+    this.navigate(event,key,id,row);
+  }
+  private editRow(event:KeyboardEvent,key:string,ref:TopicRef){
+    const id=ref.topicId;
+    if(this.locked||key==="Tab"&&this.active!==id)return;
+    event.preventDefault();if(event.repeat)return;
+    if(key==="F2"||this.active===id&&(key==="Enter"||key==="Tab")){
+      this.actions.edit(ref,key==="Tab"?"child":key==="Enter"?"sibling":"rename");
+    }else if(this.actions.choose(ref))this.focusRow(id);
+  }
+  private navigate(event:KeyboardEvent,key:string,id:Id,row:OutlineRow){
     const index=this.rows.indexOf(row);
     let dest:number|undefined;
     if(key==="ArrowDown")dest=index+1;
@@ -138,14 +156,6 @@ export class TopicTree{
       const open=this.expanded.get(id)??!row.topic.collapsed;
       if(row.topic.childIds.length&&(key==="ArrowLeft"&&open||key==="ArrowRight"&&!open)){event.preventDefault();this.branch(row);return;}
       const next=key==="ArrowLeft"?row.parent:row.topic.childIds[0];if(next)dest=this.rows.findIndex(entry=>entry.topic.id===next);
-    }else if(key==="Escape"){event.preventDefault();this.actions.canvas();return;}
-    else if(key===" "||key==="Enter"||key==="F2"||key==="Tab"){
-      if(this.locked||key==="Tab"&&this.active!==id)return;
-      event.preventDefault();if(event.repeat)return;
-      if(key==="F2"||this.active===id&&(key==="Enter"||key==="Tab")){
-        this.actions.edit(ref,key==="Tab"?"child":key==="Enter"?"sibling":"rename");
-      }else if(this.actions.choose(ref))this.focusRow(id);
-      return;
     }else return;
     event.preventDefault();if(dest===undefined||!this.rows[dest])return;
     this.cursor=this.rows[dest].topic.id;this.page=Math.floor(dest/TOPIC_PAGE_SIZE);this.render(this.cursor);

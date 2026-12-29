@@ -188,15 +188,35 @@ function Picker({view}:{view:StickerView}){
   const pinLabel=pin?tr("解除固定"):tr("固定贴画窗");
   const foldLabel=collapsed?tr("展开贴画窗"):tr("收起贴画窗");
   const labels={recent:tr("最近"),favorites:tr("收藏"),faces:tr("表情"),office:tr("办公"),study:tr("学习"),mine:tr("我的")};
-  const match=(s:string)=>s.toLowerCase().includes(search);
-  const matchingGroups=search?new Set(library.groups.filter(g=>match(g.name)).flatMap(g=>g.items)):undefined;
-  const ids=search?[...items.values()].filter(s=>match(s.name)||match(s.keywords??"")||matchingGroups?.has(s.id)||
-    categories.has(s.id)&&match(labels[categories.get(s.id)!])).map(s=>s.id):
-    tab==="mine"?current?.items??(scope?ungroupedStickers(library):library.uploads.map(s=>s.id)):
-    tab==="recent"||tab==="favorites"?library[tab]:stickerSets[tab];
+  function matchingStickers(){
+    const match=(s:string)=>s.toLowerCase().includes(search);
+    const matchingGroups=search?new Set(library.groups.filter(g=>match(g.name)).flatMap(g=>g.items)):undefined;
+    return search?[...items.values()].filter(s=>match(s.name)||match(s.keywords??"")||matchingGroups?.has(s.id)||
+      categories.has(s.id)&&match(labels[categories.get(s.id)!])).map(s=>s.id):
+      tab==="mine"?current?.items??(scope?ungroupedStickers(library):library.uploads.map(s=>s.id)):
+      tab==="recent"||tab==="favorites"?library[tab]:stickerSets[tab];
+  }
+  const ids=matchingStickers();
   const phrases=ids.some(id=>categories.has(id)&&categories.get(id)!=="faces");
   const empty=search?tr("没有找到贴画"):tab==="favorites"?tr("长按或右键点贴画即可收藏"):
     tab==="recent"?tr("用过的贴画会显示在这里"):tr("还没有贴画");
+  function pickerDialog(){
+    return <>
+      {dialog==="upload"&&<StickerUpload actions={actions} target={tab==="mine"&&current?current.id:""} done={personal} close={()=>open()}/>}
+      {dialog==="manage"&&<StickerManager actions={actions} initial={tab==="mine"?scope||"uploads":tab==="favorites"?tab:"presets"} close={()=>open()}/>}
+      {dialog==="new"&&<NameDialog title={tr("新建分组")} busy={busy} error={error} close={()=>open()}
+        accept={async name=>{const id=allocateId("album");if(await actions.edit({kind:"addGroup",id,name}))personal(id);}}/>}
+      {dialog==="quick"&&selected&&<StickerDialog title={selected.name} icon="sticker" kind="prompt" busy={busy} error={error} close={()=>open()}>
+        <div className="st-choice">
+          <button type="button" disabled={busy} onClick={async()=>{
+            if(await actions.edit({kind:"favorite",ids:[selected.id],on:!favorites.has(selected.id)}))open();
+          }}><Icon name="sticker-starred"/>{favorites.has(selected.id)?tr("取消收藏"):tr("收藏")}</button>
+          <button type="button" onClick={()=>open("join")}><Icon name="sticker-folder"/>{tr("加入分组")}</button>
+        </div>
+      </StickerDialog>}
+      {dialog==="join"&&selected&&<GroupChoice actions={actions} ids={[selected.id]} done={personal} close={()=>open()}/>}
+    </>;
+  }
   return <>
     <div id="sticker-picker" ref={panel} data-sticker-ui="" role="region" aria-label={tr("贴画")}
       data-pinned={!!pin} data-collapsed={collapsed}
@@ -255,18 +275,6 @@ function Picker({view}:{view:StickerView}){
         {phrases&&<label><input type="checkbox" checked={words} onChange={()=>setWords(!words)}/>{tr("带文字")}</label>}
       </footer>
     </div>
-    {dialog==="upload"&&<StickerUpload actions={actions} target={tab==="mine"&&current?current.id:""} done={personal} close={()=>open()}/>}
-    {dialog==="manage"&&<StickerManager actions={actions} initial={tab==="mine"?scope||"uploads":tab==="favorites"?tab:"presets"} close={()=>open()}/>}
-    {dialog==="new"&&<NameDialog title={tr("新建分组")} busy={busy} error={error} close={()=>open()}
-      accept={async name=>{const id=allocateId("album");if(await actions.edit({kind:"addGroup",id,name}))personal(id);}}/>}
-    {dialog==="quick"&&selected&&<StickerDialog title={selected.name} icon="sticker" kind="prompt" busy={busy} error={error} close={()=>open()}>
-      <div className="st-choice">
-        <button type="button" disabled={busy} onClick={async()=>{
-          if(await actions.edit({kind:"favorite",ids:[selected.id],on:!favorites.has(selected.id)}))open();
-        }}><Icon name="sticker-starred"/>{favorites.has(selected.id)?tr("取消收藏"):tr("收藏")}</button>
-        <button type="button" onClick={()=>open("join")}><Icon name="sticker-folder"/>{tr("加入分组")}</button>
-      </div>
-    </StickerDialog>}
-    {dialog==="join"&&selected&&<GroupChoice actions={actions} ids={[selected.id]} done={personal} close={()=>open()}/>}
+    {pickerDialog()}
   </>;
 }

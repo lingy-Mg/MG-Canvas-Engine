@@ -63,35 +63,38 @@ function monoVector(bytes:Uint8Array,widthMm:number,heightMm:number):Blob|undefi
     el.setAttribute(key,`rgba(${v},${v},${v},${alpha})`);
   }
 
-  // Adjacent hues in the same band would become one solid block. Give
-  // flat filled shapes a fine opposite edge behind the original geometry.
-  // Leave clips and reusable definitions alone.
-  if(edge>0&&multiple)for(const el of shapes){
-    if(el.closest("defs,clipPath,pattern,marker,symbol"))continue;
-    const stroke=inherited(el,"stroke");
-    if(stroke!=="none"){
-      // For strokes over a like-coloured background, keep the centre line
-      // intact and separate it from the fill with a narrow opposite halo.
-      if(!hasBackdrop||!el.matches("path,polyline,polygon,line,circle,ellipse,rect"))continue;
-      const white=stroke==="rgba(255,255,255,1)";
-      if(!white&&(dark<=1||stroke!=="rgba(0,0,0,1)"))continue;
-      const width=Number(el.closest("[stroke-width]")?.getAttribute("stroke-width")??1);
-      if(!(width>0))continue;
-      const halo=el.cloneNode(false) as Element;
-      halo.removeAttribute("id");halo.setAttribute("fill","none");
-      halo.setAttribute("stroke",white?"black":"white");
-      halo.setAttribute("stroke-width",String(width+edge));
-      el.before(halo);
-      continue;
+  function outlineShapes(){
+    // Adjacent hues in the same band would become one solid block. Give
+    // flat filled shapes a fine opposite edge behind the original geometry.
+    // Leave clips and reusable definitions alone.
+    if(edge>0&&multiple)for(const el of shapes){
+      if(el.closest("defs,clipPath,pattern,marker,symbol"))continue;
+      const stroke=inherited(el,"stroke");
+      if(stroke!=="none"){
+        // For strokes over a like-coloured background, keep the centre line
+        // intact and separate it from the fill with a narrow opposite halo.
+        if(!hasBackdrop||!el.matches("path,polyline,polygon,line,circle,ellipse,rect"))continue;
+        const white=stroke==="rgba(255,255,255,1)";
+        if(!white&&(dark<=1||stroke!=="rgba(0,0,0,1)"))continue;
+        const width=Number(el.closest("[stroke-width]")?.getAttribute("stroke-width")??1);
+        if(!(width>0))continue;
+        const halo=el.cloneNode(false) as Element;
+        halo.removeAttribute("id");halo.setAttribute("fill","none");
+        halo.setAttribute("stroke",white?"black":"white");
+        halo.setAttribute("stroke-width",String(width+edge));
+        el.before(halo);
+        continue;
+      }
+      const fill=inherited(el,"fill");
+      const white=fill==="rgba(255,255,255,1)";
+      if(!white&&(dark<=1||fill!=="rgba(0,0,0,1)"&&fill!=="black"))continue;
+      el.setAttribute("stroke",white?"black":"white");
+      el.setAttribute("stroke-width",String(edge));
+      el.setAttribute("stroke-linejoin","round");
+      el.setAttribute("paint-order","stroke fill");
     }
-    const fill=inherited(el,"fill");
-    const white=fill==="rgba(255,255,255,1)";
-    if(!white&&(dark<=1||fill!=="rgba(0,0,0,1)"&&fill!=="black"))continue;
-    el.setAttribute("stroke",white?"black":"white");
-    el.setAttribute("stroke-width",String(edge));
-    el.setAttribute("stroke-linejoin","round");
-    el.setAttribute("paint-order","stroke fill");
   }
+  outlineShapes();
   return new Blob([new XMLSerializer().serializeToString(doc.documentElement)],{type:"image/svg+xml"});
 }
 

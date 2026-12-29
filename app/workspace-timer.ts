@@ -260,28 +260,31 @@ export function boardTimers(editor:EditorSession,canvas:HTMLCanvasElement,
       else configure(item,{mode:command});
       return;
     }
-    const now=Date.now();
-    if(command==="start"||command==="extra"){
-      if(current&&current.phase!=="result"&&!overtime(current))return;
-      const duration=command==="extra"?minute:item.mode==="countdown"?item.seconds*1000:null;
-      if(item.audible&&duration!==null)alarm.arm();
-      runs.set(item.id,{item,round:startRound(duration,now),bounds:boxBounds(item),visible:true});
-      viewport=undefined;
-    }else if(command==="clear"){
-      runs.delete(item.id);
-      if(item.progress)cleared.add(item.id);
-      if(silent())alarm.close();
-    }else if(run){
-      const old=run.round,round=run.round=updateRound(old,command,now);
-      if(item.audible&&round.duration!==null){
-        if(round.phase==="running"&&old.phase==="paused")alarm.arm();
-        if(round.phase==="finished"&&old.phase==="running"&&now-round.deadline<1500)alarm.ring(silent);
-        else if((round.phase==="paused"||round.phase==="finished")&&silent())alarm.close();
+    const changeRound=()=>{
+      const now=Date.now();
+      if(command==="start"||command==="extra"){
+        if(current&&current.phase!=="result"&&!overtime(current))return;
+        const duration=command==="extra"?minute:item.mode==="countdown"?item.seconds*1000:null;
+        if(item.audible&&duration!==null)alarm.arm();
+        runs.set(item.id,{item,round:startRound(duration,now),bounds:boxBounds(item),visible:true});
+        viewport=undefined;
+      }else if(command==="clear"){
+        runs.delete(item.id);
+        if(item.progress)cleared.add(item.id);
+        if(silent())alarm.close();
+      }else if(run){
+        const old=run.round,round=run.round=updateRound(old,command,now);
+        if(item.audible&&round.duration!==null){
+          if(round.phase==="running"&&old.phase==="paused")alarm.arm();
+          if(round.phase==="finished"&&old.phase==="running"&&now-round.deadline<1500)alarm.ring(silent);
+          else if((round.phase==="paused"||round.phase==="finished")&&silent())alarm.close();
+        }
       }
-    }
-    if(reminders.size)updateReminder();
-    if(command!=="when"&&command!=="cancel"&&run?.round.phase!=="stopping")hooks.changed();
-    schedule();repaint(item.id,boxBounds(item));
+      if(reminders.size)updateReminder();
+      if(command!=="when"&&command!=="cancel"&&run?.round.phase!=="stopping")hooks.changed();
+      schedule();repaint(item.id,boxBounds(item));
+    };
+    changeRound();
   }
   function place(camera:Camera,usable:boolean){
     const item=editor.selection?editor.doc.objects[editor.selection]:undefined;

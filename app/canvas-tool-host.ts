@@ -78,7 +78,7 @@ function screenText(groups:readonly DrawGroup[],zoom:number){
 function read(h:Hooks,args:Args,live:Live){
   const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
   if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
-  if(args.detail==="status"){
+  function statusPage(){
     if(Object.keys(args).some(k=>!["detail","ops","script","baseRevision"].includes(k)))reject("INVALID","status takes only ops, script and baseRevision");
     const ops=args.ops as string[]|undefined;
     const schemas=ops&&Object.fromEntries(ops.map(name=>{
@@ -90,10 +90,11 @@ function read(h:Hooks,args:Args,live:Live){
       selection:{count:selected.length,ids:selected.slice(0,10),focusedTopic:h.focusedTopic?.()??null},
       zoom:e.camera.zoom,programmingEnabled:e.programmingEnabled,...(schemas?{schemas}:{})};
   }
+  if(args.detail==="status")return statusPage();
   if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
   if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
     reject("INVALID","fields and trace require detail:runtime");
-  if(args.detail==="runtime"){
+  function runtimePage(){
     if(Object.keys(args).some(k=>!["detail","ids","offset","limit","baseRevision","fields","trace"].includes(k)))
       reject("INVALID","runtime takes only owner ids, offset, limit, baseRevision, fields and trace");
     if(!h.runtime)reject("UNSUPPORTED","This viewer does not expose application state");
@@ -113,6 +114,7 @@ function read(h:Hooks,args:Args,live:Live){
     });
     return {...status,boardId:doc.id,instances,offset,nextOffset:offset+limit<rows.length?offset+limit:null};
   }
+  if(args.detail==="runtime")return runtimePage();
   if(args.detail==="outline"){
     if(args.kind||args.query!==undefined||args.ids||args.scope&&args.scope!=="board")reject("INVALID","Use map and branch to filter an outline");
     return {...status,...readBoardOutline(doc,args,h.boardTitle?.())};
@@ -124,7 +126,7 @@ function read(h:Hooks,args:Args,live:Live){
     pool=args.ids as string[];
   }else if(args.scope==="selection")pool=selected;
   else if(args.scope==="viewport")pool=scene.query((view=viewport(h)).bounds).map(g=>g.id);
-  if(args.detail==="context"){
+  function contextPage(){
     if(args.kind==="group"&&args.scope&&args.scope!=="board")reject("INVALID","Use board scope to read groups");
     const page=readBoardContext(doc,{...args as ContextQuery,ids:pool},h.boardTitle?.());
     for(const entry of page.entries){
@@ -132,31 +134,35 @@ function read(h:Hooks,args:Args,live:Live){
     }
     return {...status,blockingReasons:live.blockers(),...page};
   }
-  if(args.kind==="taskLink"||args.kind==="ganttTask"||args.kind==="topic"||args.kind==="cell"||args.kind==="group"||args.kind==="interaction"||args.kind==="binding")reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
-  pool??=doc.order;
-  if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
-  view??=viewport(h);
-  const query=(args.query as string|undefined)?.toLowerCase();
-  if(query||args.kind)pool=pool.filter(id=>{
-    const item=doc.objects[id];return (!args.kind||item.kind===args.kind)&&(!query||id.toLowerCase().includes(query)||title(item).toLowerCase().includes(query));
-  });
-  const full=args.detail==="full",offset=(args.offset as number|undefined)??0,limit=Math.min((args.limit as number|undefined)??20,full?10:100);
-  const page=pool.slice(offset,offset+limit);
-  const objects=page.map(id=>{
-    const item=doc.objects[id],common={id,kind:item.kind,locked:e.isLocked(id),hidden:e.isHidden(id),group:flowGroupOf(doc,id)??null,bounds:scene.group(id)?.bounds};
-    if(full)return {...common,object:item};
-    return {...common,label:title(item).slice(0,160),...(item.kind==="connector"?{from:item.from,to:item.to}:{}),
-      ...("at" in item?{at:item.at}:{}),...("width" in item?{width:item.width,height:item.height}:{})};
-  });
-  const topics=[];let topicCount=0;
-  for(const [mapId,topicIds] of e.selectedTopics){
-    topicCount+=topicIds.size;
-    if(topics.length<50)for(const topicId of topicIds){topics.push({mapId,topicId});if(topics.length===50)break;}
+  if(args.detail==="context")return contextPage();
+  return objectPage(pool,view);
+  function objectPage(pool:readonly string[]|undefined,view:ReturnType<typeof viewport>|undefined){
+    if(args.kind==="taskLink"||args.kind==="ganttTask"||args.kind==="topic"||args.kind==="cell"||args.kind==="group"||args.kind==="interaction"||args.kind==="binding")reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
+    pool??=doc.order;
+    if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+    view??=viewport(h);
+    const query=(args.query as string|undefined)?.toLowerCase();
+    if(query||args.kind)pool=pool.filter(id=>{
+      const item=doc.objects[id];return (!args.kind||item.kind===args.kind)&&(!query||id.toLowerCase().includes(query)||title(item).toLowerCase().includes(query));
+    });
+    const full=args.detail==="full",offset=(args.offset as number|undefined)??0,limit=Math.min((args.limit as number|undefined)??20,full?10:100);
+    const page=pool.slice(offset,offset+limit);
+    const objects=page.map(id=>{
+      const item=doc.objects[id],common={id,kind:item.kind,locked:e.isLocked(id),hidden:e.isHidden(id),group:flowGroupOf(doc,id)??null,bounds:scene.group(id)?.bounds};
+      if(full)return {...common,object:item};
+      return {...common,label:title(item).slice(0,160),...(item.kind==="connector"?{from:item.from,to:item.to}:{}),
+        ...("at" in item?{at:item.at}:{}),...("width" in item?{width:item.width,height:item.height}:{})};
+    });
+    const topics=[];let topicCount=0;
+    for(const [mapId,topicIds] of e.selectedTopics){
+      topicCount+=topicIds.size;
+      if(topics.length<50)for(const topicId of topicIds){topics.push({mapId,topicId});if(topics.length===50)break;}
+    }
+    return {...status,board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
+      selection:{count:selected.length,ids:selected.slice(0,100),focusedTopic:h.focusedTopic?.()??null,topicCount,topics},
+      blockingReasons:live.blockers(),viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects,
+      ...(args.ids||query||args.scope==="viewport"||args.scope==="selection"?{screenText:screenText(page.flatMap(id=>scene.group(id)??[]),view.zoom)}:{})};
   }
-  return {...status,board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
-    selection:{count:selected.length,ids:selected.slice(0,100),focusedTopic:h.focusedTopic?.()??null,topicCount,topics},
-    blockingReasons:live.blockers(),viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects,
-    ...(args.ids||query||args.scope==="viewport"||args.scope==="selection"?{screenText:screenText(page.flatMap(id=>scene.group(id)??[]),view.zoom)}:{})};
 }
 function tableFocus(h:Hooks,ids:string[]|undefined,args:Args){
   if(ids?.length!==1||args.measureIds)reject("INVALID","cells requires one table ID and no measureIds");
@@ -267,6 +273,25 @@ export function createCanvasTools(h:Hooks):CanvasTools{
     entries.set(id,{state:state(live),expires:Date.now()+300000,json});
     return id;
   }
+  async function snapshot(args:Args,live:Live,check:()=>void,signal?:AbortSignal){
+  if(!h.display)reject("UNSUPPORTED","No live canvas surface");
+  const {baseRevision,region,...sheet}=args;
+  if(Object.keys(sheet).some(key=>key!=="maxEdge")){
+    if(!h.editor.programmingEnabled)reject("UNSUPPORTED","已关闭「原型设计」，不能执行动画程序");
+    if(region!==undefined)reject("INVALID","多帧预演请用 world 指定画板范围，不能混用视口 region");
+    const editor=h.editor,doc=editor.doc,stamp=state(live),vault=h.vault();
+    const guard=()=>{
+      check();
+      if(editor.doc!==doc||stamp!==state(live))reject("STALE","Document or visibility changed during preview");
+    };
+    const data=await captureAppSheet(doc,id=>vault.get(id),sheet,{check:guard,signal,theme:h.display.theme?.(),
+      hidden:editor.hiddenIds,available:id=>!editor.isLocked(id)&&!editor.isHidden(id)});
+    guard();
+      return data;
+    }
+  const image=await captureCanvas(h.display,args,check);
+  return {...image,viewport:viewport(h)};
+  }
   return {
     listTools:()=>structuredClone(canvasToolDirectory),
     async callTool(name,raw={},signal){
@@ -298,25 +323,8 @@ export function createCanvasTools(h:Hooks):CanvasTools{
           };
           check();
           if(name==="canvas_view")data=view(h,args,live);
-          else if(name==="canvas_snapshot"){
-            if(!h.display)reject("UNSUPPORTED","No live canvas surface");
-            const {baseRevision,region,...sheet}=args;
-            if(Object.keys(sheet).some(key=>key!=="maxEdge")){
-              if(!h.editor.programmingEnabled)reject("UNSUPPORTED","已关闭「原型设计」，不能执行动画程序");
-              if(region!==undefined)reject("INVALID","多帧预演请用 world 指定画板范围，不能混用视口 region");
-              const editor=h.editor,doc=editor.doc,stamp=state(live),vault=h.vault();
-              const guard=()=>{
-                check();
-                if(editor.doc!==doc||stamp!==state(live!))reject("STALE","Document or visibility changed during preview");
-              };
-              data=await captureAppSheet(doc,id=>vault.get(id),sheet,{check:guard,signal,theme:h.display.theme?.(),
-                hidden:editor.hiddenIds,available:id=>!editor.isLocked(id)&&!editor.isHidden(id)});
-              guard();
-            }else{
-              const image=await captureCanvas(h.display,args,check);
-              data={...image,viewport:viewport(h)};
-            }
-          }else if(name==="canvas_media")data=mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined,
+          else if(name==="canvas_snapshot")data=await snapshot(args,live,check,signal);
+          else if(name==="canvas_media")data=mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined,
             args.offset as number|undefined,args.limit as number|undefined);
           else if(name==="canvas_audit")data=audit(h,args);
           else data=plan(h,args,ops=>remember(live!,ops));

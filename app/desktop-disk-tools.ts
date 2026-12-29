@@ -31,6 +31,23 @@ function projectRequirements(doc:BoardDocument){
   return {schemaVersion:doc.schemaVersion,features:count?[{feature:"elementNotes",count,paths}]:[]};
 }
 
+async function readDiskBoard(args:Record<string,unknown>,input:Uint8Array){
+  validateToolInput(args.detail==="audit"?diskAuditSchema:diskReadSchema,args);
+  const outline=args.detail===undefined||args.detail==="outline";
+  if(!outline&&["map","branch","depth","includeIds"].some(key=>Object.hasOwn(args,key)))reject("INVALID","Use detail:outline for outline options");
+  const {document,title,fileName}=await readProjectStructure(input);
+  if(args.detail==="audit")return {report:auditDocument(document,args)};
+  if(args.detail==="full"){
+    if(!Array.isArray(args.ids)||args.ids.length>10||args.kind||args.query!==undefined||args.offset!==undefined||args.limit!==undefined)
+      reject("INVALID","Full disk reads require 1–10 object IDs");
+    return {report:{objects:args.ids.map(id=>({id,object:readBoard(document,{id})}))}};
+  }
+  if(args.detail==="context")return {report:readBoardContext(document,args as ContextQuery,title??fileName)};
+  if(!outline||args.ids||args.kind||args.query!==undefined)
+    reject("INVALID","Use detail:outline for a directory or branch, or detail:context to search");
+  return {report:readBoardOutline(document,args,title??fileName)};
+}
+
 /** The native CLI owns paths, revision checks and publication. The editor owns the document rules. */
 export async function runDiskTool(command:string,options:Record<string,unknown>,input:Uint8Array,
   readAssetFile?: (index:number)=>Promise<Uint8Array>):Promise<{report:Record<string,unknown>;output?:Blob}>{
@@ -48,22 +65,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
     const output=await encodeProjectArchive(editor.doc,vault);
     return {report:await checkCreatedBoard(output,editor.doc,vault,results),output};
   }
-  if(command==="read"){
-    validateToolInput(args.detail==="audit"?diskAuditSchema:diskReadSchema,args);
-    const outline=args.detail===undefined||args.detail==="outline";
-    if(!outline&&["map","branch","depth","includeIds"].some(key=>Object.hasOwn(args,key)))reject("INVALID","Use detail:outline for outline options");
-    const {document,title,fileName}=await readProjectStructure(input);
-    if(args.detail==="audit")return {report:auditDocument(document,args)};
-    if(args.detail==="full"){
-      if(!Array.isArray(args.ids)||args.ids.length>10||args.kind||args.query!==undefined||args.offset!==undefined||args.limit!==undefined)
-        reject("INVALID","Full disk reads require 1–10 object IDs");
-      return {report:{objects:args.ids.map(id=>({id,object:readBoard(document,{id})}))}};
-    }
-    if(args.detail==="context")return {report:readBoardContext(document,args as ContextQuery,title??fileName)};
-    if(!outline||args.ids||args.kind||args.query!==undefined)
-      reject("INVALID","Use detail:outline for a directory or branch, or detail:context to search");
-    return {report:readBoardOutline(document,args,title??fileName)};
-  }
+  if(command==="read")return readDiskBoard(args,input);
   const project=await readProjectInput(input),doc=project.document;
   if(project.recoveredVersion!==undefined)reject("INVALID","工程需要从内部历史恢复，请在工作台另存副本。");
   if(command==="verify")return {report:{verified:true,documentId:doc.id,objectCount:doc.order.length,assetCount:project.assets.length,

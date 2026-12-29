@@ -185,19 +185,22 @@ export class TextOverlay {
       if(input.value!==this.beforeComposition.value)this.editDraft();
       this.preedit(false);
     });
+    const cellKey=(event:KeyboardEvent,after:boolean,cell:Extract<NodeStyle,{kind:"cell"}>)=>{
+      if(this.composing||after||event.isComposing||event.keyCode===229)return;
+      if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
+        event.preventDefault();this.submit();cell.next?.(event.shiftKey?-1:1);
+      }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
+    };
     frame.addEventListener("keydown",event=>{
       event.stopPropagation();
       if(this.session?.input!==input||event.target!==input&&event.key!=="Escape")return;
       const after=performance.now()-this.endedAt<45;
-      if(node?.kind==="cell"&&event.key!=="Escape"){
-        if(this.composing||after||event.isComposing||event.keyCode===229)return;
-        if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
-          event.preventDefault();this.submit();node.next?.(event.shiftKey?-1:1);
-        }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
-        return;
-      }
-      const action=mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
-        (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
+      if(node?.kind==="cell"&&event.key!=="Escape")return cellKey(event,after,node);
+      const actionForKey=()=>{
+        return mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
+          (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
+      };
+      const action=actionForKey();
       if(!action)return;
       event.preventDefault();
       if(mode==="topic"&&event.repeat&&(action==="child"||action==="commit"))return;
@@ -266,7 +269,7 @@ export class TextOverlay {
     const editingNode=current.node?.kind==="label"||current.node?.kind==="topic";
     const font=touch||editingNode?Math.max(16,scaledFont):freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
     const style=current.frame.style;
-    if(current.node?.kind==="cell"){
+    const placeCell=()=>{
       const item=current.item,cellW=Math.min(width,Math.max(32,boxW)),cellH=Math.min(height,Math.max(font*1.4+4,boxH));
       const paddingX=Math.min(8*camera.zoom,cellW/6),paddingY=Math.min(4*camera.zoom,cellH/6);
       const wrapWidth=Math.max(1,(cellW-2*paddingX)*item.fontSize/font);
@@ -276,12 +279,11 @@ export class TextOverlay {
         color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].table});
       Object.assign(current.input.style,{textAlign:item.align,paddingLeft:paddingX+"px",paddingRight:paddingX+"px",
         paddingTop:Math.max(paddingY,(cellH-linesHeight)/2)+"px",paddingBottom:paddingY+"px"});
-      return;
-    }
-    if(current.node){
-      const lineHeight=current.node.kind==="topic"?1.35:FLOW_LABEL_LINE_HEIGHT;
-      const topic=current.node.kind==="topic";
-      const vertical=current.node.kind==="label"&&current.node.vertical;
+    };
+    const placeNode=(node:Exclude<NodeStyle,{kind:"cell"}>)=>{
+      const lineHeight=node.kind==="topic"?1.35:FLOW_LABEL_LINE_HEIGHT;
+      const topic=node.kind==="topic";
+      const vertical=node.kind==="label"&&node.vertical;
       // The minimum legible font must not magnify the projected node bounds.
       const constrained=topic||!current.box.rotation||font>scaledFont||boxW>width-16||boxH>height-16;
       const minWidth=Math.min(32,2*font);
@@ -291,57 +293,64 @@ export class TextOverlay {
       const availableHeight=Math.max(1,height-16);
       const maxHeight=topic?availableHeight:constrained?Math.min(availableHeight,labelHeight):labelHeight;
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
-      style.font=nodeFont(font,current.node.weight,current.item.fontFamily);style.lineHeight=String(lineHeight);
+      style.font=nodeFont(font,node.weight,current.item.fontFamily);style.lineHeight=String(lineHeight);
       const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||labelHeight):maxHeight;
       const x=constrained||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
-      const edge=current.node.kind==="label"?current.node.nodeStyle?.verticalAlign:undefined;
+      const edge=node.kind==="label"?node.nodeStyle?.verticalAlign:undefined;
       const offset=constrained?(boxH-fieldHeight)/2*(edge==="top"?-1:edge==="bottom"?1:0):0;
       const centerY=origin.y+boxH/2+offset;
       const y=constrained?Math.max(top+8+fieldHeight/2,Math.min(centerY,bottom-8-fieldHeight/2)):centerY;
       style.left=x+"px";style.top=y+"px";
       if(topic)style.transform=box.rotation?"translateY(-50%) rotate("+box.rotation+"rad)":"";
-      if(current.node.kind==="label"){
+      if(node.kind==="label"){
         const shift=constrained?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
           edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";
         style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)"+shift;
       }
-      // A small or off-screen node needs a legible surface at the clamped position.
-      const fits=fieldWidth<=boxW+.5&&(!constrained||fieldHeight<=boxH+4)&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
-      const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
-      const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
-      style.backgroundColor=fits?"transparent":surface;
-      style.color=fits&&colors?.ink?colors.ink:current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
-      return;
-    }
-    const boxWidth=freshText&&!touch?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
-    const item=current.item;
-    const fitted=item.heightMode==="fixed"?item.height:textHeight(current.input.value,item.width,item.fontSize,item);
-    const desiredHeight=Math.max(font*1.4,fitted*camera.zoom);
-    const actionsHeight=current.actions!.offsetHeight||(narrow?52:38);
-    const maxHeight=Math.max(1,height-actionsHeight-18),input=current.input.style;
-    style.width=boxWidth+"px";input.font=standaloneFont(font,item);input.lineHeight="1.4";
-    input.overflowY="hidden";input.height=Math.min(desiredHeight,maxHeight)+"px";
-    const contentHeight=item.heightMode==="fixed"?desiredHeight:Math.max(desiredHeight,current.input.scrollHeight||0);
-    const targetHeight=Math.min(contentHeight,maxHeight);
-    const aligned=textBoxWithSize(item,item.width,fitted);
-    const projected=worldToScreen(aligned.at,camera);
-    let x=Math.max(left+8,Math.min(projected.x,right-boxWidth-10));
-    let y=Math.max(top+8,Math.min(projected.y,bottom-targetHeight-actionsHeight-10));
-    let rotation=0,actionOffset=0;
-    if(item.rotation&&Math.abs(boxWidth-boxW)<1&&Math.abs(targetHeight-fitted*camera.zoom)<1){
-      const extent=boxBounds(aligned),min=worldToScreen(extent.min,camera),max=worldToScreen(extent.max,camera);
-      if(min.x>=left&&max.x<=right&&min.y>=top&&max.y+actionsHeight<=bottom){
-        x=projected.x;y=projected.y;rotation=item.rotation;actionOffset=max.y-y-targetHeight;
+      const setSurface=()=>{
+        // A small or off-screen node needs a legible surface at the clamped position.
+        const fits=fieldWidth<=boxW+.5&&(!constrained||fieldHeight<=boxH+4)&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
+        const fill=theme==="dark"?node.darkFill??node.fill:node.fill;
+        const surface=(node.kind==="label"&&node.backdrop?.())||labelSurface(fill,theme);
+        style.backgroundColor=fits?"transparent":surface;
+        style.color=fits&&colors?.ink?colors.ink:node.kind==="label"?node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?node.darkColor:current.item.color;
+      };
+      setSurface();
+    };
+    if(current.node?.kind==="cell")return placeCell();
+    if(current.node)return placeNode(current.node);
+    const placeText=()=>{
+      const boxWidth=freshText&&!touch?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
+      const item=current.item;
+      const fitted=item.heightMode==="fixed"?item.height:textHeight(current.input.value,item.width,item.fontSize,item);
+      const desiredHeight=Math.max(font*1.4,fitted*camera.zoom);
+      const actionsHeight=current.actions!.offsetHeight||(narrow?52:38);
+      const maxHeight=Math.max(1,height-actionsHeight-18),input=current.input.style;
+      style.width=boxWidth+"px";input.font=standaloneFont(font,item);input.lineHeight="1.4";
+      input.overflowY="hidden";input.height=Math.min(desiredHeight,maxHeight)+"px";
+      const contentHeight=item.heightMode==="fixed"?desiredHeight:Math.max(desiredHeight,current.input.scrollHeight||0);
+      const targetHeight=Math.min(contentHeight,maxHeight);
+      const aligned=textBoxWithSize(item,item.width,fitted);
+      const projected=worldToScreen(aligned.at,camera);
+      let x=Math.max(left+8,Math.min(projected.x,right-boxWidth-10));
+      let y=Math.max(top+8,Math.min(projected.y,bottom-targetHeight-actionsHeight-10));
+      let rotation=0,actionOffset=0;
+      if(item.rotation&&Math.abs(boxWidth-boxW)<1&&Math.abs(targetHeight-fitted*camera.zoom)<1){
+        const extent=boxBounds(aligned),min=worldToScreen(extent.min,camera),max=worldToScreen(extent.max,camera);
+        if(min.x>=left&&max.x<=right&&min.y>=top&&max.y+actionsHeight<=bottom){
+          x=projected.x;y=projected.y;rotation=item.rotation;actionOffset=max.y-y-targetHeight;
+        }
       }
-    }
-    style.left=x+"px";style.top=y+"px";
-    input.transform=rotation?"rotate("+rotation+"rad)":"";
-    const actionsWidth=current.actions!.offsetWidth||(narrow?110:94);
-    current.actions!.style.left=Math.max(left+8-x,Math.min(boxWidth-actionsWidth,right-8-x-actionsWidth))+"px";
-    current.actions!.style.marginTop=actionOffset+"px";
-    input.height=targetHeight+"px";input.overflowY=item.heightMode==="fixed"||contentHeight>maxHeight?"auto":"hidden";
-    input.color=colors?.palette.ink??standaloneInk(item,theme);input.textAlign=item.align;
-    input.backgroundColor=textBackground(colors?.palette,item.background)??"transparent";
+      style.left=x+"px";style.top=y+"px";
+      input.transform=rotation?"rotate("+rotation+"rad)":"";
+      const actionsWidth=current.actions!.offsetWidth||(narrow?110:94);
+      current.actions!.style.left=Math.max(left+8-x,Math.min(boxWidth-actionsWidth,right-8-x-actionsWidth))+"px";
+      current.actions!.style.marginTop=actionOffset+"px";
+      input.height=targetHeight+"px";input.overflowY=item.heightMode==="fixed"||contentHeight>maxHeight?"auto":"hidden";
+      input.color=colors?.palette.ink??standaloneInk(item,theme);input.textAlign=item.align;
+      input.backgroundColor=textBackground(colors?.palette,item.background)??"transparent";
+    };
+    placeText();
   }
   private submit(follow?:Follow){
     if(!this.session||this.composing)return;

@@ -115,26 +115,22 @@ export function toolOrganizer({items,english,dockStyle,move,fixed=[],liveRail}:O
     clearMark();ghost.remove();
   }
   // The same hit test also accepts the live toolbar in the Windows editor.
-  function hit(id:string,x:number,y:number):Drop|undefined{
-    clearMark();
-    const elem=document.elementFromPoint(x,y);
-    if(!elem)return;
-    if(liveRail?.contains(elem)){
-      const over=elem.closest<HTMLElement>("[data-layout-id]");
-      if(over?.dataset.layoutId==="tool-table"&&canBox(id)&&trayOf(id)!=="box"){
-        wells.get("box")!.node.dataset.over="";
-        return {tray:"box"};
-      }
-      if(!drag)return; // Existing workspace controls use the workspace insertion marker.
-      const before=Array.from(liveRail.querySelectorAll<HTMLElement>("[data-layout-id]")).find(node=>{
-        const r=node.getBoundingClientRect();
-        return node.dataset.layoutId!==id&&r.width&&x<r.left+r.width/2;
-      });
-      liveRail.dataset.landing="";
-      if(before)buttons.get(before.dataset.layoutId!)?.setAttribute("data-drop","before");
-      return {tray:"rail",before:before?.dataset.layoutId};
+  function hitRail(id:string,x:number,elem:Element,rail:HTMLElement):Drop|undefined{
+    const over=elem.closest<HTMLElement>("[data-layout-id]");
+    if(over?.dataset.layoutId==="tool-table"&&canBox(id)&&trayOf(id)!=="box"){
+      wells.get("box")!.node.dataset.over="";
+      return {tray:"box"};
     }
-    if(!root.contains(elem))return;
+    if(!drag)return; // Existing workspace controls use the workspace insertion marker.
+    const before=Array.from(rail.querySelectorAll<HTMLElement>("[data-layout-id]")).find(node=>{
+      const r=node.getBoundingClientRect();
+      return node.dataset.layoutId!==id&&r.width&&x<r.left+r.width/2;
+    });
+    rail.dataset.landing="";
+    if(before)buttons.get(before.dataset.layoutId!)?.setAttribute("data-drop","before");
+    return {tray:"rail",before:before?.dataset.layoutId};
+  }
+  function scrollOnDrag(id:string,x:number,y:number){
     const bounds=scroll.getBoundingClientRect();
     const dy=y<bounds.top+24?-9:y>bounds.bottom-24?9:0;
     if(dy&&(dy<0?scroll.scrollTop>0:scroll.scrollTop+scroll.clientHeight<scroll.scrollHeight)){
@@ -143,6 +139,14 @@ export function toolOrganizer({items,english,dockStyle,move,fixed=[],liveRail}:O
         hit(id,x,y);
       });
     }
+  }
+  function hit(id:string,x:number,y:number):Drop|undefined{
+    clearMark();
+    const elem=document.elementFromPoint(x,y);
+    if(!elem)return;
+    if(liveRail?.contains(elem))return hitRail(id,x,elem,liveRail);
+    if(!root.contains(elem))return;
+    scrollOnDrag(id,x,y);
     let tray=elem.closest<HTMLElement>("[data-tray]")?.dataset.tray as Tray|undefined;
     const button=elem.closest<HTMLButtonElement>("[data-organize-id]");
     const target=button?.dataset.organizeId;

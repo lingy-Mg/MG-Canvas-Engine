@@ -93,29 +93,7 @@ export class MindOutlineEditor{
   private resetFolds(){
     this.overrides.clear();this.filteredFolds?.clear();this.listing=undefined;
   }
-  sync(force=false){
-    const map=this.selectedMap(),current=this.currentMap();
-    const lost=Boolean(this.scope&&!current),hadFocus=lost&&this.root.contains(document.activeElement);
-    if(lost){
-      this.cancelDrag(undefined,false);this.scope=undefined;this.draft=undefined;
-    }
-    if(!current||!map){
-      this.index=undefined;this.indexedMap=undefined;
-      this.search=undefined;this.branch=undefined;this.browse=undefined;this.levels=undefined;
-      this.resetFolds();this.filteredFolds=undefined;
-      this.resetSelection();this.removal=undefined;
-      if(map&&!this.view?.body&&this.view)return;
-      this.setView(map?{commands:this}:undefined);
-      if(hadFocus)this.actions.canvas();
-      return;
-    }
-    if(this.drag&&(this.drag.map!==map||this.editor.isLocked(map.id)))this.cancelDrag(undefined,false);
-    const shown=this.draft?.map??map,range=this.editor.selectedTopics.get(map.id);
-    const active=this.draft?.topicId??this.actions.focused(map)?.topicId??range?.values().next().value??map.rootId;
-    const locked=this.editor.isLocked(map.id),canUndo=this.editor.canUndo,canRedo=this.editor.canRedo;
-    const prior=this.view?.body;
-    if(!force&&prior?.map===shown&&prior.active===active&&prior.selected===(this.picked??range)&&prior.locked===locked&&
-      prior.editing===this.draft?.topicId&&prior.canUndo===canUndo&&prior.canRedo===canRedo)return;
+  private updateIndex(shown:MindMap){
     if(!this.index||this.indexedMap?.topics!==shown.topics){
       this.index=new TopicOutline(shown);this.indexedMap=shown;
       if(this.picked&&[...this.picked].some(id=>!this.index!.byId.has(id)))this.resetSelection();
@@ -123,10 +101,9 @@ export class MindOutlineEditor{
       for(const folds of [this.overrides,this.filteredFolds])if(folds)
         for(const id of folds.keys())if(!this.index.byId.has(id))folds.delete(id);
     }
-    const index=this.index,search=this.search,match=search?.matches[search.position];
-    if(!locked||!this.browse||!index.byId.has(this.browse))this.browse=undefined;
-    if(prior&&prior.locked!==locked){this.resetFolds();this.resetSelection();}
-    if(prior&&(prior.map!==shown||prior.locked!==locked||prior.active!==active))this.removal=undefined;
+    return this.index;
+  }
+  private locateCursor(index:TopicOutline,shown:MindMap,active:Id,match?:OutlineRow){
     const completed=completedTopicIds(shown),filter=this.unfinished&&!match&&!this.draft;
     let cursor=match?.topic.id??this.browse??(index.byId.has(active)?active:shown.rootId);
     const path=index.path(cursor);
@@ -137,6 +114,9 @@ export class MindOutlineEditor{
     while(filter&&cursor!==root.topic.id&&completed.has(cursor)){
       path.pop();cursor=path.at(-1)!.topic.id;
     }
+    return {completed,filter,cursor,path,root};
+  }
+  private visibleRows(index:TopicOutline,root:OutlineRow,path:OutlineRow[],filter:boolean,completed:ReadonlySet<Id>,match?:OutlineRow){
     // Reuse the visible list while moving between rows. Only hidden ancestors need overrides.
     const reveals:Id[]=[],folds=filter?this.filteredFolds!:this.overrides;
     const reveal=({topic,depth}:OutlineRow)=>{
@@ -164,15 +144,51 @@ export class MindOutlineEditor{
       const rows=filter?visible.filter(row=>row===root||!completed.has(row.topic.id)):visible;
       this.listing={root,reveals,filter,rows,positions:new Map(rows.map((row,i)=>[row.topic.id,i]))};
     }
-    const {rows,positions}=this.listing!;
-    const focus=this.root.contains(document.activeElement)?(document.activeElement as HTMLElement|null)?.dataset.outlineTopic:undefined;
-    if(!match&&this.picked&&[...this.picked].some(id=>!positions.has(id)))this.resetSelection();
-    this.setView({commands:this,body:{map:shown,rows,active,cursor,selected:match?undefined:this.picked??(locked||filter?undefined:range),completed,
-      unfinished:this.unfinished,multi:this.multi,progress:topicProgress(shown),removal:this.removal,
-      path,position:positions.get(cursor)!,branch:this.branch,levels:this.levels,checks:this.checks,search,
-      matchContext:match?index.context(match,true):undefined,
-      locked,editing:this.draft?.topicId,canUndo,canRedo}});
-    if(focus&&!this.row(focus))this.focus();
+    return this.listing!;
+  }
+  private clearOutline(map:MindMap|undefined,hadFocus:boolean){
+    this.index=undefined;this.indexedMap=undefined;
+    this.search=undefined;this.branch=undefined;this.browse=undefined;this.levels=undefined;
+    this.resetFolds();this.filteredFolds=undefined;
+    this.resetSelection();this.removal=undefined;
+    if(map&&!this.view?.body&&this.view)return;
+    this.setView(map?{commands:this}:undefined);
+    if(hadFocus)this.actions.canvas();
+  }
+  sync(force=false){
+    const map=this.selectedMap(),current=this.currentMap();
+    const lost=Boolean(this.scope&&!current),hadFocus=lost&&this.root.contains(document.activeElement);
+    if(lost){
+      this.cancelDrag(undefined,false);this.scope=undefined;this.draft=undefined;
+    }
+    if(!current||!map)return this.clearOutline(map,hadFocus);
+    if(this.drag&&(this.drag.map!==map||this.editor.isLocked(map.id)))this.cancelDrag(undefined,false);
+    const shown=this.draft?.map??map,range=this.editor.selectedTopics.get(map.id);
+    const active=this.draft?.topicId??this.actions.focused(map)?.topicId??range?.values().next().value??map.rootId;
+    const locked=this.editor.isLocked(map.id),canUndo=this.editor.canUndo,canRedo=this.editor.canRedo;
+    const prior=this.view?.body;
+    if(!force&&prior?.map===shown&&prior.active===active&&prior.selected===(this.picked??range)&&prior.locked===locked&&
+      prior.editing===this.draft?.topicId&&prior.canUndo===canUndo&&prior.canRedo===canRedo)return;
+    const index=this.updateIndex(shown),search=this.search,match=search?.matches[search.position];
+    const resetStaleState=()=>{
+      if(!locked||!this.browse||!index.byId.has(this.browse))this.browse=undefined;
+      if(prior&&prior.locked!==locked){this.resetFolds();this.resetSelection();}
+      if(prior&&(prior.map!==shown||prior.locked!==locked||prior.active!==active))this.removal=undefined;
+    };
+    resetStaleState();
+    const {completed,filter,cursor,path,root}=this.locateCursor(index,shown,active,match);
+    const renderRows=()=>{
+      const {rows,positions}=this.visibleRows(index,root,path,filter,completed,match);
+      const focus=this.root.contains(document.activeElement)?(document.activeElement as HTMLElement|null)?.dataset.outlineTopic:undefined;
+      if(!match&&this.picked&&[...this.picked].some(id=>!positions.has(id)))this.resetSelection();
+      this.setView({commands:this,body:{map:shown,rows,active,cursor,selected:match?undefined:this.picked??(locked||filter?undefined:range),completed,
+        unfinished:this.unfinished,multi:this.multi,progress:topicProgress(shown),removal:this.removal,
+        path,position:positions.get(cursor)!,branch:this.branch,levels:this.levels,checks:this.checks,search,
+        matchContext:match?index.context(match,true):undefined,
+        locked,editing:this.draft?.topicId,canUndo,canRedo}});
+      if(focus&&!this.row(focus))this.focus();
+    };
+    renderRows();
   }
   private setView(view:MindOutlineView|undefined){
     if(this.view!==view){this.view=view;this.publish(view);}
@@ -509,17 +525,58 @@ export class MindOutlineEditor{
     }
     return false;
   }
+  private navigate(action:string,id:Id,body:OutlineBody,row:OutlineRow,event:KeyboardEvent,consume:()=>void){
+    const key=action==="outline-first"?"Home":action==="outline-last"?"End":"Arrow"+action.slice(6);
+    const i=this.listing!.positions.get(id)!;
+    let next:Id|undefined;
+    if(key==="ArrowUp")next=body.rows[i-1]?.topic.id;
+    else if(key==="ArrowDown")next=body.rows[i+1]?.topic.id;
+    else if(key==="Home")next=body.rows[0]?.topic.id;
+    else if(key==="End")next=body.rows.at(-1)?.topic.id;
+    else if(key==="ArrowLeft"||key==="ArrowRight"){
+      const open=body.rows[i+1]?.parent===id;
+      if(row.topic.childIds.length&&open===(key==="ArrowLeft")){
+        consume();if(!event.repeat)this.fold(id);return true;
+      }
+      next=key==="ArrowLeft"?(i?row.parent:undefined):open?body.rows[i+1].topic.id:undefined;
+    }else return;
+    consume();if(next)this.select(next);
+  }
+  private editKey(action:string,id:Id,body:OutlineBody,source:HTMLElement,event:KeyboardEvent,consume:()=>void){
+    if(action==="copy"||action==="cut"||action==="paste"||action==="delete"){
+      consume();if(event.repeat)return true;
+      if(action==="delete")this.remove();else void this.clipboard(action);
+      return true;
+    }
+    if(action==="context-menu"){consume();if(!event.repeat)this.menu(source,id);return true;}
+    if(action==="tool-element-notes"){consume();if(!event.repeat)this.note(id,source);return true;}
+    if(action==="mind-fold"){consume();if(!event.repeat)this.fold(id);return true;}
+    if(action==="mind-sibling"||action==="mind-edit"||action==="mind-child"||action==="outline-complete"){
+      if(body.locked||action==="outline-complete"&&!body.checks)return true;
+      consume();
+      if(event.repeat)return true;
+      if(action==="outline-complete")this.complete(id,true);
+      else if((body.selected?.size??0)>1)return true;
+      else this.edit(id,action==="mind-edit"?undefined:action==="mind-child"||id===body.map.rootId?"child":"sibling");
+      return true;
+    }
+    return false;
+  }
+  private browserPaste(event:KeyboardEvent,action:string|undefined){
+    // Browser paste events carry both formats without requesting clipboard read permission.
+    // Menu commands, remapped shortcuts and native adapters still need an explicit read.
+    if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==="v"){
+      if(action!=="paste"||event.repeat)event.preventDefault();
+      else if(!this.actions.nativeClipboard)return true;
+    }
+    return false;
+  }
   key(event:KeyboardEvent,id:Id,source:HTMLElement){
     if(this.workbenchKey(event)||event.defaultPrevented||event.isComposing||event.keyCode===229||event.getModifierState?.("AltGraph"))return;
     const body=this.view?.body,row=this.index?.byId.get(id);
     if(!body||!row)return;
     const action=this.actions.shortcuts().match(event,scope.outline);
-    // Browser paste events carry both formats without requesting clipboard read permission.
-    // Menu commands, remapped shortcuts and native adapters still need an explicit read.
-    if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==="v"){
-      if(action!=="paste"||event.repeat)event.preventDefault();
-      else if(!this.actions.nativeClipboard)return;
-    }
+    if(this.browserPaste(event,action))return;
     if(!action)return;
     const consume=()=>{event.preventDefault();event.stopPropagation();};
     if(action==="mind-up"||action==="mind-down"||action==="outline-indent"||action==="outline-outdent"){
@@ -531,38 +588,8 @@ export class MindOutlineEditor{
       if(next)this.pick(next.topic.id,true);
       return;
     }
-    if(action==="copy"||action==="cut"||action==="paste"||action==="delete"){
-      consume();if(event.repeat)return;
-      if(action==="delete")this.remove();else void this.clipboard(action);
-      return;
-    }
-    if(action==="context-menu"){consume();if(!event.repeat)this.menu(source,id);return;}
-    if(action==="tool-element-notes"){consume();if(!event.repeat)this.note(id,source);return;}
-    if(action==="mind-fold"){consume();if(!event.repeat)this.fold(id);return;}
-    if(action==="mind-sibling"||action==="mind-edit"||action==="mind-child"||action==="outline-complete"){
-      if(body.locked||action==="outline-complete"&&!body.checks)return;
-      consume();
-      if(event.repeat)return;
-      if(action==="outline-complete")this.complete(id,true);
-      else if((body.selected?.size??0)>1)return;
-      else this.edit(id,action==="mind-edit"?undefined:action==="mind-child"||id===body.map.rootId?"child":"sibling");
-      return;
-    }
-    const key=action==="outline-first"?"Home":action==="outline-last"?"End":"Arrow"+action.slice(6);
-    const i=this.listing!.positions.get(id)!;
-    let next:Id|undefined;
-    if(key==="ArrowUp")next=body.rows[i-1]?.topic.id;
-    else if(key==="ArrowDown")next=body.rows[i+1]?.topic.id;
-    else if(key==="Home")next=body.rows[0]?.topic.id;
-    else if(key==="End")next=body.rows.at(-1)?.topic.id;
-    else if(key==="ArrowLeft"||key==="ArrowRight"){
-      const open=body.rows[i+1]?.parent===id;
-      if(row.topic.childIds.length&&open===(key==="ArrowLeft")){
-        consume();if(!event.repeat)this.fold(id);return;
-      }
-      next=key==="ArrowLeft"?(i?row.parent:undefined):open?body.rows[i+1].topic.id:undefined;
-    }else return;
-    consume();if(next)this.select(next);
+    if(this.editKey(action,id,body,source,event,consume))return;
+    this.navigate(action,id,body,row,event,consume);
   }
   startDrag(event:PointerEvent,id:Id){
     const map=this.ready(),body=this.view?.body;
@@ -584,8 +611,8 @@ export class MindOutlineEditor{
     }
     this.updateDrop(drag);
   }
-  private updateDrop(drag:Drag){
-    const {point,map}=drag;
+  private scrollForDrop(drag:Drag){
+    const {point}=drag;
     const scroller=this.root.querySelector<HTMLElement>(".mind-outline-scroll")!;
     const area=scroller.getBoundingClientRect(),inside=point.x>=area.left&&point.x<=area.right&&point.y>=area.top&&point.y<=area.bottom;
     const speed=inside?(point.y<area.top+28?-12:point.y>area.bottom-28?12:0):0;
@@ -597,6 +624,11 @@ export class MindOutlineEditor{
         if(top!==scroller.scrollTop)this.updateDrop(drag);
       });
     }
+    return inside;
+  }
+  private updateDrop(drag:Drag){
+    const {point,map}=drag;
+    const inside=this.scrollForDrop(drag);
     const row=inside?document.elementFromPoint(point.x,point.y)?.closest<HTMLElement>("[data-outline-topic]"):undefined;
     const id=row?.dataset.outlineTopic;
     let place:TopicDrop["place"]="child";

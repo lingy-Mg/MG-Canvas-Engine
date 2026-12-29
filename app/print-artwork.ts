@@ -73,6 +73,18 @@ function paperCard(item:Extract<Primitive,{kind:"cardText"}>,view:Rect){
 
 // Long diagonal and elbow connectors can cover millions of empty tiles with
 // their bounding box. Use the actual shaft, heads and the already placed label.
+function* connectorExtents(group:DrawGroup,mmPerUnit:number,enhance:boolean):Generator<PrintExtent>{
+  const source=group.items[0];
+  if(source?.kind!=="path"){yield group;return;}
+  const line=enhance?paperPath(source,mmPerUnit):source;
+  const caption=connectorLabelBounds(group);
+  if(!caption&&group.items.length>1){yield group;return;}
+  if(caption)yield {bounds:caption};
+  for(const head of line.arrows?.heads??[])yield {bounds:pathBounds(head)};
+  const shaft=line.arrows?.shaft??line.points,pad=Math.max(line.width/2,.125/mmPerUnit);
+  for(let i=1;i<shaft.length;i++)yield {from:shaft[i-1],to:shaft[i],pad};
+}
+
 export function* printExtents(groups:Scene,theme:string,mmPerUnit:number,enhance=false):Generator<PrintExtent>{
   const pen=drawingTheme(theme).pen;
   for(const group of groups){
@@ -109,15 +121,7 @@ export function* printExtents(groups:Scene,theme:string,mmPerUnit:number,enhance
       }
     }
     if(pen||group.drawing!=="connector"){yield group;continue;}
-    const source=group.items[0];
-    if(source?.kind!=="path"){yield group;continue;}
-    const line=enhance?paperPath(source,mmPerUnit):source;
-    const caption=connectorLabelBounds(group);
-    if(!caption&&group.items.length>1){yield group;continue;}
-    if(caption)yield {bounds:caption};
-    for(const head of line.arrows?.heads??[])yield {bounds:pathBounds(head)};
-    const shaft=line.arrows?.shaft??line.points,pad=Math.max(line.width/2,.125/mmPerUnit);
-    for(let i=1;i<shaft.length;i++)yield {from:shaft[i-1],to:shaft[i],pad};
+    yield* connectorExtents(group,mmPerUnit,enhance);
   }
 }
 

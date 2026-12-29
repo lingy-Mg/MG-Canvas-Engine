@@ -56,35 +56,41 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
   const blocked=!!(loading||locked(id)||invalid||p?.readOnly||c.disabled||!active);
   const caption=label.trim()||componentName(c),hideLabel=!!p?.hideLabel||!label.trim();
   const box=el("div","","mc-face"),title=el("span",caption+(p?.required?" *":""),"mc-label");
-  title.hidden=hideLabel;
-  box.dataset.variant=p?.variant??"default";
-  box.dataset.fieldStyle=p?.fieldStyle??box.dataset.variant;
-  if(kind==="radio"||kind==="multi")box.dataset.layout=p?.layout??"row";
-  root.classList.remove("mc-done");
-  root.dataset.kind=kind;
-  root.dataset.state=invalid?"invalid":c.disabled?"disabled":loading?"loading":blocked?"readonly":"ready";
-  root.dataset.size=p?.size??"default";
-  root.dataset.feedback=p?.feedback??"";
-  box.setAttribute("aria-busy",String(loading));
-  root.title=invalid?tr("目标不可用，请检查脚本中的对象"):c.disabled&&!item.interaction.disabled?
-    caption+tr(" · 当前条件下不可用"):p?.help||caption;
-  root.style.borderRadius=(item.cornerRadius??10)+"px";
-  const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
-  const fill=accent??item.fill;
-  const plain=!accent&&standardFill(fill);
-  root.classList.toggle("mc-tinted",!plain);
-  root.style.setProperty("--mc-fill",plain?"var(--surface)":fill);
-  root.style.setProperty("--mc-edge",plain?"var(--line)":accent??item.stroke);
-  const stroke=accent??item.stroke;
-  const track=kind==="range"||kind==="progress";
-  const colored=track?
-    "light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")":stroke;
-  root.style.setProperty("--mc-accent",plain?"var(--brand)":colored);
-  if(!plain&&(kind==="button"||kind==="form")){
-    root.style.setProperty("--mc-text-accent","light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")");
-  }else root.style.removeProperty("--mc-text-accent");
-  if(!plain&&!track&&box.dataset.fieldStyle!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
-  root.style.setProperty("--mc-ink",plain?"var(--text)":contrastInk(fill));
+  function describeControl(){
+    title.hidden=hideLabel;
+    box.dataset.variant=p?.variant??"default";
+    box.dataset.fieldStyle=p?.fieldStyle??box.dataset.variant;
+    if(kind==="radio"||kind==="multi")box.dataset.layout=p?.layout??"row";
+    root.classList.remove("mc-done");
+    root.dataset.kind=kind;
+    root.dataset.state=invalid?"invalid":c.disabled?"disabled":loading?"loading":blocked?"readonly":"ready";
+    root.dataset.size=p?.size??"default";
+    root.dataset.feedback=p?.feedback??"";
+    box.setAttribute("aria-busy",String(loading));
+    root.title=invalid?tr("目标不可用，请检查脚本中的对象"):c.disabled&&!item.interaction.disabled?
+      caption+tr(" · 当前条件下不可用"):p?.help||caption;
+    root.style.borderRadius=(item.cornerRadius??10)+"px";
+  }
+  describeControl();
+  function applyPalette(){
+    const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
+    const fill=accent??item.fill;
+    const plain=!accent&&standardFill(fill);
+    root.classList.toggle("mc-tinted",!plain);
+    root.style.setProperty("--mc-fill",plain?"var(--surface)":fill);
+    root.style.setProperty("--mc-edge",plain?"var(--line)":accent??item.stroke);
+    const stroke=accent??item.stroke;
+    const track=kind==="range"||kind==="progress";
+    const colored=track?
+      "light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")":stroke;
+    root.style.setProperty("--mc-accent",plain?"var(--brand)":colored);
+    if(!plain&&(kind==="button"||kind==="form")){
+      root.style.setProperty("--mc-text-accent","light-dark("+paintWithContrast(stroke,"#ffffff")+","+paintWithContrast(stroke,"#272727")+")");
+    }else root.style.removeProperty("--mc-text-accent");
+    if(!plain&&!track&&box.dataset.fieldStyle!=="line"&&kind!=="button"&&kind!=="form")box.style.colorScheme=contrastInk(fill)==="#000"?"light":"dark";
+    root.style.setProperty("--mc-ink",plain?"var(--text)":contrastInk(fill));
+  }
+  applyPalette();
   if(field==="progress"&&kind==="range"&&!p?.unit)title.title=tr("百分比");
   const submit=(next?:string,end?:string)=>{
     if(e.doc.objects[id]!==item||blocked||!host.ready())return;
@@ -137,10 +143,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
     entry.onchange=()=>{cancel();if(validate())submit(entry.value);};
   }
   const context:FaceContext={root,box,title,item,c,caption,host,value,blocked,named,submit,bindInput};
-  const formatted=kind==="display"?controlLabel(id,"",c,get):value;
-  if(drawInputs(context)||drawIndicators(context,formatted)||drawSummary(context,formatted)){
-    // Specialized faces share submission, focus, availability, and the editor below.
-  }else if(kind==="button"||kind==="form"){
+  function drawButton(){
     const button=btn(label,()=>submit(),"mc-action");
     if(kind==="button"&&commandKind(c)==="toggle"&&c.target)button.setAttribute("aria-pressed",String(value==="true"));
     if(hideLabel){
@@ -152,7 +155,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
       button.prepend(actionIcon(p.icon??(kind==="form"?"edit":"add")));
     }
     box.append(button);
-  }else if(kind==="checkbox"||kind==="switch"||kind==="task"){
+  }
+  function drawToggle(){
     const toggle=named(input("","checkbox"));
     toggle.checked=value==="true";
     const count=field==="completed"&&readField(get,source,"count");
@@ -162,7 +166,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
     toggle.onchange=()=>submit(kind==="task"?undefined:String(toggle.checked));
     const hit=el("label","","mc-toggle");
     hit.append(toggle,title);box.append(hit);
-  }else if(["select","radio","multi"].includes(kind)){
+  }
+  function drawOptions(){
     const ref=c.aliases?.optionsFrom;
     let options:readonly string[]=[];
     try{
@@ -198,25 +203,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
         box.append(group);
       }
     }
-  }else if(kind==="display"){
-    box.append(named(el("span",controlLabel(id,hideLabel?"":label,c,get),"mc-value")));
-  }else if(kind==="progress"){
-    const meter=named(el("progress"));meter.max=100;meter.value=Number(value)||0;
-    const percent=Math.round(meter.value)+"%",amount=el("span","","mc-amount");
-    amount.append(el("span",percent));
-    box.append(title,meter);
-    if(p?.variant==="ring"){
-      amount.style.setProperty("--mc-ratio",percent);
-    }
-    box.append(amount);
-  }else if(kind==="dates"){
-    const [start,last]=value.split("/");
-    const a=named(input(start,"date"),caption+tr("开始")),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),caption+tr("结束"));
-    a.max=b.value;b.min=a.value;
-    a.onchange=b.onchange=()=>submit(a.value,b.value);
-    const fields=el("div","","mc-date-pair");
-    fields.append(a,el("span","–"),b);box.append(title,fields);
-  }else{
+  }
+  function drawEntry(){
     const area=kind==="textarea",type=kind==="range"||kind==="number"||kind==="date"?kind:"text";
     const entry=named(area?el("textarea"):input(value,type));
     entry.value=value;entry.placeholder=p?.help||tr("请输入");
@@ -246,57 +234,94 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
     if(type!=="range"&&p?.unit)box.append(el("span",p.unit));
     bindInput(entry);
   }
+  function renderControl(){
+    const formatted=kind==="display"?controlLabel(id,"",c,get):value;
+    if(drawInputs(context)||drawIndicators(context,formatted)||drawSummary(context,formatted))return;
+    if(kind==="button"||kind==="form")drawButton();
+    else if(kind==="checkbox"||kind==="switch"||kind==="task")drawToggle();
+    else if(["select","radio","multi"].includes(kind))drawOptions();
+    else if(kind==="display"){
+      box.append(named(el("span",controlLabel(id,hideLabel?"":label,c,get),"mc-value")));
+    }else if(kind==="progress"){
+      const meter=named(el("progress"));meter.max=100;meter.value=Number(value)||0;
+      const percent=Math.round(meter.value)+"%",amount=el("span","","mc-amount");
+      amount.append(el("span",percent));
+      box.append(title,meter);
+      if(p?.variant==="ring"){
+        amount.style.setProperty("--mc-ratio",percent);
+      }
+      box.append(amount);
+    }else if(kind==="dates"){
+      const [start,last]=value.split("/");
+      const a=named(input(start,"date"),caption+tr("开始")),b=named(input(c.target?readField(get,source,"endDate")??"":last??"","date"),caption+tr("结束"));
+      a.max=b.value;b.min=a.value;
+      a.onchange=b.onchange=()=>submit(a.value,b.value);
+      const fields=el("div","","mc-date-pair");
+      fields.append(a,el("span","–"),b);box.append(title,fields);
+    }else drawEntry();
+  }
+  renderControl();
   if(p?.variant==="today"||p?.variant==="periods")dateShortcuts(context);
   const clickable=(kind==="progress"||kind==="display"&&p?.variant!=="collapse")&&c.command==="script";
-  if(clickable){
-    box.setAttribute("role","button");
-    box.setAttribute("aria-label",kind==="progress"?caption+" "+box.querySelector(".mc-amount")?.textContent:box.textContent||caption);
-    box.setAttribute("aria-disabled",String(blocked));
-    if(!blocked){
-      box.tabIndex=0;
-      box.onclick=()=>submit();
-      box.setAttribute("aria-keyshortcuts","F2");
+  function bindAvailability(){
+    if(clickable){
+      box.setAttribute("role","button");
+      box.setAttribute("aria-label",kind==="progress"?caption+" "+box.querySelector(".mc-amount")?.textContent:box.textContent||caption);
+      box.setAttribute("aria-disabled",String(blocked));
+      if(!blocked){
+        box.tabIndex=0;
+        box.onclick=()=>submit();
+        box.setAttribute("aria-keyshortcuts","F2");
+      }
     }
-  }
-  for(const child of box.querySelectorAll<HTMLInputElement>("input,select,textarea,button")){
-    if(p?.feedback==="error"&&child.matches("input,select,textarea"))child.setAttribute("aria-invalid","true");
-    if(p?.readOnly&&!loading&&!c.disabled&&!invalid&&active&&!locked(id)&&child.matches("input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea")){
-      child.readOnly=true;
-    }else child.disabled||=blocked||root.dataset.state==="invalid";
-  }
-  if(blocked&&!locked(id))box.onclick=event=>{if(!(event.target as Element).closest("[readonly]"))edit();};
-  const grip=el("span","","mc-grip");grip.title=tr("拖动移动，单击编辑");
-  const gear=btn("",edit,"mc-edit");
-  const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  icon.setAttribute("viewBox","0 0 24 24");
-  const path=document.createElementNS(icon.namespaceURI,"path");
-  path.setAttribute("d","M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4");icon.append(path);gear.append(icon);
-  gear.title=tr("编辑组件 (F2)");gear.setAttribute("aria-label",tr("编辑")+caption);
-  gear.hidden=locked(id)||!e.programmingEnabled;
-  gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
-  if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))
-    field.setAttribute("aria-keyshortcuts",((field.getAttribute("aria-keyshortcuts")??"")+" F2").trim());
-  box.onkeydown=event=>{
-    if(clickable&&!blocked&&!event.isComposing&&(event.key==="Enter"||event.key===" ")){
-      event.preventDefault();event.stopPropagation();if(!event.repeat)submit();return;
+    for(const child of box.querySelectorAll<HTMLInputElement>("input,select,textarea,button")){
+      if(p?.feedback==="error"&&child.matches("input,select,textarea"))child.setAttribute("aria-invalid","true");
+      if(p?.readOnly&&!loading&&!c.disabled&&!invalid&&active&&!locked(id)&&child.matches("input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea")){
+        child.readOnly=true;
+      }else child.disabled||=blocked||root.dataset.state==="invalid";
     }
-    if(event.key==="F2"&&!event.isComposing&&!gear.hidden){event.preventDefault();event.stopPropagation();edit();}
-  };
-  const focusable='button,input,select,textarea,.mc-face[tabindex="0"]';
-  const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll(focusable)).indexOf(document.activeElement!):-1;
-  const activeField=document.activeElement;
-  const cursor=(p?.liveInput||p?.variant==="todo")&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
-    [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
-  root.replaceChildren(grip,box,gear);
-  if(p?.feedback){
-    const message=el("span",p.feedbackText||feedbackLabels[p.feedback],"mc-feedback");
-    message.id="mc-feedback-"+id;
-    message.setAttribute("role","status");
-    for(const field of box.querySelectorAll("input,textarea,select,button"))field.setAttribute("aria-describedby",message.id);
-    root.append(message);
+    if(blocked&&!locked(id))box.onclick=event=>{if(!(event.target as Element).closest("[readonly]"))edit();};
   }
-  const replacement=focused>=0?context.focusTarget??root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
-  replacement?.focus({preventScroll:true});
-  if(cursor&&cursor[0]!==null&&cursor[1]!==null&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
-    replacement.setSelectionRange(cursor[0],cursor[1],cursor[2]??undefined);
+  bindAvailability();
+  function editControls(){
+    const grip=el("span","","mc-grip");grip.title=tr("拖动移动，单击编辑");
+    const gear=btn("",edit,"mc-edit");
+    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    icon.setAttribute("viewBox","0 0 24 24");
+    const path=document.createElementNS(icon.namespaceURI,"path");
+    path.setAttribute("d","M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4");icon.append(path);gear.append(icon);
+    gear.title=tr("编辑组件 (F2)");gear.setAttribute("aria-label",tr("编辑")+caption);
+    gear.hidden=locked(id)||!e.programmingEnabled;
+    gear.tabIndex=box.tabIndex===0||box.querySelector("input:enabled,button:enabled,select:enabled,textarea:enabled")?-1:0;
+    if(!gear.hidden)for(const field of box.querySelectorAll("input,select,textarea,button"))
+      field.setAttribute("aria-keyshortcuts",((field.getAttribute("aria-keyshortcuts")??"")+" F2").trim());
+    box.onkeydown=event=>{
+      if(clickable&&!blocked&&!event.isComposing&&(event.key==="Enter"||event.key===" ")){
+        event.preventDefault();event.stopPropagation();if(!event.repeat)submit();return;
+      }
+      if(event.key==="F2"&&!event.isComposing&&!gear.hidden){event.preventDefault();event.stopPropagation();edit();}
+    };
+    return {grip,gear};
+  }
+  const {grip,gear}=editControls();
+  function replaceAndRestoreFocus(){
+    const focusable='button,input,select,textarea,.mc-face[tabindex="0"]';
+    const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll(focusable)).indexOf(document.activeElement!):-1;
+    const activeField=document.activeElement;
+    const cursor=(p?.liveInput||p?.variant==="todo")&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
+      [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
+    root.replaceChildren(grip,box,gear);
+    if(p?.feedback){
+      const message=el("span",p.feedbackText||feedbackLabels[p.feedback],"mc-feedback");
+      message.id="mc-feedback-"+id;
+      message.setAttribute("role","status");
+      for(const field of box.querySelectorAll("input,textarea,select,button"))field.setAttribute("aria-describedby",message.id);
+      root.append(message);
+    }
+    const replacement=focused>=0?context.focusTarget??root.querySelectorAll<HTMLElement>(focusable)[focused]:undefined;
+    replacement?.focus({preventScroll:true});
+    if(cursor&&cursor[0]!==null&&cursor[1]!==null&&(replacement instanceof HTMLInputElement||replacement instanceof HTMLTextAreaElement))
+      replacement.setSelectionRange(cursor[0],cursor[1],cursor[2]??undefined);
+  }
+  replaceAndRestoreFocus();
 }

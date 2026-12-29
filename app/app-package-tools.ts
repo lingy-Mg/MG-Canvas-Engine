@@ -65,38 +65,41 @@ export function appPackageTools(host:Host,item:Component,goToLine:(line:number,s
     const direction=el("select");
     direction.setAttribute("aria-label",tr("放置位置"));
     direction.add(new Option(tr("放在右侧"),"right"));direction.add(new Option(tr("放在下方"),"below"));
-    if(!links.instance){
-      const dependents=doc.order.filter(key=>{
-        const other=doc.objects[key].interaction;
-        if(!other?.script||!other.aliases||!usable(key)||!Object.values(other.aliases).some(ref=>ref.id===id))return false;
-        try{
-          const link=moduleLinks(other);
-          return (link.instance?[link.instance]:link.uses).some(slot=>{
-            const ref=other.aliases?.[slot];return ref?.id===id&&!ref.lost;
-          });
-        }catch{return false;}
-      });
-      if(dependents.length){
-        const used=el("details"),index=scriptObjects(doc);
-        used.append(el("summary",tr("直接使用此脚本的按钮 · ")+dependents.length));
-        for(const key of dependents.slice(0,32)){
-          const entry=index.identify({id:key});
-          used.append(btn((entry?.name||key)+" · "+(entry?.id??key),act(()=>goToLine(1,key)),"mc-module"));
+    function renderDependencies(){
+      if(!links.instance){
+        const dependents=doc.order.filter(key=>{
+          const other=doc.objects[key].interaction;
+          if(!other?.script||!other.aliases||!usable(key)||!Object.values(other.aliases).some(ref=>ref.id===id))return false;
+          try{
+            const link=moduleLinks(other);
+            return (link.instance?[link.instance]:link.uses).some(slot=>{
+              const ref=other.aliases?.[slot];return ref?.id===id&&!ref.lost;
+            });
+          }catch{return false;}
+        });
+        if(dependents.length){
+          const used=el("details"),index=scriptObjects(doc);
+          used.append(el("summary",tr("直接使用此脚本的按钮 · ")+dependents.length));
+          for(const key of dependents.slice(0,32)){
+            const entry=index.identify({id:key});
+            used.append(btn((entry?.name||key)+" · "+(entry?.id??key),act(()=>goToLine(1,key)),"mc-module"));
+          }
+          body.append(used);
         }
-        body.append(used);
+      }
+      if(!c.definition&&(links.instance||links.uses.length)){
+        const index=scriptObjects(doc);
+        for(const key of links.instance?[links.instance]:links.uses){
+          const ref=c.aliases?.[key];
+          if(!ref||ref.lost||!usable(ref.id))throw new Error(tr("代码来源不可用 · ")+key);
+          const entry=index.identify(ref);
+          const focus=btn((links.instance?tr("查看原件"):tr("查看共享代码"))+" · "+(entry?.name||key),act(()=>goToLine(1,ref.id)),"mc-module");
+          focus.title=entry?.id??ref.id;body.append(focus);
+        }
+        body.append(btn(tr("转为独立脚本"),act(()=>update(detachApp(e.doc,id,usable),tr("已转为独立脚本")))));
       }
     }
-    if(!c.definition&&(links.instance||links.uses.length)){
-      const index=scriptObjects(doc);
-      for(const key of links.instance?[links.instance]:links.uses){
-        const ref=c.aliases?.[key];
-        if(!ref||ref.lost||!usable(ref.id))throw new Error(tr("代码来源不可用 · ")+key);
-        const entry=index.identify(ref);
-        const focus=btn((links.instance?tr("查看原件"):tr("查看共享代码"))+" · "+(entry?.name||key),act(()=>goToLine(1,ref.id)),"mc-module");
-        focus.title=entry?.id??ref.id;body.append(focus);
-      }
-      body.append(btn(tr("转为独立脚本"),act(()=>update(detachApp(e.doc,id,usable),tr("已转为独立脚本")))));
-    }
+    renderDependencies();
     const params=new Map<string,HTMLInputElement>();
     body.append(el("h3",tr("本组件参数")));
     function values(){

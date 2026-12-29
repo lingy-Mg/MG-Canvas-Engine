@@ -146,35 +146,15 @@ export function GanttGrid(props:Props){
     const duration=taskDuration(row),tip=tooltip(row,plan),done=progress===100;
     const color=branchColors[row.branch%branchColors.length],conflict=!!row.conflicts.length,late=row.status==="已逾期";
     const date=moving?.date??row.start;
-    const visibleBar=bar&&bar.x+bar.width>offset.x-160&&bar.x<offset.x+size.width+160;
-    // Clip exceptionally long bars before the browser's CSS dimension limit.
-    const clipX=bar?Math.max(offset.x-160,bar.x):0;
-    const clipEnd=bar?Math.min(offset.x+size.width+160,bar.x+bar.width):0;
-    const filled=bar?Math.max(0,Math.min(clipEnd,bar.x+bar.width*progress/100)-clipX):0;
-    const extent=clipEnd-clipX;
-    const label=extent>=name(row).length*13+60?name(row)+"　"+progress+"%":progress+"%";
-    const image=plan.map.kind==="mindmap"?plan.map.topics[id].image:undefined;
-    return <div key={id} className="gantt-row" data-task={id} data-parent={branch||undefined} data-active={id===active||undefined}
-      style={{top:index*height,"--branch":color} as CSSProperties} onClick={()=>select(id)}>
-      <div className="gantt-columns" title={tip}>
-        <span className="gantt-no">{row.number}</span>
-        <div className="gantt-name" style={{paddingInlineStart:"min("+row.depth*15+"px,25%)"}}>
-          {branch?<button className="gantt-caret" disabled={filtering} aria-expanded={filtering||!folded.has(id)}
-            aria-label={(folded.has(id)?"展开 ":"折叠 ")+name(row)} onClick={()=>fold(id)}><HeaderGlyph name="chevron"/></button>:<i/>}
-          <input type="checkbox" aria-label={"完成 "+name(row)} checked={done} disabled={locked}
-            onChange={()=>commit({kind:"complete",id,complete:!done})}/>
-          <button className="gantt-title" onClick={()=>locked?locate(row):edit({id})}>{name(row)}</button>
-          {image&&props.picture&&<button type="button" aria-label={tr("查看原图")+" · "+name(row)} title={tr("查看原图")}
-            onClick={()=>props.picture?.(image.assetId)}><HeaderGlyph name="image"/></button>}
-          {(conflict||late||!!row.waiting.length)&&<span className="gantt-flag" aria-label={conflict?"依赖冲突":late?"已逾期":"待补日期"}>{conflict?"!":late?"逾":"?"}</span>}
-          {!locked&&(!props.refs||props.refs.get(id)?.topicId)&&<button className="gantt-child" aria-label={"新增子任务 "+name(row)} title="新增子任务" onClick={()=>edit({id,add:true})}><HeaderGlyph name="plus"/></button>}
-        </div>
-        <span className="gantt-owner">{topic.task?.owner??"—"}</span>
-        <button className="gantt-start" aria-label={"定位 "+name(row)} onClick={()=>date?locate(row):!locked&&edit({id})}>{date?shortDate(date):"未排期"}</button>
-        <span className="gantt-days">{duration?duration+" 天":date?"◆":"—"}</span>
-        <button className="gantt-percent" data-done={done||undefined} aria-label={"编辑进度 "+name(row)} onClick={()=>!locked&&edit({id})}>{progress}%</button>
-      </div>
-      <div className="gantt-lane" style={{left:size.labels,width}} onDoubleClick={e=>{
+    function lane(){
+      const visibleBar=bar&&bar.x+bar.width>offset.x-160&&bar.x<offset.x+size.width+160;
+      // Clip exceptionally long bars before the browser's CSS dimension limit.
+      const clipX=bar?Math.max(offset.x-160,bar.x):0;
+      const clipEnd=bar?Math.min(offset.x+size.width+160,bar.x+bar.width):0;
+      const filled=bar?Math.max(0,Math.min(clipEnd,bar.x+bar.width*progress/100)-clipX):0;
+      const extent=clipEnd-clipX;
+      const label=extent>=name(row).length*13+60?name(row)+"　"+progress+"%":progress+"%";
+      return <div className="gantt-lane" style={{left:size.labels,width}} onDoubleClick={e=>{
         if(locked||e.target!==e.currentTarget)return;
         const day=start+Math.floor((e.clientX-e.currentTarget.getBoundingClientRect().left)/zoom);
         if(day>=dayMin&&day<=dayMax)edit({id,date:isoDay(day)});
@@ -196,7 +176,33 @@ export function GanttGrid(props:Props){
         </button>}
         {bar&&visibleBar&&bar.milestone&&<span className="gantt-label" style={{left:bar.x+24}}>{name(row)}</span>}
         {!bar&&<button className="gantt-empty-date" style={{left:offset.x+14}} disabled={locked} onClick={()=>edit({id,date:plan.today})}>＋ 排期</button>}
-      </div>
+      </div>;
+    }
+    function columns(){
+      const image=plan.map.kind==="mindmap"?plan.map.topics[id].image:undefined;
+      return <div className="gantt-columns" title={tip}>
+        <span className="gantt-no">{row.number}</span>
+        <div className="gantt-name" style={{paddingInlineStart:"min("+row.depth*15+"px,25%)"}}>
+          {branch?<button className="gantt-caret" disabled={filtering} aria-expanded={filtering||!folded.has(id)}
+            aria-label={(folded.has(id)?"展开 ":"折叠 ")+name(row)} onClick={()=>fold(id)}><HeaderGlyph name="chevron"/></button>:<i/>}
+          <input type="checkbox" aria-label={"完成 "+name(row)} checked={done} disabled={locked}
+            onChange={()=>commit({kind:"complete",id,complete:!done})}/>
+          <button className="gantt-title" onClick={()=>locked?locate(row):edit({id})}>{name(row)}</button>
+          {image&&props.picture&&<button type="button" aria-label={tr("查看原图")+" · "+name(row)} title={tr("查看原图")}
+            onClick={()=>props.picture?.(image.assetId)}><HeaderGlyph name="image"/></button>}
+          {(conflict||late||!!row.waiting.length)&&<span className="gantt-flag" aria-label={conflict?"依赖冲突":late?"已逾期":"待补日期"}>{conflict?"!":late?"逾":"?"}</span>}
+          {!locked&&(!props.refs||props.refs.get(id)?.topicId)&&<button className="gantt-child" aria-label={"新增子任务 "+name(row)} title="新增子任务" onClick={()=>edit({id,add:true})}><HeaderGlyph name="plus"/></button>}
+        </div>
+        <span className="gantt-owner">{topic.task?.owner??"—"}</span>
+        <button className="gantt-start" aria-label={"定位 "+name(row)} onClick={()=>date?locate(row):!locked&&edit({id})}>{date?shortDate(date):"未排期"}</button>
+        <span className="gantt-days">{duration?duration+" 天":date?"◆":"—"}</span>
+        <button className="gantt-percent" data-done={done||undefined} aria-label={"编辑进度 "+name(row)} onClick={()=>!locked&&edit({id})}>{progress}%</button>
+      </div>;
+    }
+    return <div key={id} className="gantt-row" data-task={id} data-parent={branch||undefined} data-active={id===active||undefined}
+      style={{top:index*height,"--branch":color} as CSSProperties} onClick={()=>select(id)}>
+      {columns()}
+      {lane()}
     </div>;
   }
   const gridHeight=Math.max(rows.length*height,windowHeight);

@@ -158,6 +158,17 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           }catch(error){fail(error);}
         },capture);
       }
+      async function captureSnapshot(msg:Extract<ToBoard,{type:"snapshot"}>){
+        // A normal autosave must not blur a field or interrupt IME composition.
+        if(msg.flush)actions.flush();
+        const captured=revision;
+        const title=actions.title();
+        const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
+        const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal,undefined,archive?baseline:undefined);
+        pendingWrite={revision:captured,blob};
+        const data=await blob.arrayBuffer();
+        if(!signal.aborted)send({type:"snapshot",id:msg.id,data,revision:captured});
+      }
       port.onmessage=async({data:msg}:MessageEvent<ToBoard>)=>{
         try{
           if(signal.aborted||generation!==editor.generation)return;
@@ -178,18 +189,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
               else if(pendingWrite?.revision===msg.revision){baseline=pendingWrite.blob;pendingWrite=undefined;}
               if(msg.revision===revision){editor.markSaved(generation,history);actions.status(msg.message);}
               break;
-            case "snapshot":{
-              // A normal autosave must not blur a field or interrupt IME composition.
-              if(msg.flush)actions.flush();
-              const captured=revision;
-              const title=actions.title();
-              const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
-              const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal,undefined,archive?baseline:undefined);
-              pendingWrite={revision:captured,blob};
-              const data=await blob.arrayBuffer();
-              if(!signal.aborted)send({type:"snapshot",id:msg.id,data,revision:captured});
-              break;
-            }
+            case "snapshot":await captureSnapshot(msg);break;
             case "note":
               actions.flush();
               actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt,msg.media);

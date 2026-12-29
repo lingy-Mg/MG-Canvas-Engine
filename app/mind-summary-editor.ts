@@ -161,21 +161,30 @@ export class MindSummaryEditor {
     const active=!!(add||list||show);
     if(!active&&!this.toolsVisible)return false;
     this.toolsVisible=active;
-    const ids=pick?this.draft?.summary.topicIds:undefined,count=ids?.length??0;
+    const ids=pick?this.draft?.summary.topicIds:undefined;
     const available={add,list:!!list,frame:edit&&!!(this.draft?.layout||this.previousView),
       sources:edit&&!!map&&isDirectionalMindLayout(map.layout),rename:edit,reset:edit&&!!s?.summary.offsetY,
       copy:edit,delete:edit,apply:pick,close:!!show};
     for(const [name,visible] of Object.entries(available))this.ui.patch("mind-summary-"+name,{hidden:!visible});
-    if(list&&map){
-      this.ui.patch("mind-summary-list",{caption:tr("概要")+" ("+list+")"});
-      const topicId=focused?.mapId===map.id&&focused.topicId!==map.rootId?focused.topicId:undefined;
-      this.directory(map,topicId,s?.summary.id);
-    }else this.ui.summaryDirectory.set(undefined);
-    if(edit){
-      const frame=this.previousView?tr("返回原视图"):tr("查看范围");
-      this.ui.patch("mind-summary-frame",{caption:frame,title:frame,"data-return":this.previousView?"true":undefined});
-    }
-    this.ui.patch("mind-summary-hidden",{hidden:!edit||!!this.draft?.layout,caption:s?.summary.text,title:s?.summary.text});
+    const refreshDirectory=()=>{
+      if(list&&map){
+        this.ui.patch("mind-summary-list",{caption:tr("概要")+" ("+list+")"});
+        const topicId=focused?.mapId===map.id&&focused.topicId!==map.rootId?focused.topicId:undefined;
+        this.directory(map,topicId,s?.summary.id);
+      }else this.ui.summaryDirectory.set(undefined);
+      if(edit){
+        const frame=this.previousView?tr("返回原视图"):tr("查看范围");
+        this.ui.patch("mind-summary-frame",{caption:frame,title:frame,"data-return":this.previousView?"true":undefined});
+      }
+      this.ui.patch("mind-summary-hidden",{hidden:!edit||!!this.draft?.layout,caption:s?.summary.text,title:s?.summary.text});
+    };
+    refreshDirectory();
+    this.updateSources(pick,ids);
+    this.ui.patch("mind-summary-close",{caption:pick?tr("取消"):tr("关闭"),title:pick?tr("取消"):tr("关闭")});
+    return active;
+  }
+  private updateSources(pick:boolean,ids:readonly Id[]|undefined){
+    const s=this.selection,count=ids?.length??0;
     const previous=this.ui.summarySources.read();
     const error=s&&ids?sourceError(s.map,ids):undefined;
     if(s&&ids&&(previous?.ids!==ids||previous.map!==s.map||previous.error!==error)){
@@ -188,8 +197,6 @@ export class MindSummaryEditor {
     this.ui.patch("mind-summary-count",{hidden:!pick,caption:tr("已选 {n} 项").replace("{n}",String(count))});
     this.ui.patch("mind-summary-hint",{hidden:!pick||count>=2&&!error,caption:error??
       tr("还需选择 {n} 项").replace("{n}",String(Math.max(0,2-count)))});
-    this.ui.patch("mind-summary-close",{caption:pick?tr("取消"):tr("关闭"),title:pick?tr("取消"):tr("关闭")});
-    return active;
   }
   menu():MenuEntry|undefined{
     if(!this.hasRange())return;

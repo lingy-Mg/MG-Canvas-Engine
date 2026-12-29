@@ -122,17 +122,20 @@ export function runtimeInspector(item:Component,runtime:ComponentPlayback,goToLi
     const label=message?tr("执行失败"):!track?tr("未运行"):track.duration?
       (playing?tr("播放 "):tr("暂停 "))+time.toFixed(1)+" s":tr("运行中");
     if(root.hidden)return;
-    if(badge.textContent!==label)badge.textContent=label;
-    if(error.textContent!==(message??""))error.textContent=message??"";
-    const action=!track?.duration?tr("运行"):playing?tr("暂停"):time>=track.duration?tr("重播"):time?tr("继续"):tr("播放");
-    if(play.textContent!==action)play.textContent=action;
-    stop.disabled=!track&&!message;reset.disabled=!track;
-    clock.hidden=!track?.duration;
-    if(track?.duration){
-      const t=time.toFixed(3);
-      if(document.activeElement!==seconds&&seconds.value!==t)seconds.value=t;
-      prev.disabled=time<=0;next.disabled=time>=track.duration;
+    function refreshPlayback(){
+      if(badge.textContent!==label)badge.textContent=label;
+      if(error.textContent!==(message??""))error.textContent=message??"";
+      const action=!track?.duration?tr("运行"):playing?tr("暂停"):time>=track.duration?tr("重播"):time?tr("继续"):tr("播放");
+      if(play.textContent!==action)play.textContent=action;
+      stop.disabled=!track&&!message;reset.disabled=!track;
+      clock.hidden=!track?.duration;
+      if(track?.duration){
+        const t=time.toFixed(3);
+        if(document.activeElement!==seconds&&seconds.value!==t)seconds.value=t;
+        prev.disabled=time<=0;next.disabled=time>=track.duration;
+      }
     }
+    refreshPlayback();
     if(selected&&!history?.includes(selected))selected=undefined;
     snapshot.hidden=!selected;
     if(selected){
