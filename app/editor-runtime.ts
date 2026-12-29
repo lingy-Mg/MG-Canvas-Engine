@@ -1949,7 +1949,7 @@ function updateSelectionControls(change?:ChangeSet) {
       owner=JSON.stringify([item.id,selected?.topicId??null]);
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
-        {desktopScopes:desktop,editing:!!textOverlay.active,hasTopicActions:desktop&&!!selected&&(mind.selected?.mapId===item.id||outlineEditor.active),
+        {desktopScopes:desktop,editing:!!textOverlay.active,
           outlineMode:outlinePanelMode(ui.mindOutline.read()?.body),
           note:ref=>openElementNotes({objectId:ref.mapId,topicId:ref.topicId}),
           picture:(parent,ref)=>pictureActions(parent,inside,{kind:"topic",id:ref.mapId,topicId:ref.topicId}),
@@ -1983,7 +1983,8 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group",tr("分组"),box);inside.append(box);
   }
-  if(!font&&!ganttSelection.current&&!dayEditor.active&&!activeNote()&&!flow.selectedWaypoint&&paths.mode!=="anchors"&&!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||isChart(item)||item.kind==="text"||item.kind==="table"))){
+  // Desktop mind maps own scoped font slots. An image-only topic intentionally has none.
+  if(!font&&!(desktop&&item?.kind==="mindmap")&&!ganttSelection.current&&!dayEditor.active&&!activeNote()&&!flow.selectedWaypoint&&paths.mode!=="anchors"&&!editor.selectionLocked&&editor.selectedIds.length&&!(item&&(isCard(item)||isChart(item)||item.kind==="text"||item.kind==="table"))){
     const topic=item?.kind==="mindmap"&&!batchTopics?focusedMapTopic(item):undefined;
     const live=liveProperties(editor,node("form",undefined,"font-properties"),()=>enabled()&&!lockControlsBusy()&&!mindDraft);
     const section=desktop?undefined:item?.kind==="mindmap"?
@@ -5383,7 +5384,8 @@ function openTopicMenu(ref:TopicRef,client:Point,anchor:"pointer"|"control"="poi
       {key:"edit-topic",label:tr("编辑主题"),run:runOnTopic(()=>requestTopic())})],
     locks:desktop||copyRange?[]:[{key:"lock",label:tr("锁定整张脑图"),shortcut:shortcutLabel("lock"),run:runOnTopic(()=>changeObjectLocks(true))}],
     remove:desktop&&root?undefined:{key:"delete-topic",label:root?tr("删除整张脑图"):desktop&&topic.childIds.length?
-      tr("删除整个分支")+" ("+branchSelection(map,new Set([topic.id]))!.all.size+")":tr("删除此分支"),shortcut:android?undefined:shortcutLabel("delete"),run:runOnTopic(()=>deleteFocusedTopic(ref))},
+      tr("删除整个分支")+" ("+branchSelection(map,new Set([topic.id]))!.all.size+")":topic.childIds.length?tr("删除此分支"):tr("删除主题"),
+      shortcut:android?undefined:shortcutLabel("delete"),run:runOnTopic(()=>deleteFocusedTopic(ref))},
   });
   showArrange(canvas,items,tr("脑图节点操作"),client);
   return true;

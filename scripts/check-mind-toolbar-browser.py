@@ -7,7 +7,7 @@ from subprocess import check_output
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import export_action, history_action, mind_action, open_menu_group, open_object_menu, professional_context, set_workspace_theme
+from workspace_browser_controls import export_action, history_action, mind_action, open_menu_group, open_mind_layout, open_object_menu, professional_context, set_workspace_theme
 
 
 def check(page, preview, shots, quick_add_only=False):
@@ -119,6 +119,8 @@ def check(page, preview, shots, quick_add_only=False):
         field.press("Enter")
 
     def choice(group, name, value):
+        if name == "mindLayout":
+            open_mind_layout(properties(group))
         radio = show(group, page.locator(f'input[name="{name}"][value="{value}"]'))
         radio.check()
         expect(radio).to_be_checked()
@@ -139,9 +141,9 @@ def check(page, preview, shots, quick_add_only=False):
     def floating(text):
         frame()
         expect(bar).to_be_hidden()
-        expect(panel.locator("#mind-panel-topic")).to_contain_text(text)
-        expect(panel.locator("#mind-panel-title")).to_have_text("中心主题")
-        expect(panel.locator('[name="topicText"]')).to_have_value(text)
+        expect(panel.locator("#mind-panel-topic")).to_have_text("中心 · " + text)
+        expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
+        expect(panel.locator('[name="topicText"], .node-picture-actions')).to_have_count(0)
         expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
         canvas_bounds = page.locator("#canvas").bounding_box()
         box = panel.bounding_box()
@@ -448,7 +450,7 @@ def check(page, preview, shots, quick_add_only=False):
     page.wait_for_function("!!topicPoints['分时预约']")
     close_options()
     topic("分时预约")
-    action(structure,"删除此分支")
+    action(structure,"删除主题")
     assert "dup-a" not in current()["topics"]
     history_action(page, "undo")
     saved = project()
@@ -613,17 +615,15 @@ def check(page, preview, shots, quick_add_only=False):
         expect(panel.locator("#mind-panel-title")).to_have_text("脑图")
         expect(panel.locator('[name="mindSkin"]')).to_have_count(3)
         expect(panel.locator('[name="mindPalette"]')).to_have_count(4)
-        radio = page.locator(f'[name="mindLayout"][value="{variant}"]')
-        show(layout, radio).check()
+        choice(layout, "mindLayout", variant)
         expect(page.locator('[name="mindLayout"]')).to_have_count(len(layouts))
-        expect(radio).to_be_checked()
         saved_layout = project()
         directional_layout = saved_layout["document"]["objects"][map_id]["layout"]
         assert saved_layout.get("mindLayouts", {}).get(map_id, directional_layout) == variant
         choices = panel.locator('fieldset.mind-choice:has(input[name="mindLayout"])')
         icons = choices.locator("svg")
         expect(icons).to_have_count(len(layouts))
-        assert all(box == [39, 20] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
+        assert all(box == [32, 18] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
         assert icons.evaluate_all("""els => els.every(el => {
             const topics = [...el.querySelectorAll("rect")];
             const color = getComputedStyle(el).color;

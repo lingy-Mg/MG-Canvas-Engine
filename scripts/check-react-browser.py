@@ -5,7 +5,7 @@ import base64
 from io import BytesIO
 import json
 import os
-from workspace_browser_controls import export_action, history_action, professional_context
+from workspace_browser_controls import export_action, history_action, mind_action, open_mind_layout, professional_context
 from pathlib import Path
 import struct
 import subprocess
@@ -2935,10 +2935,11 @@ def verify_topic_wrapping(context, url):
     heading = panel.locator("#mind-panel-title")
     x, y = press_root()
     # A completed click alone misses a whole-map inspector shown only while pressed.
-    expect(heading).to_have_text("中心主题")
+    expect(heading).to_have_text("脑图主题")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("中心 · 计划")
     expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
     page.mouse.up()
-    expect(heading).to_have_text("中心主题")
+    expect(heading).to_have_text("脑图主题")
     expect(field).to_be_hidden()
     page.mouse.click(x, y)
     expect(field).to_have_value("计划")
@@ -5479,7 +5480,7 @@ def verify_mindmap_fonts(page, invoke, click_topic):
         summary.click()
 
     click_topic(0, 0)
-    expect(panel.locator("#mind-panel-title")).to_have_text("中心主题")
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
     expect(panel.locator("#property-geometry")).to_have_count(0)
     expect(panel.locator('[name="mindLayout"]')).to_have_count(0)
     panel.locator("#property-parent").click()
@@ -5569,7 +5570,7 @@ def verify_mindmap_completion(page, invoke):
         expect(panel).to_be_visible()
         if section == "脑图操作":
             panel.locator("#property-parent").click()
-        panel.get_by_role("region", name=section, exact=True).get_by_role("button", name=name, exact=True).click()
+        mind_action(panel.get_by_role("region", name=section, exact=True), name).click()
         expect(canvas).to_be_focused()
 
     def context_action(x, y, label):
@@ -5617,8 +5618,8 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator('input[name="mindLayout"]')).to_have_count(10)
     expect(panel.locator('input[name="mindSkin"]')).to_have_count(3)
     expect(panel.locator('input[name="mindPalette"]')).to_have_count(4)
-    panel.get_by_role("button", name="折叠脑图", exact=True).click()
-    expect(panel.get_by_role("button", name="展开脑图", exact=True)).to_be_enabled()
+    mind_action(panel, "折叠脑图").click()
+    expect(mind_action(panel, "展开脑图")).to_be_enabled()
     canvas.press("Control+z")
     panel.locator('[name="mindSkin"][value="capsule"]').check()
     mint = panel.locator('[name="mindPalette"][value="mint"]')
@@ -5655,7 +5656,7 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
     expect(panel.locator('[data-custom="geometry"]')).to_have_count(0)
     expect(panel.locator("[data-scope]")).to_have_count(0)
-    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
     canvas.press("Control+Enter")
     assert saved_flags() == {"leaf": True}
     canvas.press("Control+NumpadEnter")
@@ -5717,6 +5718,7 @@ def verify_mindmap_completion(page, invoke):
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
     panel.locator("#property-parent").click()
     expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    open_mind_layout(panel)
     panel.locator('[name="mindLayout"][value="grid"]').check()
     expect(panel.locator('[name="mindDensity"]')).to_have_count(0)
     expect(panel.locator('[name="gridColumns"]')).to_be_visible()
@@ -5751,6 +5753,7 @@ def verify_mindmap_completion(page, invoke):
     panel.locator('[name="mindDensity"][value="default"]').check()
     expect(spacing).to_have_value("17")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
+    open_mind_layout(panel)
     fields = panel.locator("#mind-panel-fields")
     fields.evaluate("e => e.scrollTop = e.scrollHeight")
     offset = fields.evaluate("e => e.scrollTop")
@@ -5761,7 +5764,7 @@ def verify_mindmap_completion(page, invoke):
     switch = page.locator(".mind-view-switch")
     switch.get_by_role("button", name="大纲", exact=True).click()
     expect(page.locator('[data-outline-topic="leaf"]')).to_have_attribute("aria-selected", "true")
-    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
     outline = page.locator("#mind-workbench")
     for label in ("属性面板", "撤销", "重做"):
         expect(outline.get_by_role("button", name=label, exact=True)).to_be_visible()
@@ -5775,7 +5778,7 @@ def verify_mindmap_completion(page, invoke):
     expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
     search.press("Enter")
     expect(panel.locator("#mind-panel-topic")).to_contain_text("清点设备")
-    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
     expect(outline.locator('[data-outline-topic="first"]')).to_be_focused()
     outline.get_by_role("button", name="聚焦分支").click()
     expect(outline.locator('[data-outline-topic="branch"]')).to_have_attribute("aria-level", "1")
@@ -5786,7 +5789,7 @@ def verify_mindmap_completion(page, invoke):
     expect(outline.locator('[data-outline-topic="leaf"]')).to_be_focused()
     page.locator("#toggle-mind-properties").click()
     expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
-    expect(panel.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(panel.locator("#mind-panel-title")).to_have_text("脑图主题")
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
     switch.get_by_role("button", name="脑图", exact=True).click()
     expect(panel.locator("#mind-panel-topic")).to_contain_text("随访")
@@ -5795,7 +5798,7 @@ def verify_mindmap_completion(page, invoke):
     canvas.press("Alt+F10")
     expect(page.locator("#toggle-mind-properties")).to_have_attribute("aria-expanded", "true")
     expect(panel.locator(":focus")).to_have_count(1)
-    command("分支操作", "标记完成")
+    command("快捷操作", "标记完成")
     assert saved_flags() == {"leaf": True}
     context_action(216, 28.5, "取消完成")
     assert saved_flags() == {}
@@ -5811,7 +5814,7 @@ def verify_mindmap_completion(page, invoke):
     command("脑图操作", "完成整张脑图")
     all_leaves = hidden_leaves | {"leaf": True}
     assert saved_flags() == all_leaves
-    expect(panel.get_by_role("heading", name="脑图操作 已完成 5 / 5", exact=True)).to_be_visible()
+    expect(panel.locator('details[data-mi-fold="actions"] > summary')).to_contain_text("已完成 5 / 5")
 
     exports = {}
     for kind, modules in (("svg", []), ("pdf", ["/app/mindmap-pdf.js"]),
@@ -5866,7 +5869,7 @@ def verify_mindmap_completion(page, invoke):
     click_topic(0, 0, button="right")
     expect(page.get_by_role("menuitem", name="删除整张脑图")).to_have_count(0)
     page.get_by_role("menuitem", name="选择整图").click()
-    panel.get_by_role("button", name="重开整张脑图").click()
+    mind_action(panel, "重开整张脑图").click()
     assert saved_flags() == {}
     native_menu(page, "undo")
     assert saved_flags() == all_leaves
@@ -5878,6 +5881,7 @@ def verify_mindmap_completion(page, invoke):
     expect(choices).to_have_count(10)
     layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
     assert set(layouts) == {"left","right","balanced","tree","logic","org","bracket","grid","fishbone","timeline"}
+    open_mind_layout(panel)
     for layout in layouts:
         choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
         choice.check()

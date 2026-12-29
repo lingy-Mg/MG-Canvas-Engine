@@ -4,7 +4,7 @@ import type {LiveProperties} from "./property-draft.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {selectionFont} from "./font-picker.ts";
 
-type Group="layout"|"branch"|"levels"|"spacing"|"colors"|"content"|"appearance"|"schedule"|"actions"|"move"|"transfer"|"danger";
+type Group="layout"|"branch"|"levels"|"spacing"|"colors"|"picture"|"appearance"|"schedule"|"actions"|"move"|"transfer"|"danger";
 type GroupOptions={count?:string;fold?:string;open?:boolean};
 
 /** A group has one job. Keep field labels and native controls in the existing
@@ -45,9 +45,11 @@ export function mindPair(parent:HTMLElement){
 }
 
 export function restoreMindGroups(previous:HTMLElement,next:HTMLElement){
-  const opened=new Map(Array.from(previous.querySelectorAll<HTMLDetailsElement>("details[data-mi-fold]"),d=>[d.dataset.miFold,d.open] as const));
+  // The topic and its branch each have their own list of actions.
+  const key=(d:HTMLDetailsElement)=>d.closest<HTMLElement>("[data-topic-group]")?.dataset.topicGroup+":"+d.dataset.miFold;
+  const opened=new Map(Array.from(previous.querySelectorAll<HTMLDetailsElement>("details[data-mi-fold]"),d=>[key(d),d.open] as const));
   for(const d of next.querySelectorAll<HTMLDetailsElement>("details[data-mi-fold]")){
-    d.open=opened.get(d.dataset.miFold)??d.open;
+    d.open=opened.get(key(d))??d.open;
   }
 }
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from runpy import run_path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import mind_action, set_workspace_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 H = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
@@ -65,6 +65,16 @@ class Inspector:
         self.board.key("Control+z")
         assert self.read() == previous
 
+    def compact(self, title, subtitle):
+        expect(self.panel.locator("#mind-panel-title")).to_have_text(title)
+        expect(self.panel.locator("#mind-panel-topic")).to_have_text(subtitle)
+        expect(self.panel.locator('[name="topicText"], .node-picture-actions')).to_have_count(0)
+        actions = self.scope("actions").locator('details[data-mi-fold="actions"]')
+        expect(actions).to_have_js_property("open", False)
+        expect(actions.locator("button:visible")).to_have_count(0)
+        content, viewport = self.fields.evaluate("e => [e.scrollHeight, e.clientHeight]")
+        assert content <= viewport + 1, (title, subtitle, content, viewport)
+
     def snapshot(self, name, *groups):
         self.board.frame()
         for group in groups:
@@ -94,18 +104,25 @@ class Inspector:
 
 def branch_controls(ui):
     page, board, field = ui.page, ui.board, ui.field
-    page.set_viewport_size(dict(width=1320, height=680))
+    page.set_viewport_size(dict(width=1320, height=768))
     set_workspace_theme(page, "dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     diagram = mixed_map()
     ui.open(diagram, "实施步骤")
     expect(ui.single).to_have_attribute("aria-pressed", "true")
+    ui.compact("脑图主题", "一级 · 实施步骤")
+    expect(field("topicDate")).to_be_visible()
+    expect(field("topicEndDate")).to_be_hidden()
+    expect(ui.panel.locator(".mind-reset:visible,.topic-inherit:visible")).to_have_count(0)
+    ui.snapshot("topic-dark", "appearance")
     expect(ui.branch).to_contain_text("整个分支")
     ui.single.press("ArrowRight")
     expect(ui.branch).to_be_focused()
     expect(ui.branch).to_have_attribute("aria-pressed", "true")
-    expect(ui.panel.locator("#mind-panel-topic")).to_contain_text("4 个主题")
-    expect(field("topicText")).to_be_hidden()
+    ui.compact("整个分支", "4 个主题 · 实施步骤")
+    expect(field("topicWidth")).to_be_hidden()
+    expect(ui.scope("actions").locator('[data-topic-action="delete"]')).to_have_count(1)
+    expect(ui.scope("actions")).not_to_contain_text("新增子主题")
     expect(field("branchStructure")).to_have_value("timeline")
     expect(field("branch-timelineFlow", "vertical")).to_be_checked()
     expect(field("branch-timelineTicks")).to_have_value("week")
@@ -113,6 +130,7 @@ def branch_controls(ui):
     expect(ui.scope("schedule")).to_have_count(0)
     expect(ui.scope("branch").locator("[name=mindDepth]")).to_be_visible()
     ui.snapshot("branch-dark", "branch", "actions")
+    page.set_viewport_size(dict(width=1320, height=680))
     reset = ui.scope("branch").locator(".mi-heading > .mi-reset")
     expect(reset).to_have_attribute("title", "恢复当前布局的默认设置")
     reset.click()
@@ -173,25 +191,46 @@ def branch_controls(ui):
     ui.undo(painted)
     ui.undo(diagram)
 
-    width.scroll_into_view_if_needed()
+    ui.fields.evaluate("e=>e.scrollTop=e.scrollHeight")
     offset = ui.fields.evaluate("e=>e.scrollTop")
     assert offset > 0
     ui.branch.press("Home")
     expect(ui.single).to_be_focused()
-    expect(field("topicText")).to_have_value("实施步骤")
+    expect(field("topicWidth")).to_be_visible()
     expect(ui.fields).to_have_js_property("scrollTop", 0)
     ui.single.press("End")
     expect(ui.branch).to_be_focused()
     expect(field("branch-topicInk")).to_be_visible()
     assert abs(ui.fields.evaluate("e=>e.scrollTop") - offset) < 2
     ui.single.click()
-    text = field("topicText")
-    text.fill("确认计划")
+    # Committing a local draft by clicking the branch tab must not apply it to descendants.
+    ui.scope("actions").locator("summary").click()
+    field("topicWidth").fill("128")
     ui.branch.click()
     expect(ui.branch).to_have_attribute("aria-pressed", "true")
+    expect(ui.scope("actions").locator("details")).to_have_js_property("open", False)
+    assert [key for key, topic in ui.read()["topics"].items() if topic.get("appearance")] == ["first"]
+    assert ui.read()["topics"]["first"]["appearance"]["width"] == 128
+    ui.undo(diagram)
+    ui.single.click()
+    expect(ui.scope("actions").locator("details")).to_have_js_property("open", True)
+    mind_action(ui.panel, "添加备注").click()
+    note = page.get_by_role("textbox", name="备注内容")
+    expect(note).to_be_focused()
+    note.fill("确认负责人")
+    note.press("Control+Enter")
+    assert ui.read()["topics"]["first"]["note"] == "确认负责人"
+    expect(mind_action(ui.panel, "编辑备注")).to_be_enabled()
+    ui.undo(diagram)
+    board.key("F2")
+    text = page.locator(".node-editor textarea")
+    expect(text).to_be_focused()
+    text.fill("确认计划")
+    text.press("Enter")
+    expect(ui.panel.locator("#mind-panel-topic")).to_have_text("一级 · 确认计划")
     assert ui.read()["topics"]["first"]["text"] == "确认计划"
     ui.undo(diagram)
-    print("Checked timeline branch scope, keyboard navigation, folded descendants, appearance and undo.", flush=True)
+    print("Checked branch scope, keyboard navigation, folded descendants, local notes, inline rename and undo.", flush=True)
 
 
 def topic_and_map(ui):
@@ -201,7 +240,8 @@ def topic_and_map(ui):
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
     diagram = mixed_map("balanced")
     ui.open(diagram, "撰写草案")
-    ui.snapshot("topic-light", "content", "schedule", "appearance")
+    ui.compact("脑图主题", "已折叠 · 撰写草案")
+    ui.snapshot("topic-light", "schedule", "appearance")
     expect(field("topicDate")).to_have_value("2027-01-03")
     end = field("topicEndDate")
     end.fill("2027-01-08")
@@ -222,6 +262,8 @@ def topic_and_map(ui):
     assert ui.read()["topics"]["first"]["side"] == "left"
     ui.undo(diagram)
     board.label("事后回访")
+    ui.compact("脑图主题", "一级 · 事后回访")
+    ui.snapshot("leaf-light", "appearance")
     expect(ui.scope("schedule")).to_have_count(0)
     expect(ui.branch).to_be_hidden()
     expect(ui.fields).to_have_js_property("scrollTop", 0)
@@ -239,14 +281,30 @@ def topic_and_map(ui):
     ui.undo(diagram)
 
     board.label("项目计划")
+    ui.compact("脑图主题", "中心 · 项目计划")
+    expect(ui.branch).to_be_hidden()
+    expect(field("mindDepth")).to_have_count(0)
+    expect(ui.panel.locator('[data-topic-action="balance"]')).to_have_count(0)
+    ui.snapshot("center-light", "appearance")
     ui.panel.locator("#property-parent").click()
+    ui.compact("脑图", "6 个主题 · 项目计划")
+    expect(field("mindDepth")).to_be_visible()
+    expect(ui.panel.locator('[data-topic-action="balance"]')).to_be_visible()
     expect(field("mindLayout")).to_have_count(10)
     expect(field("mindLayout", "balanced")).to_be_checked()
+    expect(field("mindLayout").first).to_be_hidden()
+    preview = ui.scope("layout").locator("summary .mi-subtitle")
+    expect(preview).to_have_text("双向")
+    expect(preview.locator(".mind-layout-glyph")).to_be_visible()
     expect(ui.scope("schedule")).to_have_count(0)
     ui.snapshot("map-light", "layout", "spacing", "levels", "colors", "actions")
+    ui.scope("layout").locator("summary").press("Enter")
+    expect(field("mindLayout", "balanced")).to_be_visible()
+    ui.snapshot("gallery-light", "layout")
     field("mindLayout", "right").check()
     right = ui.read()
     assert right["layout"] == "right"
+    expect(preview).to_have_text("向右")
     compact = field("mindDensity", "compact")
     compact.check()
     spacing = field("mindSpacing")
@@ -262,6 +320,7 @@ def topic_and_map(ui):
     expect(spacing).to_have_value("10")
     ui.undo(right)
     ui.undo(diagram)
+    expect(preview).to_have_text("双向")
     board.key("Control+Shift+l")
     expect(ui.panel.get_by_role("button", name="解锁所选对象")).to_be_visible()
     expect(ui.fields.locator("input:enabled:visible,textarea:enabled:visible,select:enabled:visible")).to_have_count(0)
@@ -272,6 +331,23 @@ def topic_and_map(ui):
     print("Checked date fields, side ownership, multi-selection, spacing, undo and lock.", flush=True)
 
 
+def single_topic_map(ui):
+    diagram = H["mind"]()
+    diagram["topics"] = {"root": dict(id="root", text="中心主题", childIds=[], collapsed=False)}
+    ui.open(diagram, "中心主题")
+    ui.panel.locator("#property-parent").click()
+    ui.compact("脑图", "1 个主题 · 中心主题")
+    expect(ui.field("mindDepth")).to_have_count(0)
+    expect(ui.field("mindSpacing")).to_have_count(0)
+    expect(ui.field("mindDensity")).to_have_count(0)
+    expect(ui.field("mindScale")).to_be_visible()
+    expect(ui.panel.locator("#fold")).to_have_count(0)
+    ui.snapshot("empty-map-light", "layout", "actions")
+    mind_action(ui.panel, "选择中心主题").click()
+    ui.compact("脑图主题", "中心主题")
+    assert ui.read() == diagram
+
+
 def layout_and_levels(ui):
     page, board, field = ui.page, ui.board, ui.field
     page.set_viewport_size(dict(width=1240, height=680))
@@ -279,7 +355,6 @@ def layout_and_levels(ui):
     ui.open(diagram, "项目计划")
     ui.panel.locator("#property-parent").click()
     gallery = ui.scope("layout").locator("summary")
-    gallery.press("Enter")
     expect(field("mindLayout", "fishbone")).to_be_hidden()
     levels = ui.scope("levels")
     expect(levels.locator(".mi-depth-count")).to_have_text("可见 5/6")
@@ -347,6 +422,7 @@ def touch_layouts(ui):
     header = ui.scope("layout").locator("summary")
     count = ui.scope("levels").locator(".mi-depth-count")
     for layout, (name, value) in settings.items():
+        header.tap()
         field("mindLayout", layout).tap()
         board.frame()
         assert ui.read()["layout"] == layout
@@ -367,7 +443,6 @@ def touch_layouts(ui):
         field("mindDepth").select_option("all")
         board.frame()
         expect(count).to_have_text("6/6 visible")
-        header.tap()
     print("Checked all ten folded layout panels, per-layout controls, resets and depth changes by touch.", flush=True)
 
 
@@ -393,9 +468,12 @@ def short_touch(ui):
     buttons.last.scroll_into_view_if_needed()
     ui.snapshot("touch-transfer-en", "transfer")
     ui.single.tap()
-    expect(ui.field("topicText")).to_be_visible()
+    expect(ui.field("topicText")).to_have_count(0)
+    expect(ui.field("topicWidth")).to_be_visible()
+    ui.snapshot("touch-topic-en", "appearance")
     ui.panel.locator("#property-parent").tap()
     ui.snapshot("touch-map-en", "layout", "spacing", "colors")
+    ui.scope("layout").locator("summary").tap()
     ui.field("mindLayout", "grid").tap()
     expect(ui.field("gridColumns")).to_be_visible()
     assert ui.read()["layout"] == "grid"
@@ -422,5 +500,6 @@ if __name__ == "__main__":
                     inspector = Inspector(context, args.shots)
                     branch_controls(inspector)
                     topic_and_map(inspector)
+                    single_topic_map(inspector)
                     layout_and_levels(inspector)
                 assert not errors, errors

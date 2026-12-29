@@ -3355,12 +3355,11 @@ details.font-picker>summary{
 .windows-workspace #mind-panel-fields .property-hint{
   grid-column:1/-1;font-size:12px;line-height:1.5;color:var(--muted);margin:0 0 4px;overflow-wrap:anywhere
 }
-.windows-workspace #mind-panel-fields :is(.cell-content,.table-commands)>label,
-.windows-workspace #mind-panel-fields .topic-section-body>label:has([name=topicText]){
+.windows-workspace #mind-panel-fields :is(.cell-content,.table-commands)>label{
   grid-column:1/-1;display:grid;gap:6px;grid-template-columns:minmax(0,1fr)
 }
 .windows-workspace #mind-panel-fields .cell-content label>span{display:none}
-.windows-workspace #mind-panel-fields :is([name=cellText],[name=topicText]){
+.windows-workspace #mind-panel-fields [name=cellText]{
   box-sizing:border-box;width:100%;min-width:0;min-height:40px;max-height:150px;resize:vertical;
   padding:8px 10px;border-radius:8px;background:var(--well);color:var(--head);font:14px/1.45 var(--workspace-font);border:1px solid var(--line)
 }

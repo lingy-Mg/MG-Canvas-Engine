@@ -22,16 +22,19 @@ test("a single mind topic has no map tab and branching is explicit",()=>{
   ]);
   const map=mixed.objects["map-a"] as MindMap;
   assert.equal(mindTarget(map).title,"脑图");
-  assert.equal(mindTarget(map,map.rootId,true).title,"中心主题");
-  assert.equal(mindTarget(map,map.rootId).caption,"会议室系统 · 2 个一级分支");
-  assert.equal(mindTarget(map,"child-a").caption,"预约 · 一级");
-  assert.equal(mindTarget(map,"child-a",true).title,"分支主题");
+  assert.equal(mindTarget(map).caption,"3 个主题 · 会议室系统");
+  assert.equal(mindTarget(map,map.rootId,true).title,"脑图主题");
+  assert.equal(mindTarget(map,map.rootId).caption,"中心 · 会议室系统");
+  assert.equal(mindTarget(map,"child-a").caption,"一级 · 预约");
+  assert.equal(mindTarget(map,"child-a",true).title,"脑图主题");
   const nested={...map,topics:{...map.topics,
     "child-a":{...map.topics["child-a"],collapsed:true,childIds:["leaf"]},
     leaf:{id:"leaf",text:"时间",collapsed:false,childIds:[]},
   }};
-  assert.equal(mindTarget(nested,"child-a").title,"分支主题");
-  assert.equal(mindTarget(nested,"child-a",true).caption,"预约 · 2 个主题");
+  assert.equal(mindTarget(nested,"child-a").title,"脑图主题");
+  assert.equal(mindTarget(nested,"child-a").caption,"已折叠 · 预约");
+  assert.equal(mindTarget(nested,"child-a",true).caption,"2 个主题 · 预约");
+  assert.equal(mindTarget(nested,"child-a",true).title,"整个分支");
   assert.equal(mindTarget(nested,"child-a",true).parent,"选择整图");
   assert.deepEqual(propertyScopes(sections("节点外观"),false).map(s=>s.key),["节点外观"]);
 });

@@ -9,6 +9,7 @@ import zipfile
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import mind_action, open_mind_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = (
@@ -94,7 +95,11 @@ def verify(browser, assets, shots):
             return bytes(page.evaluate("testFiles.exports[0].bytes"))
 
         def snapshot():
-            return project_payload(export("mgcanvas"))
+            # Export time and the size of the recovery history can change across undo and redo.
+            project = project_payload(export("mgcanvas"))
+            project.pop("savedAt", None)
+            project.pop("historyCount", None)
+            return project
 
         panel = page.locator("#mind-quick-panel")
 
@@ -108,7 +113,8 @@ def verify(browser, assets, shots):
             select("项目计划")
             if not panel.is_visible():
                 page.locator("#toggle-mind-properties").click()
-            choice = map_fields().locator(f'input[name="mindLayout"][value="{layout}"]')
+            open_mind_layout(map_fields())
+            choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
             choice.check()
             expect(choice).to_be_checked()
             canvas.focus()
@@ -348,11 +354,11 @@ def verify(browser, assets, shots):
         load(project_fixture())
         select("项目计划")
         field = page.locator(".node-editor textarea")
-        panel.get_by_role("button", name="新增子主题", exact=True).click()
+        mind_action(panel, "新增子主题").click()
         expect(field).to_be_focused()
         field.fill("面板添加的子主题")
         field.press("Enter")
-        panel.get_by_role("button", name="新增同级主题", exact=True).click()
+        mind_action(panel, "新增同级主题").click()
         expect(field).to_be_focused()
         field.fill("面板添加的同级主题")
         field.press("Enter")

@@ -6,6 +6,69 @@
   --mi-section:14px;
   min-width:0
 }
+/* Keep the toolbar and other object panels at their normal size. */
+.windows-workspace #mind-quick-panel:has(.mind-inspector){
+  --row:30px;
+  & #mind-panel-fields{padding:8px 14px}
+  & .mind-inspector{--mi-gap:6px;--mi-section:8px;--mi-label:70px}
+  & #mind-panel-fields form.mind-inspector{gap:var(--mi-section)}
+  & #mind-panel-fields .property-section[data-topic-group=theme]{padding-top:4px}
+  & #mind-panel-fields .topic-section-body{gap:var(--mi-section)}
+  & #mind-panel-fields .mi-group:not([data-mi=branch])>h3.mi-heading{display:none}
+  & .mi-group:not([data-mi=branch])>.mi-heading+.mi-fields{margin:0}
+  & #mind-panel-fields .mi-group .mi-heading{font-size:13px;font-weight:600}
+  & .mi-group:has(>.mi-fold){padding-block-start:3px}
+  & .mi-group:has(>.mi-fold:not([open]))+.mi-group:has(>.mi-fold){margin-block-start:-5px}
+  & .mi-group:is([data-mi=spacing],[data-mi=levels]){border:none;padding:0}
+  & .mi-font+.mi-group:not(:has(>.mi-fold)){border:0;padding:0}
+  & .mi-font .font-picker>summary{padding:0;min-height:var(--row);font-weight:600}
+  & .mi-font .font-picker:not([open]) .font-customize{display:none}
+  & .mi-font .font-picker>summary::after{order:4;margin-inline-end:6px}
+  & .node-picture-actions{border:none;padding:0}
+  & .mind-reset:disabled{visibility:hidden}
+  & .topic-inherit:disabled{display:none}
+  & .topic-inherit{font-size:12px;color:var(--accent-ink);margin:0;background:none}
+  & .topic-inherit:hover{background:var(--soft)}
+  & .topic-appearance{--label:var(--mi-label)}
+  & .mi-fields :is(.topic-paint,.mind-adjustment){gap:var(--mi-gap)}
+  & .topic-paint:has(.mind-reset:disabled) .appearance-paint{grid-column:1/-1}
+  & .topic-paint .mind-reset:disabled{display:none}
+  & .topic-field-row label:has([name=topicEndDate]:disabled){display:none}
+  & .mi-fields :is(.topic-paint .appearance-paint>label:first-child>span,.mind-adjustment>label[for]){
+    font-size:13px;font-weight:500
+  }
+  & .mind-levels{gap:var(--mi-gap)}
+  & .mind-options .choice-strip label>span:has(.mind-swatches){padding-block:3px;gap:3px}
+  & .mind-swatches{height:6px}
+}
+/* The slider keeps its length during a drag, even when reset becomes available. */
+@media(pointer:fine){
+  .windows-workspace #mind-panel-fields .mind-inspector .mind-adjustment{
+    grid-template-columns:var(--caption) minmax(0,1fr) 48px var(--target);
+    & .mind-value:has(+ .mind-reset:disabled){grid-column:-3/-1}
+    & .mind-reset:disabled{display:none}
+  }
+  .windows-workspace #mind-panel-fields .mind-inspector .topic-measure:lang(en){
+    grid-template-columns:minmax(0,1fr) 54px var(--target)
+  }
+  @container mind-block (min-width:270px){
+    .windows-workspace .mind-inspector .mi-fields .property-choice:lang(zh):not([data-mixed]):has(.mind-skin-icon,.mind-swatches){
+      display:grid;
+      & legend{float:left;margin:0}
+    }
+  }
+}
+@media(min-height:521px){
+  .windows-workspace #mind-quick-panel:has(.mind-inspector){
+    & .mind-panel-head{padding:9px 10px 9px 14px;gap:8px}
+    &.object-properties[data-part] .mind-panel-head{padding-block:9px}
+    & .property-icon{width:32px;height:32px;border-radius:9px}
+    & #property-parent{min-height:30px;padding-inline:7px;background:transparent}
+    & #property-parent:hover{background:var(--soft);box-shadow:none}
+    & #desktop-property-scopes{margin-bottom:9px}
+    & #desktop-property-scopes button{min-height:28px}
+  }
+}
 #mind-panel-fields .mind-inspector :is(.topic-section-body,.mind-inspector-body){
   display:grid;grid-template-columns:minmax(0,1fr);gap:var(--mi-section)
 }
@@ -55,7 +118,7 @@
 .mind-inspector .mi-font{grid-column:1/-1;min-width:0}
 .mind-inspector .mi-font:empty{display:none}
 .mind-inspector .mi-font .font-picker{border:0;padding:0}
-.mind-inspector .mi-group+.mi-font:not(:empty){
+.mind-inspector .mi-group:not([hidden])+.mi-font:not(:empty){
   border-block-start:1px solid var(--line);padding-block-start:6px;margin-block-end:calc(6px - var(--mi-section))
 }
 /* Align compact fields at a common edge. Wider legends get a separate row. */
@@ -118,21 +181,15 @@
 #inspector[data-options=mind-density][data-sheet] .mi-lite [data-mi=levels] .mi-fields{margin:0}
 
 /* Repeated labels are still available to assistive technology. */
-.mind-inspector [data-mi=layout] .mind-choice>legend,
-.mind-inspector [data-mi=content] .mind-cell-input>span{
+.mind-inspector [data-mi=layout] .mind-choice>legend{
   position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)
 }
-.mind-inspector [data-mi=content]{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;row-gap:4px
-}
-.mind-inspector [data-mi=content] .mi-fields{display:contents}
-.mind-inspector [data-mi=content] .mind-cell-input{grid-row:2;grid-column:1/-1}
-#mind-panel-fields .mind-inspector [data-mi=content] .mi-fields>.button{
-  grid-area:1/2;padding-inline:6px;border:0;color:var(--accent-ink)
-}
 
-/* The first two rows group directions and hierarchy. Current settings stay
-   within reach even when the gallery is folded. */
+/* Show the current layout and its settings without opening the gallery. */
+.mind-inspector [data-mi=layout] .mi-subtitle:has(svg){
+  display:flex;align-items:center;gap:5px;font-size:13px;color:var(--accent-ink);font-weight:500
+}
+.mind-inspector .mi-subtitle>.mind-layout-glyph{order:-1;width:32px;height:18px;color:inherit}
 .mind-inspector .mi-layout-options:has(>:not([hidden])){margin-block-start:var(--mi-gap)}
 .mind-inspector .mi-layout-options:not(:has(>:not([hidden]))){display:none}
 .mind-inspector .mi-depth-count{
@@ -144,6 +201,16 @@
 .mind-inspector .mind-choice-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .mind-inspector .mind-choice-grid label{grid-column:span 2}
 .mind-inspector .mind-choice-grid label:nth-last-child(-n+4){grid-column:span 3}
+.windows-workspace #mind-panel-fields .mind-inspector .mind-choice-grid{
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;
+  & label{grid-column:auto}
+  & .mind-choice-card{
+    flex-direction:row;justify-content:flex-start;text-align:start;gap:6px;
+    min-height:max(34px,var(--mi-row));padding:4px 7px
+  }
+  & .mind-choice-card>.mind-layout-glyph{width:32px;height:18px}
+  & .mind-choice-card>span{overflow-wrap:anywhere}
+}
 #mind-panel-fields .mind-inspector .mind-choice-card{
   min-height:50px;height:100%;gap:3px;padding:5px 2px;line-height:16px;text-align:center;
   background:var(--well);border-color:transparent;color:var(--secondary)
@@ -188,6 +255,10 @@
 }
 @media(pointer:coarse){
   .mind-inspector{--mi-row:44px}
+  .windows-workspace #mind-quick-panel:has(.mind-inspector){
+    --row:44px;
+    & :is(#desktop-property-scopes button,#property-parent){min-height:44px}
+  }
   #mind-panel-fields .mind-inspector .mi-fields .choice-strip label>span{min-height:44px}
   #mind-panel-fields .mind-inspector .topic-appearance .format-stroke-presets{gap:1px}
   #mind-panel-fields .mind-inspector .topic-paint .paint-choice{width:44px;height:44px}

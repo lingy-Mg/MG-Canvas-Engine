@@ -184,6 +184,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       </div>
       <MindReset/>
     </div>;
+    case "mind-glyph":return <MindLayoutGlyph layout={f.layout}/>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         <MindLayoutGlyph layout={v}/><span>{title}</span></span></label>)}</div></fieldset>;

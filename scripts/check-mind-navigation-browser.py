@@ -4,6 +4,7 @@ from pathlib import Path
 from runpy import run_path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_mind_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPERS = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
@@ -114,6 +115,7 @@ def verify(browser, assets, layout, shots):
                 parent = panel.locator("#property-parent")
                 if parent.is_visible():
                     parent.click()
+                open_mind_layout(panel)
                 panel.locator('input[name="mindLayout"][value="balanced"]').check()
                 board.frame()
                 switched = current()

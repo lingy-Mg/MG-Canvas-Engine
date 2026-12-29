@@ -80,10 +80,16 @@ def open_object_section(page, name):
     return fields
 
 
+def open_mind_layout(panel):
+    """Open the layout gallery without changing the current selection."""
+    gallery = panel.locator('details[data-mi-fold="layout"]')
+    if gallery.get_attribute("open") is None:
+        gallery.locator(":scope > summary").click()
+
+
 def mind_action(panel, name):
     """Open a folded action group through its visible summary before using a command."""
-    caption = re.compile(r"^\s*" + re.escape(name) + r"\s*$")
-    button = panel.page.locator("button").filter(has_text=caption)
+    button = panel.page.get_by_role("button", name=name, exact=True, include_hidden=True)
     group = panel.locator("details.mi-fold:not([open]):visible").filter(has=button)
     if group.count():
         group.locator(":scope > summary").click()

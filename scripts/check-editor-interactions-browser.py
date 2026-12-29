@@ -854,7 +854,7 @@ def timeline_dates(board):
     board.label("分支二")
     if not p.locator("#mind-quick-panel").is_visible():
         p.locator("#toggle-mind-properties").click()
-    expect(p.locator("#mind-panel-title")).to_have_text("分支主题")
+    expect(p.locator("#mind-panel-title")).to_have_text("脑图主题")
     expect(p.locator("#property-geometry")).to_have_count(0)
     p.locator('[name="topicEndDate"]').fill("2026-06-11")
     board.frame()

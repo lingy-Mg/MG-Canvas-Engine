@@ -38,20 +38,18 @@ export function tableTarget(table:TableObject,range?:CellRange,axis?:TableAxis):
 
 export function mindTarget(map:MindMap,id?:Id,branch=false):PropertyTarget{
   const name=map.topics[id??map.rootId].text.replace(/\s+/gu," ").trim()||tr("未命名主题");
-  if(!id)return {title:tr("脑图"),icon:"mind",caption:name+" · "+Object.keys(map.topics).length+tr(" 个主题")};
-  const parent=tr("选择整图");
-  const en=language()==="en";
-  if(id===map.rootId){
-    const count=map.topics[id].childIds.length;
-    const label=en?count+(count===1?" main branch":" main branches"):count+" 个一级分支";
-    return {part:"center",title:tr("中心主题"),icon:"topic-center",parent,caption:name+" · "+label};
-  }
+  // Put the scope first so even a long title cannot push it out of the panel.
+  const counted=(n:number)=>n+(language()==="en"&&n===1?" topic":tr(" 个主题"))+" · "+name;
+  if(!id)return {title:tr("脑图"),icon:"mind",caption:counted(Object.keys(map.topics).length)};
+  const parent=tr("选择整图"),title=tr("脑图主题");
+  if(id===map.rootId)return {part:"center",title,icon:"topic-center",parent,
+    caption:name===tr("中心主题")?name:tr("中心")+" · "+name};
   const children=map.topics[id].childIds.length;
   if(branch&&children){
     const count=branchSelection(map,new Set([id]))!.all.size;
-    return {part:"branch",title:tr("整个分支"),icon:"topic-branch",parent,caption:name+" · "+count+tr(" 个主题")};
+    return {part:"branch",title:tr("整个分支"),icon:"topic-branch",parent,caption:counted(count)};
   }
   const first=map.topics[map.rootId].childIds.includes(id);
   const state=children&&map.topics[id].collapsed?tr("已折叠"):first?tr("一级"):!children?tr("末级"):undefined;
-  return {part:"topic",title:tr("分支主题"),icon:"topic-branch",parent,caption:state?name+" · "+state:name};
+  return {part:"topic",title,icon:"topic-branch",parent,caption:state?state+" · "+name:name};
 }

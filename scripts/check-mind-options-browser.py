@@ -5,7 +5,7 @@ from runpy import run_path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import mind_action
+from workspace_browser_controls import mind_action, open_mind_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 H = run_path(str(ROOT / "scripts/check-editor-interactions-browser.py"))
@@ -103,6 +103,7 @@ def check(board, nested, shots=None):
             exercise(layout, lambda: select(control, layout), expected)
             expect(control).to_have_value(layout)
         else:
+            open_mind_layout(panel)
             control = panel.locator(f'input[name=mindLayout][value="{layout}"]')
             exercise(layout, control.check, expected)
             expect(control).to_be_checked()

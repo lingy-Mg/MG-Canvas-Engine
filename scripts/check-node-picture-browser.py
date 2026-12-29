@@ -176,7 +176,12 @@ def verify(page):
 
     ref = {"mapId": "map", "topicId": "first"}
     assert board.read()["selection"]["focusedTopic"] == ref
+    panel = page.locator("#mind-quick-panel")
+    expect(panel).to_be_visible()
+    expect(panel.locator('[name="topicText"], .node-picture-actions')).to_have_count(0)
+    picture_settings = panel.locator(".node-picture-actions").get_by_role("button", name="图片设置", include_hidden=True)
     branch = paste(tall)
+    expect(picture_settings).to_be_enabled()
     attached = branch["map"]["topics"]["first"]["image"]
     assert (attached["pixelWidth"], attached["pixelHeight"]) == (210, 630)
     assert branch["map"]["origin"] == original["map"]["origin"]
@@ -193,6 +198,8 @@ def verify(page):
     expect(settings).to_be_hidden()
     only = board.objects()["map"]["topics"]["first"]
     assert only["text"] == "分支一" and only["image"]["only"] and only["image"]["width"] == 40
+    expect(picture_settings).to_be_enabled()
+    expect(panel.locator('.font-picker:visible, [name="topicText"]:visible, .topic-appearance:visible')).to_have_count(0)
     check_painted_ratio([13, 133, 103], 1/3)
     assert undo() == branch
     assert paste(wide)["map"]["topics"]["first"]["image"]["assetId"] != attached["assetId"]
