@@ -59,6 +59,7 @@ function ExportDialog({source}:{source:PngSource}){
   const initialColor=source.initial==="selected"?(paper?.paper??canvasThemes.light.bg):"#ffffff";
   const [kind,setKind]=useState<PngBackground["kind"]>(initialKind);
   const [grid,setGrid]=useState(true),[color,setColor]=useState(initialColor);
+  const [texture,setTexture]=useState(true);
   const [matte,setMatte]=useState<Matte>("checker");
   const [size,setSize]=useState<PngResolution>(1),[margin,setPadding]=useState<string>();
   const padding=margin??String(batch||!("scene" in active)?0:PNG_PADDING);
@@ -71,10 +72,11 @@ function ExportDialog({source}:{source:PngSource}){
     source.theme,validPadding?+padding:PNG_PADDING,!("scene" in t)),[size,validSize,source,padding,validPadding]);
   const settingsValid=validPadding&&validSize&&(kind!=="solid"||!!hex);
   const optionsFor=useMemo(()=>{
-    const background:PngBackground=kind==="current"?{kind,pattern:grid?source.pattern:"none",theme:source.workspaceTheme}:
+    const surface=texture?source.surface:{color:source.surface?.color};
+    const background:PngBackground=kind==="current"?{kind,pattern:grid?source.pattern:"none",theme:source.workspaceTheme,surface}:
       kind==="solid"?{kind,color:hex!}:{kind,theme:source.workspaceTheme};
     return (t:PngTarget):PngOptions=>({frame:frameFor(t),background,clip:"scene" in t?undefined:t.bounds});
-  },[frameFor,source,kind,grid,hex]);
+  },[frameFor,source,kind,grid,texture,hex]);
   const options=useMemo(()=>optionsFor(active),[optionsFor,active]);
   const {frame}=options;
   const items=useMemo(()=>selected.map(target=>({target,options:optionsFor(target)})),[selected,optionsFor]);
@@ -94,7 +96,7 @@ function ExportDialog({source}:{source:PngSource}){
   },[]);
   const reset=()=>{
     scopes.reset();setSize(1);setPadding(undefined);setKind(initialKind);
-    setColor(initialColor);setGrid(true);setMatte("checker");setError("");
+    setColor(initialColor);setGrid(true);setTexture(true);setMatte("checker");setError("");
   };
   const fit=()=>{
     const limit=(t:PngTarget)=>fitPngSize(t.bounds,+padding,typeof CompressionStream!=="undefined",!("scene" in t));
@@ -148,13 +150,17 @@ function ExportDialog({source}:{source:PngSource}){
             onClick={()=>{setKind(value);setError("");}}>
             <i aria-hidden="true" data-matte={value==="transparent"?"checker":undefined}
               data-pattern={value==="current"?pattern:undefined} style={{backgroundColor:value==="current"?
-                paper?.paper??canvasThemes[source.workspaceTheme].bg:value==="solid"?hex:undefined}}/>{label}
+                source.surface?.color??paper?.paper??canvasThemes[source.workspaceTheme].bg:value==="solid"?hex:undefined}}/>{label}
           </button>)}
       </div>
       <div className="png-context">
-        {kind==="current"?(pattern==="none"?tr("当前画布没有背景图案。"):
-          <label><input type="checkbox" id="png-export-grid" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
-            {tr("保留背景图案")} · {backgrounds.find(([key])=>key===pattern)?.[1]}</label>):
+        {kind==="current"?<>
+          {pattern==="none"&&!source.surface?.texture&&tr("当前画布没有背景图案。")}
+          {pattern!=="none"&&<label><input type="checkbox" id="png-export-grid" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
+            {tr("保留背景图案")} · {backgrounds.find(([key])=>key===pattern)?.[1]}</label>}
+          {source.surface?.texture&&<label><input type="checkbox" id="png-export-texture" checked={texture} onChange={e=>setTexture(e.target.checked)}/>
+            {tr("保留背景纹理")}</label>}
+        </>:
         kind==="solid"?<>
           <label className="png-picker"><input type="color" value={hex??"#ffffff"} aria-label={tr("选择自定义背景色")}
             onChange={e=>setColor(e.target.value)}/></label>
@@ -176,12 +182,12 @@ function ExportDialog({source}:{source:PngSource}){
     return <>
       <section className="png-resolution">
         <PngPresets scale={scale} valid={settingsValid&&!limit} report={setError}
-          settings={{size,padding:+padding,kind,color:hex??"#ffffff",grid}}
+          settings={{size,padding:+padding,kind,color:hex??"#ffffff",grid,texture}}
           choose={v=>{
             if(v==="custom"){setSize({axis:"width",pixels:frame.width});width.current?.select();}
             else setSize(v);
           }}
-          apply={p=>{setKind(p.kind);setGrid(p.grid);setSize(p.size);setColor(p.color);setPadding(String(p.padding));}}/>
+          apply={p=>{setKind(p.kind);setGrid(p.grid);setTexture(p.texture??true);setSize(p.size);setColor(p.color);setPadding(String(p.padding));}}/>
         <div className="png-dimensions">
           {dimension("width",tr("宽"))}<span title={tr("锁定比例")}><HeaderGlyph name="lock"/></span>{dimension("height",tr("高"))}
         </div>

@@ -245,7 +245,8 @@ def check_settings_keyboard(page):
     expect(dialog.locator("#background-none")).to_be_focused()
     page.keyboard.press("ArrowRight")
     expect(dialog.locator("#background-dots")).to_be_checked()
-    tab("#settings-grid-snap", ".drawing-themes input:checked")
+    tab("#settings-grid-snap", ".surface-picker input[type=color]", "#canvas-color-hex", "#canvas-color-auto",
+        ".surface-import", "#canvas-texture-none", ".drawing-themes input:checked")
     expect(dialog.locator("#settings-grid-snap")).not_to_be_checked()
     next_page("canvas")
     expect(dialog.locator("#wheel-mode")).to_be_focused()

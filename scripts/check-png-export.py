@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageChops
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import export_action, professional_context
+from workspace_browser_controls import export_action, open_preview_settings, professional_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -256,6 +256,55 @@ def crop_and_batch(page, downloads):
             assert Image.open(BytesIO(archive.read(name))).size == (220, 104)
 
 
+def canvas_surface(page):
+    load(page, [shape("start", 0, 0)])
+    close = open_preview_settings(page, "canvas")
+    q = page.locator
+    q("#canvas-color-hex").fill("#204060")
+    q("#canvas-texture-paper").check()
+    expect(q("#canvas-color-custom")).to_be_checked()
+    close.click()
+    open_export(page)
+    q("#png-export-grid").uncheck()
+    grain = pixels(page).crop((0, 0, 158, 20))
+    assert len(grain.getcolors(3160)) > 10
+    open_export(page)
+    q("#png-export-texture").uncheck()
+    q("#png-export-grid").uncheck()
+    assert pixels(page).crop((0, 0, 158, 20)).getcolors() == [(3160, (32, 64, 96, 255))]
+
+    # Non-square tile, deliberately not a divisor of the export strip size.
+    url = page.evaluate("""() => {
+      const c=document.createElement('canvas');c.width=19;c.height=13;
+      const ctx=c.getContext('2d');ctx.fillStyle='#ff9900';ctx.fillRect(0,0,8,6);
+      return c.toDataURL().split(',')[1];
+    }""")
+    close = open_preview_settings(page, "canvas")
+    picker = q("#canvas-texture-file")
+    picker.set_input_files({"name": "tile.png", "mimeType": "image/png", "buffer": base64.b64decode(url)})
+    expect(q("#canvas-texture-image")).to_be_checked()
+    q("#canvas-texture-strength").press("End")
+    expect(q("#canvas-texture-strength")).to_have_value("100")
+    picker.set_input_files({"name": "invalid.png", "mimeType": "image/png", "buffer": b"not a png"})
+    expect(q("[data-setting=surface] [role=alert]")).to_be_visible()
+    expect(q("#canvas-texture-image")).to_be_checked()
+    close.click()
+    expect(q("#status")).to_have_attribute("data-workspace", "saved")
+    page.reload()
+    expect(q("#status")).to_have_attribute("data-workspace", "saved")
+    close = open_preview_settings(page, "canvas")
+    expect(q("#canvas-texture-image")).to_be_checked()
+    close.click()
+    open_export(page)
+    expect(q("#png-export-texture")).to_be_checked()
+    q("#png-export-grid").uncheck()
+    image = pixels(page)
+    for x in range(158):
+        for y in range(20):
+            mark = (x - 24) % 19 < 8 and (y - 24) % 13 < 6
+            assert image.getpixel((x, y)) == ((255, 153, 0, 255) if mark else (32, 64, 96, 255))
+
+
 def seams(page):
     # One cut crosses the text and another bisects a translucent image with a shadow.
     data = BytesIO()
@@ -326,7 +375,14 @@ def verify(browser, large):
         QA.mkdir(parents=True, exist_ok=True)
         viewport_and_presets(page)
         crop_and_batch(page, downloads)
+        canvas_surface(page)
         seams(page)
+        close = open_preview_settings(page, "canvas")
+        page.get_by_role("button", name="移除纹理图片").click()
+        expect(page.locator("#canvas-texture-none")).to_be_checked()
+        assert page.evaluate("localStorage.getItem('mg-canvas:workspace-texture')") is None
+        page.locator("#canvas-color-auto").check()
+        close.click()
         if large:
             huge(page)
         page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Book-Swap.mgcanvas")

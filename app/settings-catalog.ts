@@ -37,6 +37,7 @@ const catalog=localized(()=>([
       {id:"background",label:tr("画布背景"),terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",
         hint:tr("导出 PNG 时可选择保留当前背景图案。")},
       {id:"gridSnap",label:tr("网格对齐"),terms:"网格吸附 对齐到网格 snap grid 格距",hint:tr("放置、移动和调整大小时，优先对齐可见网格。横线只对齐上下位置，空白时暂停。")},
+      {id:"surface",label:tr("背景色与纹理"),terms:"画布背景色 底色 画布颜色 跟随主题 自选颜色 自定义颜色 自定义选色 自定义背景色 色板 选色器 纸色 纸质 纸张 纸纤维 水彩纸 牛皮纸 亚麻 细砂 背景纹理 贴图 图片 平铺 背景图 background color colour custom theme hex paper watercolor kraft linen grain texture tile image"},
     ]},
     {title:tr("绘图风格"),items:[
       {id:"drawingTheme",label:tr("绘图风格"),terms:"画板主题 手绘风格 手写字 方角 商务 线条 排线 草图 速写 行楷 钢笔 Fine Line Blue Manuscript Excalidraw Monochrome Color Blocks Soft Pastels Pen Wash Highlighter "+drawingThemes.map(t=>t.label+" "+t.id).join(" "),
@@ -170,7 +171,7 @@ function subset(all:Catalog,ids:Setting["id"][]):Catalog{
     .filter(group=>group.items.length)})).filter(page=>page.groups.length);
 }
 export function quickSettingsFor(surface:SettingsSurface){
-  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","deleteConnectedLines","boardView","windowSize","windowPosition"])
+  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","boardView","windowSize","windowPosition"])
     .flatMap(page=>page.groups);
 }
 export function recoverySettings(all:Catalog):Catalog{

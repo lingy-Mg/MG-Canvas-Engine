@@ -5,7 +5,7 @@ import type {PreferenceChange} from "./protocol.ts";
 const keys = new Set([
   ...["language","sounds","smooth-zoom","object-avoidance","reduce-motion","drag-snap","grid-snap",
     "note-style","marquee-mode","flow-creation-direction","group-double-click","group-outside-opacity",
-    "grid","dock","placement-preview","frame-rate"].map(name=>"mg-canvas:workspace-"+name),
+    "grid","surface","dock","placement-preview","frame-rate"].map(name=>"mg-canvas:workspace-"+name),
   "mg-canvas:programmable-controls","mg-canvas:component-dock","mg-canvas:creation-preferences:v1",
   "mg-canvas:shortcuts:v1","mg-canvas:ink-pressure:v1","mg-canvas:latex:v1",
   "mgcanvas.default-font.v1","mgcanvas.quick-fonts.v1","mgcanvas.node-paints.v1","mgcanvas.editor.wheel",

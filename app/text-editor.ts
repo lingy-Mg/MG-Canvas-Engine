@@ -254,7 +254,7 @@ export class TextOverlay {
     return true;
   }
   place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string,touch=false,
-    colors?:{palette:DrawingPalette;ink?:string}){
+    colors?:{palette?:DrawingPalette;ink?:string}){
     if(this.card){this.card.place(camera,visible,theme,backdrop,colors?.palette);return;}
     const current=this.session;
     if(!current||current.inline)return;
@@ -347,7 +347,7 @@ export class TextOverlay {
       current.actions!.style.left=Math.max(left+8-x,Math.min(boxWidth-actionsWidth,right-8-x-actionsWidth))+"px";
       current.actions!.style.marginTop=actionOffset+"px";
       input.height=targetHeight+"px";input.overflowY=item.heightMode==="fixed"||contentHeight>maxHeight?"auto":"hidden";
-      input.color=colors?.palette.ink??standaloneInk(item,theme);input.textAlign=item.align;
+      input.color=colors?.ink??colors?.palette?.ink??standaloneInk(item,theme);input.textAlign=item.align;
       input.backgroundColor=textBackground(colors?.palette,item.background)??"transparent";
     };
     placeText();

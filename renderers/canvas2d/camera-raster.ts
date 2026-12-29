@@ -1,6 +1,7 @@
 import {screenToWorld,ZOOM} from "../../core/geometry.ts";
 import type {Camera,Rect} from "../../core/geometry.ts";
 import type {CanvasBackground,WorkspaceTheme} from "../../platform/theme.ts";
+import type {CanvasSurface} from "./texture.ts";
 import type {DrawGroup,Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView,CardTiles} from "./canvas.ts";
@@ -137,6 +138,7 @@ export class CameraRaster{
   private pending?:Build;
   private preparing?:Camera;
   private background:CanvasBackground="dots";
+  private surface?:CanvasSurface;
   private drawingTheme="paper";
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
@@ -162,9 +164,10 @@ export class CameraRaster{
     return rasterRatio(w+2*Math.ceil(w*cameraMargin),h+2*Math.ceil(h*cameraMargin),ratio,limit);
   }
 
-  setBackground(pattern:CanvasBackground){
-    if(this.background===pattern)return;
+  setBackground(pattern:CanvasBackground,surface?:CanvasSurface){
+    if(this.background===pattern&&this.surface===surface)return;
     this.background=pattern;
+    this.surface=surface;
     this.clear();
   }
 
@@ -261,7 +264,8 @@ export class CameraRaster{
     }
     const canvas=old?.canvas??new OffscreenCanvas(width,height);
     const view=old?.view??new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,
-      deferSectionTitles:true,background:this.background,fileFrame:this.fileFrame,cardTiles:this.cards});
+      deferSectionTitles:true,fileFrame:this.fileFrame,cardTiles:this.cards});
+    view.setBackground(this.background,this.surface);
     view.sizePixels(width,height,ratio);view.setTheme(theme);view.setDrawingTheme(this.drawingTheme);
     const source=previous??(clean?.ratio===ratio&&clean.camera.zoom===camera.zoom?clean:undefined);
     const sx=source?mx+Math.round((camera.offset.x-source.camera.offset.x)*ratio):0;
@@ -331,7 +335,8 @@ export class CameraRaster{
       const canvas=new OffscreenCanvas(edgeSize,edgeSize);
       if(!canvas.getContext("2d"))return;
       const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,cardPlaceholders:true,
-        deferSectionTitles:true,background:this.background,fileFrame:this.fileFrame,cardTiles:this.cards});
+        deferSectionTitles:true,fileFrame:this.fileFrame,cardTiles:this.cards});
+      view.setBackground(this.background,this.surface);
       this.edgeTile={canvas,view};
     }
     const {view,canvas}=this.edgeTile;
@@ -359,7 +364,8 @@ export class CameraRaster{
 
   private motionView(canvas:OffscreenCanvas,transparent=false){
     const view=new CanvasView(canvas,{interactive:true,overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
-      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame,cardTiles:this.cards});
+      transparentBackground:transparent,fileFrame:this.fileFrame,cardTiles:this.cards});
+    view.setBackground(this.background,this.surface);
     view.setDrawingTheme(this.drawingTheme);
     return view;
   }

@@ -1,6 +1,7 @@
 import type {Point,Rect} from "../../core/geometry.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import {canvasGrid,ISO_SLOPE} from "../../scene/canvas-grid.ts";
+import type {CanvasTexture} from "./texture.ts";
 
 const SIDE=8;
 const RADIUS=.85;
@@ -53,11 +54,32 @@ type Tile={cols:number;rows:number;path:Path2D};
 /** CSS-space geometry only. The four slots represent full, right, bottom and corner
  * tiles. Color, device ratio and fractional pan are applied when painting. */
 export class BackgroundPainter {
+  private texture?:{tile:HTMLCanvasElement;pattern:CanvasPattern};
   private dot?:{step:number;ratio:number;color:string;pattern:CanvasPattern};
   private step=0;
   private cross=false;
   private tiles:(Tile|undefined)[]=[];
   private readonly Path=typeof Path2D==="function"?Path2D:undefined;
+
+  // Anchor the tile at world (0,0), even on offset export strips and pan buffers.
+  // One native fill keeps work bounded at any zoom. The caller clips damaged areas.
+  textureFill(ctx:CanvasRenderingContext2D,width:number,height:number,zoom:number,offset:Point,texture?:CanvasTexture){
+    if(!texture){this.texture=undefined;return;}
+    const {tile,opacity}=texture,scale=zoom*texture.scale;
+    if(!opacity||!Number.isFinite(scale)||scale<=0)return;
+    if(this.texture?.tile!==tile){
+      const pattern=ctx.createPattern(tile,"repeat");
+      if(!pattern?.setTransform)return;
+      this.texture={tile,pattern};
+    }
+    const {pattern}=this.texture;
+    pattern.setTransform({a:scale,d:scale,e:phase(offset.x,scale*tile.width),f:phase(offset.y,scale*tile.height)});
+    ctx.save();
+    ctx.globalAlpha=opacity;
+    ctx.fillStyle=pattern;
+    ctx.fillRect(0,0,width,height);
+    ctx.restore();
+  }
 
   // A bounded 5K motion surface can contain 80,000 subpixel circles.
   // Repeat one antialiased mark, keeping the fractional world step in CSS

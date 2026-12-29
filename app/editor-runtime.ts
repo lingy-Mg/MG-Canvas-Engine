@@ -47,6 +47,7 @@ import {desktopPanelSession} from "./desktop-panels.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindDockStyle,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
+import {bindSurface,resolveSurface,type SurfaceState} from "./canvas-surface.ts";
 import {bindFieldSounds,editorSounds} from "./editor-sounds.ts";
 import {themes} from "./settings-catalog.ts";
 import {drawingTheme,drawingThemes} from "../renderers/drawing-theme.ts";
@@ -1053,14 +1054,6 @@ bindNoteStyle(ui,lifetime.signal,style=>{
   viewport.dataset.noteStyle=style;
   elementNoteBubbles.setStyle(style);
   if(mounted){placeNoteEditor();invalidate();}
-});
-bindCanvasBackground(ui,lifetime.signal,pattern=>{
-  view.setBackground(pattern);
-  cameraRaster.setBackground(pattern);
-  stationaryRaster.setBackground(pattern);
-  syncSnapping();
-  priorPaint=undefined;
-  if(mounted)invalidate();
 });
 type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
@@ -4384,7 +4377,26 @@ function size(initial?:{width:number;height:number}){
 const {themeMedia,systemBars,forcedColors,preference:initialTheme}=readThemeEnvironment();
 let themePreference=initialTheme;
 let obsidianDark:boolean|undefined;
-let activeTheme:WorkspaceTheme="light";
+// Keep window chrome and system bars independent of a fixed canvas color.
+let interfaceTheme:WorkspaceTheme="light",activeTheme:WorkspaceTheme="light";
+let surfaceState:SurfaceState|undefined;
+function syncCanvasSurface(){
+  if(!surfaceState)return;
+  const resolved=resolveSurface(surfaceState,interfaceTheme,drawingTheme(editor.doc.theme).palette?.paper);
+  ui.canvasSurface.set({...surfaceState,...resolved});
+  const pattern=ui.canvasBackground.read();
+  for(const layer of [view,cameraRaster,stationaryRaster,dragRaster,foregroundRaster])
+    layer.setBackground(pattern,resolved.surface);
+  const changed=activeTheme!==resolved.theme;
+  activeTheme=resolved.theme;
+  if(changed)inspectorDraft?.syncTheme?.(activeTheme);
+  placement.setTheme(activeTheme);
+  view.setTheme(activeTheme);
+  priorPaint=undefined;
+  if(mounted)invalidate();
+}
+bindCanvasBackground(ui,lifetime.signal,()=>{syncSnapping();syncCanvasSurface();});
+bindSurface(lifetime.signal,state=>{surfaceState=state;syncCanvasSurface();});
 function readThemeEnvironment(){
   const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
   const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
@@ -4394,22 +4406,19 @@ function readThemeEnvironment(){
   return {themeMedia,systemBars,forcedColors,preference:themePreference};
 }
 function syncDesktopTheme(){
-  if(desktopFiles)void setDesktopTheme(forcedColors?.matches?null:activeTheme)
+  if(desktopFiles)void setDesktopTheme(forcedColors?.matches?null:interfaceTheme)
     .catch(error=>console.warn(mac?tr("无法设置窗口外观。"):tr("无法设置 Windows 窗口外观。"),error));
 }
 function syncThemeLabel(){
   if(!desktop)return;
-  const label=activeTheme==="dark"?tr("切换到浅色模式"):tr("切换到深色模式");
+  const label=interfaceTheme==="dark"?tr("切换到浅色模式"):tr("切换到深色模式");
   ui.patch("desktop-theme-toggle",{title:label,"aria-label":label});
 }
 function updateTheme(){
   const resolved=resolveTheme(themePreference,obsidianDark??themeMedia?.matches??false);
   if(document.documentElement)document.documentElement.dataset.workspaceTheme=resolved;
-  const changed=activeTheme!==resolved;
-  activeTheme=resolved;
-  if(changed)inspectorDraft?.syncTheme?.(resolved);
-  placement.setTheme(resolved);
-  view.setTheme(resolved);
+  interfaceTheme=resolved;
+  syncCanvasSurface();
   for(const [mode] of themes)ui.patch("theme-"+mode,{checked:mode===themePreference});
   syncThemeLabel();
   syncDesktopTheme();
@@ -4428,7 +4437,7 @@ function bindThemeChanges(){
     if((event.target as HTMLInputElement).checked)chooseTheme(mode);
   });
   if(desktopShell){
-    ui.on("desktop-theme-toggle","click",()=>chooseTheme(activeTheme==="dark"?"light":"dark"));
+    ui.on("desktop-theme-toggle","click",()=>chooseTheme(interfaceTheme==="dark"?"light":"dark"));
   }
   listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
   listen(forcedColors,"change",syncDesktopTheme);
@@ -4458,6 +4467,7 @@ function syncDrawingTheme(){
   const active=drawingTheme(editor.doc.theme);
   view.setDrawingTheme(active.id);
   for(const raster of [cameraRaster,stationaryRaster,dragRaster,foregroundRaster])raster.setDrawingTheme(active.id);
+  syncCanvasSurface();
   const generation=editor.generation;
   const current=()=>!lifetime.signal.aborted&&editor.generation===generation&&editor.doc.theme===active.id;
   const writing=downloadsWriting&&active.pen?.handwriting?requestWriting(active.id,current):prepareWriting(active.id);
@@ -6223,7 +6233,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
           if(doc!==editor.doc||lockRevision!==editor.lockRevision||visibilityRevision!==editor.visibilityRevision)
             throw new Error(tr("画板内容已变化，请重新生成预览"));
         };
-        const {png,metadata}=await renderAppSheet(doc,id=>vault.get(id),args,{signal,check,hidden:hiddenIds,theme:activeTheme,
+        const {png,metadata}=await renderAppSheet(doc,id=>vault.get(id),args,{signal,check,hidden:hiddenIds,theme:interfaceTheme,
           available:id=>!editor.isLocked(id)&&!editor.isHidden(id)});
         const title=exportFileStem(currentBoardTitle())+"-画面预览",key="sheet:"+performance.now();
         return {png,metadata,async save(){
@@ -7202,8 +7212,8 @@ function selectionShortcut(action:string,event:KeyboardEvent){
       case "settings":
         openSettings();
         return true;
-      case "theme-toggle":chooseTheme(activeTheme==="dark"?"light":"dark");return true;
-      case "theme-system":chooseTheme(themePreference==="system"?activeTheme:"system");return true;
+      case "theme-toggle":chooseTheme(interfaceTheme==="dark"?"light":"dark");return true;
+      case "theme-system":chooseTheme(themePreference==="system"?interfaceTheme:"system");return true;
       case "outline-toggle":outlineEditor.open();return true;
       case "copy-board-markdown":copyBoardMarkdown();return true;
       case "copy-markdown":if(item)void copyAsMarkdown(item.id,mind.selected?.topicId);return true;
@@ -12610,13 +12620,13 @@ async function previewProject(id:Id){
   if(item.reference){
     try{
       const bytes=await externalFiles.read(item);
-      if(editor.doc.objects[id]===item&&!lifetime.signal.aborted)showProjectViewer(root,item,bytes,activeTheme,lifetime.signal);
+      if(editor.doc.objects[id]===item&&!lifetime.signal.aborted)showProjectViewer(root,item,bytes,interfaceTheme,lifetime.signal);
     }catch(error){clipboardStatus(String(error),true);}
     return;
   }
   const file=vault.get(item.assetId);
   if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus(tr("附件数据缺失。"),true);return;}
-  showProjectViewer(root,item,file.bytes,activeTheme,lifetime.signal);
+  showProjectViewer(root,item,file.bytes,interfaceTheme,lifetime.signal);
 }
 async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
@@ -12938,7 +12948,7 @@ async function openPngDialog(initial:PngSource["initial"]){
   const source:PngSource={
     initial,title:currentBoardTitle(),view,all,selection,query:area=>inRegion(all,area),
     label:id=>ranges.has(id)?names.mindmap:title(doc.objects[id]),
-    workspaceTheme:activeTheme,pattern:ui.canvasBackground.read(),theme:doc.theme,
+    workspaceTheme:interfaceTheme,surface:ui.canvasSurface.read()?.surface,pattern:ui.canvasBackground.read(),theme:doc.theme,
     current,asset:id=>vault.get(id),
     finish(){
       if(ui.pngSource.read()!==source)return;
@@ -13050,7 +13060,7 @@ async function exportBoardHtmlFile(){
   try{
     const [, {renderBoardHtml}]=await Promise.all([document.fonts.ready,import("./html-export.ts")]);
     if(!isCurrent())return;
-    const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=activeTheme;
+    const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=interfaceTheme;
     const file=(exportFileStem(title)||tr("画板"))+".html",key=JSON.stringify(["html",title,theme,...hiddenIds]);
     const writing=await prepareWriting(doc.theme);
     if(!isCurrent()||editor.doc!==doc)return;

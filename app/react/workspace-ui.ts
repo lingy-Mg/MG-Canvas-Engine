@@ -3,6 +3,7 @@ import {loadShortcuts} from "../shortcuts.ts";
 import type {DockStyle} from "../dock-style.ts";
 import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
+import type {SurfaceState,resolveSurface} from "../canvas-surface.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
 import {defaultDockLayout,loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
@@ -72,6 +73,7 @@ export class WorkspaceUI {
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
   readonly settingsPage=new ViewState<SettingsPage|undefined>(undefined);
   readonly canvasBackground=new ViewState<CanvasBackground>("dots");
+  readonly canvasSurface=new ViewState<(SurfaceState&ReturnType<typeof resolveSurface>)|undefined>(undefined);
   refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
   readonly printSource=new ViewState<import("../print-artwork.ts").PrintSource|undefined>(undefined);

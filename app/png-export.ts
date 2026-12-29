@@ -5,6 +5,7 @@ import {writePngArchive} from "../platform/png-archive.ts";
 import {encodePngStrips} from "../platform/png-stream.ts";
 import {contrastInk,type CanvasBackground,type WorkspaceTheme} from "../platform/theme.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {surfaceTheme,type CanvasSurface} from "../renderers/canvas2d/texture.ts";
 import {groupBounds,visibleBounds,type Scene} from "../scene/board.ts";
 import {tr} from "./i18n.ts";
 import {MAX_CACHE_PIXELS} from "./image-cache.ts";
@@ -12,7 +13,7 @@ import {pngImages} from "./png-render.ts";
 import type {PrintSource} from "./print-artwork.ts";
 
 export type PngBackground=
-  |{kind:"current";theme:WorkspaceTheme;pattern:CanvasBackground}
+  |{kind:"current";theme:WorkspaceTheme;pattern:CanvasBackground;surface?:CanvasSurface}
   |{kind:"solid";color:string}
   |{kind:"transparent";theme:WorkspaceTheme};
 export type PngTarget={id:string;name:string}&(
@@ -23,7 +24,7 @@ export type PngOptions={frame:PngFrame;background:PngBackground;clip?:Rect};
 export type PngItem={target:PngTarget;options:PngOptions};
 export type PngPlan={batch:boolean;items:readonly PngItem[]};
 export type PngSource=PrintSource&{
-  initial:"selected"|"all";label:(id:Id)=>string;workspaceTheme:WorkspaceTheme;pattern:CanvasBackground;
+  initial:"selected"|"all";label:(id:Id)=>string;workspaceTheme:WorkspaceTheme;pattern:CanvasBackground;surface?:CanvasSurface;
   save:(plan:PngPlan,signal:AbortSignal,progress:(fraction:number)=>void,saving:()=>void)=>Promise<void>;
 };
 type Images=Awaited<ReturnType<typeof pngImages>>;
@@ -51,12 +52,14 @@ export function pngScene(source:PngSource,target:PngTarget){
 function pngView(canvas:HTMLCanvasElement,{background,frame,clip}:PngOptions){
   const view=new CanvasView(canvas,{
     contentClip:clip,
-    background:background.kind==="current"?background.pattern:"none",
+    background:"none",
     solidBackground:background.kind==="solid"?background.color:undefined,
     transparentBackground:background.kind==="transparent",
   });
   view.setDrawingTheme(frame.drawingTheme);
-  view.setTheme(background.kind==="solid"?(contrastInk(background.color)==="#fff"?"dark":"light"):background.theme);
+  if(background.kind==="current")view.setBackground(background.pattern,background.surface);
+  view.setTheme(background.kind==="solid"?(contrastInk(background.color)==="#fff"?"dark":"light"):
+    background.kind==="current"?surfaceTheme(background.theme,background.surface):background.theme);
   return view;
 }
 

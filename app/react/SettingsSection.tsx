@@ -29,12 +29,12 @@ export function SettingsSection({group,surface,items,compact,origin,onReveal}:Pr
   const id=useId(),[expanded,setExpanded]=useState(false);
   const first=group.items[0].id;
   const match=group.items.find(item=>!items||items.has(item.id));
-  const folded=!!group.fold&&!origin;
+  const folded=(!!group.fold||compact&&first==="background")&&!origin;
   const scope=first==="drawingTheme"?tr("随画板保存"):first==="background"?tr("保存在本机"):undefined;
   return <div className="settings-group" data-group={first} hidden={!match}>
     {folded?<button type="button" className="settings-disclosure" aria-expanded={expanded} aria-controls={id}
       onClick={()=>setExpanded(!expanded)}>
-      <HeaderGlyph name="window-restore"/><span>{group.title}<small>{group.fold}</small></span><HeaderGlyph name="chevron"/>
+      <HeaderGlyph name={first==="background"?"image":"window-restore"}/><span>{group.title}<small>{group.fold}</small></span><HeaderGlyph name="chevron"/>
     </button>:!compact&&<h3>
       {origin&&<button type="button" title={tr("查看所在分类")}
         onClick={()=>{if(match){setExpanded(true);onReveal?.(match.id);}}}>{origin}<HeaderGlyph name="chevron"/></button>}

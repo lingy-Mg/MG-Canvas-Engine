@@ -43,6 +43,8 @@ test("long-edge presets resolve per image including padding, portrait, square an
   assert.equal(fitPngSize(tiny,0,true,true).axis,"height");
   const settings={name:"幻灯片",size:{long:2560},kind:"transparent" as const,padding:8,color:"#ffffff",grid:true};
   assert.ok(validPngPreset(settings));
+  assert.ok(validPngPreset({...settings,kind:"current",texture:false}));
+  assert.ok(!validPngPreset({...settings,texture:"on" as never}));
   for(const size of [0,7,{long:2.5},{long:131073},{axis:"width" as const,pixels:0}]){
     assert.ok(!validPngPreset({...settings,size}));
   }

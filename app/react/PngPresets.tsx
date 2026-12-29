@@ -9,9 +9,9 @@ export function PngPresets({scale,settings,choose,apply,valid,report}:{
 }){
   const [list,setList]=useState(readPngPresets);
   const [name,setName]=useState<string>();
-  const {size,kind,color,grid,padding}=settings;
+  const {size,kind,color,grid,texture,padding}=settings;
   const matched=list.findIndex(p=>JSON.stringify(p.size)===JSON.stringify(size)&&p.padding===padding&&
-    p.kind===kind&&(kind!=="solid"||p.color===color)&&(kind!=="current"||p.grid===grid));
+    p.kind===kind&&(kind!=="solid"||p.color===color)&&(kind!=="current"||p.grid===grid&&(p.texture??true)===(texture??true)));
   const long=typeof size!=="number"&&"long" in size?size.long:undefined;
   const value=matched>=0?"preset-"+matched:long?"long-"+long:typeof size==="number"?size:"custom";
   const update=(next:PngPreset[])=>{

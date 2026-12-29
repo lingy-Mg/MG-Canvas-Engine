@@ -7,7 +7,7 @@ import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
 import {backgrounds,dockStyles,noteStyles,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
-import type {CanvasBackground} from "../../platform/theme.ts";
+import {contrastInk,type CanvasBackground} from "../../platform/theme.ts";
 import {drawingThemes,type DrawingTheme} from "../../renderers/drawing-theme.ts";
 import {onWritingReady,refreshWriting,subscribeWriting,writingState} from "../handwriting.ts";
 import {downloadsWriting} from "../../platform/windows-writing.ts";
@@ -23,6 +23,8 @@ import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
 import {SoundSettings} from "./SoundSettings.tsx";
 import {MarqueeChoices,IsolationOpacity} from "./SelectionSettings.tsx";
+import {SurfaceSettingsField,SurfaceSample} from "./SurfaceSettings.tsx";
+import {surfaceTone} from "../../renderers/canvas2d/texture.ts";
 
 function ThemePreview({mode,background}:{mode:string;background:CanvasBackground}){
   return <span className="theme-preview" data-mode={mode} aria-hidden="true">
@@ -181,12 +183,14 @@ const BackgroundPattern=memo(function BackgroundPattern({mode}:{mode:CanvasBackg
 });
 
 function BackgroundChoices({label,hint}:{label:string;hint:string}){
-  const background=useView(useWorkspace().canvasBackground);
+  const ui=useWorkspace(),background=useView(ui.canvasBackground),paper=useView(ui.canvasSurface);
+  const preview=paper&&{backgroundColor:paper.color,color:contrastInk(surfaceTone(paper.color,paper.surface?.texture))+"5"};
   return <>
     <div className="settings-themes settings-backgrounds" role="radiogroup" aria-label={label} aria-describedby="background-hint">
       {backgrounds.map(([mode,title])=><label key={mode}>
         <Control as="input" id={"background-"+mode} type="radio" name="canvas-background" value={mode} checked={background===mode}/>
-        <span className="background-preview" aria-hidden="true">
+        <span className="background-preview" aria-hidden="true" style={preview}>
+          {paper?.surface?.texture&&<SurfaceSample {...paper.surface.texture}/>}
           <BackgroundPattern mode={mode}/>
           <span className="theme-check"><HeaderGlyph name="check"/></span>
         </span>
@@ -427,6 +431,7 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
     case "language":return <LanguageChoice label={compact?tr("语言"):label} compact={compact}/>;
     case "dock":return <DockEntry label={label}/>;
     case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
+    case "surface":return <SurfaceSettingsField/>;
     default:return <CanvasSettings item={item} surface={surface} compact={compact}/>;
   }
 });

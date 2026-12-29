@@ -1,4 +1,5 @@
-import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
+import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,paintWithContrast,standaloneInk } from "../../platform/theme.ts";
+import {automaticTextColor} from "../../core/text-style.ts";
 import {darkJsonInk} from "../../features/json-layout.ts";
 import type { CanvasBackground,WorkspaceTheme } from "../../platform/theme.ts";
 import { DEFAULT_SHAPE_STROKE,type ShapeObject } from "../../core/document.ts";
@@ -13,6 +14,7 @@ import {foldPill} from "../../features/mindmap-fold.ts";
 import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
+import {surfaceGrid,surfaceTone,type CanvasSurface} from "./texture.ts";
 import {PhotoPass} from "./photo-preview.ts";
 import {PreviewBudget} from "./preview-budget.ts";
 import {TextThumbnails} from "./text-thumbnails.ts";
@@ -180,6 +182,7 @@ export class CanvasView {
   private readonly selection=new SelectionPainter();
   private readonly deferSectionTitles:boolean;
   private background:CanvasBackground;
+  private surface?:CanvasSurface;
   private detailScale=Infinity;
   private inkStep=0;
   private readonly motionPreview:boolean;
@@ -202,8 +205,8 @@ export class CanvasView {
   get paintedCardCharacters(){return this.cardCharacters;}
   private editingSurface?:{id:string;color:string};
   private editingInk?:string;
-  get editorColors(){return this.paper&&{palette:this.paper,ink:this.editingInk};}
-  get backgroundColor(){return this.solidBackground??this.paper?.paper??canvasThemes[this.theme].bg;}
+  get editorColors(){return this.paper||this.editingInk?{palette:this.paper,ink:this.editingInk}:undefined;}
+  get backgroundColor(){return this.solidBackground??this.surface?.color??this.paper?.paper??canvasThemes[this.theme].bg;}
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
   private topics:TopicViewport;
   private backdrop=new BackgroundPainter();
@@ -249,7 +252,10 @@ export class CanvasView {
     this.contentClip=options.contentClip;
     this.solidBackground=options.solidBackground;
   }
-  setBackground(pattern:CanvasBackground){this.background=pattern;}
+  setBackground(pattern:CanvasBackground,surface?:CanvasSurface){
+    this.background=pattern;
+    this.surface=surface;
+  }
   setDrawingTheme(token:string){
     this.pen=canvasPen(token);
     this.paper=drawingTheme(token).palette;
@@ -284,7 +290,9 @@ export class CanvasView {
   draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{summary?:SummaryDecor;measurements?:MeasurementSpace;isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const summary=typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?undefined:reuse?.summary;
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
-    const paper=this.paper,bg=this.backgroundColor;
+    const paper=this.paper,bg=this.backgroundColor,texture=this.surface?.texture;
+    const tone=this.surface?.color&&surfaceTone(bg,texture);
+    const autoInk=tone&&paintWithContrast(paper?.ink??palette.ink,tone);
     this.cardCharacters=0;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
@@ -311,8 +319,9 @@ export class CanvasView {
       if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
       else{
         c.fillStyle=bg;c.fillRect(area.min.x,area.min.y,width,height);
+        this.backdrop.textureFill(c,w,h,z,o,texture);
         const pattern=this.background==="dots"?paper?.dots??this.background:this.background;
-        this.backdrop.draw(c,w,h,r,z,o,pattern,paper?.grid??palette.grid,damage,this.motionPreview);
+        this.backdrop.draw(c,w,h,r,z,o,pattern,tone?surfaceGrid(tone):paper?.grid??palette.grid,damage,this.motionPreview);
       }
       if(reuse?.objects){
         c.setTransform(1,0,0,1,0,0);
@@ -354,7 +363,7 @@ export class CanvasView {
     const sampleBackdrop=(item:Painted<"box">,group:DrawGroup,transform:Transform,first:boolean)=>{
       const point={x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2};
       const center=worldToScreen(point,camera);
-      let backdrop=bg;
+      let backdrop=tone??bg;
       if((this.detailScale>=.25||editing?.objectId===group.id)&&center.x>=paintedLeft&&center.x<=paintedRight&&
         center.y>=paintedTop&&center.y<=paintedBottom&&center.x>=0&&center.x<w&&center.y>=0&&center.y<h&&
         (!this.overviewDetail||transform||!first||mayCover(point,group))){
@@ -367,7 +376,8 @@ export class CanvasView {
     const editingText=(group:DrawGroup,item:PaintedItem,colors?:DrawingPalette)=>{
       if(editing?.objectId===group.id&&(item.kind==="cardText"||item.kind==="textBlock"&&(!item.cell||item.cell.row===editing.cell?.row&&item.cell.col===editing.cell.col)||
         (item.kind==="nodeLabel"&&item.topicId===editing.topicId))){
-        if(colors&&item.kind!=="cardText")this.editingInk=item.color;
+        if(item.kind==="textBlock")this.editingInk=standaloneInk(item,this.theme);
+        else if(colors&&item.kind==="nodeLabel")this.editingInk=item.color;
         return true;
       }
       return false;
@@ -383,6 +393,9 @@ export class CanvasView {
       }
       const original=place?.worldItem(source)??source;
       const item=colors?paintedItem(colors,group.drawing!,original):original;
+      if(autoInk&&item.kind==="textBlock"&&!item.cell&&(!item.background||item.background==="transparent")&&
+        original.kind==="textBlock"&&automaticTextColor(original)&&autoInk!==standaloneInk(item,this.theme))
+        return {...item,color:autoInk,colorMode:"custom" as const};
       // An empty shape has no label primitive until the first keystroke.
       if(colors&&editing?.objectId===group.id&&group.drawing==="shape"&&item.kind==="box"){
         this.editingInk=item.fill===colors.root?colors.onRoot:colors.ink;
