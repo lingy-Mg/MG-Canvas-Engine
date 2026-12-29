@@ -79,7 +79,9 @@ node --test tests/diagram-skill.test.ts tests/ai-cli.test.ts tests/canvas-tools.
 
 默认用 `npm test` 跑 `tests/core.test.ts`，检查文档、编辑历史和画布坐标。需要前端构建时直接用 `npm run verify`，它已包含基础测试、构建和打包一致性检查。仅打包或更新本机时，按[本地打包步骤](Releasing.md#版本号与本地打包)核对公告、版本和安装结果。
 
-下表供按改动选择专项检查。只有用户明确要求完整回归时，才手动运行 `npm run test:full`（全部 Node 用例）或 `npm run verify:full`（语法、全部 Node 用例、前端构建、打包一致性检查、Obsidian 编译打包和界面冒烟）。
+维护跨模块类型时用 `npm run check:types`。拆分复杂流程时用 `npm run check:complexity`，它会列出八个生产目录中分值达到 30 的函数。拆分后要检查原有的提前返回、异常顺序和异步状态，再跑对应行为测试。见[第二轮审计](Code-Health-Round2.md)。
+
+下表供按改动选择专项检查。只有用户明确要求完整回归时，才手动运行 `npm run test:full`（全部 Node 用例）或 `npm run verify:full`（语法、类型、复杂度、全部 Node 用例、前端构建、打包一致性检查、Obsidian 编译打包和界面冒烟）。
 
 | 改动范围 | 验证路径 |
 | --- | --- |
