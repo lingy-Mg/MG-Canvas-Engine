@@ -13,7 +13,7 @@ import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from animated_images_browser import fixtures, meter
-from workspace_browser_controls import professional_context, export_action, history_action
+from workspace_browser_controls import confirm_embedded_attachments, professional_context, export_action, history_action
 
 ROOT = Path(__file__).resolve().parents[1]
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -117,6 +117,12 @@ def check(page, desktop):
         page.locator("#project-picker").set_input_files({"name": "文件预览.mgcanvas", "buffer": data,
                                                         "mimeType": "application/octet-stream"})
         expect(status).to_contain_text("项目已打开")
+
+    def export_with_attachments():
+        with page.expect_download() as download:
+            export_action(page, "project-export").click()
+            confirm_embedded_attachments(page)
+        return download.value.path().read_bytes()
 
     load(json.dumps({"format": "mg-canvas.project", "version": 3, "id": "file-qa", "objects": []}).encode())
     pdf, psd, word, excel, deck = samples()
@@ -229,9 +235,7 @@ def check(page, desktop):
     undo()
     history_action(page, "redo")
     color(31, 92, 207)
-    with page.expect_download() as download:
-        export_action(page, "project-export").click()
-    load(download.value.path().read_bytes())
+    load(export_with_attachments())
     color(31, 92, 207)
     canvas.click(position=at(100, 30))
     canvas.hover(position=at(pdf_width, pdf_height / 2))
@@ -289,9 +293,7 @@ def check(page, desktop):
     drop("分区.mgcanvas", embedded)
     wait("()=>drawn.has('第三层画板')")
     assert "MG Notes" in page.evaluate("window.leafFont")
-    with page.expect_download() as project:
-        export_action(page, "project-export").click()
-    package = project.value.path().read_bytes()
+    package = export_with_attachments()
     assert package.startswith(b"PK")
     undo()
     drop("总图.mgcanvas", package)
@@ -355,10 +357,9 @@ def check(page, desktop):
     with page.expect_download() as original:
         canvas.click(position=at(501, 27))
     assert original.value.path().read_bytes() == package
-    with page.expect_download() as saved:
-        export_action(page, "project-export").click()
+    saved = export_with_attachments()
     page.evaluate("drawn.clear()")
-    load(saved.value.path().read_bytes())
+    load(saved)
     wait("()=>drawn.has('第三层画板')")
     canvas.dblclick(position=at(224, 155))
     expect(title).to_have_text("总图.mgcanvas")

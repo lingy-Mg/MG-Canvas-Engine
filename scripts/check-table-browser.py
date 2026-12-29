@@ -7,8 +7,15 @@ from pathlib import Path
 from PIL import Image
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_menu_group, set_workspace_theme
+from workspace_browser_controls import (
+    export_action, history_action, open_menu_group, open_preview_settings, professional_context, set_workspace_theme,
+)
 from ai.render_png import local_browser
+
+
+def history_buttons(page):
+    history = page.locator("#desktop-history")
+    return history.locator('[data-workbench-command="undo"]'), history.locator('[data-workbench-command="redo"]')
 
 
 def check_table_picker(page, canvas, export, reopen, shots):
@@ -16,7 +23,7 @@ def check_table_picker(page, canvas, export, reopen, shots):
     arrow = page.locator("#table-picker")
     arrow.click()
     expect(picker).to_be_in_viewport(ratio=1)
-    expect(picker.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "贴画"])
+    expect(picker.locator("button > span")).to_have_text(["表格", "甘特图", "日历", "待办清单", "计算卡片", "计时器", "夯和拉", "贴画"])
     expect(page.locator("#place-table")).to_be_focused()
     if shots:
         picker.screenshot(path=shots / "table-picker.png")
@@ -60,7 +67,7 @@ def check_table_picker(page, canvas, export, reopen, shots):
     dialog.get_by_role("button", name="关闭甘特图", exact=True).click()
     if shots:
         page.screenshot(path=shots / "gantt.png")
-    page.locator("#undo").click()
+    history_action(page, "undo")
     canvas.focus()
     page.keyboard.press("F2")
     expect(dialog).to_be_visible()
@@ -70,10 +77,10 @@ def check_table_picker(page, canvas, export, reopen, shots):
     gantt, = saved["document"]["objects"].values()
     assert gantt["interaction"]["kind"] == "gantt"
     assert (gantt["width"], gantt["height"]) == (480, 230)
-    page.locator("#undo").click()
+    history_action(page, "undo")
     expect(launch).to_have_count(0)
     assert not export()["document"]["objects"]
-    page.locator("#redo").click()
+    history_action(page, "redo")
     page.mouse.click(x + 90, y + 115)
     expect(launch).to_be_visible()
     reopen(json.dumps(saved).encode())
@@ -85,13 +92,11 @@ def check_table_picker(page, canvas, export, reopen, shots):
     expect(dialog).to_be_visible()
     page.keyboard.press("Escape")
     assert export()["document"] == saved["document"]
-    page.locator("#diagnostics-toggle").click()
-    settings = page.locator("#view-settings")
-    settings.get_by_role("button", name="创作与输入", exact=True).click()
-    toggle = settings.locator("#programmable-controls")
+    close_settings = open_preview_settings(page, "creation")
+    toggle = page.locator("#desktop-settings #programmable-controls")
     toggle.click()
     expect(toggle).to_have_attribute("aria-checked", "false")
-    page.locator("#view-settings-close").click()
+    close_settings.click()
     canvas.click(button="right", position={"x": 90, "y": 125})
     open_menu_group(page, "全板甘特图").get_by_role("menuitem", name="查看全板甘特图").click()
     dialog.get_by_role("button", name="新增任务", exact=True).click()
@@ -100,17 +105,16 @@ def check_table_picker(page, canvas, export, reopen, shots):
     expect(dialog.locator(".gantt-row")).to_contain_text("关闭编程后排期")
     expect(page.locator(".mc-widget,.mc-layer")).to_have_count(0)
     page.keyboard.press("Escape")
-    page.locator("#diagnostics-toggle").click()
-    settings.get_by_role("button", name="创作与输入", exact=True).click()
+    close_settings = open_preview_settings(page, "creation")
     toggle.click()
     expect(toggle).to_have_attribute("aria-checked", "true")
-    page.locator("#view-settings-close").click()
+    close_settings.click()
     print("Verified the table picker, Gantt keyboard navigation, drag, task updates, undo and reopening.")
 
 
 def check_placement(page, canvas, controls, export, empty, shots):
     tool, ghost = page.locator("#tool-table"), page.locator("#placement-preview")
-    undo, redo = page.locator("#undo"), page.locator("#redo")
+    undo, redo = history_buttons(page)
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
     page.evaluate("""() => {
       window.tablePlacementWrites = 0;
@@ -124,6 +128,8 @@ def check_placement(page, canvas, controls, export, empty, shots):
     x, y = origin["x"] + 250, origin["y"] + 220
     tool.click()
     page.locator("#place-table").click()
+    # Closing the floating toolbox exposes the canvas under the pointer.
+    tool.hover()
     expect(ghost).to_be_hidden()
     page.mouse.move(x, y)
     expect(ghost).to_be_visible()
@@ -148,6 +154,8 @@ def check_placement(page, canvas, controls, export, empty, shots):
     expect(tool).to_have_attribute("aria-pressed", "false")
     # Keyboard activation also uses the pointer already resting on the canvas.
     tool.press("Enter")
+    expect(page.locator("#place-table")).to_be_focused()
+    page.keyboard.press("Enter")
     expect(ghost).to_be_visible()
     page.locator("#tool-hand").click()
     page.mouse.move(x, y)
@@ -198,6 +206,14 @@ def select_table_layer(page):
     expect(page.locator(".table-controls")).to_be_visible()
 
 
+def use_quick_format(page):
+    # Text formatting moves to the quick bar when the properties panel is closed.
+    properties = page.locator("#toggle-mind-properties")
+    if properties.get_attribute("aria-expanded") == "true":
+        properties.click()
+    expect(page.locator("#text-format-bar")).to_have_attribute("data-layout", "table")
+
+
 def check_compact_format(bar):
     strip = bar.locator(".format-strip")
     expect(bar).to_have_attribute("data-layout", "table")
@@ -219,7 +235,7 @@ def check_dividers(page, canvas, chrome, bar, open_bytes, export, shots):
     doc = dict(schemaVersion=6, id="axis-check", theme="paper", objects={table["id"]: table}, order=[table["id"]], assets={})
     open_bytes(json.dumps(doc).encode())
     field = page.get_by_role("textbox", name="表格单元格内容")
-    undo, redo = page.locator("#undo"), page.locator("#redo")
+    undo, redo = history_buttons(page)
 
     def near_box(actual, expected):
         assert actual and all(abs(actual[k] - v) <= 1 for k, v in expected.items()), (actual, expected)
@@ -319,6 +335,7 @@ def check_dividers(page, canvas, chrome, bar, open_bytes, export, shots):
 
     widths, heights = [108] * 3, [46] * 4
     select_table_layer(page)
+    use_quick_format(page)
     check_compact_format(bar)
     page.locator("#zoom-out").click()
     page.locator("#zoom-out").click()
@@ -409,6 +426,10 @@ def check_large_table(page, canvas, chrome, open_bytes, shots):
         expect(chrome.locator(".table-axis-menu")).to_be_visible()
         page.keyboard.press("Escape")
         expect(canvas).to_be_focused()
+        # Row and column menus select their entire bands. Resume at the original cell.
+        rect = chrome.bounding_box()
+        page.mouse.click(rect["x"] + rect["width"] * .995, rect["y"] + rect["height"] * .505)
+        expect(chrome).to_have_accessible_name("表格操作，单元格，第 51 行第 100 列")
     canvas.press("Control+Shift+ArrowDown")
     expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 51 行第 100 列至第 100 行第 100 列")
     canvas.press("Control+ArrowLeft")
@@ -443,9 +464,14 @@ def check(page, context, preview, shots):
 
     def export():
         with page.expect_download() as pending:
-            open_header_disclosure(page, "file-history")
-            page.locator("#project-export").click()
-        return project_payload(Path(pending.value.path()).read_bytes())
+            export_action(page, "project-export").click()
+        payload = project_payload(Path(pending.value.path()).read_bytes())
+        # Undo restores the board, while the archive records a fresh save and its predecessors.
+        count, assets = payload.pop("historyCount"), payload.pop("historyAssets")
+        assert count in (1, 2, 3) and assets == 0
+        saved_at = payload.pop("savedAt", None)
+        assert saved_at is None or saved_at > 0
+        return payload
 
     def tables():
         return [item for item in export()["document"]["objects"].values() if item["kind"] == "table"]
@@ -500,6 +526,22 @@ def check(page, context, preview, shots):
         expect(canvas).to_be_focused()
         return tables()[0]
 
+    panel = page.locator("#mind-quick-panel")
+    properties = page.locator("#toggle-mind-properties")
+
+    def panel_command(name, whole=False):
+        # Desktop axis menus select complete bands. Use properties for cell ranges.
+        canvas.press("Alt+F10")
+        expect(panel).to_be_visible()
+        if whole:
+            panel.locator('[data-scope="structure"]').click()
+        command_button = panel.get_by_role("button", name=name, exact=True)
+        expect(command_button).to_be_visible()
+        command_button.click()
+        expect(canvas).to_be_focused()
+        properties.click()
+        return tables()[0]
+
     def revert():
         canvas.press("Control+z")
         assert tables()[0] == sample
@@ -515,14 +557,14 @@ def check(page, context, preview, shots):
     assert ordered["cells"] == [cells[i] for i in [0, 2, 3, 1, 4]]
     revert()
     region((3, 2), (1, 1))
-    filled = command("row", "向下填充")
+    filled = panel_command("向下填充")
     assert filled["cells"][3][2] == dict(cells[3][2], text=values[1][2])
     assert filled["cells"][2][1]["text"] == "10" and filled["cells"][2][0] == cells[2][0]
     revert()
     region((1, 0), (2, 1))
     moved = command("row", "下移一行")
     assert moved["cells"] == [cells[i] for i in [0, 3, 1, 2, 4]]
-    expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 3 行第 1 列至第 4 行第 2 列")
+    expect(chrome).to_have_accessible_name("表格操作，第 3–4 行")
     revert()
     region((1, 0), (2, 1))
     inserted = command("col", "在右侧插入2列")
@@ -532,15 +574,15 @@ def check(page, context, preview, shots):
     assert command("row", "删除所选2行")["cells"] == [cells[i] for i in [0, 3, 4]]
     revert()
     action("whole")
-    fitted = command("row", "适应整表内容")
+    fitted = panel_command("适应整表内容", whole=True)
     assert fitted["cells"] == cells and fitted["width"] < sample["width"]
     assert fitted["rowWeights"][1] > fitted["rowWeights"][0]
-    assert len(set(command("row", "均分行高")["rowWeights"])) == 1
+    assert len(set(panel_command("均分行高", whole=True)["rowWeights"])) == 1
     canvas.press("Control+z")
     assert tables()[0] == fitted
     revert()
     region((3, 2))
-    assert "style" not in command("col", "清除格式")["cells"][3][2]
+    assert "style" not in panel_command("恢复整表格式")["cells"][3][2]
     revert()
     print("Verified sorting, multi-band edits, fill, fitting, distribution, clear formatting and single-step undo.")
     open_bytes(json.dumps(empty).encode())
@@ -552,16 +594,17 @@ def check(page, context, preview, shots):
     assert [[c["text"] for c in r] for r in tables()[0]["cells"]] == [["", ""], ["", ""]]
 
     initial_table = tables()[0]
-    whole_handle = chrome.get_by_role("button", name="选择整张表格")
+    whole_handle = chrome.get_by_role("button", name="选择整表", exact=True)
     expect(whole_handle).to_have_attribute("aria-pressed", "true")
     expect(chrome).to_have_accessible_name("表格操作，整表")
     page.set_viewport_size({"width": 1024, "height": 768})
     check_compact_format(bar)
     page.set_viewport_size({"width": 1280, "height": 820})
     canvas.press("Alt+F10")
-    assert bar.evaluate("el=>el.contains(document.activeElement)")
+    expect(panel.locator(":focus")).to_have_count(1)
     page.keyboard.press("Escape")
-    expect(canvas).to_be_focused()
+    expect(panel).to_be_hidden()
+    expect(properties).to_be_focused()
     cell(0, 1)
     page.keyboard.down("Shift")
     cell(0, 0)
@@ -573,7 +616,7 @@ def check(page, context, preview, shots):
     colored = tables()[0]
     assert [c["style"]["color"] for c in colored["cells"][0]] == ["#be384c"] * 2
     assert colored["cells"][1] == initial_table["cells"][1] and colored.get("style") == initial_table.get("style")
-    page.locator("#undo").click()
+    history_action(page, "undo")
     # Keep the right half of the selected row visible while its focused cell is offscreen.
     original = chrome.bounding_box()
     viewport = canvas.bounding_box()
@@ -593,11 +636,11 @@ def check(page, context, preview, shots):
     formatted = tables()[0]
     assert all(c["style"]["fontSize"] == 28 for c in formatted["cells"][0])
     assert formatted["cells"][1] == initial_table["cells"][1] and formatted.get("style") == initial_table.get("style")
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert tables()[0] == initial_table
-    page.locator("#redo").click()
+    history_action(page, "redo")
     assert tables()[0] == formatted
-    page.locator("#undo").click()
+    history_action(page, "undo")
     page.mouse.move(viewport["x"] + 700, viewport["y"] + 430)
     page.mouse.wheel(-pan, 0)
     page.wait_for_function("x=>Math.abs(document.querySelector('.table-controls').getBoundingClientRect().left-x)<1",
@@ -608,7 +651,7 @@ def check(page, context, preview, shots):
     expect(bar.locator('[data-menu="size"]')).to_have_text("⋯")
     format_choice("ink","字色 · 蓝色")
     assert tables()[0]["style"]["color"]=="#3567bd"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     bar.get_by_role("button",name="更多字色").click()
     expect(bar.get_by_role("button",name="透明背景")).to_have_count(0)
     control = bar.get_by_role("textbox", name="自定义字色", exact=True)
@@ -627,15 +670,16 @@ def check(page, context, preview, shots):
     assert override["style"] == defaults["style"]
     assert override["cells"][0] == defaults["cells"][0] and override["cells"][1][0] == defaults["cells"][1][0]
     action("row")
-    chrome.get_by_role("button", name="选择整行").click()
-    expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 2 行第 1 列至第 2 行第 2 列")
+    page.keyboard.press("Escape")
+    expect(chrome).to_have_accessible_name("表格操作，第 2 行")
+    cell(1, 1)
     action("col")
-    chrome.get_by_role("button", name="选择整列").click()
-    expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 1 行第 2 列至第 2 行第 2 列")
+    page.keyboard.press("Escape")
+    expect(chrome).to_have_accessible_name("表格操作，B 列")
     canvas.press("Escape")
     expect(whole_handle).to_have_attribute("aria-pressed", "true")
     for _ in range(4):
-        page.locator("#undo").click()
+        history_action(page, "undo")
     assert tables()[0] == initial_table
     canvas.press("F2")
     expect(field).to_be_focused()
@@ -644,7 +688,7 @@ def check(page, context, preview, shots):
     page.keyboard.press("Escape")
     expect(field).to_be_hidden()
     assert tables()[0]["cells"][0][0] == {"text": "保留本次编辑", "style": {"fontWeight": 700}}
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert tables()[0] == initial_table
     action("whole")
 
@@ -690,6 +734,7 @@ def check(page, context, preview, shots):
     format_choice("bold")
     format_choice("strike")
     format_choice("align", "居中")
+    action("whole")
     action("addCol")
     action("addRow")
     table = tables()[0]
@@ -700,7 +745,8 @@ def check(page, context, preview, shots):
     assert table["cells"][0][1]["style"]["italic"]
     assert table["cells"][1][1].get("style") is None
 
-    # Use the real browser's native copy/paste events for a rectangular range.
+    # Desktop add controls operate on the whole table. Start the copy range at A1.
+    cell(0, 0, 3, 3)
     canvas.focus()
     page.keyboard.down("Shift")
     cell(0, 1, 3, 3)
@@ -711,9 +757,9 @@ def check(page, context, preview, shots):
     duplicated = tables()[0]
     assert text(duplicated)[1][:2] == ["项目计划", "第二列"]
     assert duplicated["cells"][1][0]["style"]["fontFamily"] == "simsun"
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert tables()[0] == table
-    page.locator("#redo").click()
+    history_action(page, "redo")
     assert tables()[0] == duplicated
 
     # A native plain-text control represents a spreadsheet offering only TSV.
@@ -728,7 +774,7 @@ def check(page, context, preview, shots):
     page.keyboard.press("Control+v")
     expanded = text(tables()[0])
     assert expanded[2][2:] == ["编号", "金额"] and expanded[3][2:] == ["甲", "120"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert tables()[0] == duplicated
 
     # A cell can contain a literal string that resembles a whole-object clipboard envelope.
@@ -741,8 +787,8 @@ def check(page, context, preview, shots):
     cell(2, 1, 3, 3)
     page.keyboard.press("Control+v")
     assert text(tables()[0])[2][1] == literal
-    page.locator("#undo").click()
-    page.locator("#undo").click()
+    history_action(page, "undo")
+    history_action(page, "undo")
     assert tables()[0] == duplicated
 
     cell(0, 0, 3, 3)
@@ -753,19 +799,20 @@ def check(page, context, preview, shots):
     page.keyboard.press("Control+v")
     cut = tables()[0]["cells"][2][2]
     assert cut["text"] == "项目计划" and cut["style"]["fontFamily"] == "simsun" and cut["style"]["strike"]
-    page.locator("#undo").click()
-    page.locator("#undo").click()
+    history_action(page, "undo")
+    history_action(page, "undo")
     assert tables()[0] == duplicated
     cell(1, 0, 3, 3)
 
     action("row")
-    page.get_by_role("button", name="在上方插入行").click()
+    menu.get_by_role("button", name="在上方插入行").click()
     assert text(tables()[0])[2][:2] == ["项目计划", "第二列"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
+    cell(1, 0, 3, 3)
     action("col")
-    page.get_by_role("button", name="删除此列").click()
+    menu.get_by_role("button", name="删除此列").click()
     assert len(tables()[0]["cells"][0]) == 2
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert tables()[0] == duplicated
     action("whole")
     format_choice("align", "居右")
@@ -780,7 +827,8 @@ def check(page, context, preview, shots):
         page.mouse.up()
         page.evaluate("()=>new Promise(requestAnimationFrame)")
 
-    start = position(1, 1, 3, 3)
+    handle = whole_handle.bounding_box()
+    start = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     drag(start, (start[0] + 34, start[1] + 19))
     moved = tables()[0]
     assert moved["at"] == {"x": whole["at"]["x"] + 34, "y": whole["at"]["y"] + 19}
@@ -820,7 +868,7 @@ def check(page, context, preview, shots):
     page.keyboard.press("Control+v")
     copies = tables()
     assert len(copies) == 2 and copies[0]["id"] != copies[1]["id"] and copies[0]["cells"] == copies[1]["cells"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     # Persist explicit row and column dimensions through the normal local save slot as well.
     select_table_layer(page)
     rect = chrome.bounding_box()
@@ -832,7 +880,8 @@ def check(page, context, preview, shots):
     assert saved["document"]["schemaVersion"] == 6
     persisted = next(iter(saved["document"]["objects"].values()))
     assert len(set(persisted["rowWeights"])) > 1 and len(set(persisted["columnWeights"])) > 1
-    page.locator("#save").click()
+    page.locator("#desktop-file").click()
+    page.locator('#desktop-file-center [data-workbench-command="save"]').click()
     page.wait_for_function("""expected=>new Promise(resolve=>{
       const request=indexedDB.open('mg-canvas-previews',1);
       request.onsuccess=()=>{
@@ -841,8 +890,8 @@ def check(page, context, preview, shots):
       };
     })""", arg=json.dumps(saved, ensure_ascii=False, separators=(",", ":")))
     open_bytes(fixture.read_bytes())
-    page.locator("#file-history summary").click()
-    page.locator("#open").click()
+    page.locator("#desktop-file").click()
+    page.locator("#desktop-file-center #open").click()
     expect(page.locator("#layers .layer")).to_have_count(1)
     assert export() == saved
     open_bytes(json.dumps(saved, ensure_ascii=False).encode())
@@ -851,6 +900,7 @@ def check(page, context, preview, shots):
     expect(page.locator("#layers .layer")).to_have_count(1)
     assert export() == saved
     select_table_layer(page)
+    use_quick_format(page)
     cell(0, 0, 3, 3)
     page.keyboard.press("F2")
     field.fill("刷新前的单元格草稿")
@@ -858,11 +908,12 @@ def check(page, context, preview, shots):
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
     page.reload()
     expect(field).to_have_value("刷新前的单元格草稿")
+    use_quick_format(page)
     expect(bar.locator('button[data-format="underline"]')).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("Escape")
     recovered = tables()[0]["cells"][0][0]
     assert recovered["text"] == "刷新前的单元格草稿" and recovered["style"]["underline"]
-    page.locator("#undo").click()
+    history_action(page, "undo")
     assert export() == saved
 
     check_large_table(page, canvas, chrome, open_bytes, shots)
@@ -928,7 +979,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=str(local_browser(pw.chromium)), headless=True, chromium_sandbox=True,
                                      args=["--disable-background-networking"], timeout=15000)
         try:
-            context = browser.new_context(viewport={"width": 1280, "height": 820}, device_scale_factor=1, accept_downloads=True)
+            context = professional_context(browser, viewport={"width": 1280, "height": 820}, device_scale_factor=1, accept_downloads=True)
             check(context.new_page(), context, args.preview.resolve(), args.screenshots)
         finally:
             browser.close()

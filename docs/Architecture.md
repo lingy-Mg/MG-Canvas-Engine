@@ -1,6 +1,6 @@
 # 图个明白 · Map It Out 架构
 
-[按现象定位源码与回归](AI-Development.md#按现象定位) · [工程版本速查](Project-Format.md#先辨认版本) · [AI 工具调用路径](AI-Development.md#修改-ai-工具和技能)
+[按现象定位源码与回归](AI-Development.md#按现象定位) · [工程版本速查](Project-Format.md#先辨认版本) · [AI 工具调用路径](AI-Development.md#修改-ai-工具和技能) · [分层审计、度量与维护约定](Code-Health.md)
 
 [控件与联动操作手册](Interaction-Guide.md) · [完整设计提案](Interactions.md) · [引擎与性能基线](Interaction-Engine.md) · [对象自动避让设计提案](Collision-Design.md) · [打印预览与矢量分页](Printing-Design.md) · [原型设计与图形目录](Basic-Shapes-Design.md) · [原型外框](Programming.md#原型外框)
 
@@ -13,6 +13,8 @@
 | MG Canvas 架构与流程（单张画布） | | [打开工程](fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas) |
 
 ## 项目总体架构
+
+文档、历史和网格共用 `core/ink.ts` 中的笔迹格式，采样与绘制规则留在功能层。联动规则由 `features/interaction-rules.ts` 调用计划器，底层编辑不再反向加载计划器。调整入口、Worker 或模块归属后运行 `node --test tests/architecture.test.ts` 检查入口可达性、静态导入环及核心层依赖。类型引用和运行时拼接的路径需另行复核。
 
 `app/main.tsx` 解析入口提供的启动源，通过 `WorkspaceApp` 创建顶栏、图层、工具和对象编辑浮层。`CanvasViewport` 在布局阶段把主画布、反馈画布和视口交给 `startEditor`。每次挂载拥有一个 `EditorSession`，React 控件通过 `WorkspaceUI` 订阅各自的显示状态并派发动作。连续输入、Canvas 2D 绘制及焦点路由由运行时处理。[React 入口](../app/main.tsx) · [工作台](../app/react/WorkspaceApp.tsx) · [画布适配](../app/react/CanvasViewport.tsx) · [控件状态](../app/react/workspace-ui.ts)
 
