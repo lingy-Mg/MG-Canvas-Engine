@@ -227,6 +227,9 @@ def check_dock_styles(browser):
             peer.locator("#dock-style-" + style).click()
             expect(page.locator("#workspace")).to_have_attribute("data-layout-labels", labels)
             expect(hand.locator("use")).to_have_attribute("href", "#" + symbol + "-hand")
+            connector = f"#{symbol}-connect"
+            expect(page.locator("#tool-connect use")).to_have_attribute("href", connector)
+            expect(page.locator(connector + " use")).to_have_attribute("href", "#glyph-arrow")
             expect(hand).to_have_attribute("aria-pressed", "true")
             expect(hand.locator(".dock-key")).to_be_hidden()
             assert page.evaluate("localStorage.getItem('mg-canvas:desktop-layout')") == snapshot
