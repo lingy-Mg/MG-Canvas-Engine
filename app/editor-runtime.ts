@@ -333,7 +333,7 @@ let layoutController:ReturnType<typeof desktopLayoutController>|undefined;
 let layoutContext:unknown[]=[];
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
-const tableOptions=required("table-options"),tablePicker=required("table-picker");
+const tableOptions=required("table-options");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=ui.phoneView;
 const touchLayout=window.matchMedia("(any-pointer:coarse)");
@@ -379,7 +379,7 @@ listen(window,"storage",event=>{
 });
 const segmentPicker=required<HTMLInputElement>("path-segment");
 const {bridgePage,embeddedProject,portable,webJoin,obsidian,nativeWorkspace,windows,android,desktopShell,
-  compactTools,panelUI,propertyPanel,mac,desktopFiles,nativeWrite,newNativeWindow}=setupWorkspaceHost();
+  panelUI,propertyPanel,mac,desktopFiles,nativeWrite,newNativeWindow}=setupWorkspaceHost();
 let original:AndroidDocument|undefined;
 let desktop=desktopShell&&!ui.phone.read();
 let desktopProperties=desktop?propertyPanel:undefined;
@@ -398,12 +398,6 @@ function setupWorkspaceHost(){
   const windows=nativeWorkspace&&usesWindowsProjectFiles();
   const android=ui.android;
   const desktopShell=!!desktopFileCenter;
-  // The default desktop dock sheds its corner controls first. Keep 15 tools
-  // (16 with touch multi-select) at 44px plus the frame and outer margins.
-  const compactTools=window.matchMedia(desktopShell&&!android
-    ?"(max-width: 699px), (max-width: 739px) and (any-pointer: coarse)"
-    :"(max-width: 800px), (max-width: 900px) and (any-pointer: coarse)");
-  workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
   const panelUI=__DESKTOP_LAYOUT__&&ui.desktop?desktopPanelSession(workspaceRoot,lifetime.signal):undefined;
   const propertyPanel=desktopShell?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields,required("property-geometry-slot")):undefined;
   const mac=nativeWorkspace&&isMacApp();
@@ -411,7 +405,7 @@ function setupWorkspaceHost(){
   const nativeWrite=android||mac?writeNativeClipboard:undefined;
   const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
   return {bridgePage,embeddedProject,portable,webJoin,obsidian,nativeWorkspace,windows,android,desktopShell,
-    compactTools,panelUI,propertyPanel,mac,desktopFiles,nativeWrite,newNativeWindow};
+    panelUI,propertyPanel,mac,desktopFiles,nativeWrite,newNativeWindow};
 }
 function emptyBoard():BoardDocument{
   const untitledBoardId=allocateId("board");
@@ -8180,6 +8174,7 @@ function openCalendarDay(id:Id){
   dayEditor.open(item,day,"write");
 }
 function positionTableOptions(){
+  const tablePicker=required("table-picker");
   if(workspaceRoot.hasAttribute("data-layout-active")){
     const target=tablePicker.getClientRects().length?tablePicker.parentElement!:required("tool-table");
     const rect=target.getBoundingClientRect(),up=rect.top>innerHeight/2;
@@ -8193,9 +8188,11 @@ function positionTableOptions(){
   tableOptions.style.removeProperty("top");
   tableOptions.style.removeProperty("bottom");
   tableOptions.style.removeProperty("max-height");
-  // In compact mode the creation sheet closes before the picker opens.
+  // A folded launcher disappears when the sheet closes. Anchor to the dock
+  // only in that case, since the toolbox can stay visible next to More.
   const dock=mainDock.getBoundingClientRect();
-  const anchor=compactTools.matches?dock:(android?required("tool-table"):tablePicker.parentElement!).getBoundingClientRect();
+  const folded=workspaceRoot.hasAttribute("data-compact-tools")&&creationTools.contains(tablePicker);
+  const anchor=folded?dock:(tablePicker.getClientRects().length?tablePicker.parentElement!:required("tool-table")).getBoundingClientRect();
   tableOptions.style.setProperty("--table-anchor",anchor.left+anchor.width/2+"px");
   tableOptions.style.setProperty("--table-bottom",innerHeight-dock.top+8+"px");
 }
@@ -8860,12 +8857,10 @@ listen(document,"pointerdown",event=>{
     setCreationTools(false,creationTools.contains(document.activeElement));
   }
 });
-listen(compactTools,"change",()=>{
-  const restoreFocus=compactTools.matches&&creationTools.contains(document.activeElement);
-  workspaceRoot.toggleAttribute("data-compact-tools",compactTools.matches);
-  setCreationTools(false,restoreFocus);
+mainDock.addEventListener("dock-layout-change",()=>{
+  if(creationOpen())setCreationTools(false);
   if(tableOptions.matches(openPopover))positionTableOptions();
-});
+},{signal:lifetime.signal});
 
 bindToolStrips();
 function bindToolStrips(){
@@ -8886,7 +8881,7 @@ function bindToolStrips(){
     });
     listen(strip,"wheel",event=>{
       if(event.defaultPrevented||event.ctrlKey||event.metaKey||!event.deltaY||Math.abs(event.deltaX)>=Math.abs(event.deltaY)||strip.scrollWidth<=strip.clientWidth)return;
-      if(compactTools.matches&&event.target instanceof Node&&creationTools.contains(event.target))return;
+      if(creationOpen()&&event.target instanceof Node&&creationTools.contains(event.target))return;
       const pixels=normalizeWheel({x:0,y:event.deltaY},event.deltaMode as 0|1|2,16,{x:strip.clientWidth,y:strip.clientWidth});
       strip.scrollLeft+=pixels.y;event.preventDefault();
     },{passive:false});

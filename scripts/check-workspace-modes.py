@@ -95,11 +95,33 @@ def check_bottom_bar(browser):
             page.goto(url)
             dock = page.locator("#main-tools")
             more = page.locator("#toggle-creation")
-            for width in (1440, 924, 923, 840, 839, expanded, expanded - 1, 320, expanded, 840, 924, 1024):
+            # Touch has an additional multi-select button. Shrink one tile at
+            # a time, then expand again with the same document and controls.
+            first = 650 + 44 * int(touch)
+            steps = [first, first - 44, first - 88]
+            core = ("tool-select", "tool-shapes", "tool-connect", "tool-mind")
+            low = ("tool-image", "tool-element-notes", "tool-path")
+            for width in (1440, 924, 923, 840, 839, expanded, *steps, 480, 390, 320, 260,
+                          *reversed(steps), expanded, 840, 924, 1024):
                 page.set_viewport_size({"width": width, "height": 779})
                 expect(more).to_be_visible(visible=width < expanded)
-                count = 15 if width >= expanded else 4
-                expect(dock.locator("button.tool:visible")).to_have_count(count + int(touch))
+                count = 15 + int(touch)
+                if width in steps:
+                    count -= steps.index(width) + 1
+                elif width < expanded:
+                    count = {480: 10, 390: 8, 320: 6, 260: 5}[width]
+                expect(dock.locator("button.tool:visible")).to_have_count(count)
+                for name in core:
+                    expect(dock.locator("#" + name)).to_be_in_viewport(ratio=1)
+                if width in steps:
+                    for i, name in enumerate(low):
+                        expect(dock.locator("#" + name)).to_be_visible(visible=i > steps.index(width))
+                    more.click()
+                    menu = dock.locator("#creation-tools")
+                    expect(menu.locator("button.tool:visible")).to_have_count(steps.index(width) + 2)
+                    for name in low[:steps.index(width) + 1]:
+                        expect(menu.locator("#" + name)).to_be_in_viewport()
+                    page.keyboard.press("Escape")
                 rail = checks.verify_bottom_corners(page, touch)
                 assert dock.evaluate("e => e.scrollWidth === e.clientWidth && e.scrollHeight === e.clientHeight")
                 if touch:
@@ -121,12 +143,19 @@ def check_bottom_bar(browser):
                     expect(menu).to_be_hidden()
                     expect(toolbox).to_have_attribute("aria-expanded", "false")
             page.locator("#tool-shapes").focus()
-            page.set_viewport_size({"width": expanded - 1, "height": 779})
+            page.set_viewport_size({"width": first, "height": 779})
+            expect(more).to_be_visible()
+            expect(page.locator("#tool-shapes")).to_be_focused()
+            page.set_viewport_size({"width": 1280, "height": 779})
+            page.locator("#tool-image").focus()
+            page.set_viewport_size({"width": first, "height": 779})
             expect(more).to_be_focused()
             more.press("Enter")
-            expect(page.locator("#tool-shapes")).to_be_focused()
+            expect(page.locator("#tool-image")).to_be_focused()
             page.keyboard.press("Escape")
             expect(more).to_be_focused()
+            page.set_viewport_size({"width": 1280, "height": 779})
+            expect(page.locator("#customize-dock")).to_be_focused()
 
 
 def check_dock_interactions(browser):
@@ -170,16 +199,18 @@ def check_dock_interactions(browser):
         expect(more.locator("use")).to_have_attribute("href", "#dock-calendar")
         expect(more).to_have_accessible_name("更多 · 日历")
         more.press("ArrowUp")
-        expect(page.locator("#tool-shapes")).to_be_focused()
-        page.keyboard.press("ArrowDown")
         expect(page.locator("#tool-document")).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#tool-section")).to_be_focused()
         page.keyboard.press("ArrowRight")
-        page.keyboard.press("ArrowRight")
-        expect(page.locator("#tool-table")).to_be_focused()
+        expect(page.locator("#tool-path")).to_be_focused()
         page.keyboard.press("ArrowUp")
-        expect(page.locator("#tool-mind")).to_be_focused()
+        expect(page.locator("#tool-table")).to_be_focused()
         page.keyboard.press("Escape")
         expect(more).to_be_focused()
+        page.locator("#tool-mind").click()
+        expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "true")
+        expect(more.locator("use")).to_have_attribute("href", "#dock-more")
         page.locator("#canvas").press("p")
         expect(more.locator("use")).to_have_attribute("href", "#glyph-ink-pen")
         page.locator("#ink-brush").click()

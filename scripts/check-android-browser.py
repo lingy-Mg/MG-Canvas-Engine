@@ -606,7 +606,7 @@ def check_gestures(page, phone):
 def check_gantt(page):
     def choose():
         selector = "#tool-gantt"
-        if page.locator("#toggle-creation").is_visible():
+        if not page.locator("#tool-table").is_visible():
             page.locator("#toggle-creation").tap()
         page.locator("#tool-table").tap()
         expect(page.locator("#table-options")).to_be_in_viewport(ratio=1)
@@ -1557,7 +1557,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (4, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (4, 5) if width <= 900 else (15, 16))
+        default_tools, all_tools = {280: (4, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7), 721: (13, 11)}.get(width, (15, 16))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -1581,7 +1581,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
 
         check_dock(default_tools)
         if not phone:
-            if page.locator("#toggle-creation").is_visible():
+            if not page.locator("#tool-table").is_visible():
                 page.locator("#toggle-creation").tap()
             page.locator("#tool-table").tap()
             expect(page.locator("#tool-calendar")).to_be_in_viewport(ratio=1)
@@ -1589,7 +1589,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             expect(page.locator("#tool-calendar")).to_have_attribute("aria-pressed", "true")
             page.locator("#tool-select").evaluate("el => el.click()")
             check_dock(default_tools)
-        expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
+        expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone and width != 721)
         expect(page.locator("#tool-select")).to_be_visible(visible=not phone)
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
@@ -1827,7 +1827,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.reload()
             check_dock(all_tools)
             page.locator("#tool-multi").tap()
-            for resized, count in ((900, 5), (1024, 16), (721, 5)):
+            for resized, count in ((900, 14), (1024, 16), (721, 11)):
                 page.set_viewport_size({"width": resized, "height": height})
                 check_dock(count)
                 check_bottom()

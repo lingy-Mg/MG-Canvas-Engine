@@ -95,12 +95,31 @@
 #workspace #toggle-creation[data-current-tool]::after{
   content:"";position:absolute;bottom:4px;width:10px;height:2px;border-radius:2px;background:currentColor
 }
-/* At the last expanded breakpoint share exactly the available width. */
-@media(min-width:700px) and (max-width:1120px) and (not (any-pointer:coarse)),
-      (min-width:740px) and (max-width:1220px) and (any-pointer:coarse){
-  #workspace.windows-workspace[data-mode=pro]:not([data-android]) #main-tools[data-icons-only][data-no-keys]{
-    gap:0;padding-inline:4px
-  }
+/* The available width already excludes the corner controls. Keep one full
+   hit target for More, even when the last visible command changes. */
+#main-tools{--dock-tile:44px}
+@media(max-width:1220px){
+  #workspace[data-mode=pro]:not([data-phone]) #main-tools[data-icons-only][data-no-keys]{padding-inline:4px}
+}
+#workspace[data-mode=pro] #main-tools[data-tight]{gap:0;--toolbox-arrow:""}
+#workspace[data-mode=pro] #main-tools[data-tight] :is(.dock-group,.table-tool-group):not(#creation-tools[data-open]){
+  min-width:0;gap:0;padding:0;border:0
+}
+#workspace[data-mode=pro] #main-tools[data-tight] .tool:not(#creation-tools[data-open] .tool){
+  width:var(--dock-tile);min-width:0;grid-template-columns:minmax(0,1fr);padding-inline:0
+}
+#workspace[data-mode=pro] #main-tools[data-tight] .tool:not(#creation-tools[data-open] .tool)>span{
+  max-width:calc(100% - 2px);text-overflow:ellipsis
+}
+#workspace #main-tools[data-tight]:lang(en) .tool{font-size:11px}
+#workspace #main-tools[data-tight] .dock-key{min-width:11px;font-size:10px;padding-inline:0;inset-inline-end:1px;top:3px}
+#workspace #main-tools[data-tight] #ink-main-color{inset-inline-start:1px;top:4px;width:8px;height:8px}
+#workspace #main-tools[data-tight] .tool-sep{margin-inline:-.5px;flex:none}
+#workspace #main-tools[data-tight] .dock-navigation{box-shadow:inset -1px 0 0 var(--line)}
+#workspace #main-tools[data-tight] #table-picker{display:none}
+#workspace[data-compact-tools] #main-tools[data-tight] #toggle-creation{display:grid;align-content:center}
+#workspace #main-tools[data-tight] #creation-tools[data-open]:is(:has(>:nth-child(2):last-child),:has(>:nth-child(4):last-child)){
+  width:min(224px,calc(100vw - 20px));grid-template-columns:repeat(2,minmax(0,1fr))
 }
 @media(max-width:380px){
   #workspace:not(.windows-workspace,.android-workspace) #main-tools[data-icons-only][data-no-keys]{

@@ -9,6 +9,7 @@ import {applyLanguage} from "../app/i18n.ts";
 import {arrangeCommands} from "../features/arrange.ts";
 import {placeLayoutItem,hideLayoutItem} from "../app/layout-editor.ts";
 import {visibleItems} from "../app/layout-slots.ts";
+import {foldedDockItems} from "../app/dock-overflow.ts";
 
 test("overflow reserves settings before taking the longest prefix in the saved order",()=>{
   assert.equal(visibleItems([],10,-1,34),0);
@@ -17,6 +18,20 @@ test("overflow reserves settings before taking the longest prefix in the saved o
   assert.equal(visibleItems([32,44,32],96,0,32),1);
   assert.equal(visibleItems([140,32,32],80,2,32),0);
   assert.equal(visibleItems([32,44,32],80,-1,32),1);
+});
+
+test("the bottom dock can fold nonadjacent tools while protecting settings and the diagram tools",()=>{
+  const order=["tool-image","tool-mind","tool-path","tool-select","tool-element-notes","tool-shapes","tool-connect","settings"];
+  const items=order.map(id=>({id,width:id==="settings"?36:46}));
+  const visible=(limit:number)=>{
+    const folded=foldedDockItems(items,limit,46);
+    return items.filter(item=>!folded.has(item.id)).map(item=>item.id);
+  };
+  assert.deepEqual(visible(358),order);
+  assert.deepEqual(visible(357),["tool-mind","tool-path","tool-select","tool-shapes","tool-connect","settings"]);
+  assert.deepEqual(visible(266),["tool-mind","tool-select","tool-shapes","tool-connect","settings"]);
+  assert.deepEqual(visible(82),["settings"]);
+  assert.deepEqual(visible(358),order);
 });
 
 function profile(t:TestContext){

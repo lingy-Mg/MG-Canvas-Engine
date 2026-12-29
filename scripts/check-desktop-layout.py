@@ -362,6 +362,35 @@ def verify_conflict_and_recovery(page, other):
     other.locator(".le-cancel").click()
 
 
+def verify_bottom_overflow(page):
+    bar = zone(page, "center")
+    more = bar.locator(".layout-more")
+    tools = bar.locator(":scope > [data-layout-id]")
+    order = tools.evaluate_all("nodes => nodes.map(n => n.dataset.layoutId)")
+    assert order[0] == "tool-image"
+    item(bar, "tool-image").focus()
+    previous = len(order)
+    for width in (480, 350):
+        page.set_viewport_size({"width": width, "height": 620})
+        expect(tools).not_to_have_count(previous)
+        assert tools.count() < previous
+        previous = tools.count()
+        expect(more).to_be_focused()
+        for name in ("tool-select", "tool-mind", "tool-shapes", "tool-connect"):
+            expect(item(bar, name)).to_be_in_viewport()
+        menu = bar.locator(".layout-overflow")
+        for name in ("tool-image", "tool-element-notes", "tool-path"):
+            expect(item(menu, name)).to_have_count(1)
+        more.press("Enter")
+        expect(item(menu, "tool-image")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(more).to_be_focused()
+    page.set_viewport_size(WIDE)
+    expect(more).to_be_hidden()
+    expect(item(bar, "tool-image")).to_be_focused()
+    assert tools.evaluate_all("nodes => nodes.map(n => n.dataset.layoutId)") == order
+
+
 def verify_drop_targets(page, other):
     # Start from defaults after the narrow-window checks. Removing header buttons
     # changes which menus overflow, even when the window width stays the same.
@@ -404,14 +433,16 @@ def verify_drop_targets(page, other):
     expect(page.locator("#desktop-announcement-toggle")).to_be_hidden()
     expect(other.locator("#desktop-announcement-toggle")).to_be_visible()
     position(page, "share", "topLeft")
+    page.locator('[data-le-tool="tool-image"]').press("Home")
     apply(page)
     for window in (page, other):
         expect(window.locator("[data-le-center-drop]")).to_have_count(0)
         expect(window.locator("#desktop-announcement-toggle")).to_be_hidden()
         for name, dest in moves:
             expect(item(zone(window, dest), name)).to_be_in_viewport()
-    # Lazy sharing must mount even after all its React siblings have moved.
     page.bring_to_front()
+    verify_bottom_overflow(page)
+    # Lazy sharing must mount even after all its React siblings have moved.
     item(zone(page, "topLeft"), "share").click()
     expect(page.locator("#desktop-share-panel")).to_be_visible()
     page.keyboard.press("Escape")

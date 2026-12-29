@@ -1,6 +1,7 @@
 import {hidePopup,openPopover,popupAttribute} from "./popovers.ts";
 import {language,tr} from "./i18n.ts";
 import {dockDisplay} from "./dock-style.ts";
+import {foldedDockItems} from "./dock-overflow.ts";
 import {desktopItems,zoneIds,type DesktopLayout,type LayoutItem,type ZoneId} from "./desktop-layout.ts";
 
 // Leave room for the menu itself. Settings participates in the saved order but
@@ -103,13 +104,16 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   // React continues to own the stable controls (and their subscriptions). Move
   // only their outer hosts. In particular the editable filename and conditional
   // properties button can replace their own children without losing their slot.
-  for(const {id} of desktopItems()){
-    if(id.startsWith("cmd:"))continue;
-    const node=workspace.querySelector<HTMLElement>(selectors[id]??"#"+id);
-    if(!node)continue;
-    nodes.set(id,node);
-    const marker=document.createComment(id);
-    node.before(marker);origins.set(node,marker);
+  function captureRows(){
+    // The default rail can exchange buttons with More between projections.
+    for(const {id} of desktopItems()){
+      if(id.startsWith("cmd:"))continue;
+      const node=workspace.querySelector<HTMLElement>(selectors[id]??"#"+id);
+      if(!node)continue;
+      nodes.set(id,node);
+      const marker=document.createComment(id);
+      node.before(marker);origins.set(node,marker);
+    }
   }
   const control=(id:string)=>nodes.get(id);
   let active:DesktopLayout|undefined;
@@ -140,10 +144,11 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     if(!active)return;
     active=undefined;dismiss();
     for(const [node,placeholder] of origins){
-      placeholder.after(node);
+      placeholder.replaceWith(node);
       delete node.dataset.layoutId;
       delete node.dataset.layoutLabel;
     }
+    origins.clear();
     control("status")?.toggleAttribute("data-tauri-drag-region",drag.hasAttribute("data-tauri-drag-region"));
     announcement?.removeAttribute("style");
     for(const detail of submenus())detail.querySelector<HTMLElement>(".header-popover")?.removeAttribute("style");
@@ -174,10 +179,13 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
       for(const s of all){
         hidePopup(s.menu);
         s.more.hidden=false;
-        for(const n of s.nodes)if(n.parentElement!==s.el)s.el.insertBefore(n,s.more);
-        if(s.nodes.includes(control("settings")!)){
-          const settings=control("settings")!,after=s.nodes[s.nodes.indexOf(settings)+1]??s.more;
-          if(settings.nextElementSibling!==after)s.el.insertBefore(settings,after);
+        // Overflow can leave holes anywhere in the saved order. Restore from
+        // the end so visible controls (including the focused one) stay put.
+        let before:HTMLElement=s.more;
+        for(let i=s.nodes.length-1;i>=0;i--){
+          const node=s.nodes[i];
+          if(node.nextElementSibling!==before)s.el.insertBefore(node,before);
+          before=node;
         }
       }
     }
@@ -224,17 +232,22 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
       for(const s of all){
         const {el,menu,more,nodes}=s,limit=limits.get(s)!;
         const row=measurements.get(s)!,settings=nodes.indexOf(control("settings")!);
-        const count=editing?nodes.length:visibleItems(row.sizes,limit,settings,row.more);
-        for(let i=count;i<nodes.length;i++)if(nodes[i].dataset.layoutId!=="settings"){
-          if(saved===nodes[i])fallback=more;
-          menu.append(nodes[i]);
+        const folded=!editing&&s===center&&!top?
+          foldedDockItems(nodes.map((node,i)=>({id:node.dataset.layoutId!,width:row.sizes[i]})),limit,row.more):undefined;
+        const count=editing||folded?nodes.length:visibleItems(row.sizes,limit,settings,row.more);
+        let visibleHeight=0;
+        for(const [i,node] of nodes.entries()){
+          if(folded?folded.has(node.dataset.layoutId!):i>=count&&i!==settings){
+            if(saved===node)fallback=more;
+            menu.append(node);
+          }else visibleHeight=Math.max(visibleHeight,row.heights[i]);
         }
         more.hidden=!menu.childElementCount;
         // Reuse the measured height of the frame and the remaining children.
         // Reading the row after moving overflow items would force a second layout.
         if(nodes.length&&!editing){
           const frameHeight=row.height-Math.max(row.moreHeight,...row.heights);
-          row.height=frameHeight+Math.max(more.hidden?0:row.moreHeight,row.heights[settings]??0,...row.heights.slice(0,count));
+          row.height=frameHeight+Math.max(more.hidden?0:row.moreHeight,visibleHeight);
         }
         el.style.maxWidth=Math.max(42,Math.floor(limit)+(s===menuLeft||s===menuRight?0:10))+"px";
         el.hidden=!editing&&!nodes.length;
@@ -269,6 +282,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     editing=edit;
     dismiss();
     if(!active){
+      captureRows();
       drag.before(menuLeft.el);drag.after(menuRight.el);
       viewport.append(topLeft.el,topRight.el,bottomLeft.el,bottomRight.el,center.el);
       workspace.append(hidden);

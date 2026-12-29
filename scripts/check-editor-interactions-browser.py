@@ -564,7 +564,7 @@ def number_wheel(board):
 def dock_wheel(board):
     p = board.p
     board.open(project(mind()))
-    p.set_viewport_size(dict(width=525,height=350))
+    p.set_viewport_size(dict(width=320,height=350))
     p.locator("#toggle-creation").click()
     inner = p.locator("#creation-tools")
     outer = p.locator("#main-tools")

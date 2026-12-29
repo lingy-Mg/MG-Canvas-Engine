@@ -98,7 +98,7 @@ def check(browser, preview, output, narrow=False, apple=False):
     def pressed(id,yes=True):
         expect(p.locator("#"+id)).to_have_attribute("aria-pressed","true" if yes else "false")
     def click_tool(id):
-        if narrow:
+        if not p.locator("#"+id).is_visible():
             p.locator("#toggle-creation").click()
         p.locator("#"+id).click()
 
@@ -112,7 +112,8 @@ def check(browser, preview, output, narrow=False, apple=False):
         redo=p.locator("#redo")
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
-        assert [len(group.locator("button.tool").all()) for group in groups.all()]==[2,12,2]
+        for group,count in (("navigation",2),("creation",8 if narrow else 12),("history",2)):
+            expect(p.locator("#main-tools .dock-"+group+" button.tool")).to_have_count(count)
         expect(p.locator("#customize-dock")).to_be_visible(visible=not narrow)
         expect(p.locator("#table-picker")).to_be_visible(visible=not narrow)
         expect(p.locator("#tool-table")).to_have_attribute("aria-controls","table-options")
@@ -287,9 +288,9 @@ def check(browser, preview, output, narrow=False, apple=False):
                 toggle=p.locator("#toggle-creation")
                 toggle.focus()
                 toggle.press("Enter")
-                expect(p.locator("#tool-shapes")).to_be_focused()
+                expect(p.locator("#tool-document")).to_be_focused()
                 p.keyboard.press("Tab")
-                expect(p.locator("#tool-connect")).to_be_focused()
+                expect(p.locator("#tool-interactions")).to_be_focused()
                 p.keyboard.press("Escape")
                 expect(toggle).to_be_focused()
                 expect(p.locator("#creation-tools")).to_be_hidden()

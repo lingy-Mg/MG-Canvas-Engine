@@ -247,7 +247,8 @@ def verify_calendar(context, url):
     assert w >= cal["width"] and h >= cal["height"]
     page.set_viewport_size({"width": 420, "height": 735})
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-    page.locator("#toggle-creation").click()
+    if not page.locator("#tool-table").is_visible():
+        page.locator("#toggle-creation").click()
     page.locator("#tool-table").click()
     page.locator("#tool-calendar").click()
     expect(page.locator("#tool-calendar")).to_have_attribute("aria-pressed", "true")
@@ -1567,11 +1568,12 @@ def verify_dock_customization(context, url):
     canvas.press("v")
     expect(shapes).to_be_hidden()
     page.set_viewport_size({"width": 390, "height": 740})
-    # The breakpoint change closes any open creation popover. Let it run before sending Enter.
+    # Let the rail finish moving the overflow buttons before sending Enter.
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     toggle = dock.locator("#toggle-creation")
     toggle.press("Enter")
-    expect(dock.locator("#tool-connect")).to_be_focused()
+    expect(dock.locator("#tool-connect")).to_be_visible()
+    expect(dock.locator("#creation-tools button:enabled:visible").first).to_be_focused()
     page.keyboard.press("Escape")
     expect(toggle).to_be_focused()
 
@@ -3252,9 +3254,10 @@ def verify_native_shell(page):
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
     main_keys = ["V", "H", "R", "C", "M", "T", "P"]
-    for width in (1280, 801, 800, 700, 699, 480, 400, 320):
+    for width in (1280, 801, 800, 700, 650, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
-        verify_dock_keys(page, "main-tools", main_keys if width >= 700 else ["V", "H"])
+        visible_keys = {320: main_keys[:5], 400: main_keys[:6]}.get(width, main_keys)
+        verify_dock_keys(page, "main-tools", visible_keys)
         if width >= 700:
             expect(page.locator("#main-tools .tool:visible")).to_have_count(15)
             expect(page.locator("#customize-dock")).to_be_visible()
@@ -3529,7 +3532,8 @@ def verify_native_shell(page):
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
             for mode in ("shapes", "sticky"):
-                page.locator("#toggle-creation").click()
+                if not page.locator("#tool-" + mode).is_visible():
+                    page.locator("#toggle-creation").click()
                 page.locator("#tool-" + mode).click()
                 palette = page.locator(".secondary-tools:visible").bounding_box()
                 assert palette["y"] + palette["height"] + 4 <= dock["y"], (size, palette, dock)
@@ -6109,7 +6113,7 @@ def verify_auto_named_desktop(main, invoke):
     title, status = project.locator("#project-title"), project.locator("#status")
     expect(canvas).to_be_visible()
     toggle_thumbnails(project, True)
-    if project.locator("#toggle-creation").is_visible():
+    if not project.locator("#tool-mind").is_visible():
         project.locator("#toggle-creation").click()
     project.locator("#tool-mind").click()
     canvas.click(position={"x": 320, "y": 220})

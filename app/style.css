@@ -1166,7 +1166,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .dock-navigation{padding-inline-end:var(--toolbar-gap);border-inline-end:1px solid var(--line)}
 .dock-history{padding-inline-start:var(--toolbar-gap);border-inline-start:1px solid var(--line)}
 #toggle-creation{display:none}
-/* The creation sheet and its keyboard and popup handlers share compactTools. */
+/* The creation sheet holds only the buttons that no longer fit in the rail. */
 #workspace:where([data-compact-tools]):not([data-mode=lite]){--dock-height:58px}
 [data-compact-tools] .tool-strip.main-tools{overflow:visible}
 :where([data-compact-tools]) .main-tools .tool{width:44px;height:48px}
@@ -1321,8 +1321,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 @media(max-width:369px){
   #table-options:is(:popover-open,[data-popup-open]){gap:0;padding-inline:2px}
 }
-[data-compact-tools] .table-tool-group{display:contents}
-[data-compact-tools] #table-picker{display:none}
+[data-compact-tools] #main-tools .table-tool-group{display:contents}
+[data-compact-tools] #main-tools #table-picker{display:none}
 [data-android] #tool-table,#creation-tools[data-open] #tool-table{--toolbox-arrow:""}
 #main-tools #tool-table::after{
   content:var(--toolbox-arrow,none);position:absolute;top:6px;right:6px;width:5px;height:5px;
@@ -3069,8 +3069,8 @@ details.font-picker>summary{
   max-width:calc(100% - 2 * var(--side-space) - var(--history-width));
   left:calc(50% + var(--history-width) / 2)
 }
-@media(min-width:901px) and (max-width:1220px){
-  #workspace[data-android][data-mode=pro] #viewport:has(#desktop-history:not([hidden])) #main-tools{--history-width:98px}
+@media(max-width:1220px){
+  #workspace[data-android]:not([data-phone])[data-mode=pro] #viewport:has(#desktop-history:not([hidden])) #main-tools{--history-width:98px}
   #workspace[data-android]:not([data-phone])[data-mode=pro] #main-tools .tool{width:44px}
 }
 #desktop-announcement-toggle{
@@ -3811,30 +3811,12 @@ details.font-picker>summary{
   #workspace:not(.windows-workspace,.android-workspace) #main-tools{max-width:calc(100% - 16px);gap:1px}
   #workspace:not(.windows-workspace,.android-workspace) .dock-creation{gap:1px}
 }
-/* Share the remaining width across the expanded tools, including nested groups.
-   The toolbox button opens the same menu as the separate arrow on wide screens. */
+/* Keep the touch targets clear of the corner buttons as the dock narrows. */
 @media(any-pointer:coarse) and (min-width:924px){
   .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(6px,(100vw - 900px) / 4,var(--space))}
 }
 @media(any-pointer:coarse) and (max-width:923px){
   .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(8px,(100vw - 804px) / 4,var(--space))}
-}
-@media(min-width:700px) and (max-width:1120px) and (not (any-pointer:coarse)),
-      (min-width:740px) and (max-width:1220px) and (any-pointer:coarse){
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools{gap:0;--toolbox-arrow:""}
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools :is(.dock-group,.table-tool-group,.tool){
-    flex-shrink:1;min-width:0;gap:0;padding:0;border:0
-  }
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .tool{
-    width:54px;grid-template-columns:minmax(0,1fr);row-gap:3px
-  }
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .tool>span{max-width:calc(100% - 3px);text-overflow:ellipsis}
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools:lang(en) .tool{font-size:11px}
-  .windows-workspace:not([data-android]) #main-tools .dock-key{min-width:11px;font-size:10px;padding-inline:0;inset-inline-end:1px;top:3px}
-  .windows-workspace:not([data-android]) #main-tools #ink-main-color{inset-inline-start:1px;top:4px;width:8px;height:8px}
-  .windows-workspace:not([data-android]) #main-tools .tool-sep{margin-inline:-.5px;flex:none}
-  .windows-workspace[data-mode=pro]:not([data-android]) #main-tools .dock-navigation{box-shadow:inset -1px 0 0 var(--line)}
-  .windows-workspace:not([data-android]) #main-tools #table-picker{display:none}
 }
 
 /* Dock customization */

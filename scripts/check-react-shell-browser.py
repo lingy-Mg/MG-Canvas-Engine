@@ -363,7 +363,7 @@ def check_compact(page, entry, screenshots):
     toggle.focus()
     page.keyboard.press("Enter")
     expect(toggle).to_have_attribute("aria-expanded", "true")
-    expect(page.locator("#tool-shapes")).to_be_focused()
+    expect(page.locator("#creation-tools #tool-document")).to_be_focused()
     assert any(r["id"] == "creation-tools" and r["edge"] == "bottom" for r in viewport(page)["occlusions"])
     for id in ("tool-shapes", "tool-connect", "tool-mind", "tool-document",
                "tool-sticky", "tool-table", "tool-path", "tool-ink", "tool-image"):

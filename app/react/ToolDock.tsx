@@ -1,7 +1,7 @@
 import {defaultToolbox} from "../toolbox.ts";
 import {autoPopup} from "../popovers.ts";
 import {language,tr} from "../i18n.ts";
-import {useLayoutEffect,useRef,useState} from "react";
+import {useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {allCreationTools,commandOf,creationSections,dockBox,dockCommands,isDockHidden,primaryTools,phoneTools,toolboxTools} from "../dock-preferences.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
@@ -51,7 +51,7 @@ function ToolboxLauncher({omitted,label,title}:{omitted:boolean;label:string;tit
   </div>;
 }
 
-function CreationToggle({empty,phone,label}:{empty:boolean;phone:boolean;label:string}){
+function CreationToggle({empty,phone}:{empty:boolean;phone:boolean}){
   const ui=useWorkspace(),mode=useView(ui.mode),host=useRef<HTMLSpanElement>(null);
   const [active,setActive]=useState<string>();
   useLayoutEffect(()=>{
@@ -72,10 +72,10 @@ function CreationToggle({empty,phone,label}:{empty:boolean;phone:boolean;label:s
     return ()=>observer.disconnect();
   },[mode]);
   const tool=active?dockCommands.find(t=>t.id===active):undefined;
-  const name=empty?tr("自定义"):phone?tr("添加"):label;
+  const name=empty?tr("自定义"):phone?tr("添加"):tr("更多");
   return <Control as="button" dock id="toggle-creation" className="tool" type="button" aria-expanded={empty?undefined:false}
     aria-controls={empty?undefined:"creation-tools"} aria-haspopup={empty?"dialog":undefined} data-current-tool={active}
-    aria-label={tool?name+" · "+tool.label:name} title={empty?tr("自定义底部工具栏"):tool?name+" · "+tool.label:label}>
+    aria-label={tool?name+" · "+tool.label:name} title={empty?tr("自定义底部工具栏"):tool?name+" · "+tool.label:name}>
     <MirroredSymbol icon={empty?"sliders":tool?tool.icon:phone?"plus":"more"}/>
     <span ref={host}>{name}</span>
   </Control>;
@@ -144,22 +144,25 @@ function CreationButton({tool,omitted}:{tool:typeof allCreationTools[number];omi
   </Control>;
 }
 
-function CreationTools(){
+function useCreationTools(folded:ReadonlySet<string>){
   const layout=useActiveDock(),{hidden,order}=layout;
   // The Windows layout manager can temporarily move these DOM nodes into slots.
   const desktop=useWorkspace().desktop;
   const sections=(order.length||layout.toolbox)&&!desktop?[primaryTools(layout)]:creationSections;
   const visible=sections.map(section=>section.some(tool=>!hidden.includes(tool.id)));
-  // Keep one keyed list across section boundaries. The editor holds DOM references to the picker and component opener.
+  // Keep the chosen order in both places. The priority only controls membership.
+  const inline:ReactNode[]=[];
   const buttons=sections.flatMap((section,index)=>{
-    const tools=section.map(tool=><CreationButton key={tool.id} tool={tool} omitted={hidden.includes(tool.id)}/>);
-    if(visible[index]&&index>visible.indexOf(true))tools.unshift(<div key={"separator-"+index} className="tool-sep" aria-hidden="true"/>);
+    const tools=section.flatMap(tool=>{
+      const button=<CreationButton key={tool.id} tool={tool} omitted={hidden.includes(tool.id)}/>;
+      if(!folded.size||folded.has(commandOf(tool)))return [button];
+      inline.push(button);
+      return [];
+    });
+    if(!folded.size&&visible[index]&&index>visible.indexOf(true))tools.unshift(<div key={"separator-"+index} className="tool-sep" aria-hidden="true"/>);
     return tools;
   });
-  return <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label={tr("创作工具")}>
-    {buttons}
-    <CustomizeDock compact/>
-  </Control>;
+  return {inline,buttons,empty:!visible.some(Boolean)};
 }
 
 function PhoneQuickTool({tool}:{tool:typeof allCreationTools[number]}){
@@ -253,12 +256,56 @@ function MindDockAction({id,glyph,label,compact=label,title=label,hidden}:{
     data-mind-caption={compact} hidden={hidden}><HeaderGlyph name={glyph}/><span>{label}</span></Control>;
 }
 
-export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  const ui=useWorkspace(),layout=useActiveDock(),{hidden}=layout,lite=useView(ui.mode)==="lite";
-  const phone=useView(ui.phone);
-  const creationLabel=ui.desktop||ui.android&&!phone?tr("更多"):tr("创作工具");
+function DockCommands({phoneMenus,folded}:{phoneMenus:boolean;folded:ReadonlySet<string>}){
+  const ui=useWorkspace(),layout=useActiveDock(),lite=useView(ui.mode)==="lite",phone=useView(ui.phone);
+  const {inline,buttons,empty}=useCreationTools(folded);
   const outside=(id:string)=>ui.desktop||!dockBox(layout).includes(id)&&!isDockHidden(layout,id);
-  const empty=primaryTools(layout).every(tool=>hidden.includes(tool.id));
+  const select=(lite||outside("tool-select"))&&<Control as="button" dock id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
+    <DockSymbol name="pointer"/><span>{tr("选择")}</span>
+  </Control>;
+  const hand=(lite&&phoneMenus||outside("tool-hand"))&&<Control as="button" dock id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false">
+    <DockSymbol name="hand"/><span>{tr("平移")}</span>
+  </Control>;
+  const multi=outside("tool-multi")&&<Control as="button" dock id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
+    <DockSymbol name="select"/><span>{tr("多选")}</span>
+  </Control>;
+  const notes=outside("tool-element-notes")&&<Control as="button" dock id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor">
+    <DockSymbol name="note"/><span>{tr("备注")}</span>
+  </Control>;
+  const undo=outside("undo")&&<Control as="button" dock id="undo" className="tool" type="button" title={tr("撤销")} disabled>
+    <DockSymbol name="undo"/><span>{tr("撤销")}</span>
+  </Control>;
+  const redo=outside("redo")&&<Control as="button" dock id="redo" className="tool" type="button" title={tr("重做")} disabled>
+    <DockSymbol name="redo"/><span>{tr("重做")}</span>
+  </Control>;
+  const tail=<>
+    {!folded.has("tool-element-notes")&&notes}
+    <div className="dock-group dock-history" role="group" aria-label={tr("编辑历史")} hidden={!undo&&!redo}>
+      {!folded.has("undo")&&undo}{!folded.has("redo")&&redo}
+    </div>
+  </>;
+  return <>
+    <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>
+      {!folded.has("tool-select")&&select}{!folded.has("tool-hand")&&hand}
+    </div>
+    {!folded.has("tool-multi")&&multi}
+    {phoneMenus&&<PhoneQuickTools/>}
+    {inline}
+    {!!folded.size&&tail}
+    <CreationToggle empty={phone&&empty} phone={phone}/>
+    <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label={tr("创作工具")}>
+      {folded.has("tool-select")&&select}{folded.has("tool-hand")&&hand}{folded.has("tool-multi")&&multi}
+      {buttons}
+      {folded.has("tool-element-notes")&&notes}{folded.has("undo")&&undo}{folded.has("redo")&&redo}
+      <CustomizeDock compact/>
+    </Control>
+    {!folded.size&&tail}
+    {!phone&&<CustomizeDock/>}
+  </>;
+}
+
+export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
+  const lite=useView(useWorkspace().mode)==="lite";
   return (
 <>
     {phoneMenus&&<PhoneCanvasChrome/>}
@@ -349,38 +396,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     <Control as="div" id="document-tools" className="tool-strip secondary-tools" role="group" aria-label={tr("文档操作")} hidden>
       <Control as="button" id="import-markdown" className="tool" type="button" title={tr("导入 Markdown 文件")}><HeaderGlyph name="file"/><span>{tr("导入 .md")}</span></Control>
     </Control>
-    <DockRail>
-      <div className="dock-group dock-navigation" role="group" aria-label={tr("导航")}>
-        {(lite||outside("tool-select"))&&<Control as="button" dock id="tool-select" className="tool selected" type="button" title={lite?tr("按住右键拖动画布"):tr("选择")} aria-pressed="true">
-          <DockSymbol name="pointer"/>
-          <span>{tr("选择")}</span>
-        </Control>}
-        {(lite&&phoneMenus||outside("tool-hand"))&&<Control as="button" dock id="tool-hand" className="tool" type="button" title={tr("平移")} aria-pressed="false">
-          <DockSymbol name="hand"/>
-          <span>{tr("平移")}</span>
-        </Control>}
-      </div>
-      {outside("tool-multi")&&<Control as="button" dock id="tool-multi" className="tool" type="button" aria-pressed="false" title={tr("多选")}>
-        <DockSymbol name="select"/><span>{tr("多选")}</span>
-      </Control>}
-      {phoneMenus&&<PhoneQuickTools/>}
-      <CreationToggle empty={empty} phone={phone} label={creationLabel}/>
-      <CreationTools/>
-      {outside("tool-element-notes")&&<Control as="button" dock id="tool-element-notes" className="tool" type="button" disabled aria-controls="element-note-editor">
-        <DockSymbol name="note"/><span>{tr("备注")}</span>
-      </Control>}
-      <div className="dock-group dock-history" role="group" aria-label={tr("编辑历史")} hidden={!outside("undo")&&!outside("redo")}>
-        {outside("undo")&&<Control as="button" dock id="undo" className="tool" type="button" title={tr("撤销")} disabled>
-          <DockSymbol name="undo"/>
-          <span>{tr("撤销")}</span>
-        </Control>}
-        {outside("redo")&&<Control as="button" dock id="redo" className="tool" type="button" title={tr("重做")} disabled>
-          <DockSymbol name="redo"/>
-          <span>{tr("重做")}</span>
-        </Control>}
-      </div>
-      {!phone&&<CustomizeDock/>}
-    </DockRail>
+    <DockRail>{folded=><DockCommands phoneMenus={phoneMenus} folded={folded}/>}</DockRail>
     <Toolbox/>
     <CalendarSurface/>
 </>
