@@ -12,7 +12,7 @@ import {GRID_STEP,gridCeiling} from "../core/grid-metrics.ts";
 import type { Point } from "../core/geometry.ts";
 import type {History,Patch} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { AssetVault, inspectImage, metadataMatches, releaseObjectAssets } from "./image-assets.ts";
+import { AssetVault, metadataMatches, releaseObjectAssets } from "./image-assets.ts";
 import type { ImageHeader } from "./image-assets.ts";
 import {selectionRemovalPatches,shapePreset} from "./flow.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
@@ -225,7 +225,7 @@ async function importImageAsset<T,O extends ShapeObject|ImageObject|MindMap>(opt
   if(!current())return;
   const bytes=await options.read();
   if(!current())return;
-  const header=inspectImage(bytes);
+  const header=vault.inspectImage(bytes);
   const decoded=await options.decode(bytes,header);
   let accepted=false;
   try{

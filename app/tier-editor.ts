@@ -1,6 +1,7 @@
 import {MAX_CARD_TITLE} from "../core/card.ts";
 import {MIN_TIER_IMAGE_SIZE,MAX_TIER_IMAGE_SIZE,MAX_TIERS,MAX_TIER_ITEMS,MAX_TIER_NAME,MAX_TIER_TEXT,type TierList,type TierEntry} from "../core/tier-list.ts";
 import {commitTierList,type Resource} from "../features/card-resources.ts";
+import type {LargeAssetImports} from "./picture-imports.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {imageFileTypes} from "./picture-target.ts";
 import {readTierImages,tierImageIssue} from "./tier-images.ts";
@@ -9,7 +10,7 @@ import {btn,dialog,el,input,labelled,type Host} from "./interaction-ui.ts";
 import {panelGlyph} from "./component-glyphs.ts";
 import {tr} from "./i18n.ts";
 
-type TierHost=Pick<Host,"editor"|"canvas"|"signal">&{vault:AssetVault;reveal:(card:TierCard,slot:TierSlot)=>void};
+type TierHost=Pick<Host,"editor"|"canvas"|"signal">&{vault:AssetVault;largeImports:LargeAssetImports;reveal:(card:TierCard,slot:TierSlot)=>void};
 type PanelAction=Exclude<TierAction,{kind:"images"}>;
 type Panel=ReturnType<typeof dialog>;
 type Save=(ranking:TierList,title?:string,files?:Resource[],target?:TierSlot)=>void;
@@ -18,12 +19,15 @@ export function tierEditor(host:TierHost,card:TierCard,action:PanelAction,initia
   const title=action.kind==="settings"?tr("分档设置"):action.kind==="add"?tr("添加项目"):tr("编辑项目");
   const panel=dialog(host,title,"tier-editor");
   const list=card.content.ranking;
-  const save:Save=(ranking,label=card.label,files=[],target)=>{
+  const save:Save=async(ranking,label=card.label,files=[],target)=>{
     if(!panel.panel.open||host.signal.aborted)return;
     if(label===card.label&&!files.length&&JSON.stringify(ranking)===JSON.stringify(list))return panel.close();
     const next={...withRanking(card,ranking),label};
     try{
-      if(commitTierList(host.editor,host.vault,card,next,files,tr("编辑分档榜单"))){
+      const applied=await host.largeImports.run(()=>panel.panel.open&&!host.signal.aborted,
+        ()=>commitTierList(host.editor,host.vault,card,next,files,tr("编辑分档榜单")));
+      if(applied===undefined)return;
+      if(applied){
         panel.close();
         if(target)host.reveal(next,target);
       }else panel.error(tr("画板未更新，请检查输入、锁定或隐藏状态"));

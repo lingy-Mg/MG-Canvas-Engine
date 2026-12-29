@@ -1,11 +1,11 @@
 import {MAX_CARD_MEDIA,MAX_CARD_TEXT} from "../core/card.ts";
-import {MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+import {MAX_BOARD_ASSET_BYTES} from "../features/image-assets.ts";
 import {mediaResolver} from "../features/markdown-media.ts";
 import {cardTargets,type Resource} from "../features/card-resources.ts";
 import type {ImportedNote} from "../features/attachments.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
 import {decodeBase64} from "../platform/project.ts";
-import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
+import {MAX_MANIFEST_BYTES} from "../platform/project-format.ts";
 import type {DroppedEntry} from "./web-files.ts";
 import {tr} from "./i18n.ts";
 
@@ -17,7 +17,7 @@ export const suppliedFiles=(files:File[]):DroppedEntry[]=>files.map(file=>({
 
 export type ReadMarkdownFiles=(paths:string[])=>Promise<[string,string][]>;
 const resources=(files:[string,string][])=>files.map(([path,data])=>({
-  path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_TOTAL_ASSET_BYTES),
+  path,name:path.split("/").pop()!,bytes:decodeBase64(data,MAX_BOARD_ASSET_BYTES),
 }));
 type Bridge={postMessageWithAdditionalObjects?:(data:string,files:File[])=>void};
 function siblings(file:File,paths:string[]):Promise<Resource[]>{
@@ -47,14 +47,14 @@ export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:(
   let bytes=0,noteBytes=0,missing=0,linked=0;
   function reserve(size:number){
     bytes+=size;
-    if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error(tr("这些文件超过画板 48 MiB 的容量。"));
+    if(bytes>MAX_BOARD_ASSET_BYTES)throw new Error(tr("图片和附件合计超过 192 MiB，请减少文件或拆分画板。"));
   }
   for(const entry of notes){
     if(!current())return;
     const note=await entry.read();
     if(note.size>MAX_CARD_TEXT*4)throw new Error(tr("文件超过文档框可容纳的大小"));
     noteBytes+=note.size;
-    if(noteBytes>MAX_PROJECT_ARCHIVE_BYTES)throw new Error(tr("工程超出单文件容量。"));
+    if(noteBytes>MAX_MANIFEST_BYTES)throw new Error(tr("工程超出单文件容量。"));
     const markdown=normalizeBreaks((await note.text()).replace(/^\uFEFF/,""));
     if(markdown.length>MAX_CARD_TEXT)throw new Error(tr("文件超过文档框可容纳的大小"));
     const paths=cardTargets(markdown),files:Resource[]=[],unresolved:string[]=[];
@@ -90,7 +90,8 @@ export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:(
   return {documents,loose,missing,linked,name:notes[0].path.split("/").pop()!};
 }
 export async function fileInsertion(files:File[],taken:Set<string>){
-  if(files.length>MAX_CARD_MEDIA||files.reduce((n,f)=>n+f.size,0)>MAX_TOTAL_ASSET_BYTES)throw new Error("文档附件过多或超过 48 MiB");
+  if(files.length>MAX_CARD_MEDIA)throw new Error(tr("文档附件过多"));
+  if(files.reduce((n,f)=>n+f.size,0)>MAX_BOARD_ASSET_BYTES)throw new Error(tr("图片和附件合计超过 192 MiB，请减少文件或拆分画板。"));
   const items:Resource[]=[],lines:string[]=[];
   for(const file of files){
     const name=file.name.replace(/[\x00-\x1f\\/]/g,"_")||"file",idx=name.lastIndexOf(".");

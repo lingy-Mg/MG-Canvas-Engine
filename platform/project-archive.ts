@@ -5,14 +5,15 @@ import {rescueDocument,type RescueIssue} from "../core/document-rescue.ts";
 import {parseDamagedJson,rescueJsonProject} from "./json-rescue.ts";
 import {assertDocument,isRecord,readTransientDocument} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
-import {assertAsset,assetByteLimit,equalBytes,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+import {assertAsset,assetByteLimit,equalBytes,MAX_BOARD_ASSET_BYTES} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,decodeProject,encodeBase64,MAX_PROJECT_CHARS,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
-import {isEncryptedProject,MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts";
+import {isEncryptedProject,MAX_MANIFEST_BYTES,MAX_PROJECT_ARCHIVE_BYTES} from "./project-format.ts";
 
 const ARCHIVE_FORMAT="mg-canvas.archive";
 const MANIFEST="board.json";
+const STANDARD_HISTORY_BUDGET=72*1024*1024;
 const HISTORY=["history/0.json","history/1.json","history/2.json"];
 const olderAsset=/^history\/assets\/(0|[1-9][0-9]{0,4})\.bin$/;
 const currentAsset=/^assets\/[A-Za-z0-9](?:[A-Za-z0-9_.-]|%3A){0,127}\.bin$/;
@@ -31,7 +32,7 @@ export const isProjectArchive=(bytes:Uint8Array)=>bytes[0]===80&&bytes[1]===75&&
 export const isProjectArchiveWire=(text:string)=>text.startsWith(ZIP_WIRE);
 const invalid=()=>new Error("ZIP 工程清单或资源不完整。");
 class ArchiveCapacityError extends Error{}
-const tooLarge=()=>new ArchiveCapacityError("ZIP 工程文件超过 72 MiB。");
+const tooLarge=()=>new ArchiveCapacityError("ZIP 工程文件超过 288 MiB。");
 const date=new Date(1980,0,1);
 
 // The archive codec runs locally inside the project worker (or CLI).
@@ -96,7 +97,7 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   let total=0;
   for(const id of ids){
     const bytes=assets.get(id),meta=doc.assets[id];
-    if(!bytes||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+    if(!bytes||bytes.length>assetByteLimit(meta)||(total+=bytes.length)>MAX_BOARD_ASSET_BYTES)throw invalid();
     assertAsset(meta,bytes);
     originals.push([entryName(id),bytes]);
   }
@@ -161,7 +162,9 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
       ...(warning?{historyWarning:warning}:{})});
     manifests.push({name:HISTORY[0],text,assets},{name:MANIFEST,text,assets});
     try{
-      const blob=await packArchive(files,manifests,signal);
+      // Preserve the usual history budget until this board opts into larger files.
+      const budget=older.length&&!current.names.largeAssets?STANDARD_HISTORY_BUDGET:MAX_PROJECT_ARCHIVE_BYTES;
+      const blob=await packArchive(files,manifests,signal,budget);
       if(warning)blob.historyWarning=warnings[warning];
       return blob;
     }catch(error){
@@ -172,15 +175,15 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
   }
 }
 
-async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest[],signal?:AbortSignal):Promise<ProjectArchiveBlob>{
-  if(files.length+manifests.length>MAX_ARCHIVE_ENTRIES||files.reduce((n,[,bytes])=>n+bytes.length,0)>MAX_PROJECT_ARCHIVE_BYTES)
+async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest[],signal?:AbortSignal,budget=MAX_PROJECT_ARCHIVE_BYTES):Promise<ProjectArchiveBlob>{
+  if(files.length+manifests.length>MAX_ARCHIVE_ENTRIES||files.reduce((n,[,bytes])=>n+bytes.length,0)>budget)
     throw tooLarge();
   // Assemble the final Blob directly from ZIP chunks instead of flattening the stream first.
   const chunks:Uint8Array<ArrayBuffer>[]=[];
   let size=0;
   const zip=new ZipWriter(new WritableStream<Uint8Array<ArrayBuffer>>({write(chunk){
     size+=chunk.byteLength;
-    if(size<=MAX_PROJECT_ARCHIVE_BYTES)chunks.push(chunk);
+    if(size<=budget)chunks.push(chunk);
   }}),{useWebWorkers:false});
   const options={lastModDate:date,extendedTimestamp:false,signal};
   // Stored assets keep their bytes and CRC stable across text edits. The manifest is compressed separately.
@@ -197,13 +200,13 @@ async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest
       continue;
     }
     const blob=new Blob([text]);
-    if(blob.size>MAX_PROJECT_CHARS)throw new ArchiveCapacityError("项目内容过大。");
+    if(blob.size>MAX_MANIFEST_BYTES)throw new ArchiveCapacityError("项目内容过大。");
     if(name===HISTORY[0]&&blob.size>=64*1024){
       // With no trailing data descriptor, the final compressedSize bytes
       // of this entry are exactly the raw deflate stream.
       const start=chunks.length;
       const entry=await zip.add(name,new BlobReader(blob),{...options,level:6,dataDescriptor:false});
-      if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+      if(size>budget)throw tooLarge();
       if(entry.compressionMethod===8&&entry.crc32!==undefined&&entry.compressedSize>0){
         const data=new Blob(chunks.slice(start)).slice(-entry.compressedSize);
         mirror={data,crc32:entry.crc32,uncompressedSize:blob.size};
@@ -212,7 +215,7 @@ async function packArchive(files:[string,Uint8Array][],manifests:PlannedManifest
   }
   await zip.close();
   signal?.throwIfAborted();
-  if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+  if(size>budget)throw tooLarge();
   const output=new Blob(chunks,{type:"application/zip"});
   // Do not give storage a successful receipt until the finalized container
   // passes the reader, including CRCs and the decoded manifest and originals.
@@ -338,7 +341,7 @@ type CheckOptions=ReadOptions&{internal:true;preview?:never;verify?:PlannedManif
 async function manifestContents(parts:Parts,name:string,signal?:AbortSignal){
   const board=parts.get(name);
   if(!board)throw invalid();
-  return new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_PROJECT_CHARS,signal));
+  return new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(board,MAX_MANIFEST_BYTES,signal));
 }
 function manifestEntries(parts:Parts,current:boolean,document:BoardDocument,data:Record<string,unknown>){
   const metas=Object.values(document.assets);
@@ -367,7 +370,7 @@ function manifestEntries(parts:Parts,current:boolean,document:BoardDocument,data
     const part=typeof path==="string"?parts.get(path):undefined;
     if(!part)throw invalid();
     const size=part.uncompressedSize;
-    if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+    if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_BOARD_ASSET_BYTES)throw invalid();
     return {meta,part};
   });
 }
@@ -422,7 +425,7 @@ async function recoverEntries(parts:Parts,paths:unknown,document:BoardDocument,i
     try{
       if(!part)throw new Error("工程内缺少资源文件。");
       const size=part.uncompressedSize;
-      if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)
+      if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_BOARD_ASSET_BYTES)
         throw new Error("资源大小超出限制。");
       const bytes=await entryBytes(part,assetByteLimit(meta),signal);
       assertAsset(meta,bytes);
@@ -441,7 +444,7 @@ async function recoverEntries(parts:Parts,paths:unknown,document:BoardDocument,i
 async function rescueManifest(parts:Parts,name:string,signal?:AbortSignal):Promise<ValidatedProjectPackage|undefined>{
   const entry=parts.get(name);
   if(!entry)return;
-  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(entry,MAX_PROJECT_CHARS,signal));
+  const text=new TextDecoder("utf-8",{fatal:true}).decode(await entryBytes(entry,MAX_MANIFEST_BYTES,signal));
   const parsed=parseDamagedJson(text),data=parsed?.value;
   if(!parsed||!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)return;
   const index=HISTORY.indexOf(name),paths=data.assetEntries;

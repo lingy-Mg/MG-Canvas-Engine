@@ -78,11 +78,11 @@ port.onmessage=async ({data})=>{
       case "read":{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
-        const {document:doc,assets,encoding,title,fileName,view,recoveredVersion,historyWarning,rescueIssues}=split?
+        const {document:doc,assets,encoding,title,fileName,view,largeAssets,recoveredVersion,historyWarning,rescueIssues}=split?
           await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked,data.rescue):
           await (data.rescue?readRecoverableProjectInput:readValidatedProjectInput)(encoded);
         if(!split)sendManifest(doc);
-        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view},encoding,recoveredVersion,historyWarning,rescueIssues},
+        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName,view,largeAssets},encoding,recoveredVersion,historyWarning,rescueIssues},
           assets.map(item=>item.bytes.buffer));
         break;
       }

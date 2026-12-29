@@ -248,6 +248,80 @@ def verify_selection_images(page):
     assert "data-mgcanvas-clipboard" in page.evaluate("qaClipboardHtml")
 
 
+def verify_large_pictures(page, drop, paste, state):
+    canvas, status = page.locator("#canvas"), page.locator("#status")
+    prompt = page.get_by_role("dialog", name="继续添加到这张画板？")
+
+    def open_project(data):
+        page.locator("#project-picker").set_input_files({
+            "name": "大图.mgcanvas", "mimeType": "application/octet-stream", "buffer": data,
+        })
+        expect(status).to_contain_text("项目已打开")
+        canvas.focus()
+
+    def blank(key):
+        open_project(json.dumps({"format": "mg-canvas.project", "version": 3, "id": key, "objects": []}).encode())
+        assert state()["board"]["id"] == key
+
+    blank("large-imports")
+    bitmap = page.evaluate("""() => {
+      const c = document.createElement("canvas");
+      c.width = 5000; c.height = 5000;
+      return c.toDataURL().split(",")[1];
+    }""")
+    pictures = [{"name": "small.png", "data": fixtures()["png"]}, {"name": "large.png", "data": bitmap}]
+    assert paste("", files=pictures)
+    expect(prompt).to_contain_text("2400 万像素")
+    prompt.get_by_role("button", name="取消").click()
+    expect(prompt).to_have_count(0)
+    assert not state()["canUndo"] and not state()["board"]["objectCount"]
+
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "large.svg"
+        path.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>' + b" " * (8 * 1024 * 1024))
+        drop("", [str(path)])
+        expect(prompt).to_contain_text("8 MiB")
+        prompt.get_by_role("button", name="继续添加").click()
+        expect(status).to_contain_text("图片已嵌入")
+        assert state()["board"]["objectCount"] == 1
+
+    canvas.focus()
+    assert paste("", files=pictures)
+    expect(status).to_contain_text("已添加 2 个文件")
+    assert state()["board"]["objectCount"] == 3
+    history_action(page, "undo")
+    assert state()["board"]["objectCount"] == 1
+    with page.expect_download() as downloaded:
+        export_action(page, "project-export").click()
+    archive = downloaded.value.path().read_bytes()
+    assert project_payload(archive)["largeAssets"]
+    open_project(archive)
+    assert paste("", image=bitmap, mime="image/png")
+    expect(status).to_contain_text("图片已嵌入")
+    assert state()["board"]["objectCount"] == 2
+
+    blank("other-imports")
+    assert paste("", image=bitmap, mime="image/png")
+    expect(prompt).to_contain_text("2400 万像素")
+    page.keyboard.press("Escape")
+    expect(prompt).to_have_count(0)
+    assert not state()["canUndo"]
+
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "combined.bin"
+        with path.open("wb") as target:
+            target.truncate(49 * 1024 * 1024)
+        drop("", [str(path)])
+        expect(prompt).to_contain_text("合计将超过 48 MiB")
+        prompt.get_by_role("button", name="继续添加").click()
+        expect(status).to_contain_text("已添加附件")
+    canvas.focus()
+    assert paste("", image=bitmap, mime="image/png")
+    expect(status).to_contain_text("图片已嵌入")
+    assert state()["board"]["objectCount"] == 2
+    print("Large images verified drag, paste, batch cancellation, undo, cumulative limits and per-board consent.")
+
+
 def verify(page):
     versioned = subprocess.check_output(["node", "--input-type=module", "-e",
         "import {previewFile} from './scripts/release.mjs'; console.log(previewFile)"], cwd=ROOT, text=True).strip()
@@ -380,7 +454,6 @@ def verify(page):
             history_action(page, "redo")
             expect(heading).to_have_text("静态内容" if via_paste else "已运行")
             undo()
-    client.detach()
     file_menu = page.locator("#desktop-file").bounding_box()
     page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)
     view = state()["viewport"]
@@ -709,6 +782,8 @@ def verify(page):
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
     verify_animated_clipboard(page, paste, state)
+    verify_large_pictures(page, drop, paste, state)
+    client.detach()
     assert not errors, errors
     print("React clipboard verified XMind hierarchy, four-format selection copy, plain text, images, attachments, ZIP reopening, undo and generation isolation.")
 

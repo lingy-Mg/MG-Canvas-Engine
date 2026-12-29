@@ -11,7 +11,7 @@ import type {CardStyle} from "../core/card.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {onGrid,ZOOM} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
+import {assertAsset,AssetVault,MAX_BOARD_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
 import {decodeProject,encodeProject,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
@@ -89,7 +89,7 @@ export function checkedProject(data:unknown,images:unknown):ProjectPackage {
     const meta=document.assets[item?.meta?.id];
     if(!meta||seen.has(meta.id)||!(item.bytes instanceof Uint8Array)||!sameAssetMetadata(meta,item.meta))throw new Error("现场的资源不匹配。");
     total+=item.bytes.length;
-    if(total>MAX_TOTAL_ASSET_BYTES)throw new Error("现场图片超出总容量。");
+    if(total>MAX_BOARD_ASSET_BYTES)throw new Error("现场图片超出总容量。");
     assertAsset(meta,item.bytes);seen.add(meta.id);
   }
   return {document,assets:images};

@@ -10,7 +10,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange,readShareAccess} from "../platform/shared-board.ts";
 import type {Ack,Proposal} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,frames} from "../platform/share-stream.ts";
-import {decodeProject,encodeProject} from "../platform/project.ts";
+import {decodeProject,encodeProject,MAX_PROJECT_CHARS} from "../platform/project.ts";
 import {decodePointers,encodePointer,memberLabel,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
 import {centered,linkViews,readMembers,readViews,shareVersion,sight,validSight,versionWarning} from "../app/share-views.ts";
 import {shareName,shareNameLimit} from "../app/share-name.ts";
@@ -71,6 +71,18 @@ function room(realtime=false){
   const same=()=>assert.deepEqual(wire(remote.editor.doc),wire(main.editor.doc));
   return {host,guest,main,remote,a,b,same};
 }
+
+test("an accepted large photo reaches existing and new members without changing their import preferences",()=>{
+  const {main,host,guest,remote,same}=room();
+  main.vault().allowLargeAssets();
+  const bytes=new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="6500" height="4000"/>');
+  const image={mime:"image/svg+xml" as const,pixelWidth:6500,pixelHeight:4000};
+  assert(commitCanvasFiles(main.editor,main.vault(),[{name:"large.svg",bytes,image}],origin,main.editor.generation));
+  guest.receive(wire(host.local()!));same();
+  assert(!remote.vault().largeAssets);
+  const reopened=openSnapshot(wire(host.snapshot()));
+  assert.deepEqual(reopened.assets[0].bytes,bytes);
+});
 
 test("shared linked boards reject stale reads, keep an uninterrupted local chain and never re-run incoming effects",()=>{
   const {main,host,a:{id:a},b:{id:b}}=room();
@@ -684,7 +696,7 @@ test("image probes keep per-peer order without stalling other people, and late p
   inbox.remove(3);
   inbox.push({peer:4,message:"bad",size:12,prepare:async()=>{throw Error();}});
   inbox.push({peer:4,message:"behind",size:3});
-  inbox.push({peer:5,message:"oversized",size:81*1024*1024});
+  inbox.push({peer:5,message:"oversized",size:MAX_PROJECT_CHARS+9*1024*1024});
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(failures,[5,4]);
   assert.deepEqual(calls,["move","image","rename"]);

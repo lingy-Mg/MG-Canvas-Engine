@@ -151,8 +151,15 @@ pub(crate) async fn android_export(
     match request {
         Export::Begin { name, mime, size } => {
             let name = export_name(&name);
-            if name.is_empty() || size > MAX_EXPORT_BYTES {
-                return Err("文件名无效或文件超过 128 MiB。".into());
+            let limit = if name.to_ascii_lowercase().ends_with(".mgcanvas") {
+                288 * 1024 * 1024
+            } else if mime == "application/octet-stream" {
+                192 * 1024 * 1024
+            } else {
+                MAX_EXPORT_BYTES
+            };
+            if name.is_empty() || size > limit {
+                return Err(format!("文件名无效或文件超过 {} MiB。", limit / 1024 / 1024));
             }
             let mime = match mime.split(';').next() {
                 Some("image/png") => "image/png",

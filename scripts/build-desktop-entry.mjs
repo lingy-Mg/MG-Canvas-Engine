@@ -25,7 +25,7 @@ const shared={
   "./core/document.ts":"assertDocument,baseSchema,contentVersion,freezeData,isId,isImageAsset,isRecord,objectById,organization,readDocument",
   "./session/layer-locks.ts":"preservesLayerLocks",
   "./core/geometry.ts":"screenToWorld,worldToScreen,ZOOM",
-  "./features/image-assets.ts":"assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata",
+  "./features/image-assets.ts":"assertAsset,assetByteLimit,MAX_BOARD_ASSET_BYTES,sameAssetMetadata",
   "./platform/project.ts":"decodeBase64,encodeBase64,MAX_PROJECT_CHARS",
 };
 

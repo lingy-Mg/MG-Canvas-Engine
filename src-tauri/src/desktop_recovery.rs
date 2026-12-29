@@ -48,7 +48,7 @@ fn check_project_size(encoded: &str) -> Result<(), Failure> {
         PROJECT_LIMIT
     };
     if encoded.len() > limit {
-        return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+        return Err(Failure::new("TOO_LARGE", "工程文件超过 288 MiB。"));
     }
     Ok(())
 }
@@ -189,7 +189,7 @@ impl Journal {
         draft: Option<&Value>,
     ) -> Result<(Vec<u8>, Revision, Self), Failure> {
         if anchor.len() > PROJECT_LIMIT {
-            return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+            return Err(Failure::new("TOO_LARGE", "工程文件超过 288 MiB。"));
         }
         let draft = draft_json(draft)?;
         let len = HEADER_FIELDS + draft.len() + anchor.len();
@@ -276,7 +276,7 @@ impl Journal {
         let splice = match contents {
             Some(contents) => {
                 if contents.len() > PROJECT_LIMIT {
-                    return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+                    return Err(Failure::new("TOO_LARGE", "工程文件超过 288 MiB。"));
                 }
                 let Some(splice) = Splice::between(&self.anchor, contents, limit) else {
                     return Ok(None);

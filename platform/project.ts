@@ -12,13 +12,13 @@ import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import {isFlowNodeStyle,isTopicImage,type FlowLabelDirection,type FlowNodeStyle,type ShapeObject,type TopicImage} from "../core/document.ts";
 import {isTextWeight} from "../core/text-style.ts";
 import type {TextWeight} from "../core/text-style.ts";
-import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
+import { assertAsset, assetByteLimit, AssetVault, MAX_BOARD_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
 import { formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
 import {EDITABLE_PROJECT_VERSION,MAX_PROJECT_ARCHIVE_BYTES,PROJECT_NAME} from "./project-format.ts";
 
 export type BoardView=Readonly<{center:Readonly<{x:number;y:number}>;zoom:number}>;
-export type ProjectNames=Readonly<{title?:string;fileName?:string;view?:BoardView}>;
+export type ProjectNames=Readonly<{title?:string;fileName?:string;view?:BoardView;largeAssets?:true}>;
 export type ProjectEncoding="legacy"|"editable";
 export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable";
   recoveredVersion?:number; historyWarning?:string; rescueIssues?:readonly RescueIssue[] }>&ProjectNames;
@@ -33,7 +33,7 @@ export function readProjectNames(source:unknown):ProjectNames {
   const view=isRecord(v)&&isPoint(v.center)&&Math.abs(v.center.x)<=1e9&&Math.abs(v.center.y)<=1e9&&
     typeof v.zoom==="number"&&v.zoom>=1e-9&&v.zoom<=ZOOM.max?
     {center:{x:v.center.x,y:v.center.y},zoom:v.zoom}:undefined;
-  return {...(view?{view}:{}),...(title?{title}:{}),...(fileName?{fileName}:{})};
+  return {...(source.largeAssets===true?{largeAssets:true}:{}),...(view?{view}:{}),...(title?{title}:{}),...(fileName?{fileName}:{})};
 }
 
 // Released v1–v5 readers validate map keys and preserve arbitrary theme tokens.
@@ -587,9 +587,9 @@ function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]
   const assets:AssetPayload[]=[];
   for(const id of keys){
     if(!Object.hasOwn(doc.assets,id))throw new Error("项目包含未知图片数据。");
-    const meta=doc.assets[id],bytes=decodeBase64(payload[id],Math.min(assetByteLimit(meta),MAX_TOTAL_ASSET_BYTES-total));
+    const meta=doc.assets[id],bytes=decodeBase64(payload[id],Math.min(assetByteLimit(meta),MAX_BOARD_ASSET_BYTES-total));
     total+=bytes.length;
-    if(total>MAX_TOTAL_ASSET_BYTES)throw new Error("项目图片总容量超过 48 MiB。");
+    if(total>MAX_BOARD_ASSET_BYTES)throw new Error("项目资源总容量超过 192 MiB。");
     assertAsset(meta,bytes);
     assets.push({ meta,bytes });
   }

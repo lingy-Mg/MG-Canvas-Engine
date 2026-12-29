@@ -181,6 +181,7 @@ export async function archiveForOpen(project:OpenProjectPackage,names:ProjectNam
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
     encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>,previous?:Blob):Promise<Blob>{
   signal.throwIfAborted();
+  if(vault.largeAssets)names={...names,largeAssets:true};
   const validated=isValidatedHistoryDocument(doc);
   if(!validated){
     if(encoding!=="archive")return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});

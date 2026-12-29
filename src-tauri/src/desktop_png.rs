@@ -333,7 +333,7 @@ fn decode_disk_result(mut body: Vec<u8>) -> RenderResult {
         .position(|&b| b == b'\n')
         .ok_or_else(invalid)?;
     let report: Value = serde_json::from_slice(&body[..end]).map_err(|_| invalid())?;
-    if report["ok"].as_bool().is_none() || body.len() - end - 1 > 72 * 1024 * 1024 {
+    if report["ok"].as_bool().is_none() || body.len() - end - 1 > mg_canvas_desktop::project_wire::PROJECT_LIMIT {
         return Err(invalid());
     }
     body.drain(..=end);

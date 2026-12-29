@@ -22,7 +22,10 @@ pub enum Request {
     Snapshot,
 }
 
-pub const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
+// Match platform/project-format.ts and features/image-assets.ts, including
+// Base64 expansion when the original resources are written as editable JSON.
+pub const PROJECT_LIMIT: usize = 288 * 1024 * 1024;
+pub const ASSET_LIMIT: usize = 192 * 1024 * 1024;
 pub const ENCRYPTED_MAGIC: &[u8; 8] = b"\x89MGCE\r\n\x1a";
 const ZIP_WIRE: &str = "MG-CANVAS-ZIP/1\n";
 pub const PROJECT_WIRE_LIMIT: usize = PROJECT_LIMIT / 3 * 4 + ZIP_WIRE.len();
@@ -81,7 +84,7 @@ pub fn zip_project_wire(bytes: &[u8]) -> String {
 pub fn project_disk_bytes(encoded: &str) -> Result<Cow<'_, [u8]>, Failure> {
     let bytes = if let Some(base64) = encoded.strip_prefix(ZIP_WIRE) {
         if encoded.len() > PROJECT_WIRE_LIMIT {
-            return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+            return Err(Failure::new("TOO_LARGE", "工程文件超过 288 MiB。"));
         }
         let bytes = STANDARD
             .decode(base64)
@@ -94,7 +97,7 @@ pub fn project_disk_bytes(encoded: &str) -> Result<Cow<'_, [u8]>, Failure> {
         Cow::Borrowed(encoded.as_bytes())
     };
     if bytes.len() > PROJECT_LIMIT {
-        return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+        return Err(Failure::new("TOO_LARGE", "工程文件超过 288 MiB。"));
     }
     Ok(bytes)
 }

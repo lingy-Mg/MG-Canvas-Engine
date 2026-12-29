@@ -137,7 +137,7 @@ pub(super) fn collect(note: &Path, paths: &[String]) -> serde_json::Value {
         .map(|s| s.to_lowercase())
         .collect();
     let mut index = None;
-    let mut budget = 48 * 1024 * 1024u64;
+    let mut budget = mg_canvas_desktop::project_wire::ASSET_LIMIT as u64;
     for path in paths {
         let direct = parent.join(path);
         let file = if direct.is_file() {

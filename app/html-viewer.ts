@@ -2,7 +2,7 @@ import {bindZoomWheel,wheelPreference,zoomLabel,zoomStep} from "./canvas-navigat
 import {bindViewerGestures} from "./viewer-gestures.ts";
 import {panBy,screenToWorld,ZOOM} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
-import {MAX_IMAGE_BYTES} from "../features/image-assets.ts";
+import {MAX_BOARD_ASSET_BYTES} from "../features/image-assets.ts";
 import {decodeBase64} from "../platform/project.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {fitBounds,groupBounds} from "../scene/board.ts";
@@ -16,7 +16,7 @@ declare const __BRAND_PNG__:string;
 const icon=document.createElement("link");
 icon.rel="icon";
 icon.type="image/png";
-icon.href=URL.createObjectURL(new Blob([decodeBase64(__BRAND_PNG__,MAX_IMAGE_BYTES)],{type:icon.type}));
+icon.href=URL.createObjectURL(new Blob([decodeBase64(__BRAND_PNG__,MAX_BOARD_ASSET_BYTES)],{type:icon.type}));
 document.head.append(icon);
 
 const canvas=document.querySelector<HTMLCanvasElement>("#board")!;
@@ -39,7 +39,7 @@ async function openBoard(){
   view.setDrawingTheme(drawingTheme);
   const bounds=groupBounds(scene),bitmaps=new Map<string,Bitmap>();
   for(const {id,header,base64} of images){
-    const {handle}=await decodeBrowserImage(decodeBase64(base64,MAX_IMAGE_BYTES),header);
+    const {handle}=await decodeBrowserImage(decodeBase64(base64,MAX_BOARD_ASSET_BYTES),header);
     bitmaps.set(id,handle);
   }
   await document.fonts.ready;

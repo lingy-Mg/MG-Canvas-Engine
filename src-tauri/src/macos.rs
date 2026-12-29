@@ -160,8 +160,8 @@ pub fn macos_clipboard(webview: Webview, request: Request<'_>) -> Result<Value, 
                         }
                         let image = NSBitmapImageRep::imageRepWithData(&data)
                             .ok_or("无法读取剪贴板截图。")?;
-                        if image.pixelsWide().saturating_mul(image.pixelsHigh()) > 24_000_000 {
-                            return Err("剪贴板截图超过 2400 万像素。".into());
+                        if image.pixelsWide().saturating_mul(image.pixelsHigh()) > 268_435_456 {
+                            return Err("剪贴板截图过大。".into());
                         }
                         // An empty dictionary requests AppKit's default PNG encoder.
                         data = unsafe {
@@ -172,8 +172,8 @@ pub fn macos_clipboard(webview: Webview, request: Request<'_>) -> Result<Value, 
                         }
                         .ok_or("无法导入剪贴板截图。")?;
                     }
-                    if data.length() > 8 * 1024 * 1024 {
-                        return Err("剪贴板图片超过 8 MiB。".into());
+                    if data.length() > mg_canvas_desktop::project_wire::ASSET_LIMIT {
+                        return Err("剪贴板图片超过 192 MiB。".into());
                     }
                     output["mime"] = json!(mime);
                     output["data"] = json!(STANDARD.encode(data.to_vec()));
@@ -189,7 +189,7 @@ pub fn macos_clipboard(webview: Webview, request: Request<'_>) -> Result<Value, 
         .ok_or("缺少剪贴板格式。")?;
     let parts: Vec<(String, usize)> =
         serde_json::from_slice(header.as_bytes()).map_err(|_| "剪贴板格式无效。")?;
-    if parts.is_empty() || parts.len() > 4 || bytes.len() > 128 * 1024 * 1024 {
+    if parts.is_empty() || parts.len() > 4 || bytes.len() > mg_canvas_desktop::project_wire::PROJECT_LIMIT {
         return Err("剪贴板内容无效或过大。".into());
     }
     let mut remaining = bytes.as_slice();

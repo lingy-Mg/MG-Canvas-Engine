@@ -1,7 +1,7 @@
 import type {BoardDocument,Id} from "../core/document.ts";
 import {attachments,safeFilename,sourceKey,type AttachmentOutput} from "../features/attachment-references.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
-import {releaseObjectAssets,type AssetVault} from "../features/image-assets.ts";
+import {releaseObjectAssets,type AssetCapacityError,type AssetVault} from "../features/image-assets.ts";
 import type {AttachmentFiles} from "./attachment-files.ts";
 import {englishMode,tr} from "./i18n.ts";
 
@@ -28,6 +28,19 @@ function modal<T>(title:string,signal:AbortSignal,build:(dialog:HTMLDialogElemen
     };
     document.body.append(dialog);
     dialog.showModal();
+  });
+}
+export async function confirmLargeAssets(reason:AssetCapacityError["reason"],signal:AbortSignal){
+  const message=reason==="bytes"?tr("单张图片超过 8 MiB。"):reason==="pixels"?tr("单张图片超过 2400 万像素。"):
+    tr("添加后，图片和附件合计将超过 48 MiB，包含撤销和重做保留的原件。");
+  return !!await modal<boolean>(tr("继续添加到这张画板？"),signal,(dialog,finish,buttons)=>{
+    dialog.dataset.largeAssetPrompt="";
+    const detail=el("p",message);
+    detail.className="attachment-totals";
+    dialog.append(detail,el("p",tr("大图和附件会占用更多内存，打开和保存画板可能变慢。")),
+      el("p",tr("继续后，这张画板不再提示单图或总容量超限。新画板仍会询问。")));
+    const yes=el("button",tr("继续添加"));
+    yes.className="button primary";yes.onclick=()=>finish(true);buttons.append(yes);
   });
 }
 export function missingSource(name:string,signal:AbortSignal){

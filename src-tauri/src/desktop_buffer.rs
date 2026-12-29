@@ -7,7 +7,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows::core::{Interface, HSTRING};
 
-// The project limit for all original assets together is 48 MiB.
+// Larger prefixes use the chunked transport instead of one shared mapping.
 const MAX_SHARED_BYTES: usize = 50 * 1024 * 1024;
 
 fn post(view: PlatformWebview, bytes: &[u8], token: &str) -> windows::core::Result<()> {

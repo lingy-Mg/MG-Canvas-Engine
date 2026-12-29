@@ -1,7 +1,7 @@
 import {assertDocument,contentVersion,DOCUMENT_SCHEMA_VERSIONS,FILE_ASSET_MIME,isId,isRecord,organization,readDocument,validateDocument} from "../core/document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,GroupMembers} from "../core/document.ts";
 import {rescueDocument,type RescueIssue} from "../core/document-rescue.ts";
-import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES,type AssetPayload} from "../features/image-assets.ts";
+import {assertAsset,assetByteLimit,MAX_BOARD_ASSET_BYTES,type AssetPayload} from "../features/image-assets.ts";
 import {expandObject} from "./editable-project.ts";
 import {EDITABLE_PROJECT_VERSION,PROJECT_NAME} from "./project-format.ts";
 import {decodeBase64,MAX_PROJECT_CHARS,readLegacyDocument,readProjectNames,type ProjectPackage} from "./project.ts";
@@ -139,7 +139,7 @@ function recoverAssets(data:Row,raw:Row,editable:boolean,issues:RescueIssue[]){
     const clean=(meta.mime===FILE_ASSET_MIME?{id,mime:meta.mime,byteLength:meta.byteLength}:
       {id,mime:meta.mime,pixelWidth:meta.pixelWidth,pixelHeight:meta.pixelHeight}) as BoardAsset;
     try{
-      const limit=Math.min(assetByteLimit(clean),MAX_TOTAL_ASSET_BYTES-total);
+      const limit=Math.min(assetByteLimit(clean),MAX_BOARD_ASSET_BYTES-total);
       const original=decodeBase64(payload,limit);
       if(original.length>limit)throw new Error("资源超出容量限制。");
       assertAsset(clean,original);

@@ -664,7 +664,7 @@ mod workbench {
                 }
                 let (meta, bytes) = body.split_at_checked(size).ok_or("保存工程参数无效。")?;
                 if bytes.len() > PROJECT_LIMIT || !bytes.starts_with(b"PK\x03\x04") {
-                    return Err("工程文件无效或超过 72 MiB。".into());
+                    return Err("工程文件无效或超过 288 MiB。".into());
                 }
                 let args = serde_json::from_slice(meta).map_err(|_| "保存工程参数无效。")?;
                 Ok((args, Some(bytes)))

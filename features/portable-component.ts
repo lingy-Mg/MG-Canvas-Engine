@@ -4,7 +4,7 @@ import {assertDocument,isId,objectAssetId,type BoardAsset,type BoardDocument,typ
 import type {Patch} from "../core/history.ts";
 import {componentName} from "../core/script-library.ts";
 import {clipboardLibrary,localizeClipboard,remapTopicImages} from "./clipboard.ts";
-import {assertAsset,AssetVault,type AssetPayload,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "./image-assets.ts";
+import {assertAsset,AssetVault,type AssetPayload,MAX_BOARD_ASSET_BYTES,sameAssetMetadata} from "./image-assets.ts";
 
 /** No paths to other projects, no implicit dependency on an installed library.
  * Preserve program references inside the selection but never import another
@@ -27,7 +27,7 @@ function validatePackage(value:PortableComponent){
       throw new Error("本机组件资源不匹配");
     keys.add(meta.id);
     assertAsset(meta,bytes);
-    if((total+=bytes.byteLength)>MAX_TOTAL_ASSET_BYTES)throw new Error("组件资源总量超限");
+    if((total+=bytes.byteLength)>MAX_BOARD_ASSET_BYTES)throw new Error("组件资源总量超限");
   }
   if(keys.size!==Object.keys(members.assets).length)throw new Error("本机组件资源缺失");
 }

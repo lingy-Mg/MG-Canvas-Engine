@@ -10,10 +10,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-// Allow space for the encrypted envelope above the 72 MiB archive limit.
-const LIMIT: u64 = 73 * 1024 * 1024;
+// Allow space for the encrypted envelope above the archive limit.
+const LIMIT: u64 = crate::project_wire::PROJECT_LIMIT as u64 + 1024 * 1024;
 // Older recovery journals may carry base64 data plus a draft and splice frames.
-const RECORD_LIMIT: u64 = 100 * 1024 * 1024;
+const RECORD_LIMIT: u64 = crate::project_wire::PROJECT_WIRE_LIMIT as u64 + 4 * 1024 * 1024;
 
 pub fn verify_written(file: &mut File, parts: &[&[u8]]) -> io::Result<()> {
     file.rewind()?;

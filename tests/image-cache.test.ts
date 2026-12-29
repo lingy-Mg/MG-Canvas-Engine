@@ -5,9 +5,9 @@ import {setImmediate as tick} from "node:timers/promises";
 import {ImageCache,decodeBrowserImage,releaseBitmap} from "../app/image-cache.ts";
 import {AnimatedImage} from "../app/animated-image.ts";
 import {CanvasAnimations} from "../app/canvas-animations.ts";
-import {PictureImports} from "../app/picture-imports.ts";
+import {LargeAssetImports,PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
-import {AssetVault,inspectImage} from "../features/image-assets.ts";
+import {AssetCapacityError,AssetVault,inspectImage} from "../features/image-assets.ts";
 import {buildScene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {PhotoPass,PhotoPreviews} from "../renderers/canvas2d/photo-preview.ts";
@@ -397,6 +397,33 @@ test("an offscreen failure is discarded and an in-progress file decode shares th
   const verified=handle();requests[1].resolve(verified.bitmap);assert.equal((await file).handle,verified.bitmap);
   await tick();assert.equal(requests[2].tag,3);const wanted=handle();requests[2].resolve(wanted.bitmap);await tick();
   assert.equal(cache.get(ids[3]),wanted.bitmap);assert.equal(peak(),1);cache.reset();
+});
+
+test("one large import decision covers concurrent warnings, but never a replacement board",async()=>{
+  const pending=Promise.withResolvers<boolean>(),vault=new AssetVault(),warnings:string[]=[];
+  const imports=new LargeAssetImports(vault,reason=>{warnings.push(reason);return pending.promise;});
+  const run=(reason:AssetCapacityError["reason"])=>imports.run(()=>true,()=>{
+    if(!vault.largeAssets)throw new AssetCapacityError(reason);
+    return reason;
+  });
+  const first=run("pixels"),second=run("total");
+  assert.deepEqual(warnings,["pixels"]);
+  pending.resolve(true);
+  assert.deepEqual(await Promise.all([first,second,run("bytes")]),["pixels","total","bytes"]);
+  assert.deepEqual(warnings,["pixels"]);
+  assert(vault.forkForPlan().largeAssets);
+
+  const fresh=new AssetVault(),answer=Promise.withResolvers<boolean>();
+  let asked=0,imported=0;
+  const next=new LargeAssetImports(fresh,async()=>++asked===1?false:answer.promise);
+  const add=()=>next.run(()=>true,()=>imported++,"bytes");
+  await add();
+  assert(!fresh.largeAssets);
+  const switching=add();
+  next.cancel();answer.resolve(true);await switching;
+  assert.equal(asked,2);
+  assert.equal(imported,0);
+  assert(!fresh.largeAssets);
 });
 
 test("picture imports bound waiting bytes and read only the first file before a switch or close",async()=>{

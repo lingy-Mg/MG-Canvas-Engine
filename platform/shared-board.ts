@@ -4,7 +4,7 @@ import {preservesLayerLocks} from "../session/layer-locks.ts";
 import {diffDocuments} from "../core/history.ts";
 import {applyRevision,replayRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
 import type {Revision} from "../core/revision.ts";
-import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
+import {assertAsset,assetByteLimit,MAX_BOARD_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {decodeBase64,encodeBase64} from "./project.ts";
@@ -40,7 +40,7 @@ function pack(vault:AssetVault,assets:readonly BoardAsset[]):Files{
 
 function unpack(files:Files,assets:readonly BoardAsset[]):AssetPayload[]{
   if(!isRecord(files)||Object.keys(files).length!==assets.length)return invalid();
-  let left=MAX_TOTAL_ASSET_BYTES;
+  let left=MAX_BOARD_ASSET_BYTES;
   return assets.map(meta=>{
     const bytes=decodeBase64(files[meta.id],Math.min(left,assetByteLimit(meta)));
     assertAsset(meta,bytes);left-=bytes.length;
@@ -115,7 +115,7 @@ function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iter
       for(const asset of assets){
         if(!doc.assets[asset.meta.id])continue;
         const old=storage.get(asset.meta.id);
-        if(!old)storage.add(asset);
+        if(!old)storage.restore(asset);
         else if(!sameAssetMetadata(old.meta,asset.meta)||old.bytes.length!==asset.bytes.length||
           !old.bytes.every((value,i)=>value===asset.bytes[i]))invalid();
       }

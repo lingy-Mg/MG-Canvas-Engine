@@ -11,7 +11,8 @@ import {commitCanvasFiles} from "../features/attachments.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
-import {AssetVault} from "../features/image-assets.ts";
+import {LargeAssetImports} from "../app/picture-imports.ts";
+import {AssetCapacityError,AssetVault,checkAssetSize,MAX_BOARD_ASSET_BYTES,MAX_IMAGE_BYTES,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import {decodeBase64,encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import {MAX_PROJECT_ARCHIVE_BYTES} from "../platform/project-format.ts";
 import {isEncryptedProject} from "../platform/project-format.ts";
@@ -499,6 +500,46 @@ test("an oversized history drops the oldest resources and reports the reduction 
   assert.equal(reopened.historyWarning,saved.historyWarning);
   assert.equal(reopened.assets.find(item=>item.meta.id===file.id)?.bytes.length,currentSize);
   assert.equal((await listProjectVersions(saved)).length,1);
+});
+
+test("large original images share consent with cumulative storage and survive an archive above 72 MiB",async()=>{
+  const {editor,vault}=fixture(),before=editor.doc,revision=editor.history.revision;
+  const seed=vault.byteLength,seen:string[]=[];
+  const imports=new LargeAssetImports(vault,async reason=>{seen.push(reason);return seen.length>1;});
+  const at={x:0,y:0},current=()=>true;
+  const insert=(files:Parameters<typeof commitCanvasFiles>[2])=>imports.run(current,()=>
+    commitCanvasFiles(editor,vault,files,at,editor.generation));
+  const attachment={name:"full.bin",bytes:new Uint8Array(MAX_TOTAL_ASSET_BYTES-seed)};
+  assert(await insert([attachment]));
+  assert.equal(vault.byteLength,MAX_TOTAL_ASSET_BYTES);
+  assert(await insert([attachment]));
+  assert.deepEqual(seen,[]); // identical bytes cost nothing
+  const extra={name:"extra.bin",bytes:Uint8Array.of(1)};
+  const full=editor.doc;
+  assert.equal(await insert([extra]),undefined);
+  assert.equal(editor.doc,full);
+  assert.equal(editor.history.revision,revision+2);
+  assert.equal(vault.byteLength,MAX_TOTAL_ASSET_BYTES);
+  assert(!vault.largeAssets);
+  const picture={name:"large.svg",bytes:new TextEncoder().encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="6500" height="4000"/>'+" ".repeat(MAX_IMAGE_BYTES)),
+    image:{mime:"image/svg+xml" as const,pixelWidth:6500,pixelHeight:4000}};
+  assert(await insert([extra,picture]));
+  assert(await insert([{name:"extra2.bin",bytes:new Uint8Array(17*1024*1024)}]));
+  assert.deepEqual(seen,["total","total"]);
+  assert.equal(editor.history.revision,revision+4);
+  const archive=await projectDownload(editor.doc,vault,{},"archive",new AbortController().signal);
+  assert(archive.size>72*1024*1024);
+  const opened=await readValidatedProjectInput(archive);
+  assert.equal(opened.largeAssets,true);
+  const restored=AssetVault.takeProjectAssets(opened.assets);
+  assert.equal(restored.byteLength,vault.byteLength);
+  const photo=Object.values(opened.document.assets).find(meta=>meta.mime==="image/svg+xml")!;
+  assert.deepEqual(restored.get(photo.id)?.bytes,picture.bytes);
+  assert.throws(()=>checkAssetSize(MAX_BOARD_ASSET_BYTES+1),/192 MiB/);
+  const ordinary=new AssetVault();
+  assert.throws(()=>ordinary.add({meta:photo,bytes:picture.bytes}),AssetCapacityError);
+  assert.equal(editor.doc.order.length,before.order.length+5);
 });
 
 test("a legacy ZIP or JSON can seed history without changing the old project",async()=>{

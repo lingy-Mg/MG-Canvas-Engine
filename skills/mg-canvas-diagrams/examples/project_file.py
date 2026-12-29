@@ -14,7 +14,10 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from zlib import error as ZlibError
 
 
-PROJECT_LIMIT = 72 * 1024 * 1024
+PROJECT_LIMIT = 288 * 1024 * 1024
+MANIFEST_LIMIT = 72 * 1024 * 1024
+STORED_ASSET_LIMIT = 192 * 1024 * 1024
+# Non-interactive imports keep their original per-batch budget.
 ASSET_LIMIT = 48 * 1024 * 1024
 ENTRY_LIMIT = 16_384
 HISTORY = ("history/0.json", "history/1.json", "history/2.json")
@@ -24,7 +27,7 @@ HISTORY = ("history/0.json", "history/1.json", "history/2.json")
 def open_package(path):
     with path.open("rb") as stream:
         if os.fstat(stream.fileno()).st_size > PROJECT_LIMIT:
-            raise ValueError("Project exceeds 72 MiB.")
+            raise ValueError("Project exceeds 288 MiB.")
         signature = stream.read(4)
         stream.seek(0)
         if signature != b"PK\x03\x04":
@@ -52,8 +55,8 @@ def open_package(path):
             if set(archive.namelist()) != expected:
                 raise BadZipFile("Archive entries do not match the manifest.")
             # Keep outlines and single-resource extraction lazy, including historical media.
-            if sum(archive.getinfo(name).file_size for name in assets.values()) > ASSET_LIMIT:
-                raise ValueError("Combined resources exceed 48 MiB.")
+            if sum(archive.getinfo(name).file_size for name in assets.values()) > STORED_ASSET_LIMIT:
+                raise ValueError("Combined resources exceed 192 MiB.")
             if (any(e.file_size > PROJECT_LIMIT for e in entries)
                     or sum(e.file_size for e in entries if e.filename.endswith(".bin")) > PROJECT_LIMIT):
                 raise ValueError("Archive resource budget exceeded.")
@@ -62,7 +65,7 @@ def open_package(path):
 
 def _manifest(archive, name):
     entry = archive.getinfo(name)
-    if entry.file_size > PROJECT_LIMIT:
+    if entry.file_size > MANIFEST_LIMIT:
         raise ValueError("Board manifest exceeds 72 MiB.")
     package = json.loads(archive.read(entry).decode("utf-8"))
     if (not isinstance(package, dict) or package.get("format") != "mg-canvas.archive"
@@ -121,8 +124,9 @@ def new_output(output):
 def _encode(package):
     manifest = json.dumps(package, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     encoded = manifest.encode("utf-8", errors="backslashreplace")
-    if len(encoded) > PROJECT_LIMIT:
-        raise ValueError("Project content exceeds 72 MiB.")
+    limit = MANIFEST_LIMIT if package.get("format") == "mg-canvas.archive" else PROJECT_LIMIT
+    if len(encoded) > limit:
+        raise ValueError(f"Project content exceeds {limit // 1024 // 1024} MiB.")
     return encoded
 
 
@@ -165,8 +169,8 @@ def _copy_plan(package, archive):
             else:
                 raise BadZipFile("Unknown historical resource.")
             total += archive.getinfo(name).file_size
-            if total > ASSET_LIMIT:
-                raise ValueError("Historical resources exceed 48 MiB.")
+            if total > STORED_ASSET_LIMIT:
+                raise ValueError("Historical resources exceed 192 MiB.")
             if target != default:
                 links[key] = target
         for key in ("historyCount", "historyAssets", "historyWarning"):
@@ -199,5 +203,5 @@ def write_new_copy(output, package, archive):
                     raise BadZipFile("Copy did not pass ZIP integrity checks.")
         size = staged.stat().st_size
         if size > PROJECT_LIMIT:
-            raise ValueError("Output exceeds 72 MiB.")
+            raise ValueError("Output exceeds 288 MiB.")
     return size

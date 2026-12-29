@@ -270,7 +270,7 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 & $mg png --file 'C:\Boards\会议室副本.mgcanvas' --region '812,148,765,674' --scale 2 --out 'C:\Boards\修改密码区.png'
 ```
 
-`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。`--id` 渲染一个对象，`--region X,Y,WIDTH,HEIGHT` 按世界坐标裁切，保留区域内所有可见对象的叠放顺序，区域截图不加外边距。省略两者时渲染全图。缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。`--id` 渲染一个对象，`--region X,Y,WIDTH,HEIGHT` 按世界坐标裁切，保留区域内所有可见对象的叠放顺序，区域截图不加外边距。省略两者时渲染全图。缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 288 MiB，工具参数上限为 1 MiB。
 
 `self-test [--out PATH]` 使用同一个后台渲染器检查内置样例的编辑、撤销重做、工程重开和 PNG 像素。成功时 JSON 的 `checks` 字段列出通过的检查，指定 `--out` 时还会保存样例图。[安装版后台自检](Device-Testing.md#安装版后台自检)
 

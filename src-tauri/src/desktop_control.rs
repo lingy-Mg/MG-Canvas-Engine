@@ -91,7 +91,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
     if metadata.len() > PROJECT_LIMIT as u64 {
         return Err(Failure::new(
             "TOO_LARGE",
-            "Project exceeds the 72 MiB file limit",
+            "Project exceeds the 288 MiB file limit",
         ));
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
@@ -101,7 +101,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
     if bytes.len() > PROJECT_LIMIT {
         return Err(Failure::new(
             "TOO_LARGE",
-            "Project exceeds the 72 MiB file limit",
+            "Project exceeds the 288 MiB file limit",
         ));
     }
     Ok(bytes)

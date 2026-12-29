@@ -1,6 +1,6 @@
 import {blobBytes} from "../platform/blob.ts";
 import {isImageAsset,type ImageAsset} from "../core/document.ts";
-import {inspectImage,type AssetPayload} from "../features/image-assets.ts";
+import {inspectBoardImage,type AssetPayload} from "../features/image-assets.ts";
 import {tr} from "./i18n.ts";
 import {printDot,printLightness} from "../features/print-detail.ts";
 
@@ -204,7 +204,7 @@ export class PrintImages{
       }
     }else{
       reserve(meta.pixelWidth*meta.pixelHeight);
-      if(mono||inspectImage(bytes).animated)blob=await this.snapshots.get(key,blob,mono,signal);
+      if(mono||inspectBoardImage(bytes).animated)blob=await this.snapshots.get(key,blob,mono,signal);
     }
     signal.throwIfAborted();
     if(cached)this.previousUrls.push(cached.url);

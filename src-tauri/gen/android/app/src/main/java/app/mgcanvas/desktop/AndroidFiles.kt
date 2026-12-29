@@ -218,7 +218,7 @@ class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) 
             val mime = resolver.getType(uri)?.takeIf { it in imageTypes }
               ?: imageTypes.entries.find { uri.authority == authority && uri.lastPathSegment?.endsWith("." + it.value) == true }?.key
               ?: continue
-            val bytes = limited(resolver.openInputStream(uri) ?: throw IOException(), 8 * 1024 * 1024)
+            val bytes = limited(resolver.openInputStream(uri) ?: throw IOException(), 192 * 1024 * 1024)
             result.put("mime", mime)
             result.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
             break
@@ -226,7 +226,7 @@ class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) 
         }
         invoke.resolve(result)
       } catch (_: Exception) {
-        invoke.reject("无法读取剪贴板，请确认图片可访问且不超过 8 MiB。")
+        invoke.reject("无法读取剪贴板，请确认图片可访问且不超过 192 MiB。")
       }
     }
   }

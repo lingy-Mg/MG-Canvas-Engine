@@ -1,6 +1,6 @@
 import {allocateId} from "../core/id.ts";
 import {MAX_TIER_ITEMS} from "../core/tier-list.ts";
-import {MAX_IMAGE_BYTES,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+import {MAX_BOARD_ASSET_BYTES} from "../features/image-assets.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
 import type {Resource} from "../features/card-resources.ts";
 import {tr} from "./i18n.ts";
@@ -11,10 +11,9 @@ export function tierImageIssue(files:readonly TierImage[],existing:number){
   let total=0;
   for(const file of files){
     const size=file instanceof Uint8Array?file.byteLength:file.size;
-    if(size>MAX_IMAGE_BYTES)return tr("图片过大：单张最多 8 MiB。");
     total+=size;
   }
-  if(total>MAX_TOTAL_ASSET_BYTES)return tr("图片总大小不能超过 48 MiB");
+  if(total>MAX_BOARD_ASSET_BYTES)return tr("图片和附件合计超过 192 MiB，请减少文件或拆分画板。");
 }
 
 export async function readTierImages(files:readonly TierImage[]):Promise<Resource[]>{

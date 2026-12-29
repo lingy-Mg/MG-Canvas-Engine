@@ -1,6 +1,6 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {decodeBase64} from "../platform/project.ts";
-import {MAX_IMAGE_BYTES} from "../features/image-assets.ts";
+import {MAX_BOARD_ASSET_BYTES} from "../features/image-assets.ts";
 import {IMAGE_MIMES} from "../core/document.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
 
@@ -43,7 +43,7 @@ export async function readNativeClipboard(){
   if(source?.html)transfer.setData("text/html",source.html);
   const mime=IMAGE_MIMES.find(type=>type===source?.mime);
   if(mime&&source?.data){
-    const bytes=decodeBase64(source.data,MAX_IMAGE_BYTES);
+    const bytes=decodeBase64(source.data,MAX_BOARD_ASSET_BYTES);
     transfer.items.add(new File([bytes],"image."+mime.split("/")[1].split("+")[0],{type:mime}));
   }
   return transfer;

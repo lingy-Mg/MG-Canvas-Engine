@@ -5,7 +5,7 @@ import type {TopicOutlineRow} from "../features/mindmap.ts";
 import {MindMapOutline} from "../features/mindmap-outline.ts";
 import {mindMapMarkdown,splitSummaryPaths,summaryMarkdownLine} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "./board-markdown.ts";
-import {MAX_IMAGE_BYTES,inspectImage} from "../features/image-assets.ts";
+import {MAX_BOARD_ASSET_BYTES,inspectBoardImage} from "../features/image-assets.ts";
 import {decodeBase64,MAX_PROJECT_CHARS} from "./project.ts";
 
 export type ClipboardContents=Readonly<{text:string;html?:string}>;
@@ -100,7 +100,7 @@ export async function readClipboardContents(clipboard:Clipboard):Promise<Clipboa
 
 // Some apps supply a flattened PNG next to the original embedded image. Never fetch a clipboard URL.
 export function clipboardAnimation(html:string|undefined):File|undefined{
-  if(!html||html.length>2*MAX_IMAGE_BYTES||!/data:image\/(gif|webp|avif);base64,/i.test(html))return;
+  if(!html||html.length>2*MAX_BOARD_ASSET_BYTES||!/data:image\/(gif|webp|avif);base64,/i.test(html))return;
   const template=document.createElement("template");template.innerHTML=html;
   const images=template.content.querySelectorAll("img");
   if(images.length!==1||template.content.textContent?.trim())return;
@@ -108,8 +108,8 @@ export function clipboardAnimation(html:string|undefined):File|undefined{
   const prefix=/^data:image\/(gif|webp|avif);base64,/i.exec(source);
   if(!prefix)return;
   try{
-    const bytes=decodeBase64(source.slice(prefix[0].length).replace(/\s/g,""),MAX_IMAGE_BYTES);
-    const header=inspectImage(bytes);
+    const bytes=decodeBase64(source.slice(prefix[0].length).replace(/\s/g,""),MAX_BOARD_ASSET_BYTES);
+    const header=inspectBoardImage(bytes);
     if(header.animated)return new File([bytes],"image."+header.mime.slice(6),{type:header.mime});
   }catch{/* Keep the normal clipboard fallback when the inline preview is invalid. */}
 }

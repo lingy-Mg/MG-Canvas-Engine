@@ -251,6 +251,19 @@ def document_media(browser,url):
         expect(images).to_have_count(3)
         images.evaluate_all("els=>Promise.all(els.map(img=>img.decode()))")
         assert images.first.evaluate("img=>img.width")==88
+        rich=page.locator(".markdown-field")
+        rich.press("Control+End")
+        rich.evaluate("""el=>{
+          const t=new DataTransfer();
+          const svg='<svg xmlns="http://www.w3.org/2000/svg" width="6500" height="4000"/>';
+          t.items.add(new File([svg],"大图.svg",{type:"image/svg+xml"}));
+          el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:t}));
+        }""")
+        prompt=page.get_by_role("dialog",name="继续添加到这张画板？")
+        expect(prompt).to_contain_text("2400 万像素")
+        prompt.get_by_role("button",name="继续添加").click()
+        expect(images).to_have_count(4)
+        expect(rich).to_be_focused()
         with page.expect_download() as dl:
             page.locator(".mg-document-file button").first.click()
         assert Path(dl.value.path()).read_bytes()==b"pdf-original"

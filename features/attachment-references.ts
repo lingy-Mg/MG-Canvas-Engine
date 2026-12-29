@@ -1,7 +1,7 @@
 import {FILE_ASSET_MIME,MAX_ATTACHMENT_NAME,readDocument,contentVersion,organization,validAttachmentName,type AttachmentObject,type BoardDocument,type BoardObject} from "../core/document.ts";
 import {absoluteSource,referenceTo,type AttachmentReference} from "../core/attachment-reference.ts";
 import {allocateId} from "../core/id.ts";
-import {AssetVault,releaseObjectAssets} from "./image-assets.ts";
+import {AssetCapacityError,AssetVault,releaseObjectAssets} from "./image-assets.ts";
 
 export function attachments(doc:BoardDocument){
   return Object.values(doc.objects).filter((o):o is AttachmentObject=>o.kind==="attachment"&&!o.web);
@@ -91,7 +91,10 @@ export async function planAttachments(doc:BoardDocument,vault:AssetVault,option:
           const meta=includeFile(output,await read(item));
           assets[meta.id]=meta;
           embedded.set(key,meta.id);
-        }catch(error){throw new Error(item.name+" · "+(error instanceof Error?error.message:String(error)));}
+        }catch(error){
+          if(error instanceof AssetCapacityError)throw error;
+          throw new Error(item.name+" · "+(error instanceof Error?error.message:String(error)));
+        }
       }
       objects[item.id]=embeddedFile(item,embedded.get(key)!);
     }

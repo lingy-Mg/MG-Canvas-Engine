@@ -2,12 +2,30 @@ import {isImageAsset,objectAssetIds,excludeReferencedAssets} from "../core/docum
 import type { BoardAsset, BoardDocument, Id, ImageAsset } from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 
+// Interactive imports can exceed these defaults with consent for the current board.
 export const MAX_IMAGE_BYTES=8*1024*1024;
 export const MAX_IMAGE_PIXELS=24_000_000;
 export const MAX_TOTAL_ASSET_BYTES=48*1024*1024;
-export const MAX_FILE_BYTES=MAX_TOTAL_ASSET_BYTES;
+// Storage and decoders still need finite bounds, even for a project from another device.
+export const MAX_BOARD_ASSET_BYTES=192*1024*1024;
+export const MAX_BOARD_IMAGE_PIXELS=268_435_456;
 export class AssetCapacityError extends Error {
-  constructor(){super("加入文件后将超过画板图片与附件合计 48 MiB 的上限。");}
+  readonly reason:"bytes"|"pixels"|"total";
+  constructor(reason:AssetCapacityError["reason"]="total"){
+    super(reason==="bytes"?"图片过大：单张最多 8 MiB。":reason==="pixels"?"图片像素过多：单张最多 2400 万像素。":
+      "加入文件后将超过画板图片与附件合计 48 MiB 的上限。");
+    this.reason=reason;
+  }
+}
+export class AssetLimitError extends Error {
+  readonly reason:"pixels"|"total";
+  constructor(reason:AssetLimitError["reason"]){
+    super(reason==="pixels"?"图片超过 268,435,456 像素，请缩小后再添加。":"图片和附件合计超过 192 MiB，请减少文件或拆分画板。");
+    this.reason=reason;
+  }
+}
+export function checkAssetSize(bytes:number){
+  if(bytes>MAX_BOARD_ASSET_BYTES)throw new AssetLimitError("total");
 }
 export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number; exif?:true; animated?:true }>;
 export type AssetPayload<T extends BoardAsset=BoardAsset>=Readonly<{ meta:T; bytes:Uint8Array }>;
@@ -209,16 +227,27 @@ function imageHeader(bytes:Uint8Array):ImageHeader|undefined{
 }
 
 export function inspectImage(bytes:Uint8Array):ImageHeader {
-  if(bytes.length>MAX_IMAGE_BYTES)throw invalid("图片过大：单张最多 8 MiB。");
+  if(bytes.length>MAX_IMAGE_BYTES)throw new AssetCapacityError("bytes");
+  const info=validImageHeader(bytes);
+  if(info.width*info.height>MAX_IMAGE_PIXELS)throw new AssetCapacityError("pixels");
+  return info;
+}
+
+function validImageHeader(bytes:Uint8Array):ImageHeader {
   const info=imageHeader(bytes);
   if(!info)throw invalid("支持 PNG、JPEG、WebP、AVIF、GIF、BMP 和 SVG 图片。");
-  if(!Number.isSafeInteger(info.width)||!Number.isSafeInteger(info.height)||!info.width||!info.height||info.width*info.height>MAX_IMAGE_PIXELS)
-    throw invalid("图片像素过多：单张最多 2400 万像素。");
+  if(!Number.isSafeInteger(info.width)||!Number.isSafeInteger(info.height)||info.width<=0||info.height<=0)throw invalid();
+  return info;
+}
+export function inspectBoardImage(bytes:Uint8Array):ImageHeader {
+  checkAssetSize(bytes.length);
+  const info=validImageHeader(bytes);
+  if(info.width*info.height>MAX_BOARD_IMAGE_PIXELS)throw new AssetLimitError("pixels");
   return info;
 }
 
 export function animatedAssetIds(assets:readonly AssetPayload[]):Id[]{
-  return assets.filter(({meta,bytes})=>["image/gif","image/webp","image/avif"].includes(meta.mime)&&inspectImage(bytes).animated).map(item=>item.meta.id);
+  return assets.filter(({meta,bytes})=>["image/gif","image/webp","image/avif"].includes(meta.mime)&&inspectBoardImage(bytes).animated).map(item=>item.meta.id);
 }
 
 export function metadataMatches(meta:ImageAsset,header:ImageHeader):boolean {
@@ -226,7 +255,7 @@ export function metadataMatches(meta:ImageAsset,header:ImageHeader):boolean {
     (meta.pixelWidth===header.width&&meta.pixelHeight===header.height ||
      (header.mime!==SVG_MIME&&meta.pixelWidth===header.height&&meta.pixelHeight===header.width)); // EXIF orientation can swap axes
 }
-export const assetByteLimit=(meta:BoardAsset)=>isImageAsset(meta)?MAX_IMAGE_BYTES:MAX_FILE_BYTES;
+export const assetByteLimit=(meta:BoardAsset)=>isImageAsset(meta)?MAX_BOARD_ASSET_BYTES:Math.min(meta.byteLength,MAX_BOARD_ASSET_BYTES);
 export function sameAssetMetadata(a:BoardAsset,b:BoardAsset):boolean{
   if(a.mime!==b.mime)return false;
   if(!isImageAsset(a)&&!isImageAsset(b))return a.byteLength===b.byteLength;
@@ -234,10 +263,10 @@ export function sameAssetMetadata(a:BoardAsset,b:BoardAsset):boolean{
 }
 export function assertAsset(meta:BoardAsset,bytes:Uint8Array):ImageHeader|undefined {
   if(isImageAsset(meta)){
-    const header=inspectImage(bytes);
+    const header=inspectBoardImage(bytes);
     if(!metadataMatches(meta,header))throw invalid("图片数据与项目清单不一致。");
     return header;
-  }else if(bytes.length!==meta.byteLength||bytes.length>MAX_FILE_BYTES)throw new Error("附件数据与项目清单不一致。");
+  }else if(bytes.length!==meta.byteLength||bytes.length>MAX_BOARD_ASSET_BYTES)throw new Error("附件数据与项目清单不一致。");
 }
 
 export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):Patch[]{
@@ -254,13 +283,26 @@ export class AssetVault {
   private animated=new Set<Id>();
   private bytes=0;
   private version=0;
+  private expanded=false;
   constructor(initial:Iterable<AssetPayload>=[]){
-    for(const item of initial)this.add(item);
+    for(const item of initial)this.restore(item);
+  }
+  get largeAssets(){return this.expanded;}
+  allowLargeAssets(){this.expanded=true;}
+  inspectImage(bytes:Uint8Array){
+    const info=inspectBoardImage(bytes);
+    this.checkImageLimit(info,bytes.length);
+    return info;
+  }
+  private checkImageLimit(info:ImageHeader,size:number){
+    if(this.expanded)return;
+    if(size>MAX_IMAGE_BYTES)throw new AssetCapacityError("bytes");
+    if(info.width*info.height>MAX_IMAGE_PIXELS)throw new AssetCapacityError("pixels");
   }
   /** Consume an editor-private codec result. Never detach imported files or shared history buffers. */
   static takeProjectAssets(items:readonly AssetPayload[]){
     const vault=new AssetVault();
-    for(const item of items)vault.store(item,false,true);
+    for(const item of items)vault.store(item,false,"take");
     return vault;
   }
   /** A planned transaction can share immutable payloads, never the live resource index. */
@@ -269,6 +311,7 @@ export class AssetVault {
     fork.data=new Map(this.data);
     fork.animated=new Set(this.animated);
     fork.bytes=this.bytes;
+    fork.expanded=this.expanded;
     return fork;
   }
   get revision(){return this.version;}
@@ -288,10 +331,12 @@ export class AssetVault {
     const item=this.data.get(id);
     return item && {meta:item.meta,bytes:item.bytes.slice()};
   }
+  /** A synchronized revision restores validated resources without changing local import consent. */
+  restore(item:AssetPayload){return this.store(item,false,"copy");}
   add<T extends BoardAsset>(item:AssetPayload<T>, reuse=false):T {
-    return this.store(item,reuse,false);
+    return this.store(item,reuse,"add");
   }
-  private store<T extends BoardAsset>(item:AssetPayload<T>,reuse:boolean,consume:boolean):T {
+  private store<T extends BoardAsset>(item:AssetPayload<T>,reuse:boolean,mode:"add"|"copy"|"take"):T {
     const header=assertAsset(item.meta,item.bytes);
     if(reuse){
       for(const old of this.data.values()){
@@ -299,11 +344,17 @@ export class AssetVault {
       }
     }
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
-    if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
+    const total=this.bytes+item.bytes.length;
+    checkAssetSize(total);
+    // Restoring originals is not an import. Only charge new, distinct payloads.
+    if(mode==="add"&&!this.expanded){
+      if(header)this.checkImageLimit(header,item.bytes.length);
+      if(total>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
+    }
     const meta:T=Object.freeze({...item.meta});
     if(header?.animated)this.animated.add(meta.id);
     const {buffer,byteLength}=item.bytes;
-    const bytes=consume&&buffer instanceof ArrayBuffer&&byteLength===buffer.byteLength&&typeof buffer.transfer==="function"?
+    const bytes=mode==="take"&&buffer instanceof ArrayBuffer&&byteLength===buffer.byteLength&&typeof buffer.transfer==="function"?
       new Uint8Array(buffer.transfer()):new Uint8Array(item.bytes);
     this.data.set(meta.id,{meta,bytes});this.bytes+=byteLength;this.version++;return meta;
   }
@@ -325,6 +376,7 @@ export class AssetVault {
     };
   }
   capacityMessage(error:AssetCapacityError,active:BoardDocument["assets"]):string {
+    if(error.reason!=="total")return error.message;
     const current=this.activeByteLength(active);
     const retained=this.bytes-current,mib=(size:number)=>Math.round(size/(1024*1024)*10)/10;
     if(!retained)return error.message+"请移除不需要的图片或附件后保存并重开画板。";

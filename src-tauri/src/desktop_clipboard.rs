@@ -14,8 +14,8 @@ use windows_sys::Win32::{
 };
 
 fn format(mime: &str, bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
-    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-        return Err("原图为空或超过 8 MiB。".into());
+    if bytes.is_empty() || bytes.len() > mg_canvas_desktop::project_wire::ASSET_LIMIT {
+        return Err("原图为空或超过 192 MiB。".into());
     }
     // No path or extension comes from the webview.
     Ok(match mime {

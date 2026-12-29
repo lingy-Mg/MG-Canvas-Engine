@@ -138,6 +138,7 @@ impl DocumentExportFormat {
             Self::PngArchive => 512 * 1024 * 1024,
             Self::Markdown | Self::Html => 2 * PROJECT_LIMIT,
             Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
+            Self::Attachment => mg_canvas_desktop::project_wire::ASSET_LIMIT,
             _ => MAX_EXPORT_BYTES,
         };
         bytes.len() <= limit

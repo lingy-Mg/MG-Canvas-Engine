@@ -6,7 +6,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {cardBlocks,fittedCard} from "./card-content.ts";
 import {tierImages,type TierCard} from "./tier-list.ts";
 import {mediaRefs} from "./markdown-media.ts";
-import {inspectImage,releaseObjectAssets,type AssetVault} from "./image-assets.ts";
+import {AssetCapacityError,releaseObjectAssets,type AssetVault} from "./image-assets.ts";
 
 export type Resource={path:string;name:string;bytes:Uint8Array};
 export function cardTargets(text:string){
@@ -23,9 +23,12 @@ export function bindResources(card:CardObject,files:readonly Resource[],vault:As
     let meta:BoardAsset={id,mime:FILE_ASSET_MIME,byteLength:bytes.length};
     if(/\.(png|jpe?g|svg|bmp|gif|webp|avifs?)$/i.test(name)){
       try{
-        const h=inspectImage(bytes);
+        const h=vault.inspectImage(bytes);
         meta={id,mime:h.mime,pixelWidth:h.width,pixelHeight:h.height};
-      }catch{/* Unsupported images remain downloadable originals. */}
+      }catch(error){
+        if(error instanceof AssetCapacityError)throw error;
+        // Unsupported images remain downloadable originals.
+      }
     }
     const asset=vault.add({meta,bytes},true);
     media.push({path,name,assetId:asset.id,...(isImageAsset(asset)?{width:asset.pixelWidth,height:asset.pixelHeight}:{})});
@@ -70,7 +73,7 @@ export function commitTierList(editor:EditorSession,vault:AssetVault,original:Ti
   try{
     const media=[...card.content.media??[]];
     for(const {path,name,bytes} of files){
-      const {width,height,mime}=inspectImage(bytes);
+      const {width,height,mime}=vault.inspectImage(bytes);
       const meta={id:allocateId("asset"),mime,pixelWidth:width,pixelHeight:height};
       const asset=vault.add({meta,bytes},true);
       media.push({path,assetId:asset.id,name:validAttachmentName(name)?name:"image",width,height});

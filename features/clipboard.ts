@@ -26,7 +26,7 @@ import { buildScene, groupBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {movePatches} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
-import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, sameAssetMetadata } from "./image-assets.ts";
+import { AssetVault, assertAsset, MAX_BOARD_ASSET_BYTES, sameAssetMetadata } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
@@ -49,7 +49,7 @@ function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
     if(byId.has(id)||!expected||!sameAssetMetadata(expected,payload.meta))throw new Error("剪贴板中的资源清单不一致。");
     if(!(payload.bytes instanceof Uint8Array))throw new Error("剪贴板图片数据无效。");
     assertAsset(payload.meta,payload.bytes);bytes+=payload.bytes.length;
-    if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error("剪贴板图片总容量过大。");
+    if(bytes>MAX_BOARD_ASSET_BYTES)throw new Error("剪贴板图片总容量过大。");
     byId.set(id,payload);
   }
   if(byId.size!==Object.keys(fragment.document.assets).length)throw new Error("剪贴板图片数据缺失。");

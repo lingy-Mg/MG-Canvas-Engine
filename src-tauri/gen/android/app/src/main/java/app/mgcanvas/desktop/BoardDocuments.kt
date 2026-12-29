@@ -56,7 +56,7 @@ internal class BoardDocuments(private val context: Context) {
   companion object {
     // Activity recreation must not create a second backup/commit writer.
     private val worker = Executors.newSingleThreadExecutor()
-    private const val LIMIT = 72L * 1024 * 1024
+    private const val LIMIT = 288L * 1024 * 1024
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     private data class Incoming(val uri: Uri, val flags: Int, val shared: Boolean)

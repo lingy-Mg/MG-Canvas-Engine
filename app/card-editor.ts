@@ -439,6 +439,8 @@ export class CardEditor{
     this.clippedTop=clip;
   }
   outside(target:EventTarget|null){
+    // The paste is still in progress while the user decides whether to add the files.
+    if(target instanceof Element&&target.closest("dialog[data-large-asset-prompt]"))return false;
     if(target instanceof Node&&this.frame.contains(target))return false;
     if(this.composing)this.input.blur();
     this.commit(true);return true;

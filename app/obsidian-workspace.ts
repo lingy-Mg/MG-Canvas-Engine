@@ -192,7 +192,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
             case "snapshot":await captureSnapshot(msg);break;
             case "note":
               actions.flush();
-              actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt,msg.media);
+              await actions.note("[["+msg.link+"]]",msg.x,msg.y,msg.excerpt,msg.media);
               break;
             case "text-drop":
               actions.flush();

@@ -879,7 +879,7 @@ pub async fn attachment_data(webview: Webview, request: Request<'_>) -> Result<R
             stable_copy(
                 &transfer.source.ok_or(INVALID)?,
                 &mut bytes,
-                48 * 1024 * 1024,
+                mg_canvas_desktop::project_wire::ASSET_LIMIT as u64,
             )?;
             Ok(Response::new(bytes))
         }

@@ -1,4 +1,4 @@
-import { AssetVault,animatedAssetIds,inspectImage } from "../features/image-assets.ts";
+import { AssetVault,animatedAssetIds,inspectBoardImage } from "../features/image-assets.ts";
 import type { AssetPayload,ImageHeader } from "../features/image-assets.ts";
 import type { Decoded } from "../features/standalone.ts";
 import type { BoardAsset,Id } from "../core/document.ts";
@@ -59,7 +59,7 @@ function pngPreview(bytes:Uint8Array,header:ImageHeader,limit=MAX_BITMAP_PIXELS,
   const thumbnail=previews?.quarter(resizeWidth,resizeHeight);
   const resize:ImageBitmapOptions|undefined=header.width*header.height>limit?{resizeWidth,resizeHeight,resizeQuality:"high"}:undefined;
   if(!resize&&!thumbnail)return;
-  const png=inspectImage(bytes);
+  const png=inspectBoardImage(bytes);
   // An unrotated PNG has authoritative dimensions in IHDR. Keep native dimensions for EXIF.
   if(png.mime!==header.mime||png.exif||png.animated||png.width!==header.width||png.height!==header.height)return;
   return {resize,thumbnail};

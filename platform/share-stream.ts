@@ -85,7 +85,7 @@ export class ShareStream {
 type Entry<T>={peer:number;message:T;size:number;latest?:string;prepare?:()=>Promise<void>;checking?:boolean};
 type InboxHooks<T>={blocked:(message:T)=>boolean;apply:(peer:number,message:T)=>void;failed:(peer:number)=>void};
 
-export const withinInboxLimit=(messages:number,chars:number)=>messages<=256&&chars<=80*1024*1024;
+export const withinInboxLimit=(messages:number,chars:number)=>messages<=256&&chars<=MAX_PROJECT_CHARS+8*1024*1024;
 
 /** Preserve order per connection while a different member is decoding images.
  * A guest only has one source, so host sequence numbers always stay ordered. */

@@ -1,4 +1,42 @@
-import {MAX_IMAGE_BYTES} from "../features/image-assets.ts";
+import {AssetCapacityError,MAX_IMAGE_BYTES,type AssetVault} from "../features/image-assets.ts";
+
+type ConfirmLarge=(reason:AssetCapacityError["reason"],signal:AbortSignal)=>Promise<boolean>;
+
+/** One decision covers file size, decoded dimensions and combined storage.
+ * Retry only operations that have not committed anything. Never retry after a board switch. */
+export class LargeAssetImports{
+  private readonly vault:AssetVault;
+  private readonly ask:ConfirmLarge;
+  private controller=new AbortController();
+  private pending?:Promise<boolean>;
+  constructor(vault:AssetVault,ask:ConfirmLarge){this.vault=vault;this.ask=ask;}
+  cancel(){
+    this.controller.abort();
+    this.controller=new AbortController();
+    this.pending=undefined;
+  }
+  async run<T>(current:()=>boolean,attempt:()=>T|Promise<T>,warning?:AssetCapacityError["reason"]):Promise<T|undefined>{
+    const {signal}=this.controller;
+    if(signal.aborted||!current())return;
+    if(this.vault.largeAssets)return attempt();
+    if(!warning){
+      try{return await attempt();}
+      catch(error){
+        if(!(error instanceof AssetCapacityError))throw error;
+        warning=error.reason;
+      }
+    }
+    if(signal.aborted||!current())return;
+    if(!this.vault.largeAssets){
+      const accepted=await (this.pending??=this.ask(warning,signal).then(ok=>{
+        if(ok&&!signal.aborted)this.vault.allowLargeAssets();
+        return ok;
+      }).finally(()=>{if(!signal.aborted)this.pending=undefined;}));
+      if(!accepted||signal.aborted||!current())return;
+    }
+    return attempt();
+  }
+}
 
 const MAX_INPUTS=4;
 const MAX_INPUT_BYTES=2*MAX_IMAGE_BYTES;
