@@ -30,7 +30,7 @@
 
 每个工程文件保存一张无限画布。ZIP 容器把压缩的 `BoardDocument` 清单和每份原始图片、附件分开存放。文档结构由 `schemaVersion` 单独标记。工程读取入口同时识别 ZIP、易读 JSON 和旧 JSON。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。Windows 新窗口可在[分段读取工程](Project-Format.md)时先绘制只读布局，校验通过后复用同一份场景投影。位图解码、附件预览和动图播放在首帧后按实际视口启动。原始字节用于工程导出和附件下载。[ZIP 工程](../platform/project-archive.ts) · [资源管理](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
-外部附件如何跟随源文件更新、导出时如何选择附加、引用或打包到文件夹，以及接收方缺少文件时如何打开画板，见[附件引用设计提案](Attachment-References-Design.md)。
+外部附件如何跟随源文件更新、按引用导出时如何将文件打包到同一目录，以及接收方缺少文件时如何打开画板，见[附件引用设计提案](Attachment-References-Design.md)。
 
 桌面工作台按首次编辑调度本机恢复记录，按最近编辑时间调度整包写回。同一窗口串行执行两种写入。未命名画板按独立草稿编号保存，已命名工程按路径匹配本机恢复记录。Windows 同步和复核暂存文件后替换原件，保留读取旧版恢复文件与 ZIP 尾部日志的能力。空白覆盖保护以最近成功写入或打开的原件为准，恢复草稿不会重置该基准。[保存调度](../app/desktop-autosave.ts) · [本机存储](../src-tauri/src/desktop_storage.rs) · [原生保存](../src-tauri/src/desktop_project.rs)
 
