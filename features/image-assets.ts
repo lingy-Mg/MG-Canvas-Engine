@@ -113,87 +113,104 @@ function inspectAvif(b:Uint8Array):ImageHeader{
   return {mime:"image/avif",width,height,...(sequence&&frames>1?{animated:true}:{})};
 }
 
-export function inspectImage(bytes:Uint8Array):ImageHeader {
-  if(bytes.length>MAX_IMAGE_BYTES)throw invalid("图片过大：单张最多 8 MiB。");
+function inspectPng(bytes:Uint8Array):ImageHeader{
+  if(u32be(bytes,8)!==13||!hasText(bytes,12,"IHDR"))throw invalid();
+  let body=false,ended=false,exif=false;
+  for(let i=8;i+12<=bytes.length;){
+    const size=u32be(bytes,i),end=i+12+size;
+    if(end>bytes.length)throw invalid();
+    if(hasText(bytes,i+4,"acTL")||hasText(bytes,i+4,"fcTL")||hasText(bytes,i+4,"fdAT"))throw invalid("暂不支持动态 PNG。");
+    if(hasText(bytes,i+4,"eXIf"))exif=true;
+    if(hasText(bytes,i+4,"IDAT"))body=true;
+    if(hasText(bytes,i+4,"IEND")){ended=size===0;break;}
+    i=end;
+  }
+  if(!body||!ended)throw invalid();
+  return {mime:"image/png",width:u32be(bytes,16),height:u32be(bytes,20),...(exif?{exif:true}:{})};
+}
+
+function inspectJpeg(bytes:Uint8Array):ImageHeader{
   let info:ImageHeader|undefined;
-  if(bytes.length>=33&&[137,80,78,71,13,10,26,10].every((c,i)=>bytes[i]===c)){
-    if(u32be(bytes,8)!==13||!hasText(bytes,12,"IHDR"))throw invalid();
-    let body=false,ended=false,exif=false;
-    for(let i=8;i+12<=bytes.length;){
-      const size=u32be(bytes,i),end=i+12+size;
-      if(end>bytes.length)throw invalid();
-      if(hasText(bytes,i+4,"acTL")||hasText(bytes,i+4,"fcTL")||hasText(bytes,i+4,"fdAT"))throw invalid("暂不支持动态 PNG。");
-      if(hasText(bytes,i+4,"eXIf"))exif=true;
-      if(hasText(bytes,i+4,"IDAT"))body=true;
-      if(hasText(bytes,i+4,"IEND")){ended=size===0;break;}
-      i=end;
+  for(let i=2;i<bytes.length;){
+    if(bytes[i++]!==255)throw invalid();
+    while(bytes[i]===255)i++;
+    const marker=bytes[i++];
+    if(marker===0xda||marker===0xd9)break;
+    if(marker>=0xd0&&marker<=0xd7||marker===1)continue;
+    const size=u16be(bytes,i);
+    if(size<2||i+size>bytes.length)throw invalid();
+    if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)){
+      if(size<8)throw invalid();
+      info={mime:"image/jpeg",width:u16be(bytes,i+5),height:u16be(bytes,i+3)};
+      break;
     }
-    if(!body||!ended)throw invalid();
-    info={mime:"image/png",width:u32be(bytes,16),height:u32be(bytes,20),...(exif?{exif:true}:{})};
-  }else if(bytes.length>4&&bytes[0]===255&&bytes[1]===216){
-    for(let i=2;i<bytes.length;){
-      if(bytes[i++]!==255)throw invalid();
-      while(bytes[i]===255)i++;
-      const marker=bytes[i++];
-      if(marker===0xda||marker===0xd9)break;
-      if(marker>=0xd0&&marker<=0xd7||marker===1)continue;
-      const size=u16be(bytes,i);
-      if(size<2||i+size>bytes.length)throw invalid();
-      if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)){
-        if(size<8)throw invalid();
-        info={mime:"image/jpeg",width:u16be(bytes,i+5),height:u16be(bytes,i+3)};
-        break;
-      }
-      i+=size;
+    i+=size;
+  }
+  if(!info||bytes.at(-2)!==255||bytes.at(-1)!==217)throw invalid();
+  return info;
+}
+
+function webpFrame(bytes:Uint8Array,i:number,start:number,size:number):ImageHeader|undefined{
+  if(hasText(bytes,i,"VP8L")&&size>=5&&bytes[start]===0x2f){
+    const bits=u32le(bytes,start+1);
+    return {mime:"image/webp",width:(bits&0x3fff)+1,height:((bits>>>14)&0x3fff)+1};
+  }
+  if(hasText(bytes,i,"VP8 ")&&size>=10&&bytes[start+3]===0x9d&&bytes[start+4]===1&&bytes[start+5]===0x2a)
+    return {mime:"image/webp",width:(u8(bytes,start+6)+256*u8(bytes,start+7))&0x3fff,height:(u8(bytes,start+8)+256*u8(bytes,start+9))&0x3fff};
+}
+
+function inspectWebp(bytes:Uint8Array):ImageHeader{
+  if(u32le(bytes,4)+8!==bytes.length)throw invalid();
+  let extended:ImageHeader|undefined,frame:ImageHeader|undefined,animation=false,control=false,frames=0;
+  for(let i=12;i+8<=bytes.length;){
+    const size=u32le(bytes,i+4), start=i+8,end=start+size+(size%2);
+    if(end>bytes.length)throw invalid();
+    if(hasText(bytes,i,"VP8X")&&size>=10){
+      if(extended)throw invalid();
+      animation=Boolean(bytes[start]&2);
+      extended={mime:"image/webp",width:1+u24le(bytes,start+4),height:1+u24le(bytes,start+7)};
     }
-    if(!info||bytes.at(-2)!==255||bytes.at(-1)!==217)throw invalid();
-  }else if(bytes.length>=20&&hasText(bytes,0,"RIFF")&&hasText(bytes,8,"WEBP")){
-    if(u32le(bytes,4)+8!==bytes.length)throw invalid();
-    let extended:ImageHeader|undefined,frame:ImageHeader|undefined,animation=false,control=false,frames=0;
-    for(let i=12;i+8<=bytes.length;){
-      const size=u32le(bytes,i+4), start=i+8,end=start+size+(size%2);
-      if(end>bytes.length)throw invalid();
-      if(hasText(bytes,i,"VP8X")&&size>=10){
-        if(extended)throw invalid();
-        animation=Boolean(bytes[start]&2);
-        extended={mime:"image/webp",width:1+u24le(bytes,start+4),height:1+u24le(bytes,start+7)};
-      }
-      if(hasText(bytes,i,"ANIM")){
-        if(!animation||control||size!==6)throw invalid();
-        control=true;
-      }
-      if(hasText(bytes,i,"ANMF")){
-        if(!control||!extended||size<24||
-          u24le(bytes,start)*2+1+u24le(bytes,start+6)>extended.width||
-          u24le(bytes,start+3)*2+1+u24le(bytes,start+9)>extended.height)throw invalid();
-        frames++;
-      }
-      if(hasText(bytes,i,"VP8L")&&size>=5&&bytes[start]===0x2f){
-        const bits=u32le(bytes,start+1);
-        frame={mime:"image/webp",width:(bits&0x3fff)+1,height:((bits>>>14)&0x3fff)+1};
-      }
-      if(hasText(bytes,i,"VP8 ")&&size>=10&&bytes[start+3]===0x9d&&bytes[start+4]===1&&bytes[start+5]===0x2a)
-        frame={mime:"image/webp",width:(u8(bytes,start+6)+256*u8(bytes,start+7))&0x3fff,height:(u8(bytes,start+8)+256*u8(bytes,start+9))&0x3fff};
-      i=end;
+    if(hasText(bytes,i,"ANIM")){
+      if(!animation||control||size!==6)throw invalid();
+      control=true;
     }
-    if(animation&&extended){
-      if(!frames||frame)throw invalid();
-      info=frames>1?{...extended,animated:true}:extended;
-    }else{
-      if(!frame || (extended && (extended.width!==frame.width||extended.height!==frame.height)))throw invalid();
-      info=extended??frame;
+    if(hasText(bytes,i,"ANMF")){
+      if(!control||!extended||size<24||
+        u24le(bytes,start)*2+1+u24le(bytes,start+6)>extended.width||
+        u24le(bytes,start+3)*2+1+u24le(bytes,start+9)>extended.height)throw invalid();
+      frames++;
     }
-  }else if(hasText(bytes,4,"ftyp")){
-    info=inspectAvif(bytes);
-  }else if(bytes.length>=14&&(hasText(bytes,0,"GIF87a")||hasText(bytes,0,"GIF89a"))){
+    frame=webpFrame(bytes,i,start,size)??frame;
+    i=end;
+  }
+  if(animation&&extended){
+    if(!frames||frame)throw invalid();
+    return frames>1?{...extended,animated:true}:extended;
+  }
+  if(!frame || (extended && (extended.width!==frame.width||extended.height!==frame.height)))throw invalid();
+  return extended??frame;
+}
+
+function imageHeader(bytes:Uint8Array):ImageHeader|undefined{
+  if(bytes.length>=33&&[137,80,78,71,13,10,26,10].every((c,i)=>bytes[i]===c))return inspectPng(bytes);
+  if(bytes.length>4&&bytes[0]===255&&bytes[1]===216)return inspectJpeg(bytes);
+  if(bytes.length>=20&&hasText(bytes,0,"RIFF")&&hasText(bytes,8,"WEBP"))return inspectWebp(bytes);
+  if(hasText(bytes,4,"ftyp"))return inspectAvif(bytes);
+  if(bytes.length>=14&&(hasText(bytes,0,"GIF87a")||hasText(bytes,0,"GIF89a"))){
     if(bytes.at(-1)!==0x3b)throw invalid();
-    info={mime:"image/gif",width:u16le(bytes,6),height:u16le(bytes,8),...(animatedGif(bytes)?{animated:true}:{})};
+    return {mime:"image/gif",width:u16le(bytes,6),height:u16le(bytes,8),...(animatedGif(bytes)?{animated:true}:{})};
   }else if(bytes.length>=26&&hasText(bytes,0,"BM")){
     const offset=u32le(bytes,10),dib=u32le(bytes,14);
     if(dib!==12&&dib<40||offset<14+dib||offset>=bytes.length)throw invalid();
-    info={mime:"image/bmp",width:dib===12?u16le(bytes,18):u32le(bytes,18),
+    return {mime:"image/bmp",width:dib===12?u16le(bytes,18):u32le(bytes,18),
       height:dib===12?u16le(bytes,20):Math.abs(u32le(bytes,22)|0)};
-  }else info=inspectSvg(bytes);
+  }
+  return inspectSvg(bytes);
+}
+
+export function inspectImage(bytes:Uint8Array):ImageHeader {
+  if(bytes.length>MAX_IMAGE_BYTES)throw invalid("图片过大：单张最多 8 MiB。");
+  const info=imageHeader(bytes);
   if(!info)throw invalid("支持 PNG、JPEG、WebP、AVIF、GIF、BMP 和 SVG 图片。");
   if(!Number.isSafeInteger(info.width)||!Number.isSafeInteger(info.height)||!info.width||!info.height||info.width*info.height>MAX_IMAGE_PIXELS)
     throw invalid("图片像素过多：单张最多 2400 万像素。");

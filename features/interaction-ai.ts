@@ -217,19 +217,8 @@ export function mapTableRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:
   const cell=bindCell(owner,row,col);
   if(cell.lost||keyCol!==undefined&&(!integer(keyCol)||!owner.cells[0][keyCol]))bad("表格行列越界");
   const task=targetRef(op.task,get,available),template=targetRef(op.template,get,available);
-  if(["bind","tasks","records","match"].includes(action)!==!!task)bad("请检查此动作是否需要 task 引用");
-  if(task&&op.taskGroup!==flowGroupOf(doc,task.id))bad("请提供目标的直接父组 taskGroup");
-  if(["tasks","nodes","records"].includes(action)&&!["read","both"].includes(mode))bad("生成记录请选择 read 或 both");
-  if(["bind","column","match"].includes(action)&&typeof op.field!=="string")bad("请指定映射字段 field");
-  if(op.field!==undefined&&typeof op.field!=="string")bad("无效的绑定字段");
-  if(template&&action!=="nodes"||action!=="nodes"&&(x!==undefined||y!==undefined))bad("仅 nodes 接受样板和位置");
-  if(rows!==undefined&&(end!==undefined||!["match","column","tasks","nodes"].includes(action)||
-      !Array.isArray(rows)||!rows.length||rows.length>256||new Set(rows).size!==rows.length||
-      rows.some(r=>!integer(r)||owner.kind!=="table"||!owner.cells[r])))bad("rows 应为不重复的零基行号，不能与 end 混用");
-  if(end!==undefined&&!["match","column","nodes","tasks"].includes(action))bad("该动作不支持截止行");
-  if(keyCol!==undefined&&!["match","column"].includes(action))bad("该动作不支持标题列");
-  if(matchBy!==undefined&&(action!=="match"||typeof matchBy!=="string"||!["text","id","note","tags"].includes(matchBy)))
-    bad("matchBy 仅用于 match，请指定 text、id、note 或 tags");
+  validateMapping(action,mode);
+  validateRange(action);
   const field=linkField(typeof op.field==="string"?op.field:"text");
   const result=planRecords(get,available,{action,mode,cell,task,template,rows,end,keyCol,x,y,labels,field,matchBy} as RecordRequest);
   for(const [key,item] of result.staged){
@@ -237,4 +226,23 @@ export function mapTableRecords(doc:BoardDocument,owner:BoardObject,op:Args,put:
     put(item);
   }
   return {id:owner.id,action,mode,mapped:result.changes.length,writes:result.writes.length,created:result.created};
+
+  function validateMapping(action:string,mode:string){
+    if(["bind","tasks","records","match"].includes(action)!==!!task)bad("请检查此动作是否需要 task 引用");
+    if(task&&op.taskGroup!==flowGroupOf(doc,task.id))bad("请提供目标的直接父组 taskGroup");
+    if(["tasks","nodes","records"].includes(action)&&!["read","both"].includes(mode))bad("生成记录请选择 read 或 both");
+    if(["bind","column","match"].includes(action)&&typeof op.field!=="string")bad("请指定映射字段 field");
+    if(op.field!==undefined&&typeof op.field!=="string")bad("无效的绑定字段");
+    if(template&&action!=="nodes"||action!=="nodes"&&(x!==undefined||y!==undefined))bad("仅 nodes 接受样板和位置");
+  }
+
+  function validateRange(action:string){
+    if(rows!==undefined&&(end!==undefined||!["match","column","tasks","nodes"].includes(action)||
+        !Array.isArray(rows)||!rows.length||rows.length>256||new Set(rows).size!==rows.length||
+        rows.some(r=>!integer(r)||owner.kind!=="table"||!owner.cells[r])))bad("rows 应为不重复的零基行号，不能与 end 混用");
+    if(end!==undefined&&!["match","column","nodes","tasks"].includes(action))bad("该动作不支持截止行");
+    if(keyCol!==undefined&&!["match","column"].includes(action))bad("该动作不支持标题列");
+    if(matchBy!==undefined&&(action!=="match"||typeof matchBy!=="string"||!["text","id","note","tags"].includes(matchBy)))
+      bad("matchBy 仅用于 match，请指定 text、id、note 或 tags");
+  }
 }

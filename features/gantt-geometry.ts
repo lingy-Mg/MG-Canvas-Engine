@@ -49,15 +49,15 @@ function layout(chart:GanttObject,today:string,fixed?:{start:number;end:number})
   return {plan,width,height,sx,sy,axis,bars};
 }
 
+function chartHeaderHit(x:number,width:number):ChartHit|undefined{
+  if(x>width-100)return {kind:"open",index:-1};
+  if(x>=42&&x<360)return {kind:"cell",field:"title",index:-1,x:42,y:8,w:318,h:40};
+}
 export function chartHit(item:GanttObject,world:Point):ChartHit|undefined{
   const {sx,sy,width,height,bars,plan,axis}=chartLayout(item),p=worldToLocal(world,item);
   const x=p.x/sx,y=p.y/sy,{top,left,row,footer,pad}=ganttFrame;
   if(x<0||y<0||x>width||y>height)return;
-  if(y<56){
-    if(x>width-100)return {kind:"open",index:-1};
-    if(x>=42&&x<360)return {kind:"cell",field:"title",index:-1,x:42,y:8,w:318,h:40};
-    return;
-  }
+  if(y<56)return chartHeaderHit(x,width);
   if(y<top)return;
   if(y>=height-footer){
     if(x<210)return {kind:"cell",field:"add",index:plan.rows.length,x:12,y:height-footer+4,w:240,h:36};

@@ -63,7 +63,17 @@ export class Dependencies<T>{
     if(!rows&&!grid)return;
     const before=base(id),after=get(id);
     if(before===after)return;
-    if(grid){
+    if(grid)visitCells(grid);
+    if(!rows)return;
+    const maps=before?.kind==="mindmap"&&after?.kind==="mindmap";
+    for(const {ref,field,readers} of rows.values()){
+      const topic=ref.topicId;
+      if(maps&&topic&&field!=="window"&&(before.topics===after.topics||
+        before.topics[topic]===after.topics[topic]&&!before.topics[topic]?.childIds.length))continue;
+      if(value(base,ref,field)!==value(get,ref,field))for(const reader of readers)visit(reader);
+    }
+
+    function visitCells(grid:Map<number,Map<number,Bucket<T>[]>>){
       const a=before?.kind==="table"?before:undefined,b=after?.kind==="table"?after:undefined;
       const stable=a&&b&&a.style===b.style&&a.bindingKeys?.cols===b.bindingKeys?.cols;
       if(!stable||a.cells!==b.cells||a.bindingKeys?.rows!==b.bindingKeys?.rows){
@@ -81,14 +91,6 @@ export class Dependencies<T>{
           }
         }
       }
-    }
-    if(!rows)return;
-    const maps=before?.kind==="mindmap"&&after?.kind==="mindmap";
-    for(const {ref,field,readers} of rows.values()){
-      const topic=ref.topicId;
-      if(maps&&topic&&field!=="window"&&(before.topics===after.topics||
-        before.topics[topic]===after.topics[topic]&&!before.topics[topic]?.childIds.length))continue;
-      if(value(base,ref,field)!==value(get,ref,field))for(const reader of readers)visit(reader);
     }
   }
   display(reader:T,c:Interaction,remove=false){

@@ -54,20 +54,8 @@ export function instantiate(definition:Template,instance?:Interaction):Interacti
 export function problems(c:Interaction,get:Lookup,allowLost=false){
   const errors:string[]=[];
   const report=(ref:Reference|undefined,message:string)=>{if(!allowLost||!ref?.lost)errors.push(message);};
-  if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&commandKind(c)!=="locate"&&readField(get,c.target,controlField(c))===undefined))
-    report(c.target,"绑定目标");
-  for(const [name,r] of Object.entries(c.aliases??{})){
-    const key=c.kind==="gantt"||c.command==="gantt"||c.command==="filter"?"date":r.topicId||r.row!==undefined?"text":undefined;
-    if(r.lost||!get(r.id)||key&&readField(get,r,key)===undefined)report(r,name);
-  }
-  for(const [i,e] of (c.effects??[]).entries()){
-    if(readField(get,e.target,e.field)===undefined)report(e.target,"动作 "+(i+1));
-    for(const test of e.conditions??[])for(const [alias,field] of [[test.alias,test.field],[test.other,test.otherField]] as const){
-      if(!alias||!field)continue;
-      const ref=alias==="target"?c.target:c.aliases?.[alias];
-      if(!ref||readField(get,ref,field)===undefined)report(ref,"动作 "+(i+1)+" 条件 "+alias+"."+field);
-    }
-  }
+  checkReferences();
+  checkEffects();
   if(c.links){
     let missing=0;
     for(const {cell,task} of c.links)if(cell.lost||task.lost)missing++;
@@ -77,6 +65,26 @@ export function problems(c:Interaction,get:Lookup,allowLost=false){
   if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)report(c.task.after,"前置任务");
   if(c.options?.length&&["radio","select"].includes(c.kind)&&c.value&&!c.options.includes(c.value))errors.push("已选值");
   return errors;
+
+  function checkReferences(){
+    if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&commandKind(c)!=="locate"&&readField(get,c.target,controlField(c))===undefined))
+      report(c.target,"绑定目标");
+    for(const [name,r] of Object.entries(c.aliases??{})){
+      const key=c.kind==="gantt"||c.command==="gantt"||c.command==="filter"?"date":r.topicId||r.row!==undefined?"text":undefined;
+      if(r.lost||!get(r.id)||key&&readField(get,r,key)===undefined)report(r,name);
+    }
+  }
+
+  function checkEffects(){
+    for(const [i,e] of (c.effects??[]).entries()){
+      if(readField(get,e.target,e.field)===undefined)report(e.target,"动作 "+(i+1));
+      for(const test of e.conditions??[])for(const [alias,field] of [[test.alias,test.field],[test.other,test.otherField]] as const){
+        if(!alias||!field)continue;
+        const ref=alias==="target"?c.target:c.aliases?.[alias];
+        if(!ref||readField(get,ref,field)===undefined)report(ref,"动作 "+(i+1)+" 条件 "+alias+"."+field);
+      }
+    }
+  }
 }
 export function upgrade(definition:Template,instance:Interaction,get:Lookup){
   if(definition.template.id!==instance.template?.id||definition.kind!==instance.kind)throw new Error("不同模板或控件类型，请单独配置");

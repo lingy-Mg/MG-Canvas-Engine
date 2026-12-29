@@ -115,16 +115,7 @@ export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:s
   const raw=tokenize(source),app=raw[0]?.s==="app"||raw[0]?.s==="instance";
   const linked=raw[0]?.s==="instance"||app&&raw.some((t,i)=>t.s==="use"&&/^[a-zA-Z]/.test(raw[i+1]?.s??""));
   const links=oldProviders(c);
-  // A linked instance's code contains only its source link. Its data slots
-  // are still used by the resolved program. Keep them across editor round trips
-  // and never let a new code reference consume a numbered data slot.
-  const explicit=names(raw);
-  for(const [key,ref] of Object.entries(existing??{})){
-    const module=links.has(key);
-    if(app&&(direct.test(key)||module&&provider.test(key)))keys.set((module?"module:":"")+JSON.stringify(ref),key);
-    if(!module&&(!direct.test(key)||linked)||explicit.has(key))aliases[key]=ref;
-  }
-  let target:Reference|undefined,property:Field|undefined;
+  preserveAliases();
   const program=rewrite(source,(t,i)=>{
     const match=referenceAt(doc,t,i);
     if(!match)return;
@@ -141,18 +132,7 @@ export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:s
     aliases[alias]=ref;
     return [count,alias];
   });
-  const tokens=tokenize(program),at=(n:number)=>tokens[n]?.s;
-  let body=program;
-  if(at(0)==="bind"){
-    target=aliases[at(2)];property=at(4) as Field;
-    if(!target||at(1)!=="("||at(3)!=="."||at(5)!==")")throw new Error('第一行示例　bind(object("主题01").completed)');
-    if(target.id===id||["task","form"].includes(kind))throw new Error("此组件无法绑定这个字段");
-    if(readField(get,target,property)===undefined||kind!=="button"&&!targetFields(get,kind,target).includes(property))
-      throw new Error("这个对象与组件不支持该字段，请检查类型和字段名");
-    const end=tokens[at(6)===";"?6:5];
-    body=program.slice(end.offset+1);
-    if(!tokens.slice(6).some(token=>token.s===at(2))&&direct.test(at(2)))delete aliases[at(2)];
-  }
+  const {target,property,body}=binding(kind);
   if(target&&kind==="button"&&!tokenize(body).length&&property!=="completed"&&property!=="value")
     throw new Error("按钮需要写明点击动作，例如 task.complete(object(\"主题01\"))");
   const next:Interaction={...rest,version:2,...(target?{target,field:property}:{}),
@@ -171,4 +151,33 @@ export function componentCode(doc:BoardDocument,id:string,c:Interaction,source:s
   // self-reference or a cycle look like a valid link while the editor saves.
   if(linked&&get(id))resolveAppSource(next,Object.assign((key:string)=>key===id?{...get(id)!,interaction:next}:get(key),get));
   return next;
+
+  function preserveAliases(){
+    // A linked instance's code contains only its source link. Its data slots
+    // are still used by the resolved program. Keep them across editor round trips
+    // and never let a new code reference consume a numbered data slot.
+    const explicit=names(raw);
+    for(const [key,ref] of Object.entries(existing??{})){
+      const module=links.has(key);
+      if(app&&(direct.test(key)||module&&provider.test(key)))keys.set((module?"module:":"")+JSON.stringify(ref),key);
+      if(!module&&(!direct.test(key)||linked)||explicit.has(key))aliases[key]=ref;
+    }
+  }
+
+  function binding(kind:Exclude<Interaction["kind"],"hotspot">){
+    let target:Reference|undefined,property:Field|undefined;
+    const tokens=tokenize(program),at=(n:number)=>tokens[n]?.s;
+    let body=program;
+    if(at(0)==="bind"){
+      target=aliases[at(2)];property=at(4) as Field;
+      if(!target||at(1)!=="("||at(3)!=="."||at(5)!==")")throw new Error('第一行示例　bind(object("主题01").completed)');
+      if(target.id===id||["task","form"].includes(kind))throw new Error("此组件无法绑定这个字段");
+      if(readField(get,target,property)===undefined||kind!=="button"&&!targetFields(get,kind,target).includes(property))
+        throw new Error("这个对象与组件不支持该字段，请检查类型和字段名");
+      const end=tokens[at(6)===";"?6:5];
+      body=program.slice(end.offset+1);
+      if(!tokens.slice(6).some(token=>token.s===at(2))&&direct.test(at(2)))delete aliases[at(2)];
+    }
+    return {target,property,body};
+  }
 }

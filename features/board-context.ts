@@ -48,6 +48,29 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
   }
 }
 
+function* interactionEntries(doc:BoardDocument,id:Id,item:BoardObject):Generator<Entry>{
+  const c=item.interaction;
+  if(!c)return;
+  const label=(objectEntry(doc,item) as Entry).text??id;
+  for(const config of [c,...c.hotspots??[]]){
+    const topicId=config.sourceTopic;
+    const title=topicId&&item.kind==="mindmap"?item.topics[topicId]?.text:label;
+    yield {kind:"interaction",id,topicId,text:[title,config.kind,config.command].filter(Boolean).join(" · "),control:config.kind,
+      version:config.version,enabled:!config.disabled,script:!!config.script,trigger:config.trigger,
+      target:config.target,field:config.field,actions:config.effects?.length,links:config.links?.length};
+  }
+}
+
+function* topicEntries(id:Id,item:Extract<BoardObject,{kind:"mindmap"}>):Generator<Entry>{
+  const completed=completedTopicIds(item);
+  for(const {topic,parentId,depth,position} of walkTopics(item)){
+    yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
+      ...(topic.image?{image:topic.image}:{}),
+      completed:completed.has(topic.id),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{}),...(topic.note?{hasNote:true}:{}),
+      ...(topic.work?{work:topic.work}:{}),...(topic.task?{task:topic.task}:{}),childCount:topic.childIds.length,text:topic.text};
+  }
+}
+
 function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|undefined):Generator<Entry>{
   if(kind==="group"){
     const locked=new Set(doc.layerLocks?.ids);
@@ -71,27 +94,12 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
       continue;
     }
     if(kind==="interaction"){
-      const c=item.interaction;
-      if(!c)continue;
-      const label=(objectEntry(doc,item) as Entry).text??id;
-      for(const config of [c,...c.hotspots??[]]){
-        const topicId=config.sourceTopic;
-        const title=topicId&&item.kind==="mindmap"?item.topics[topicId]?.text:label;
-        yield {kind,id,topicId,text:[title,config.kind,config.command].filter(Boolean).join(" · "),control:config.kind,
-          version:config.version,enabled:!config.disabled,script:!!config.script,trigger:config.trigger,
-          target:config.target,field:config.field,actions:config.effects?.length,links:config.links?.length};
-      }
+      yield* interactionEntries(doc,id,item);
       continue;
     }
     if(!kind||kind===item.kind)yield objectEntry(doc,item);
     if(item.kind==="mindmap"&&(!kind||kind==="topic")){
-      const completed=completedTopicIds(item);
-      for(const {topic,parentId,depth,position} of walkTopics(item)){
-        yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
-          ...(topic.image?{image:topic.image}:{}),
-          completed:completed.has(topic.id),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{}),...(topic.note?{hasNote:true}:{}),
-          ...(topic.work?{work:topic.work}:{}),...(topic.task?{task:topic.task}:{}),childCount:topic.childIds.length,text:topic.text};
-      }
+      yield* topicEntries(id,item);
     }
     if(item.kind==="gantt"&&(!kind||kind==="ganttTask")){
       for(const row of ganttPlan(item,localToday()).rows){
@@ -134,6 +142,12 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
       entries.push({...entry,text:graphemePrefix(source.slice(start),TEXT_LIMIT),textTruncated:true});
     }else entries.push(entry);
   }
+  addEditContext(doc,entries);
+  return {format:CONTEXT_FORMAT,board:{id:doc.id,title:title&&graphemePrefix(title,TEXT_LIMIT),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
+    offset,nextOffset,entries};
+}
+
+function addEditContext(doc:BoardDocument,entries:Entry[]){
   if(doc.layerLocks){
     const locked=new Set(doc.layerLocks.ids);
     for(const entry of entries)if(locked.has(entry.id))entry.savedLock=true;
@@ -143,6 +157,4 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
     const group=flowGroupOf(doc,entry.id);
     if(group)entry.group=group;
   }
-  return {format:CONTEXT_FORMAT,board:{id:doc.id,title:title&&graphemePrefix(title,TEXT_LIMIT),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
-    offset,nextOffset,entries};
 }

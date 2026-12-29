@@ -58,6 +58,13 @@ export function planOutline(doc:BoardDocument,ids:readonly Id[],pattern:OutlineP
   return changed;
 }
 
+function lineWidthMember(item:BoardObject):Member|undefined{
+  if(item.kind==="shape")return {key:"strokeWidth",value:item.strokeWidth??DEFAULT_SHAPE_STROKE,min:0,max:MAX_SHAPE_STROKE};
+  if(item.kind==="connector")return {key:"strokeWidth",value:item.strokeWidth??DEFAULT_CONNECTOR_STROKE,min:.25,max:MAX_CONNECTOR_STROKE};
+  if(item.kind==="path")return {key:"strokeWidth",value:item.strokeWidth,min:.25,max:MAX_PATH_STROKE};
+  if(item.kind==="ink")return {key:"baseWidth",value:item.baseWidth,min:MIN_INK_WIDTH,max:MAX_INK_WIDTH};
+}
+
 function member(item:BoardObject, field:AppearanceKey):Member|undefined {
   if(isCard(item)&&(item.content.kind==="tier"||item.content.kind==="calculator"||item.content.kind==="todo"))return;
   switch(field){
@@ -65,12 +72,7 @@ function member(item:BoardObject, field:AppearanceKey):Member|undefined {
       if(item.kind==="shape"||item.kind==="connector"||item.kind==="path")return {key:"stroke",value:item.stroke};
       if(item.kind==="ink")return {key:"color",value:item.color};
       break;
-    case "lineWidth":
-      if(item.kind==="shape")return {key:"strokeWidth",value:item.strokeWidth??DEFAULT_SHAPE_STROKE,min:0,max:MAX_SHAPE_STROKE};
-      if(item.kind==="connector")return {key:"strokeWidth",value:item.strokeWidth??DEFAULT_CONNECTOR_STROKE,min:.25,max:MAX_CONNECTOR_STROKE};
-      if(item.kind==="path")return {key:"strokeWidth",value:item.strokeWidth,min:.25,max:MAX_PATH_STROKE};
-      if(item.kind==="ink")return {key:"baseWidth",value:item.baseWidth,min:MIN_INK_WIDTH,max:MAX_INK_WIDTH};
-      break;
+    case "lineWidth":return lineWidthMember(item);
     case "fill": if(item.kind==="shape"||item.kind==="path"&&item.closed)return {key:"fill",value:item.fill??"transparent"}; break;
     case "radius": if(item.kind==="shape"&&item.shape==="rect")return {key:"cornerRadius",value:item.cornerRadius,min:0}; break;
     case "textColor": if(item.kind==="text")return {key:"color",value:automaticTextColor(item)?"auto":item.color}; break;
@@ -91,6 +93,41 @@ function validTranslation(item:BoardObject):boolean{
     (item.to.kind==="anchor"||isPoint(item.to.point))&&item.waypoints.every(isPoint);
   if(item.kind==="ink")return validInkGeometry(item);
   return isPoint(item.kind==="mindmap"?item.origin:item.at);
+}
+
+function applyAppearance(original:BoardObject,updated:BoardObject,edits:Edits):BoardObject|undefined{
+  for(const [key,value] of edits){
+    const spec=member(original,key)!;
+    if(key==="fontSize"&&typeof value==="number"){
+      if(value===spec.value)continue;
+      if(isCard(updated))updated=fittedCard({...updated,content:{...updated.content,fontSize:value}});
+      else if(updated.kind==="text"){
+        const next=planTextStyle(updated,{fontSize:value,color:updated.color,width:updated.width,align:updated.align});
+        if(!next)return;
+        updated=next;
+      }else return;
+    }else if(key==="fill"&&isCard(updated)&&typeof value==="string"){
+      updated=withCardPaper(updated,value);
+    }else if(key==="fill"&&updated.kind==="path"&&typeof value==="string"){
+      const next=withPathAppearance(updated,updated.stroke,updated.strokeWidth,value==="transparent"?undefined:value);
+      if(!next)return;
+      updated=next;
+    }else if(key==="textColor"&&updated.kind==="text"&&typeof value==="string"){
+      updated=withTextColor(updated,value);
+    }else if(comparable(spec.value)!==comparable(value))updated={...updated,[spec.key]:value};
+  }
+  return updated;
+}
+
+function withTextColor(updated:Extract<BoardObject,{kind:"text"}>,value:string):BoardObject{
+  if(value==="auto"){
+    if(!automaticTextColor(updated))updated={...updated,color:DEFAULT_TEXT_COLOR,colorMode:"auto"};
+  }else if(comparable(updated.color)!==comparable(value)||automaticTextColor(updated)){
+    const next={...updated,color:value};
+    if(automaticTextColor({id:next.id,color:value}))next.colorMode="custom";else delete next.colorMode;
+    updated=next;
+  }
+  return updated;
 }
 
 export class SelectionProperties {
@@ -138,14 +175,7 @@ export class SelectionProperties {
   plan(edits:Edits,offset:Partial<Point>={}):ReadonlyMap<Id,BoardObject>|undefined{
     const delta={x:offset.x??0,y:offset.y??0};
     if(!Number.isFinite(delta.x)||!Number.isFinite(delta.y))return;
-    for(const [key,value] of edits){
-      const field=this.fields.find(field=>field.key===key);
-      if(!field)return;
-      if(field.numeric){
-        if(typeof value!=="number"||!Number.isFinite(value)||value<(field.min??-Infinity)||value>(field.max??Infinity))return;
-      }else if(typeof value!=="string"||value!==field.value&&!(key==="fill"&&value==="transparent")&&
-        !(key==="textColor"&&value==="auto")&&!isHexPaint(value))return;
-    }
+    if(!this.validEdits(edits))return;
     const changed=new Map<Id,BoardObject>();
     if(delta.x||delta.y){
       if(!this.canTranslate||!this.movePlan)return;
@@ -156,36 +186,23 @@ export class SelectionProperties {
     }
     if(edits.size)for(const id of this.appearanceIds){
       const original=this.doc.objects[id];
-      let updated=changed.get(id)??original;
-      for(const [key,value] of edits){
-        const spec=member(original,key)!;
-        if(key==="fontSize"&&typeof value==="number"){
-          if(value===spec.value)continue;
-          if(isCard(updated))updated=fittedCard({...updated,content:{...updated.content,fontSize:value}});
-          else if(updated.kind==="text"){
-            const next=planTextStyle(updated,{fontSize:value,color:updated.color,width:updated.width,align:updated.align});
-            if(!next)return;
-            updated=next;
-          }else return;
-        }else if(key==="fill"&&isCard(updated)&&typeof value==="string"){
-          updated=withCardPaper(updated,value);
-        }else if(key==="fill"&&updated.kind==="path"&&typeof value==="string"){
-          const next=withPathAppearance(updated,updated.stroke,updated.strokeWidth,value==="transparent"?undefined:value);
-          if(!next)return;
-          updated=next;
-        }else if(key==="textColor"&&updated.kind==="text"&&typeof value==="string"){
-          if(value==="auto"){
-            if(!automaticTextColor(updated))updated={...updated,color:DEFAULT_TEXT_COLOR,colorMode:"auto"};
-          }else if(comparable(updated.color)!==comparable(value)||automaticTextColor(updated)){
-            const next={...updated,color:value};
-            if(automaticTextColor({id:next.id,color:value}))next.colorMode="custom";else delete next.colorMode;
-            updated=next;
-          }
-        }else if(comparable(spec.value)!==comparable(value))updated={...updated,[spec.key]:value};
-      }
+      const updated=applyAppearance(original,changed.get(id)??original,edits);
+      if(!updated)return;
       if(updated!==original)changed.set(id,updated);
     }
     return this.editor.anyLocked(changed.keys())?undefined:changed;
+  }
+
+  private validEdits(edits:Edits){
+    for(const [key,value] of edits){
+      const field=this.fields.find(field=>field.key===key);
+      if(!field)return false;
+      if(field.numeric){
+        if(typeof value!=="number"||!Number.isFinite(value)||value<(field.min??-Infinity)||value>(field.max??Infinity))return false;
+      }else if(typeof value!=="string"||value!==field.value&&!(key==="fill"&&value==="transparent")&&
+        !(key==="textColor"&&value==="auto")&&!isHexPaint(value))return false;
+    }
+    return true;
   }
   apply(edits:Edits,offset:Partial<Point>={}):boolean{
     const updated=this.preview(edits,offset);

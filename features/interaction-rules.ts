@@ -108,72 +108,16 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
         if(!executed.has(rule.key))candidates.push(rule);
       });
       for(const rule of candidates){
-        const id=rule.ref.id;
-        if(executed.has(rule.key))continue;
-        const prior=base(id),after=get(id),topic=rule.ref.topicId;
-        if(!after||!prior||prior===after)continue;
-        if(topic&&prior.kind==="mindmap"&&after.kind==="mindmap"&&
-          (prior.topics===after.topics||prior.topics[topic]===after.topics[topic]&&!prior.topics[topic]?.childIds.length))continue;
-        const c=entry(get(rule.id)?.interaction,topicOf(rule.key));
-        if(!c||c!==rule.config&&signature(c)!==rule.signature)continue;
-        const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
-        if(old===undefined||next===undefined||old===next)continue;
-        if(c.settings?.guardAuto&&(c.settings.readOnly||!enabled(get,rule.id,c)))continue;
+        const trigger=matchRule(rule);
+        if(!trigger)continue;
+        const {id,c,field,old,next}=trigger;
         if(++work>2048)fail("本次实际命中规则超过上限");
         executed.add(rule.key);
         if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏 · "+rule.id+" → "+id);
         const start=trace?performance.now():0;
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
-        let actions:Write[];
-        if(rule.program?.extended){
-          if(!rule.trusted?.has(JSON.stringify(c.outputs??{})))fail("自动脚本的输出范围已变化，请重新授权");
-          const inputs=contextFor(c,get);
-          inputs.event={field,old:scalar(field,old),value:scalar(field,next)};
-          const planned=planCommands(before,rule.key,c,rule.program.extended,available,(tx,ops)=>{
-            if(ops.length)throw new Error("该结构修改需要手动确认");
-            return tx;
-          },{inputs,automatic:true,base:get,deferWrites:true,linkReader:links});
-          structures+=planned.units;scanned+=planned.reads;extra+=planned.fields-planned.writes.length;
-          if(structures>8||scanned>10000||budget.size+extra>256)fail("自动结构操作超过本次预算");
-          for(const p of planned.tx.patches){
-            if(p.op!=="putObject")throw new Error("只能自动创建或写入");
-            const item=p.value;
-            if(item.id===rule.id&&rule.trusted){
-              const outputs=entry(item.interaction,topicOf(rule.key))?.outputs;
-              if(outputs){
-                if(rule.trusted.size>=32&&!rule.trusted.has(JSON.stringify(outputs)))fail("请重新审核自动创建结果");
-                rule.trusted.add(JSON.stringify(outputs));
-              }
-            }
-            if(removed.has(item.id))fail("不能恢复已删除的元素");
-            draft.set(item.id,item);affected.add(item.id);
-          }
-          actions=planned.writes;
-        }else actions=rule.program?.evaluate(get,available,field,old,next)??[];
-        for(const effect of rule.effects){
-          const w=effectWrite(effect,old,next,get,c,available);
-          if(w)actions.push(w);
-        }
-        let count=0;
-        for(const action of actions){
-          const {target,field,value}=action;
-          if(!available(target.id)&&!(affected.has(target.id)&&!base(target.id)))fail("联动目标已锁定或隐藏 · "+rule.id+" → "+target.id+"."+field);
-          const key=writeKey(action);
-          const current=readField(get,target,field);
-          const obj=get(target.id);
-          const reopen=field==="completed"&&value==="false"&&target.topicId&&obj?.kind==="mindmap"&&
-            obj.topics[target.topicId]?.childIds.length;
-          if(pending.has(key)){
-            if(pending.get(key)!==value)fail("同一字段存在冲突写入 · "+field);
-            continue;
-          }
-          if(current===value&&!reopen)continue;
-          if(seen.has(key)||current!==readField(base,target,field)&&!(rule.program?.extended&&readField(base,target,field)===undefined))fail("联动回路或冲突 · "+target.id+" · "+field);
-          budget.add(key);
-          if(budget.size+extra>256)fail("整次联动写入超过 256 个字段上限");
-          pending.set(key,value);
-          count++;writes.push({target,field,value});
-        }
+        const actions=ruleActions(rule,c,old,next);
+        const count=queueWrites(rule,actions,pending,writes);
         trace?.({id:rule.key,field,count,elapsed:performance.now()-start},writes);
       }
       if(!writes.length)break;
@@ -193,5 +137,79 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     const patches=transaction.patches.filter(p=>p.op!=="putObject"||!affected.has(p.value.id));
     for(const id of affected)patches.push({op:"putObject",value:draft.get(id)!});
     return {...transaction,patches};
+
+    function matchRule(rule:Rule){
+      const id=rule.ref.id;
+      if(executed.has(rule.key))return;
+      const prior=base(id),after=get(id),topic=rule.ref.topicId;
+      if(!after||!prior||prior===after)return;
+      if(topic&&prior.kind==="mindmap"&&after.kind==="mindmap"&&
+        (prior.topics===after.topics||prior.topics[topic]===after.topics[topic]&&!prior.topics[topic]?.childIds.length))return;
+      const c=entry(get(rule.id)?.interaction,topicOf(rule.key));
+      if(!c||c!==rule.config&&signature(c)!==rule.signature)return;
+      const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
+      if(old===undefined||next===undefined||old===next)return;
+      if(c.settings?.guardAuto&&(c.settings.readOnly||!enabled(get,rule.id,c)))return;
+      return {id,c,field,old,next};
+    }
+
+    function ruleActions(rule:Rule,c:Interaction,old:string,next:string){
+      const {field}=rule;
+      let actions:Write[];
+      if(rule.program?.extended){
+        if(!rule.trusted?.has(JSON.stringify(c.outputs??{})))fail("自动脚本的输出范围已变化，请重新授权");
+        const inputs=contextFor(c,get);
+        inputs.event={field,old:scalar(field,old),value:scalar(field,next)};
+        const planned=planCommands(before,rule.key,c,rule.program.extended,available,(tx,ops)=>{
+          if(ops.length)throw new Error("该结构修改需要手动确认");
+          return tx;
+        },{inputs,automatic:true,base:get,deferWrites:true,linkReader:links});
+        structures+=planned.units;scanned+=planned.reads;extra+=planned.fields-planned.writes.length;
+        if(structures>8||scanned>10000||budget.size+extra>256)fail("自动结构操作超过本次预算");
+        for(const p of planned.tx.patches){
+          if(p.op!=="putObject")throw new Error("只能自动创建或写入");
+          const item=p.value;
+          if(item.id===rule.id&&rule.trusted){
+            const outputs=entry(item.interaction,topicOf(rule.key))?.outputs;
+            if(outputs){
+              if(rule.trusted.size>=32&&!rule.trusted.has(JSON.stringify(outputs)))fail("请重新审核自动创建结果");
+              rule.trusted.add(JSON.stringify(outputs));
+            }
+          }
+          if(removed.has(item.id))fail("不能恢复已删除的元素");
+          draft.set(item.id,item);affected.add(item.id);
+        }
+        actions=planned.writes;
+      }else actions=rule.program?.evaluate(get,available,field,old,next)??[];
+      for(const effect of rule.effects){
+        const w=effectWrite(effect,old,next,get,c,available);
+        if(w)actions.push(w);
+      }
+      return actions;
+    }
+
+    function queueWrites(rule:Rule,actions:Write[],pending:Map<string,string>,writes:Write[]){
+      let count=0;
+      for(const action of actions){
+        const {target,field,value}=action;
+        if(!available(target.id)&&!(affected.has(target.id)&&!base(target.id)))fail("联动目标已锁定或隐藏 · "+rule.id+" → "+target.id+"."+field);
+        const key=writeKey(action);
+        const current=readField(get,target,field);
+        const obj=get(target.id);
+        const reopen=field==="completed"&&value==="false"&&target.topicId&&obj?.kind==="mindmap"&&
+          obj.topics[target.topicId]?.childIds.length;
+        if(pending.has(key)){
+          if(pending.get(key)!==value)fail("同一字段存在冲突写入 · "+field);
+          continue;
+        }
+        if(current===value&&!reopen)continue;
+        if(seen.has(key)||current!==readField(base,target,field)&&!(rule.program?.extended&&readField(base,target,field)===undefined))fail("联动回路或冲突 · "+target.id+" · "+field);
+        budget.add(key);
+        if(budget.size+extra>256)fail("整次联动写入超过 256 个字段上限");
+        pending.set(key,value);
+        count++;writes.push({target,field,value});
+      }
+      return count;
+    }
   };
 }

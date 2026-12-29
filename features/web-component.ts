@@ -55,6 +55,28 @@ export function checkWebSize(files:readonly WebResource[],vault:AssetVault){
   }
 }
 
+function prepareWeb(draft:WebDraft,vault:AssetVault,store:(bytes:Uint8Array)=>string){
+  let web:WebSource,assetId:string,name="Web 组件";
+  if(draft.kind==="project"){
+    checkWebSize(draft.files,vault);
+    const files=mergeWebFiles([],draft.files).files.map(f=>({path:f.path,assetId:"assetId" in f?f.assetId:store(f.bytes)}));
+    const entry=files.find(f=>f.path===draft.entry);
+    if(draft.entry&&(!entry||!htmlPath(entry.path)))throw new Error("请选择有效的 HTML 入口页。");
+    web={kind:"project",entry:draft.entry,files};
+    assetId=entry?.assetId??files[0]?.assetId??store(new Uint8Array());
+    name=entry?"Web · "+entry.path.split("/").pop()!.slice(0,100).toWellFormed():"Web 项目";
+  }else{
+    const text=draft.kind==="empty"?"":draft.kind==="url"?webLink(draft.value):draft.value;
+    if(text===undefined)throw new Error("请输入完整的 HTTP 或 HTTPS 网址。");
+    if(draft.kind==="html"&&!text.trim())throw new Error("请填写 HTML 代码。");
+    web=draft.kind==="html"&&draft.path?{kind:"html",path:draft.path}:{kind:draft.kind};
+    assetId=store(new TextEncoder().encode(text));
+    if(draft.kind==="url")name="Web · "+new URL(text).hostname.slice(0,100);
+    if(draft.kind==="html")name="Web · HTML";
+  }
+  return {web,assetId,name};
+}
+
 /** Existing files keep their asset IDs. A change of entry page only updates the object. */
 export function commitWeb(editor:EditorSession,vault:AssetVault,draft:WebDraft,target:Point|WebObject,generation:symbol){
   const doc=editor.doc,prior="id" in target?target:undefined;
@@ -69,24 +91,7 @@ export function commitWeb(editor:EditorSession,vault:AssetVault,draft:WebDraft,t
     return meta.id;
   }
   try{
-    let web:WebSource,assetId:string,name="Web 组件";
-    if(draft.kind==="project"){
-      checkWebSize(draft.files,vault);
-      const files=mergeWebFiles([],draft.files).files.map(f=>({path:f.path,assetId:"assetId" in f?f.assetId:store(f.bytes)}));
-      const entry=files.find(f=>f.path===draft.entry);
-      if(draft.entry&&(!entry||!htmlPath(entry.path)))throw new Error("请选择有效的 HTML 入口页。");
-      web={kind:"project",entry:draft.entry,files};
-      assetId=entry?.assetId??files[0]?.assetId??store(new Uint8Array());
-      name=entry?"Web · "+entry.path.split("/").pop()!.slice(0,100).toWellFormed():"Web 项目";
-    }else{
-      const text=draft.kind==="empty"?"":draft.kind==="url"?webLink(draft.value):draft.value;
-      if(text===undefined)throw new Error("请输入完整的 HTTP 或 HTTPS 网址。");
-      if(draft.kind==="html"&&!text.trim())throw new Error("请填写 HTML 代码。");
-      web=draft.kind==="html"&&draft.path?{kind:"html",path:draft.path}:{kind:draft.kind};
-      assetId=store(new TextEncoder().encode(text));
-      if(draft.kind==="url")name="Web · "+new URL(text).hostname.slice(0,100);
-      if(draft.kind==="html")name="Web · HTML";
-    }
+    const {web,assetId,name}=prepareWeb(draft,vault,store);
     const next:WebObject={...(prior??{kind:"attachment",at:gridPoint(target as Point),id:allocateId("web"),rotation:0,...webSize}),web,assetId,name};
     if(prior&&prior.assetId===assetId&&JSON.stringify(prior.web)===JSON.stringify(web))return prior;
     patches.push({op:"putObject",value:next});

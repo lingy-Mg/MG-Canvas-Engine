@@ -121,54 +121,66 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
       i++;literal=i===end&&i===from+1;
       return {n,date:true};
     }
-    if(token.kind==="number"){
-      i++;mark=token;
-      const digits=token.text.normalize("NFKC").replaceAll(",","").replace("−","-");
-      const radix=/^0[xob]/i.test(digits);
-      const notation=!radix&&digits.match(/^(.+)[eE]([+-]?\d+)$/);
-      let n=finite(Number(digits));
-      if(radix&&!Number.isSafeInteger(n))fail("integer",token);
-      if(notation){
-        science=true;
-        if(n===0&&/[1-9]/.test(notation[1]))fail("range",token);
-        // Only expand a standalone number. In 1 / 2e3 the exponent belongs to the divisor.
-        const unit=namedUnit(word());
-        if(token===tokens[from]&&(i===end||unit)&&
-            arithmetic(Number(notation[1]),decimalPower(10,+notation[2]),"*")===n)
-          token.pretty=notation[1]+" × 10"+superscript(+notation[2]);
-      }
-      const plain=!radix&&!notation&&(i===from+1||i===from+2&&["-","+","¥"].includes(operation(tokens[from])));
-      const suffix=word();
-      if(suffix==="万"||suffix==="亿"||suffix==="折"){
-        tokens[i++].role="postfix";
-        if(suffix==="折"&&(n<0||n>100))fail("domain",token);
-        n=finite(arithmetic(n,suffix==="万"?1e4:suffix==="亿"?1e8:n>10?0.01:0.1,"*"));
-      }
-      if(word()&&!namedUnit(word())&&word()!=="转"&&word()!=="to"&&!implicitName()&&!infixMod())fail("unit");
-      literal=plain&&(!suffix||!!namedUnit(suffix));
-      return {n};
-    }
+    if(token.kind==="number")return numberLiteral(token);
     if(token.kind!=="name")fail("syntax");
     i++;
-    if(op()==="("&&(knownFunction(token.text)||!reference(token.text))){
-      token.role="fn";science=true;i++;
-      const args:Quantity[]=[],locations:CalculationToken[]=[],before=issues.length;
-      if(op()!==")")for(;;){
-        const start=i,arg=expression(depth+1);
-        if(arg){args.push(arg);locations.push(termToken(start));}
-        if(op()!==",")break;
-        i++;
-      }
-      if(op()!==")")fail("syntax");
-      i++;mark=token;
-      if(issues.length!==before)return;
-      try{return callFunction(token.text,args);}
-      catch(error){
-        if(!(error instanceof ArithmeticError)||error.kind!=="dimension"||!isStatistic(token.text))throw error;
-        reportUnits(args.map((value,index)=>({value,token:locations[index]})));
-        return;
-      }
+    if(op()==="("&&(knownFunction(token.text)||!reference(token.text)))return functionCall(token,depth);
+    return lookupName(token);
+  }
+
+  function numberLiteral(token:CalculationToken):Quantity{
+    i++;mark=token;
+    const digits=token.text.normalize("NFKC").replaceAll(",","").replace("−","-");
+    const radix=/^0[xob]/i.test(digits);
+    const notation=!radix&&digits.match(/^(.+)[eE]([+-]?\d+)$/);
+    let n=finite(Number(digits));
+    if(radix&&!Number.isSafeInteger(n))fail("integer",token);
+    if(notation){
+      science=true;
+      if(n===0&&/[1-9]/.test(notation[1]))fail("range",token);
+      // Only expand a standalone number. In 1 / 2e3 the exponent belongs to the divisor.
+      const unit=namedUnit(word());
+      if(token===tokens[from]&&(i===end||unit)&&
+          arithmetic(Number(notation[1]),decimalPower(10,+notation[2]),"*")===n)
+        token.pretty=notation[1]+" × 10"+superscript(+notation[2]);
     }
+    return numberSuffix(token,n,!radix&&!notation);
+  }
+
+  function numberSuffix(token:CalculationToken,n:number,decimal:boolean):Quantity{
+    const plain=decimal&&(i===from+1||i===from+2&&["-","+","¥"].includes(operation(tokens[from])));
+    const suffix=word();
+    if(suffix==="万"||suffix==="亿"||suffix==="折"){
+      tokens[i++].role="postfix";
+      if(suffix==="折"&&(n<0||n>100))fail("domain",token);
+      n=finite(arithmetic(n,suffix==="万"?1e4:suffix==="亿"?1e8:n>10?0.01:0.1,"*"));
+    }
+    if(word()&&!namedUnit(word())&&word()!=="转"&&word()!=="to"&&!implicitName()&&!infixMod())fail("unit");
+    literal=plain&&(!suffix||!!namedUnit(suffix));
+    return {n};
+  }
+
+  function functionCall(token:CalculationToken,depth:number):Quantity|undefined{
+    token.role="fn";science=true;i++;
+    const args:Quantity[]=[],locations:CalculationToken[]=[],before=issues.length;
+    if(op()!==")")for(;;){
+      const start=i,arg=expression(depth+1);
+      if(arg){args.push(arg);locations.push(termToken(start));}
+      if(op()!==",")break;
+      i++;
+    }
+    if(op()!==")")fail("syntax");
+    i++;mark=token;
+    if(issues.length!==before)return;
+    try{return callFunction(token.text,args);}
+    catch(error){
+      if(!(error instanceof ArithmeticError)||error.kind!=="dimension"||!isStatistic(token.text))throw error;
+      reportUnits(args.map((value,index)=>({value,token:locations[index]})));
+      return;
+    }
+  }
+
+  function lookupName(token:CalculationToken){
     const previous=!scope.has(token.text)&&answerName(token.text);
     if(previous||scope.has(token.text)){
       if(previous){
@@ -191,33 +203,10 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
   // Powers associate to the right and bind more tightly than the leading sign.
   function factor(depth:number,allowUnit=true):Quantity|undefined{
     check(depth);
-    let negative=false;
-    while(op()==="+"||op()==="-"){if(op()==="-")negative=!negative;i++;}
-    const currency=op()==="¥";
-    if(currency){
-      i++;
-      if(op()==="-"||op()==="+"){if(op()==="-")negative=!negative;i++;}
-      if(!allowUnit||tokens[i]?.kind!=="number")fail("syntax");
-    }
+    const {negative,currency}=signPrefix(allowUnit);
     const start=i;
-    let q=primary(depth);
+    let q=signedPower(depth,negative);
     if(!q)return;
-    if(op()==="!"){mark=tokens[i++];q=factorial(q);science=true;literal=false;}
-    if(tokens[i]?.kind==="power"||op()==="^"){
-      const token=tokens[i++];
-      const p=token.kind==="power"?{n:exponent(token.text)}:factor(depth+1,false);
-      if(!p)return;
-      mark=token;science=true;q=power(q,scalar(p));literal=false;
-    }
-    if(op()==="‰"||op()==="%"){
-      const scale=op()==="‰"?1000:100;
-      mark=tokens[i++];q=multiply(q,{n:scale},true);literal=false;
-      if(scale===1000)science=true;
-    }
-    if(negative){
-      if(q.date)fail("date");
-      q={...q,n:-q.n};
-    }
     // Bind the unit to the entire signed value, including -10 °C and 10^8 m/s.
     if(allowUnit&&namedUnit(word())&&!(operation(tokens[i+1])==="("&&knownFunction(word()))){
       const single=tokens[start].kind==="number"&&i===start+1;
@@ -242,6 +231,40 @@ function line(text:string,start:number,scope:Map<string,Quantity|undefined>,last
       }
     }else if(currency)q=withUnit(scalar(q),yuan);
     if(i<end)literal=false;
+    return q;
+  }
+
+  function signPrefix(allowUnit:boolean){
+    let negative=false;
+    while(op()==="+"||op()==="-"){if(op()==="-")negative=!negative;i++;}
+    const currency=op()==="¥";
+    if(currency){
+      i++;
+      if(op()==="-"||op()==="+"){if(op()==="-")negative=!negative;i++;}
+      if(!allowUnit||tokens[i]?.kind!=="number")fail("syntax");
+    }
+    return {negative,currency};
+  }
+
+  function signedPower(depth:number,negative:boolean):Quantity|undefined{
+    let q=primary(depth);
+    if(!q)return;
+    if(op()==="!"){mark=tokens[i++];q=factorial(q);science=true;literal=false;}
+    if(tokens[i]?.kind==="power"||op()==="^"){
+      const token=tokens[i++];
+      const p=token.kind==="power"?{n:exponent(token.text)}:factor(depth+1,false);
+      if(!p)return;
+      mark=token;science=true;q=power(q,scalar(p));literal=false;
+    }
+    if(op()==="‰"||op()==="%"){
+      const scale=op()==="‰"?1000:100;
+      mark=tokens[i++];q=multiply(q,{n:scale},true);literal=false;
+      if(scale===1000)science=true;
+    }
+    if(negative){
+      if(q.date)fail("date");
+      q={...q,n:-q.n};
+    }
     return q;
   }
   // Resume at an independent operand without substituting a value for a failed one.
@@ -414,6 +437,21 @@ export function calculationSummary(row:CalculationRow,english=false){
   if(issues.every(i=>i.kind==="waiting"))return count+(english?" pending":" 项待计算");
   return count+(english?" issues":" 处问题");
 }
+const calculationMessages={
+  zero:["除数不能为零","Cannot divide by zero"],
+  range:["数值超出范围","Number out of range"],
+  unit:["请检查单位","Check the unit"],
+  power:["请检查单位指数","Check the unit power"],
+  date:["请检查日期或天数","Check the date or days"],
+  temperature:["请检查温度运算","Check the temperature"],
+  domain:["超出函数定义域","Outside the domain"],
+  integer:["请检查整数范围","Check the integer"],
+  args:["请检查函数参数","Check the arguments"],
+  function:["未知函数","Unknown function"],
+  depth:["括号嵌套过深","Too many nested brackets"],
+  syntax:["请检查算式","Check the expression"],
+} as const;
+
 export function calculationMessage(issue:CalculationIssue,english=false){
   const name=issue.token?.text??"";
   switch(issue.kind){
@@ -421,18 +459,7 @@ export function calculationMessage(issue:CalculationIssue,english=false){
       if(issue.token?.role==="previous")return english?"No previous result":"上方还没有结果";
       return english?"Define “"+name+"” first":"请先定义「"+name+"」";
     case "waiting":return english?"Waiting for “"+name+"”":"等待「"+name+"」";
-    case "zero":return english?"Cannot divide by zero":"除数不能为零";
-    case "range":return english?"Number out of range":"数值超出范围";
     case "dimension":return english?"Incompatible units":issue.detail??"单位不匹配";
-    case "unit":return english?"Check the unit":"请检查单位";
-    case "power":return english?"Check the unit power":"请检查单位指数";
-    case "date":return english?"Check the date or days":"请检查日期或天数";
-    case "temperature":return english?"Check the temperature":"请检查温度运算";
-    case "domain":return english?"Outside the domain":"超出函数定义域";
-    case "integer":return english?"Check the integer":"请检查整数范围";
-    case "args":return english?"Check the arguments":"请检查函数参数";
-    case "function":return english?"Unknown function":"未知函数";
-    case "depth":return english?"Too many nested brackets":"括号嵌套过深";
-    case "syntax":return english?"Check the expression":"请检查算式";
+    default:return calculationMessages[issue.kind]?.[english?1:0];
   }
 }

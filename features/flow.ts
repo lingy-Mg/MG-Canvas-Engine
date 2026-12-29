@@ -142,10 +142,7 @@ function hasFlowSpan(doc:BoardDocument,line:Connector):boolean{
 /** Style changes preserve stored pins and bindings, and reject routes with zero length. */
 export function planConnectorStyle(doc:BoardDocument,line:Connector,style:ConnectorStyle):Connector|undefined{
   const {label,routing,arrow,stroke,strokeWidth,linePattern,arrowhead}=style;
-  if(objectById(doc,line.id)!==line||typeof label!=="string"||!["straight","orthogonal","curve"].includes(routing)||
-    !["none","start","end","both"].includes(arrow)||(stroke!==undefined&&!isHexPaint(stroke))||
-    (linePattern!==undefined&&!connectorPatterns.includes(linePattern))||(arrowhead!==undefined&&!connectorHeads.includes(arrowhead))||
-    (strokeWidth!==undefined&&(!Number.isFinite(strokeWidth)||strokeWidth<.25||strokeWidth>MAX_CONNECTOR_STROKE)))return;
+  if(objectById(doc,line.id)!==line||!validConnectorStyle())return;
   if(routing!==line.routing&&!hasFlowSpan(doc,{...line,routing}))return;
   const nextLabel=editedLabel(label,line.label,false),nextStroke=stroke??line.stroke;
   const nextWidth=strokeWidth===undefined||(line.strokeWidth===undefined&&strokeWidth===DEFAULT_CONNECTOR_STROKE)?line.strokeWidth:strokeWidth;
@@ -156,6 +153,13 @@ export function planConnectorStyle(doc:BoardDocument,line:Connector,style:Connec
   const usePortCurve=routing==="curve"&&(portCurve||line.routing!=="curve");
   return {...base,routing,...(usePortCurve?{portCurve:true as const}:{}),arrow,stroke:nextStroke,label:nextLabel,
     ...(changePattern?{linePattern}:{}),...(changeHead?{arrowhead}:{}),...(nextWidth===undefined?{}:{strokeWidth:nextWidth})};
+
+  function validConnectorStyle(){
+    return !(typeof label!=="string"||!["straight","orthogonal","curve"].includes(routing)||
+      !["none","start","end","both"].includes(arrow)||(stroke!==undefined&&!isHexPaint(stroke))||
+      (linePattern!==undefined&&!connectorPatterns.includes(linePattern))||(arrowhead!==undefined&&!connectorHeads.includes(arrowhead))||
+      (strokeWidth!==undefined&&(!Number.isFinite(strokeWidth)||strokeWidth<.25||strokeWidth>MAX_CONNECTOR_STROKE)));
+  }
 }
 export function styleConnector(editor:EditorSession,id:Id,style:ConnectorStyle):boolean{
   const line=objectById(editor.doc,id);

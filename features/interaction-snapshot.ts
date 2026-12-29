@@ -42,6 +42,20 @@ function jsFrames(doc:BoardDocument,owner:string,program:Program,times:number[],
   });
 }
 
+function sampleJobs(times:number[],events:TimedEvent[],duration:number,playing:boolean){
+  const latest=Math.max(...times);
+  const jobs=times.map((time,index)=>{
+    if(time>duration)fail("times["+index+"]","采样时间 "+time+" 秒超出 0 至 "+duration+" 秒的范围");
+    return {time,index,event:false,data:{time,playing} as Record<string,unknown>};
+  });
+  for(const [index,step] of events.entries()){
+    const time=step.time??0;
+    if(time>latest)fail("events["+index+"].time","事件不能晚于最后的采样时间 "+latest+" 秒");
+    jobs.push({time,index,event:true,data:{...step,time,playing}});
+  }
+  return jobs.sort((a,b)=>a.time-b.time||Number(b.event)-Number(a.event)||a.index-b.index);
+}
+
 /** Sample in chronological order on an isolated player. Restore the caller's
  * order in the result. At a shared timestamp, events precede all samples. */
 export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,options:SampleOptions={}){
@@ -79,17 +93,7 @@ export function sampleAppSheet(doc:BoardDocument,args:Record<string,unknown>,opt
   const {duration}=player,playing=(args.playing??duration>0) as boolean;
   if(!duration&&playing)return fail("playing","无时钟的应用不能播放");
   if(!player.app&&events.length)return fail("events","普通时间轴仅允许指定采样时间");
-  const latest=Math.max(...times);
-  const jobs=times.map((time,index)=>{
-    if(time>duration)fail("times["+index+"]","采样时间 "+time+" 秒超出 0 至 "+duration+" 秒的范围");
-    return {time,index,event:false,data:{time,playing} as Record<string,unknown>};
-  });
-  for(const [index,step] of events.entries()){
-    const time=step.time??0;
-    if(time>latest)fail("events["+index+"].time","事件不能晚于最后的采样时间 "+latest+" 秒");
-    jobs.push({time,index,event:true,data:{...step,time,playing}});
-  }
-  jobs.sort((a,b)=>a.time-b.time||Number(b.event)-Number(a.event)||a.index-b.index);
+  const jobs=sampleJobs(times,events,duration,playing);
   const samples:AnimationFrame[]=new Array(times.length);
   let history:ReturnType<typeof createHistory>|undefined;
   const validate=(tx:Transaction)=>dispatch(history??=createHistory(doc),tx).changeSet;

@@ -30,15 +30,21 @@ function acceptsField(kind:Interaction["kind"],field:Field){
   if(kind==="dates"||kind==="gantt")return field==="date";
   return true;
 }
+function defaultField(kind:Interaction["kind"],target:Reference|undefined):Field{
+  if(kind==="gantt")return "date";
+  if(!target&&kind!=="task")return "value";
+  if(["checkbox","switch","button","task"].includes(kind))return "completed";
+  if(kind==="progress"||kind==="range")return "progress";
+  return kind==="date"||kind==="dates"?"date":"text";
+}
+
 export function newControl(get:Lookup,a:ScriptArgs,task:boolean):BoardObject{
   const offset=task?0:1,kind=task?"task":interactionKinds.find(k=>k===a.str(0));
   const at={x:a.coord(1+offset),y:a.coord(2+offset)};
   const target=a.size>4?a.handle(4).ref:undefined;
   if(kind==="variable")throw new Error('新建单行输入请使用 control.create("text", 名称, x, y)');
   if(!kind||kind==="hotspot"||kind==="form")throw new Error("请选择可独立创建的控件类型");
-  const field=a.size>5?fields.find(k=>k===a.str(5)):kind==="gantt"?"date":!target&&kind!=="task"?"value":
-    ["checkbox","switch","button","task"].includes(kind)?"completed":kind==="progress"||kind==="range"?"progress":
-    kind==="date"||kind==="dates"?"date":"text";
+  const field=a.size>5?fields.find(k=>k===a.str(5)):defaultField(kind,target);
   if(!field||!acceptsField(kind,field)||target&&readField(get,target,field)===undefined)throw new Error("目标字段不可用");
   if(!target&&["button","progress","dates"].includes(kind)||kind==="task"&&target)throw new Error("请检查控件类型和绑定目标");
   if(kind==="gantt"){

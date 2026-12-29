@@ -51,6 +51,22 @@ function appendRow(o:BoardObject,value:TaskValue,key:string):BoardObject{
   const height=Math.round(o.height*(1+row/(top+footer+o.tasks.length*row)));
   return {...o,height,tasks:[...o.tasks,added]};
 }
+function bindCalendar(target:BoardObject,to:Extract<Destination,{kind:"calendar"|"note"}>,old:TaskPoint|undefined,value:TaskValue){
+  let dest=target;
+  if(target.kind!=="calendar")throw new Error("请选择日历");
+  if(to.kind==="note"){
+    if(old)throw new Error("这张日历已有该任务");
+    const previous=target.entries[to.day],line=previous?.split("\n")[to.index];
+    if(!line)throw new Error("日程已更新");
+    const note=calendarNote(line);
+    if(to.keep==="target")value={...value,text:note.text,progress:note.done?100:0};
+    dest=editDay(target,to.day,writeNote(previous,to.index,""));
+  }
+  value=atDay(value,to.day);
+  const key=old?.key??allocateId("entry");
+  if(!old)dest=setMembers(dest,[...(dest.taskLinks??[]),record(key,value)]);
+  return {dest,key,value};
+}
 export function bindTask(doc:BoardDocument,from:TaskPoint,to:Destination):Transaction{
   const start=doc.objects[from.id],target=doc.objects[to.id];
   if(!target||!start||start.id===target.id)throw new Error("请选择另一张图或日历");
@@ -76,18 +92,7 @@ export function bindTask(doc:BoardDocument,from:TaskPoint,to:Destination):Transa
     if(old)throw new Error("这个任务已在甘特图中");
     key=allocateId("row");dest=appendRow(target,value,key);
   }else{
-    if(target.kind!=="calendar")throw new Error("请选择日历");
-    if(to.kind==="note"){
-      if(old)throw new Error("这张日历已有该任务");
-      const previous=target.entries[to.day],line=previous?.split("\n")[to.index];
-      if(!line)throw new Error("日程已更新");
-      const note=calendarNote(line);
-      if(to.keep==="target")value={...value,text:note.text,progress:note.done?100:0};
-      dest=editDay(target,to.day,writeNote(previous,to.index,""));
-    }
-    value=atDay(value,to.day);
-    key=old?.key??allocateId("entry");
-    if(!old)dest=setMembers(dest,[...(dest.taskLinks??[]),record(key,value)]);
+    ({dest,key,value}=bindCalendar(target,to,old,value));
   }
   if(taskBranch(target,key)&&[from,...peers].some(p=>taskBranch(doc.objects[p.id],p.key)))
     throw new Error("汇总分支请关联到单项任务");

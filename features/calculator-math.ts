@@ -66,40 +66,44 @@ function stats(fn:string,values:Quantity[]):Quantity{
   }
   return {n:finite(n),unit:basis.unit};
 }
-export function callFunction(name:string,args:Quantity[]):Quantity{
-  const fn=functionName(name),[a,b]=args;
-  if(isStatistic(fn))return stats(fn,args);
-  if(!a||args.length>2)fault("args");
+function binaryFunction(fn:"hypot"|"pow"|"mod",a:Quantity,b?:Quantity):Quantity{
   if(fn==="hypot"){
     if(!b||a.date)fault("args");
     compatible(a,b);
     if(a.unit?.offset!==undefined||b.unit?.offset!==undefined)fault("temperature");
     return {n:finite(Math.hypot(a.n,b.n)),unit:a.unit};
   }
-  if(fn==="pow"||fn==="mod"){
-    if(!b)fault("args");
-    if(fn==="pow")return power(a,scalar(b));
-    compatible(a,b);
-    if(a.date)fault("date");
-    if(!b.n)fault("zero");
-    if(a.unit?.offset!==undefined||b.unit?.offset!==undefined)fault("temperature");
-    return {n:arithmetic(a.n,b.n,"%"),unit:a.unit};
-  }
+  if(!b)fault("args");
+  if(fn==="pow")return power(a,scalar(b));
+  compatible(a,b);
+  if(a.date)fault("date");
+  if(!b.n)fault("zero");
+  if(a.unit?.offset!==undefined||b.unit?.offset!==undefined)fault("temperature");
+  return {n:arithmetic(a.n,b.n,"%"),unit:a.unit};
+}
+
+function roundQuantity(fn:"abs"|"ceil"|"floor"|"round",a:Quantity,b?:Quantity):Quantity{
+  if(a.date)fault("date");
+  const digits=b?scalar(b):0;
+  if(!Number.isInteger(digits)||Math.abs(digits)>15)fault("args");
+  const value=inUnit(a);
+  // Avoid counting an extra container when unit conversion gives 5.000000000000001.
+  const nearest=Math.round(value);
+  const v=nearest&&Math.abs(value-nearest)<Math.abs(value)*Number.EPSILON*4?nearest:value;
+  const n=fn==="abs"?Math.abs(value):fn==="ceil"?Math.ceil(v):fn==="floor"?Math.floor(v):
+    roundDecimal(value,digits);
+  const result=a.unit?withUnit(n,a.unit):{n:finite(n)};
+  return fn==="round"?{...result,digits}:result;
+}
+
+export function callFunction(name:string,args:Quantity[]):Quantity{
+  const fn=functionName(name),[a,b]=args;
+  if(isStatistic(fn))return stats(fn,args);
+  if(!a||args.length>2)fault("args");
+  if(fn==="hypot"||fn==="pow"||fn==="mod")return binaryFunction(fn,a,b);
   if(b&&fn!=="round"&&fn!=="log")fault("args");
   if(fn==="sqrt"||fn==="cbrt")return power(a,fn==="sqrt"?0.5:1/3);
-  if(fn==="abs"||fn==="ceil"||fn==="floor"||fn==="round"){
-    if(a.date)fault("date");
-    const digits=b?scalar(b):0;
-    if(!Number.isInteger(digits)||Math.abs(digits)>15)fault("args");
-    const value=inUnit(a);
-    // Avoid counting an extra container when unit conversion gives 5.000000000000001.
-    const nearest=Math.round(value);
-    const v=nearest&&Math.abs(value-nearest)<Math.abs(value)*Number.EPSILON*4?nearest:value;
-    const n=fn==="abs"?Math.abs(value):fn==="ceil"?Math.ceil(v):fn==="floor"?Math.floor(v):
-      roundDecimal(value,digits);
-    const result=a.unit?withUnit(n,a.unit):{n:finite(n)};
-    return fn==="round"?{...result,digits}:result;
-  }
+  if(fn==="abs"||fn==="ceil"||fn==="floor"||fn==="round")return roundQuantity(fn,a,b);
   if(fn==="sin"||fn==="cos"||fn==="tan"){
     const v=isAngle(a)?a.n:scalar(a);
     if(fn==="tan"&&Math.abs(Math.cos(v))<1e-15)fault("domain");
@@ -107,7 +111,10 @@ export function callFunction(name:string,args:Quantity[]):Quantity{
     return {n:Math.abs(n)<1e-15&&Math.abs(v)>1?0:n};
   }
   if(["bin","oct","dec","hex"].includes(fn))return baseConversion(a,fn==="bin"?2:fn==="oct"?8:fn==="dec"?10:16);
-  const x=scalar(a);
+  return scalarFunction(fn,scalar(a),b);
+}
+
+function scalarFunction(fn:string,x:number,b?:Quantity):Quantity{
   switch(fn){
     case "asin":case "acos":case "atan":{
       const radians=Math[fn](x);

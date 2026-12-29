@@ -40,11 +40,7 @@ export function layoutFlowDrawing(nodes:ShapeObject[],edges:LayoutEdge[],directi
     const a=index.get(e.from)!,b=index.get(e.to)!;outgoing[a].push(e);
     if(!out[a].includes(b)){out[a].push(b);incoming[b].push(a);}
   }
-  let bandTop=0;
-  for(const ranks of columnsByComponent(out,true)){
-    const members=ranks.flat(),links=members.flatMap(i=>outgoing[i]);
-    const labelWidth=Math.max(0,...links.map(e=>estimatedTextWidth(e.label??"",drawingEdgeSize*1.1)));
-    const gap=even(Math.max(columnGap,horizontal?labelWidth+42:44)),lanes=even(Math.max(rowGap,horizontal?32:Math.min(120,labelWidth+18)));
+  function placeRanks(ranks:number[][],lanes:number,gap:number){
     const rankSpan=(rank:number[])=>rank.reduce((sum,i)=>sum+across(nodes[i]),(rank.length-1)*lanes);
     const slots=new Map<number,Slot>();
     let start=0;
@@ -69,6 +65,14 @@ export function layoutFlowDrawing(nodes:ShapeObject[],edges:LayoutEdge[],directi
       rank.forEach((i,j)=>slots.set(i,{rank:level,along:start+depth/2,across:Math.round(centers[j]),start,end}));
       start=end+gap;
     }
+    return slots;
+  }
+  let bandTop=0;
+  for(const ranks of columnsByComponent(out,true)){
+    const members=ranks.flat(),links=members.flatMap(i=>outgoing[i]);
+    const labelWidth=Math.max(0,...links.map(e=>estimatedTextWidth(e.label??"",drawingEdgeSize*1.1)));
+    const gap=even(Math.max(columnGap,horizontal?labelWidth+42:44)),lanes=even(Math.max(rowGap,horizontal?32:Math.min(120,labelWidth+18)));
+    const slots=placeRanks(ranks,lanes,gap);
     const shift=bandTop-Math.min(...members.map(i=>slots.get(i)!.across-across(nodes[i])/2));
     for(const i of members){
       const s=slots.get(i)!,n=nodes[i];s.across+=shift;

@@ -4,7 +4,7 @@ import type {HostRequest} from "./interaction-host.ts";
 import {arrow,flag,bindControl,chain,fromCoordinates,newControl,schedule,withOptions} from "./interaction-tools.ts";
 import {setPredecessor} from "./task-dependencies.ts";
 import {allocateId} from "../core/id.ts";
-import type {BoardDocument,BoardObject,Connector} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Connector,MindMap} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import type {Transaction} from "../core/history.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
@@ -152,16 +152,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         ops.push({op:"groupObjects",groupId:group,members});return {group,ref:{id:members[0]}};
       }
     }
+    return runTarget(name,a);
+  }
+
+  function runTarget(name:Parameters<Runtime["call"]>[0],a:ScriptArgs):Handle|Scalar|undefined{
     const first=a.handle(0),ref=first.ref,item=access(ref),id=item.id;
-    if(name.startsWith("view.")){
-      if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
-      if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
-      const intent:ViewIntent={ref,name};
-      if(name==="view.outline"&&a.size>1)intent.query=a.str(1);
-      if(name==="view.select"&&a.size>1)intent.ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
-      if(name==="view.range")selections.set(intent,first);
-      views.push(intent);return;
-    }
+    if(name.startsWith("view."))return queueView();
     switch(name){
       case "document.fromBranch":case "card.fromText":return create(toCard(item,a,documentBudget,name==="card.fromText"));
       case "map.fromDocument":{
@@ -183,34 +179,70 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       }
       case "control.source":case "control.options":put(withOptions(item,a.handle(1),get,touch,name==="control.source"));return;
       case "link.arrow":put(arrow(item,a.str(1)));return;
-      case "task.after":case "task.unlink":put(setPredecessor(get,ref,name==="task.after"?a.handle(1).ref:undefined,a.size>2?a.num(2):0));return;
-      case "gantt.schedule":case "gantt.resolve":{
-        if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图分支");
-        const batch=schedule(item,ref.topicId,get,a,name==="gantt.resolve");
-        touch(0,batch.length);writes.push(...batch);touched.add(id);return;
-      }
-      case "table.connect":{
-        if(item.kind!=="table")throw new Error("请选择生成节点的标题列");
-        const {rows,col}=recordRows(item,first,a.size>1?a.num(1)-1:undefined);
-        const pairs=chain(item,rows,col,objects(),touch);
-        units+=Math.max(0,pairs.length-1);
-        if(units>64)fail("连线操作超过 64 项");
-        for(const [from,to] of pairs)create(newConnector(endpoint(access(from),"east"),endpoint(access(to),"west"),"orthogonal"));
+      case "task.after":case "task.unlink":case "gantt.schedule":case "gantt.resolve":
+        return scheduleTasks();
+    }
+    return runTableCommands();
+
+    function scheduleTasks():undefined {
+      if(name==="task.after"||name==="task.unlink"){
+        put(setPredecessor(get,ref,name==="task.after"?a.handle(1).ref:undefined,a.size>2?a.num(2):0));
         return;
       }
-      case "table.clicked":case "table.selection":{
-        const t=base(id);
-        if(t?.kind!=="table")throw new Error("请选择表格");
-        if(name==="table.clicked"){
-          if(clicked?.id!==id||clicked.row===undefined||clicked.col===undefined)throw new Error("请点击本表格中的单元格");
-          return {ref:bindCell(t,clicked.row,clicked.col)};
-        }
-        const range=selection?.(id);
-        if(!range)throw new Error("请先选中本表格的范围");
-        return {ref:bindCell(t,range.anchor.row,range.anchor.col),end:bindCell(t,range.focus.row,range.focus.col)};
-      }
+      if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图分支");
+      const batch=schedule(item,ref.topicId,get,a,name==="gantt.resolve");
+      touch(0,batch.length);writes.push(...batch);touched.add(id);return;
     }
-    if(name==="table.linked"){
+
+    function runTableCommands():Handle|Scalar|undefined {
+      switch(name){
+        case "table.connect":return connectRows();
+        case "table.clicked":case "table.selection":return tableSelection();
+        case "table.linked":return linkedTask();
+        case "table.pull":case "table.push":return syncRange();
+      }
+      const requestForRecords=recordRequest(name,a);
+      if(requestForRecords)return mapRecords(requestForRecords);
+        if(tableOp.test(name)){
+        if(item.kind!=="table")throw new Error("目标不是表格");
+        return gridCommand(name,item,a,{touch,put,get,details,record:automatic?undefined:record});
+      }
+      return editDrawing();
+    }
+
+    function queueView():undefined {
+      if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
+      if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
+      const intent:ViewIntent={ref,name};
+      if(name==="view.outline"&&a.size>1)intent.query=a.str(1);
+      if(name==="view.select"&&a.size>1)intent.ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
+      if(name==="view.range")selections.set(intent,first);
+      views.push(intent);return;
+    }
+
+    function connectRows():undefined {
+      if(item.kind!=="table")throw new Error("请选择生成节点的标题列");
+      const {rows,col}=recordRows(item,first,a.size>1?a.num(1)-1:undefined);
+      const pairs=chain(item,rows,col,objects(),touch);
+      units+=Math.max(0,pairs.length-1);
+      if(units>64)fail("连线操作超过 64 项");
+      for(const [from,to] of pairs)create(newConnector(endpoint(access(from),"east"),endpoint(access(to),"west"),"orthogonal"));
+      return;
+    }
+
+    function tableSelection(){
+      const t=base(id);
+      if(t?.kind!=="table")throw new Error("请选择表格");
+      if(name==="table.clicked"){
+        if(clicked?.id!==id||clicked.row===undefined||clicked.col===undefined)throw new Error("请点击本表格中的单元格");
+        return {ref:bindCell(t,clicked.row,clicked.col)};
+      }
+      const range=selection?.(id);
+      if(!range)throw new Error("请先选中本表格的范围");
+      return {ref:bindCell(t,range.anchor.row,range.anchor.col),end:bindCell(t,range.focus.row,range.focus.col)};
+    }
+
+    function linkedTask(){
       const links=item.interaction?.links;
       touch(1);
       if(!links)throw new Error("单元格没有绑定目标");
@@ -231,7 +263,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(!target)throw new Error("单元格没有绑定目标");
       access(target);return {ref:target};
     }
-    if(name==="table.pull"||name==="table.push"){
+
+    function syncRange():undefined {
       if(item.kind!=="table")throw new Error("请选择表格区域");
       const scope=members(item,first),rows=new Set(scope.rows.map(i=>item.bindingKeys?.rows[i]??i));
       const cols=new Set(scope.cols.map(i=>item.bindingKeys?.cols[i]??i)),links=item.interaction?.links??[];
@@ -246,8 +279,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       details.push("范围内 "+selected.length+" 个绑定 · 核对 "+dirty.length+" 个差异");
       return;
     }
-    const requestForRecords=recordRequest(name,a);
-    if(requestForRecords){
+
+    function mapRecords(requestForRecords:NonNullable<ReturnType<typeof recordRequest>>):undefined {
       if(item.kind==="table"&&["tasks","nodes","column","match"].includes(requestForRecords.action)){
         const {rows,col}=recordRows(item,first,requestForRecords.end);
         requestForRecords.cell=bindCell(item,rows[0],col);
@@ -266,26 +299,30 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         (op.reused||op.empty?" · 复用 "+op.reused+" · 值不同 "+op.changed+" · 跳过空行 "+op.empty:""));
       return;
     }
-    if(tableOp.test(name)){
-      if(item.kind!=="table")throw new Error("目标不是表格");
-      return gridCommand(name,item,a,{touch,put,get,details,record:automatic?undefined:record});
+
+    function editDrawing():Handle|Scalar|undefined {
+      if(name==="link.create"||name==="link.reconnect"){
+        const i=name==="link.create"?0:1,from=a.handle(i).ref,to=a.handle(i+1).ref;
+        const start=port(access(from),from,a.size>3?a.str(3):"east");
+        const end=port(access(to),to,a.size>4?a.str(4):"west");
+        if(!i)return create({...newConnector(start,end,"orthogonal"),label:a.size>=3?a.str(2):""});
+        if(item.kind!=="connector")throw new Error("请选择连线");
+        const {autoPorts,unedited,...rest}=item;
+        put({...rest,from:start,to:end});return;
+      }
+      const document=documentEdit(name,item,a,documentBudget);
+      if(document){put(document);return;}
+      const drawing=drawingEdit(name,item,a,access,doc);
+      if(drawing){put(drawing);return;}
+      if(name.startsWith("topic.")||name==="map.layout"){
+        if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图主题");
+        return editTopic(item,ref.topicId);
+      }
+      return editElement();
     }
-    if(name==="link.create"||name==="link.reconnect"){
-      const i=name==="link.create"?0:1,from=a.handle(i).ref,to=a.handle(i+1).ref;
-      const start=port(access(from),from,a.size>3?a.str(3):"east");
-      const end=port(access(to),to,a.size>4?a.str(4):"west");
-      if(!i)return create({...newConnector(start,end,"orthogonal"),label:a.size>=3?a.str(2):""});
-      if(item.kind!=="connector")throw new Error("请选择连线");
-      const {autoPorts,unedited,...rest}=item;
-      put({...rest,from:start,to:end});return;
-    }
-    const document=documentEdit(name,item,a,documentBudget);
-    if(document){put(document);return;}
-    const drawing=drawingEdit(name,item,a,access,doc);
-    if(drawing){put(drawing);return;}
-    if(name.startsWith("topic.")||name==="map.layout"){
-      if(item.kind!=="mindmap"||!ref.topicId)throw new Error("请选择脑图主题");
-      const topicId=ref.topicId,topic=item.topics[topicId];
+
+    function editTopic(item:MindMap,topicId:string):Handle|Scalar|undefined {
+      const topic=item.topics[topicId];
       switch(name){
         case "topic.create":{
           const where=a.size>2?a.str(2):"child";
@@ -294,33 +331,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
           if(!plan)throw new Error("无法添加主题");
           put(withTopicInput(plan.map,child,a.str(1),true));return {ref:{id,topicId:child}};
         }
-        case "topic.parent":case "topic.sibling":case "topic.child":case "topic.find":{
-          let hit:string|undefined;
-          if(name==="topic.parent")hit=parentIndex(item).get(topicId);
-          else if(name==="topic.sibling"){
-            const parent=parentIndex(item).get(topicId),ids=parent?item.topics[parent].childIds:[];
-            touch(ids.length);
-            hit=ids[ids.indexOf(topicId)+a.num(1)];
-          }
-          else if(name==="topic.child")hit=topic.childIds[a.num(1)-1];
-          else{
-            const field=a.size>2?a.str(2):"text",text=a.str(1);
-            if(field!=="text"&&field!=="note")throw new Error("可查找 text 或 note");
-            const queue=[topicId];
-            for(let i=0;i<queue.length;i++){
-              touch(1);
-              const t=item.topics[queue[i]];
-              if(t[field]===text){
-                if(hit)fail("主题匹配不唯一");
-                hit=t.id;
-              }
-              if(queue.length+t.childIds.length>10000)fail("搜索超过 10000 个主题");
-              queue.push(...t.childIds);
-            }
-          }
-          const ref={id,topicId:hit??fail("没有匹配的主题")};
-          access(ref);return {ref};
-        }
+        case "topic.parent":case "topic.sibling":case "topic.child":case "topic.find":
+          return relatedTopic(item,topicId);
         case "topic.fold":{
           const collapsed=a.value(1);
           if(typeof collapsed!=="boolean")throw new Error("折叠需要布尔值");
@@ -334,88 +346,144 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
           if(place!=="before"&&place!=="after"&&place!=="child")throw new Error("位置应为 child、before 或 after");
           put(planTopicMove(item,topicId,{target:parent.topicId,place})??fail("不能移入自身或后代"));return;
         }
-        case "topic.remove":{
-          const pending=[topicId];
-          for(let i=0;i<pending.length;i++){
-            if(pending.length>64)fail("子树超过删除上限");
-            pending.push(...item.topics[pending[i]].childIds);
-          }
-          const original=base(id);
-          for(const child of pending){
-            const topicKey=id+"/"+child;
-            if(key===topicKey||removedTopics.has(topicKey)||original?.kind!=="mindmap"||!original.topics[child]||
-              writes.some(w=>w.target.id===id&&w.target.topicId===child))fail("不能删除当前入口、本次新增、已删除或已更新的主题");
-            removedTopics.add(topicKey);
-          }
-          units+=pending.length-1;
-          details.push("将删除 "+pending.length+" 个主题");
-          ops.push({op:"deleteTopic",id,topicId});return;
-        }
+        case "topic.remove":return removeBranch(item,topicId);
         case "map.layout":put(withMindLayout(item,a.str(1))??fail("无效的布局"));return;
       }
+      return editElement();
     }
-    if(ref.row!==undefined||ref.topicId&&!(item.kind==="mindmap"&&item.rootId===ref.topicId))fail("请对元素本身操作");
-    switch(name){
-      case "link.route":{
-        if(item.kind!=="connector")throw new Error("请选择连线");
-        const routing=a.str(1)==="auto"?(item.from.kind==="anchor"&&item.from.portId?DEFAULT_FLOW_ROUTE:"straight"):route(a.str(1));
-        const {portCurve,unedited,...rest}=item;
-        if(routing!==item.routing)put({...rest,routing,...(routing==="curve"?{portCurve:true as const}:{})});
-        return;
+
+    function relatedTopic(item:MindMap,topicId:string){
+      const topic=item.topics[topicId];
+      let hit:string|undefined;
+      if(name==="topic.parent")hit=parentIndex(item).get(topicId);
+      else if(name==="topic.sibling"){
+        const parent=parentIndex(item).get(topicId),ids=parent?item.topics[parent].childIds:[];
+        touch(ids.length);
+        hit=ids[ids.indexOf(topicId)+a.num(1)];
       }
-      case "element.shift":{
-        const moved=shiftDrawing(doc,a,access,get,items.values(),touch);
-        units+=Math.max(0,moved.size-1);
-        for(const obj of moved.values())put(obj);
-        return;
+      else if(name==="topic.child")hit=topic.childIds[a.num(1)-1];
+      else{
+        const field=a.size>2?a.str(2):"text",text=a.str(1);
+        if(field!=="text"&&field!=="note")throw new Error("可查找 text 或 note");
+        const queue=[topicId];
+        for(let i=0;i<queue.length;i++){
+          touch(1);
+          const t=item.topics[queue[i]];
+          if(t[field]===text){
+            if(hit)fail("主题匹配不唯一");
+            hit=t.id;
+          }
+          if(queue.length+t.childIds.length>10000)fail("搜索超过 10000 个主题");
+          queue.push(...t.childIds);
+        }
       }
-      case "element.move":{
-        const at={x:a.coord(1),y:a.coord(2)};
-        if(item.kind==="mindmap")put({...item,origin:at});
-        else if("at" in item)put({...item,at});
-        else fail("连线请修改端点");
-        return;
+      const ref={id,topicId:hit??fail("没有匹配的主题")};
+      access(ref);return {ref};
+    }
+
+    function removeBranch(item:MindMap,topicId:string):undefined {
+      const pending=[topicId];
+      for(let i=0;i<pending.length;i++){
+        if(pending.length>64)fail("子树超过删除上限");
+        pending.push(...item.topics[pending[i]].childIds);
       }
-      case "element.resize":{
-        if(!("width" in item))throw new Error("对象没有可写尺寸");
-        put({...item,width:a.coord(1),height:a.coord(2)});return;
+      const original=base(id);
+      for(const child of pending){
+        const topicKey=id+"/"+child;
+        if(key===topicKey||removedTopics.has(topicKey)||original?.kind!=="mindmap"||!original.topics[child]||
+          writes.some(w=>w.target.id===id&&w.target.topicId===child))fail("不能删除当前入口、本次新增、已删除或已更新的主题");
+        removedTopics.add(topicKey);
       }
-      case "element.rotate":{
-        if(!("rotation" in item)||item.kind==="section"||item.kind==="attachment")throw new Error("对象不支持旋转");
-        put({...item,rotation:a.coord(1)*Math.PI/180});return;
-      }
-      case "element.duplicate":{
-        if(!("at" in item))throw new Error("请选择可独立复制的元素");
-        const {interaction,...data}=item;
-        const copy=flag(a,3);
-        if(copy&&(interaction?.script||interaction?.effects||interaction?.links||interaction?.hotspots||interaction?.kind==="hotspot"))
-          fail("只能保留基本控件绑定，复杂联动请在工作台复制并审核");
-        return create({...data,...(copy&&interaction?{interaction}:{}),id:allocateId(item.kind),at:{x:item.at.x+a.coord(1),y:item.at.y+a.coord(2)}});
-      }
-      case "element.remove":{
-        if(touched.has(id)||id===ownerId(key)||flowGroupOf(doc,id))fail("不能删除当前入口、组成员或本次已修改的元素");
-        if(item.kind==="mindmap")units+=Object.keys(item.topics).length-1;
-        removed.add(id);ops.push({op:"remove",id});return;
-      }
-      case "element.order":{
-        const where=a.str(1);
-        if(!["front","back","forward","backward"].includes(where))fail("层级应为 front、back、forward 或 backward");
-        ops.push({op:"arrange",command:where,ids:[id]});return;
-      }
-      case "layout.arrange":{
-        const ids=[id,a.handle(1).ref.id,...Array.from({length:a.size-3},(_,i)=>a.handle(i+3).ref.id)];
-        const command=a.str(2);
-        if(command.startsWith("distribute-")&&ids.length<3)fail("等距分布至少需要三个元素");
-        ops.push({op:"arrange",ids,command});return;
-      }
-      case "group.move":case "group.release":{
-        const groupId=first.group??flowGroupOf(doc,id);
-        if(!groupId||!first.group&&groupUnit(doc,groupId).some(k=>!available(k)))fail("请选择未受保护的组合");
-        ops.push(name==="group.move"?{op:"transformGroup",groupId,dx:a.coord(1),dy:a.coord(2)}:{op:"ungroup",groupId});return;
+      units+=pending.length-1;
+      details.push("将删除 "+pending.length+" 个主题");
+      ops.push({op:"deleteTopic",id,topicId});return;
+    }
+
+    function editElement():Handle|Scalar|undefined {
+      if(ref.row!==undefined||ref.topicId&&!(item.kind==="mindmap"&&item.rootId===ref.topicId))fail("请对元素本身操作");
+      switch(name){
+        case "link.route":{
+          if(item.kind!=="connector")throw new Error("请选择连线");
+          const routing=a.str(1)==="auto"?(item.from.kind==="anchor"&&item.from.portId?DEFAULT_FLOW_ROUTE:"straight"):route(a.str(1));
+          const {portCurve,unedited,...rest}=item;
+          if(routing!==item.routing)put({...rest,routing,...(routing==="curve"?{portCurve:true as const}:{})});
+          return;
+        }
+        case "element.shift":{
+          const moved=shiftDrawing(doc,a,access,get,items.values(),touch);
+          units+=Math.max(0,moved.size-1);
+          for(const obj of moved.values())put(obj);
+          return;
+        }
+        case "element.move":{
+          const at={x:a.coord(1),y:a.coord(2)};
+          if(item.kind==="mindmap")put({...item,origin:at});
+          else if("at" in item)put({...item,at});
+          else fail("连线请修改端点");
+          return;
+        }
+        case "element.resize":{
+          if(!("width" in item))throw new Error("对象没有可写尺寸");
+          put({...item,width:a.coord(1),height:a.coord(2)});return;
+        }
+        case "element.rotate":{
+          if(!("rotation" in item)||item.kind==="section"||item.kind==="attachment")throw new Error("对象不支持旋转");
+          put({...item,rotation:a.coord(1)*Math.PI/180});return;
+        }
+        case "element.duplicate":return duplicateElement();
+        case "element.remove":{
+          if(touched.has(id)||id===ownerId(key)||flowGroupOf(doc,id))fail("不能删除当前入口、组成员或本次已修改的元素");
+          if(item.kind==="mindmap")units+=Object.keys(item.topics).length-1;
+          removed.add(id);ops.push({op:"remove",id});return;
+        }
+        default:return arrangeElement();
       }
     }
-    return fail("命令不适用于当前对象 · "+name);
+
+    function duplicateElement(){
+      if(!("at" in item))throw new Error("请选择可独立复制的元素");
+      const {interaction,...data}=item;
+      const copy=flag(a,3);
+      if(copy&&(interaction?.script||interaction?.effects||interaction?.links||interaction?.hotspots||interaction?.kind==="hotspot"))
+        fail("只能保留基本控件绑定，复杂联动请在工作台复制并审核");
+      return create({...data,...(copy&&interaction?{interaction}:{}),id:allocateId(item.kind),at:{x:item.at.x+a.coord(1),y:item.at.y+a.coord(2)}});
+    }
+
+    function arrangeElement(){
+      switch(name){
+        case "element.order":{
+          const where=a.str(1);
+          if(!["front","back","forward","backward"].includes(where))fail("层级应为 front、back、forward 或 backward");
+          ops.push({op:"arrange",command:where,ids:[id]});return;
+        }
+        case "layout.arrange":{
+          const ids=[id,a.handle(1).ref.id,...Array.from({length:a.size-3},(_,i)=>a.handle(i+3).ref.id)];
+          const command=a.str(2);
+          if(command.startsWith("distribute-")&&ids.length<3)fail("等距分布至少需要三个元素");
+          ops.push({op:"arrange",ids,command});return;
+        }
+        case "group.move":case "group.release":{
+          const groupId=first.group??flowGroupOf(doc,id);
+          if(!groupId||!first.group&&groupUnit(doc,groupId).some(k=>!available(k)))fail("请选择未受保护的组合");
+          ops.push(name==="group.move"?{op:"transformGroup",groupId,dx:a.coord(1),dy:a.coord(2)}:{op:"ungroup",groupId});return;
+        }
+      }
+      return fail("命令不适用于当前对象 · "+name);
+    }
   }
+
+  function reuseOutput(name:Parameters<Runtime["call"]>[0],a:ScriptArgs,prior:Reference,out?:string):Handle {
+    const item=access(prior);
+    const axis=name==="table.append"?"row":name==="column.append"?"col":undefined;
+    const expected=name==="map.create"||name==="map.fromDocument"||name==="topic.create"?"mindmap":axis?"table":
+      name==="link.create"||name==="line.create"?"connector":["card.create","task.create","control.create","document.create","document.fromBranch","card.fromText"].includes(name)?"shape":
+      name==="element.duplicate"?access(a.handle(0).ref).kind:name.split(".")[0];
+    if(expected!==item.kind||(axis||name==="topic.create")&&prior.id!==a.handle(0).ref.id||
+      Boolean(axis)!==(prior.row!==undefined)||(expected==="mindmap")!==!!prior.topicId)
+      fail("保存的创建结果与当前命令不匹配 · "+out);
+    return {ref:prior,axis};
+  }
+
   const runtime:Runtime={
     at(line){currentLine=line;},
     call(name,args,out){
@@ -432,18 +500,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       });
       const prior=out&&creating&&Object.hasOwn(outputs,out)?outputs[out]:undefined;
       if(prior&&c.retain==="stop")fail("输出已存在 · "+out);
-      let result:Handle|Scalar|undefined;
-      if(prior){
-        const item=access(prior);
-        const axis=name==="table.append"?"row":name==="column.append"?"col":undefined;
-        const expected=name==="map.create"||name==="map.fromDocument"||name==="topic.create"?"mindmap":axis?"table":
-          name==="link.create"||name==="line.create"?"connector":["card.create","task.create","control.create","document.create","document.fromBranch","card.fromText"].includes(name)?"shape":
-          name==="element.duplicate"?access(a.handle(0).ref).kind:name.split(".")[0];
-        if(expected!==item.kind||(axis||name==="topic.create")&&prior.id!==a.handle(0).ref.id||
-          Boolean(axis)!==(prior.row!==undefined)||(expected==="mindmap")!==!!prior.topicId)
-          fail("保存的创建结果与当前命令不匹配 · "+out);
-        result={ref:prior,axis};
-      }else result=run(name,a);
+      const result=prior?reuseOutput(name,a,prior,out):run(name,a);
       details.push("第 "+currentLine+" 行 · "+catalog[name].help+" · "+name+"("+args.map(x=>x&&typeof x==="object"?x.ref:String(x??"").slice(0,60)).join(", ")+")"+(prior?" · 复用":""));
       if(result&&typeof result==="object"){
         if(out){
@@ -468,7 +525,29 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   };
   runProgram(program,inputs,runtime);
   if(request&&(units!==1||writes.length||views.length))fail("工作台操作需单独运行，请勿与文档修改混用");
-  if(!deferWrites){
+  if(!deferWrites)commitWrites();
+  resolveViews();
+  if(changedOutput){
+    const item=get(ownerId(key));
+    if(item){
+      const topic=topicOf(key),current=entry(item.interaction,topic);
+      put(replaceEntry(item,topic,{...(current&&current.script===c.script?current:c),outputs}));
+    }
+  }
+  const planned=native({label:"执行画板脚本",patches:Array.from(items.values(),value=>({op:"putObject" as const,value}))},ops);
+  if(locks&&planned.patches.length)fail("请单独运行锁定操作");
+  const tx:Transaction=locks?{...planned,patches:[...planned.patches,{op:"setLocks",ids:[...locks]}]}:planned;
+  if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
+  if(!automatic)countWrites(tx,writes,fields-writes.length);
+  // For preview only. These edits are already in the private draft and must never be replayed as writes.
+  const rangeWrites:Write[]=[...reconciled];
+  for(const {ref} of rangeEdits.values()){
+    const value=readField(get,ref,"text");
+    if(value!==undefined&&value!==readField(base,ref,"text"))rangeWrites.push({target:ref,field:"text",value});
+  }
+  return {tx,generated,writes,rangeWrites,details,views,units,reads,fields,request};
+
+  function commitWrites(){
     for(const write of writes){
       const {target,field,value}=write;
       if(target.row===undefined||!items.has(target.id))continue;
@@ -493,33 +572,17 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       });
     }
   }
-  for(const v of views){
-    if(v.ids)for(const id of v.ids)access({id});
-    const item=access(v.ref),selection=selections.get(v);
-    if(!selection)continue;
-    if(item.kind!=="table")throw new Error("请选择表格区域");
-    const area=bounds(item,selection);
-    if(selection.members&&(Math.abs(area.focus.row-area.anchor.row)+1!==selection.members.rows.length||
-        Math.abs(area.focus.col-area.anchor.col)+1!==selection.members.cols.length))fail("选区必须连续，不能包含被筛掉的行列");
-    v.range=area;
-  }
-  if(changedOutput){
-    const item=get(ownerId(key));
-    if(item){
-      const topic=topicOf(key),current=entry(item.interaction,topic);
-      put(replaceEntry(item,topic,{...(current&&current.script===c.script?current:c),outputs}));
+
+  function resolveViews(){
+    for(const v of views){
+      if(v.ids)for(const id of v.ids)access({id});
+      const item=access(v.ref),selection=selections.get(v);
+      if(!selection)continue;
+      if(item.kind!=="table")throw new Error("请选择表格区域");
+      const area=bounds(item,selection);
+      if(selection.members&&(Math.abs(area.focus.row-area.anchor.row)+1!==selection.members.rows.length||
+          Math.abs(area.focus.col-area.anchor.col)+1!==selection.members.cols.length))fail("选区必须连续，不能包含被筛掉的行列");
+      v.range=area;
     }
   }
-  const planned=native({label:"执行画板脚本",patches:Array.from(items.values(),value=>({op:"putObject" as const,value}))},ops);
-  if(locks&&planned.patches.length)fail("请单独运行锁定操作");
-  const tx:Transaction=locks?{...planned,patches:[...planned.patches,{op:"setLocks",ids:[...locks]}]}:planned;
-  if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
-  if(!automatic)countWrites(tx,writes,fields-writes.length);
-  // For preview only. These edits are already in the private draft and must never be replayed as writes.
-  const rangeWrites:Write[]=[...reconciled];
-  for(const {ref} of rangeEdits.values()){
-    const value=readField(get,ref,"text");
-    if(value!==undefined&&value!==readField(base,ref,"text"))rangeWrites.push({target:ref,field:"text",value});
-  }
-  return {tx,generated,writes,rangeWrites,details,views,units,reads,fields,request};
 }

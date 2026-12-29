@@ -173,7 +173,22 @@ function draft(doc:BoardDocument,op:Args,available:Available){
   }
   const changes:{start:number;end:number;text:string}[]=[];
   let parent:string|undefined,at=call?.line??script.split("\n").length+1;
-  if(call&&(remove||op.parent!==undefined&&op.parent!==row.parent)){
+  if(call&&(remove||op.parent!==undefined&&op.parent!==row.parent))removeUnusedTransform();
+  if(remove)removeMount();
+  else{
+    const key=op.parent===undefined?row?.parent:op.parent;
+    if(!isId(key))return problem("请选择挂点主体");
+    parent=key;
+    if(!attach(child,parent))return {id,next:c,line:at,child,parent};
+  }
+  let updated=script;
+  for(const edit of changes.sort((a,b)=>b.start-a.start))
+    updated=updated.slice(0,edit.start)+edit.text+updated.slice(edit.end);
+  if(updated===script)return {id,next:c,line:at,child,...(parent&&{parent})};
+  const next:Interaction={...c,script:updated,aliases};
+  return {id,next,line:at,child,...(parent&&{parent})};
+
+  function removeUnusedTransform(){
     // Remove only the editor's own unmodified identity transform when unused.
     const body=call.parent!,pose=poses.get(body)?.[0];
     if(pose&&pose.child===body&&!calls.some(other=>other!==call&&other.parent===body)){
@@ -183,15 +198,16 @@ function draft(doc:BoardDocument,op:Args,available:Available){
         changes.push({start:pose.start,end:pose.start+marker.length,text:""});
     }
   }
-  if(remove){
+
+  function removeMount(){
     if(op.parent!==undefined||coordKeys.some(k=>op[k]!==undefined))problem("移除挂点时请只提供子件和原行号");
     if(calls.some(other=>other.parent&&linked.includes(other.parent)))problem("还有其他子件跟随本组，请先移除后续挂点或跟随关系");
     const end=call.end+(/^[ \t]*;/.exec(script.slice(call.end))?.[0].length??0);
     changes.push({start:call.start,end,text:""});
-  }else{
-    const key=op.parent===undefined?row?.parent:op.parent;
-    if(!isId(key))return problem("请选择挂点主体");
-    parent=key;geometry(doc,parent,available);
+  }
+
+  function attach(child:string,parent:string){
+    geometry(doc,parent,available);
     if(linked.includes(parent))problem("主体和子件不能属于同一变换组");
     if(linked.some(k=>poses.get(k)?.some(v=>v!==call)))problem("子件已有变换，请先在脚本中调整原变换");
     const list=poses.get(parent),prior=list?.[0];
@@ -199,35 +215,33 @@ function draft(doc:BoardDocument,op:Args,available:Available){
       problem("主体变换必须在挂点之前，且不能依赖条件分支");
     const coords=coordKeys.map(k=>coordinate(op[k]===undefined?row?.[k]??(k.startsWith("anchor")?0:undefined):op[k]));
     if(row?.parent===parent&&coordKeys.every((k,i)=>row[k]===coords[i]))
-      return {id,next:c,line:at,child,parent};
+      return false;
     const body=row?.parent===parent?call.args[1].text:reference(parent);
     const prefix=prior?"":"frame.move("+body+",0,0) // 挂点主体\n";
-    if(call){
-      if(prefix){changes.push({start:call.start,end:call.start,text:prefix});at++;}
-      if(body!==call.args[1].text)changes.push({...call.args[1],text:body});
-      const extended=call.args.length===8;
-      const promote=!extended&&(coords[2]!==0||coords[3]!==0||prior&&prior.child!==parent||row?.parent!==parent);
-      for(const [i,n] of coords.entries()){
-        const slot=call.args[i<2?i+2:i+4];
-        if(slot&&value(slot)!==n)changes.push({...slot,text:literal(n)});
-      }
-      if(promote){
-        const extra=[1,0,coords[2],coords[3]].slice(call.args.length-4).map(literal);
-        changes.push({start:call.close,end:call.close,text:", "+extra.join(", ")});
-      }
-    }else{
+    if(call)editMount(parent,coords,body,prefix,prior);
+    else{
       const [x,y,u,v]=coords.map(literal);
       const statement="frame.attach("+reference(child)+", "+body+", "+[x,y,"1","0",u,v].join(", ")+")";
       changes.push({start:script.length,end:script.length,text:"\n"+prefix+statement});
       if(prefix)at++;
     }
+    return true;
   }
-  let updated=script;
-  for(const edit of changes.sort((a,b)=>b.start-a.start))
-    updated=updated.slice(0,edit.start)+edit.text+updated.slice(edit.end);
-  if(updated===script)return {id,next:c,line:at,child,...(parent&&{parent})};
-  const next:Interaction={...c,script:updated,aliases};
-  return {id,next,line:at,child,...(parent&&{parent})};
+
+  function editMount(parent:string,coords:number[],body:string,prefix:string,prior:typeof call|undefined){
+    if(prefix){changes.push({start:call.start,end:call.start,text:prefix});at++;}
+    if(body!==call.args[1].text)changes.push({...call.args[1],text:body});
+    const extended=call.args.length===8;
+    const promote=!extended&&(coords[2]!==0||coords[3]!==0||prior&&prior.child!==parent||row?.parent!==parent);
+    for(const [i,n] of coords.entries()){
+      const slot=call.args[i<2?i+2:i+4];
+      if(slot&&value(slot)!==n)changes.push({...slot,text:literal(n)});
+    }
+    if(promote){
+      const extra=[1,0,coords[2],coords[3]].slice(call.args.length-4).map(literal);
+      changes.push({start:call.close,end:call.close,text:", "+extra.join(", ")});
+    }
+  }
 }
 
 function prepare(doc:BoardDocument,interaction:Interaction,available:Available,onAttach?:(key:string,p:Point)=>void){

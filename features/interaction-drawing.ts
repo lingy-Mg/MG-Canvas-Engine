@@ -93,25 +93,7 @@ function connector(name:Operation,line:Connector,a:ScriptArgs,access:Access):Con
 /** A drawing edit returns a draft. The caller owns access checks, budgets and publication. */
 export function drawingEdit(name:Operation,item:BoardObject,a:ScriptArgs,access:Access,doc:BoardDocument):BoardObject|undefined{
   if(item.kind==="connector")return connector(name,item,a,access);
-  if(item.kind==="mindmap"){
-    const {topicId:id}=a.handle(0).ref;
-    if(!id)return;
-    switch(name){
-      case "branch.layout":return withBranchLayout(item,id,a.str(1)==="inherit"?undefined:a.str(1))??invalid("需要非根主题和有效布局");
-      case "map.theme":return withMindStyle(item,item.layout,a.str(1))??invalid("无效配色");
-      case "map.skin":{
-        const skin=a.str(1);
-        if(skin!=="square"&&skin!=="capsule"&&skin!=="rounded")throw new Error("无效节点外形");
-        return withMindStyle(item,item.layout,item.theme,{skin});
-      }
-      case "map.spacing":return withMindStyle(item,item.layout,item.theme,{spacing:a.coord(1),...(a.size>2?{scale:a.coord(2)}:{})})??invalid("间距或缩放超出范围");
-      case "topic.align":{
-        const align=a.str(1);
-        if(!isTextAlign(align))throw new Error("无效的文字对齐方式");
-        return withTopicAppearance(item,id,{...item.topics[id].appearance,align})??invalid("主题样式无效");
-      }
-    }
-  }
+  if(item.kind==="mindmap")return editMap(name,item,a);
   if(name==="node.image"&&item.kind==="shape"&&!item.content){
     if(a.size===1){
       const {assetId,imageSettings,...rest}=withoutPictureFrame(item);
@@ -137,24 +119,46 @@ export function drawingEdit(name:Operation,item:BoardObject,a:ScriptArgs,access:
     }
   }
   if(name==="ink.style"&&item.kind==="ink")return {...item,baseWidth:a.coord(1),color:a.str(2)};
-  if(item.kind==="path"&&name.startsWith("path.")){
-    if(name==="path.close"){
-      const closed=flag(a,1);
-      if(closed&&item.vertices.length<3)invalid("闭合至少需要三个点");
-      if(closed===item.closed)return item;
-      const {fill,...open}=withSegmentKind(item,item.vertices.length-1,false);
-      return closed?{...item,closed}:{...open,closed};
+  if(item.kind==="path"&&name.startsWith("path."))return editPath(name,item,a);
+}
+
+function editMap(name:Operation,item:Extract<BoardObject,{kind:"mindmap"}>,a:ScriptArgs):BoardObject|undefined{
+  const {topicId:id}=a.handle(0).ref;
+  if(!id)return;
+  switch(name){
+    case "branch.layout":return withBranchLayout(item,id,a.str(1)==="inherit"?undefined:a.str(1))??invalid("需要非根主题和有效布局");
+    case "map.theme":return withMindStyle(item,item.layout,a.str(1))??invalid("无效配色");
+    case "map.skin":{
+      const skin=a.str(1);
+      if(skin!=="square"&&skin!=="capsule"&&skin!=="rounded")throw new Error("无效节点外形");
+      return withMindStyle(item,item.layout,item.theme,{skin});
     }
-    const index=a.num(1)-1;
-    if(index<0||index>=item.vertices.length-Number(name!=="path.vertex"&&!item.closed))invalid("顶点或段号越界");
-    if(name==="path.vertex")return withPathVertex(item,index,{x:a.num(2),y:a.num(3)});
-    if(name==="path.curve")return withSegmentKind(item,index,flag(a,2));
-    if(name==="path.insert"){
-      const fraction=a.size>2?a.coord(2):.5;
-      if(!interiorSplit(fraction))invalid("分割比例必须在 0 和 1 之间");
-      const result=withInsertedVertex(item,index,fraction);
-      if(result===item)invalid("无法拆分该线段");
-      return result;
+    case "map.spacing":return withMindStyle(item,item.layout,item.theme,{spacing:a.coord(1),...(a.size>2?{scale:a.coord(2)}:{})})??invalid("间距或缩放超出范围");
+    case "topic.align":{
+      const align=a.str(1);
+      if(!isTextAlign(align))throw new Error("无效的文字对齐方式");
+      return withTopicAppearance(item,id,{...item.topics[id].appearance,align})??invalid("主题样式无效");
     }
+  }
+}
+
+function editPath(name:Operation,item:Extract<BoardObject,{kind:"path"}>,a:ScriptArgs):BoardObject|undefined{
+  if(name==="path.close"){
+    const closed=flag(a,1);
+    if(closed&&item.vertices.length<3)invalid("闭合至少需要三个点");
+    if(closed===item.closed)return item;
+    const {fill,...open}=withSegmentKind(item,item.vertices.length-1,false);
+    return closed?{...item,closed}:{...open,closed};
+  }
+  const index=a.num(1)-1;
+  if(index<0||index>=item.vertices.length-Number(name!=="path.vertex"&&!item.closed))invalid("顶点或段号越界");
+  if(name==="path.vertex")return withPathVertex(item,index,{x:a.num(2),y:a.num(3)});
+  if(name==="path.curve")return withSegmentKind(item,index,flag(a,2));
+  if(name==="path.insert"){
+    const fraction=a.size>2?a.coord(2):.5;
+    if(!interiorSplit(fraction))invalid("分割比例必须在 0 和 1 之间");
+    const result=withInsertedVertex(item,index,fraction);
+    if(result===item)invalid("无法拆分该线段");
+    return result;
   }
 }

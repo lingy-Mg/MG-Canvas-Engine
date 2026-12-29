@@ -272,7 +272,27 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
   if(!dated){
     let left=root.size.width/2+cardGap;
     for(const row of rows.slice(1)){row.x=left;left+=row.size.width+cardGap;}
-  }else{
+  }else layoutDated(dated);
+  // Each side has independent depth bands. A tall card or nested structure
+  // on one side must not open a matching hole in the other side.
+  for(const side of [-1,1] as const){
+    const heights:number[]=[],offsets=[0];
+    const lane=rows.filter(row=>row.depth&&(row.timelineSide??timelineSide(flow,row.branch))===side);
+    if(!lane.length)continue;
+    for(const {depth,size} of lane)heights[depth]=Math.max(heights[depth]??0,size.height);
+    offsets[1]=heights[1]/2;
+    for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
+    const margin=dated?(side>0&&flow==="vertical"?110:56):36;
+    const tracks=root.timelineAxis;
+    const base=halfGridGap((margin+spacing)*scale)+(side<0&&tracks?tracks.rangeHeight+(tracks.markerHeight??0):0);
+    for(const row of lane){
+      const {depth}=row;
+      row.y=side*(base+offsets[depth])-row.size.height/2;
+      if(depth>1)row.timelineRail=side*(base+offsets[depth-1]+heights[depth-1]/2+gap/2);
+    }
+  }
+
+  function layoutDated(dated:NonNullable<ReturnType<typeof timelineDates>>){
     const {entries,first,last,rootDay,stops}=dated;
     const start=root.size.width/2+64*scale,lanes=new Map<number,Slot[]>(),bands=new Map<number,Slot[]>();
     // Alternate visible primary branches in chronological order, including
@@ -316,23 +336,5 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,o
     }
     const undated=unscheduled.length?{start:undatedStart,end:packUnscheduled(unscheduled,undatedStart,cardGap)}:undefined;
     root.timelineAxis={...ruler,...tracks,...markerTracks(rows,scale),...(undated?{undated}:{})};
-  }
-  // Each side has independent depth bands. A tall card or nested structure
-  // on one side must not open a matching hole in the other side.
-  for(const side of [-1,1] as const){
-    const heights:number[]=[],offsets=[0];
-    const lane=rows.filter(row=>row.depth&&(row.timelineSide??timelineSide(flow,row.branch))===side);
-    if(!lane.length)continue;
-    for(const {depth,size} of lane)heights[depth]=Math.max(heights[depth]??0,size.height);
-    offsets[1]=heights[1]/2;
-    for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
-    const margin=dated?(side>0&&flow==="vertical"?110:56):36;
-    const tracks=root.timelineAxis;
-    const base=halfGridGap((margin+spacing)*scale)+(side<0&&tracks?tracks.rangeHeight+(tracks.markerHeight??0):0);
-    for(const row of lane){
-      const {depth}=row;
-      row.y=side*(base+offsets[depth])-row.size.height/2;
-      if(depth>1)row.timelineRail=side*(base+offsets[depth-1]+heights[depth-1]/2+gap/2);
-    }
   }
 }

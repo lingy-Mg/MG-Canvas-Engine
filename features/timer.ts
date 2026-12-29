@@ -106,6 +106,11 @@ export function updateRound(round:Round,action:TimerAction,now:number):Round{
   if(action==="stop")return duration===null?{...base,phase:"result",duration:null}:{...base,phase:"stopping",resume:phase==="running"};
   if(action==="pause"&&phase==="running")return {...base,phase:"paused"};
   const current=phase==="running"?{...round,elapsed}:round;
+  return updateRunningOptions(current,action);
+}
+
+function updateRunningOptions(current:Round,action:TimerAction):Round{
+  const {phase,duration,elapsed,splits,showEnd}=current;
   if(action==="split"&&duration===null&&phase==="running"&&elapsed>(splits?.at(-1)??0)&&(splits?.length??0)<maxTimerSplits)
     return {...current,splits:[...(splits??[]),elapsed]};
   if(action==="when"&&duration!==null&&phase==="running")return {...current,showEnd:!showEnd};

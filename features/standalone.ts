@@ -44,41 +44,65 @@ export function saveText(editor:EditorSession,generation:symbol,draft:TextObject
 type TextStyleValues=TextFace & Readonly<{fontSize:number;color:string;align:TextObject["align"];width:number;background?:string;colorMode?:"auto"|"custom";
   x?:number;y?:number;rotation?:number;height?:number;heightMode?:"fit"|"fixed"}>;
 
-/** Plan from the committed text. A no-op retains even an old fitted box's stored height. */
-export function planTextStyle(item:TextObject,values:TextStyleValues):TextObject|undefined{
-  const {fontSize,align}=values;
+function textPaint(item:TextObject,values:TextStyleValues){
   const wasAuto=automaticTextColor(item);
   const color=values.colorMode==="auto"?(wasAuto?item.color:DEFAULT_TEXT_COLOR):values.color;
   const auto=values.colorMode==="auto"||values.colorMode===undefined&&wasAuto&&color===item.color;
   const colorMode=color===item.color&&wasAuto===auto?item.colorMode:
     auto?"auto":automaticTextColor({id:item.id,color})?"custom":undefined;
+  return {color,colorMode};
+}
+
+function textFace(item:TextObject,values:TextStyleValues){
   const family=values.fontFamily??item.fontFamily??"system",weight=values.fontWeight??item.fontWeight??500,italic=values.italic??item.italic??false;
   const background=values.background==="transparent"?undefined:values.background??item.background;
   if(!isTextFamily(family)||![400,500,600,700].includes(weight)||typeof italic!=="boolean"||background!==undefined&&!isHexPaint(background))return;
   const faceChanged=family!==(item.fontFamily??"system")||weight!==(item.fontWeight??500)||italic!==Boolean(item.italic);
+  return {family,weight,italic,background,faceChanged};
+}
+
+/** Plan from the committed text. A no-op retains even an old fitted box's stored height. */
+export function planTextStyle(item:TextObject,values:TextStyleValues):TextObject|undefined{
+  const {fontSize,align}=values;
+  const {color,colorMode}=textPaint(item,values),appearance=textFace(item,values);
+  if(!appearance)return;
+  const {family,weight,italic,background,faceChanged}=appearance;
   const at=gridPoint({x:values.x??item.at.x,y:values.y??item.at.y}),rotation=values.rotation??item.rotation;
   const mode=values.heightMode??item.heightMode??"fit";
-  if(mode!=="fit"&&mode!=="fixed"||!["left","center","right"].includes(align)||color!==item.color&&!isHexPaint(color))return;
-  if(!Number.isFinite(values.width)||values.width<=0||values.width!==item.width&&(values.width<MIN_TEXT_WIDTH||values.width>MAX_TEXT_WIDTH))return;
+  if(!validDimensions())return;
   const width=gridSize(values.width);
-  if(!Number.isFinite(fontSize)||fontSize<=0||fontSize!==item.fontSize&&(fontSize<6||fontSize>160))return;
   const fixed=mode==="fixed",reflow=faceChanged||width!==item.width||fontSize!==item.fontSize||item.heightMode==="fixed";
   const face={fontFamily:family,fontWeight:weight,italic};
   const rawHeight=fixed?(values.height??item.height):reflow?textHeight(item.text,width,fontSize,face):item.height;
   if(fixed&&rawHeight<1)return;
   const height=gridSize(rawHeight);
   if(!isBox({at,width,height,rotation}))return;
-  if(at.x===item.at.x&&at.y===item.at.y&&width===item.width&&height===item.height&&rotation===item.rotation&&
-      fontSize===item.fontSize&&color===item.color&&colorMode===item.colorMode&&background===item.background&&!faceChanged&&align===item.align&&fixed===(item.heightMode==="fixed"))return item;
+  if(unchanged())return item;
   const next={...item,at,width,height,rotation,fontSize,color,align};
   if(colorMode)next.colorMode=colorMode;else delete next.colorMode;
   if(background)next.background=background;else delete next.background;
-  if(family!==(item.fontFamily??"system")){if(family==="system")delete next.fontFamily;else next.fontFamily=family;}
-  if(weight!==(item.fontWeight??500)){if(weight===500)delete next.fontWeight;else next.fontWeight=weight;}
-  if(italic!==Boolean(item.italic)){if(italic)next.italic=true;else delete next.italic;}
+  applyFont();
   if(fixed)next.heightMode="fixed";else delete next.heightMode;
   const bounds=boxBounds(next);
   if(isPoint(bounds.min)&&isPoint(bounds.max))return next;
+
+  function applyFont(){
+    if(family!==(item.fontFamily??"system")){if(family==="system")delete next.fontFamily;else next.fontFamily=family;}
+    if(weight!==(item.fontWeight??500)){if(weight===500)delete next.fontWeight;else next.fontWeight=weight;}
+    if(italic!==Boolean(item.italic)){if(italic)next.italic=true;else delete next.italic;}
+  }
+
+  function validDimensions(){
+    if(mode!=="fit"&&mode!=="fixed"||!["left","center","right"].includes(align)||color!==item.color&&!isHexPaint(color))return false;
+    if(!Number.isFinite(values.width)||values.width<=0||values.width!==item.width&&(values.width<MIN_TEXT_WIDTH||values.width>MAX_TEXT_WIDTH))return false;
+    if(!Number.isFinite(fontSize)||fontSize<=0||fontSize!==item.fontSize&&(fontSize<6||fontSize>160))return false;
+    return true;
+  }
+
+  function unchanged(){
+    return at.x===item.at.x&&at.y===item.at.y&&width===item.width&&height===item.height&&rotation===item.rotation&&
+        fontSize===item.fontSize&&color===item.color&&colorMode===item.colorMode&&background===item.background&&!faceChanged&&align===item.align&&fixed===(item.heightMode==="fixed");
+  }
 }
 
 export function setTextStyle(editor:EditorSession,item:TextObject,values:TextStyleValues,series?:{start:History;head:History}):boolean{

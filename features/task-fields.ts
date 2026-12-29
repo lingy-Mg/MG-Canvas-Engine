@@ -12,7 +12,7 @@ export function offset(start:string,days:number){
   return offsetCalendarDate(start,days)??fail("日期超出范围");
 }
 type Values=Partial<Record<Field,string>>;
-export function updateTask(task:TaskRecord,v:Values):TaskRecord{
+function withProgress(task:TaskRecord,v:Values){
   const result={...task};
   let done:boolean|undefined;
   if(v.completed!==undefined){
@@ -22,9 +22,11 @@ export function updateTask(task:TaskRecord,v:Values):TaskRecord{
   const progress=v.progress===undefined?undefined:integer(v.progress,0,100);
   const status=v.status;
   if(status!==undefined&&!Object.hasOwn(statusNames,status))fail("无效的任务状态");
-  if([done,status===undefined?undefined:status==="done",progress===undefined?undefined:progress===100]
+  const fromStatus=status===undefined?undefined:status==="done";
+  const fromProgress=progress===undefined?undefined:progress===100;
+  if([done,fromStatus,fromProgress]
     .filter(x=>x!==undefined).some((x,_,all)=>x!==all[0])||status==="todo"&&progress)fail("完成、状态与进度冲突");
-  done??=status!==undefined?status==="done":progress===undefined?undefined:progress===100;
+  done??=fromStatus??fromProgress;
   if(done===true)result.completed=true;
   if(done===false){
     delete result.completed;
@@ -33,6 +35,10 @@ export function updateTask(task:TaskRecord,v:Values):TaskRecord{
     if(status==="todo")delete result.progress;
     else if(progress!==undefined)result.progress=progress;
   }
+  return result;
+}
+export function updateTask(task:TaskRecord,v:Values):TaskRecord{
+  const result=withProgress(task,v);
   for(const key of ["owner","priority","tags"] as const){
     if(v[key]!==undefined){if(v[key])result[key]=v[key];else delete result[key];}
   }

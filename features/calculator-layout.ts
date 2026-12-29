@@ -110,6 +110,16 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
       top=block.bottom;
       continue;
     }
+    layoutRow(row);
+  }
+  offsets[rows.length*2]=glyphs.length;offsets[rows.length*2+1]=bands.length;
+  const layout={glyphs,blocks,bands,height:top+24};
+  const next={width,font,ctx,rows,offsets,layout};
+  const other=prior?.find(view=>view!==previous&&view.font===font&&view.ctx===ctx);
+  views.set(style,other?[next,other]:[next]);
+  return layout;
+
+  function layoutRow(row:CalculationRow){
     const parts=textRows(row.text,source,size,{measure:t=>measure(t),wordWrap:"keep-all"});
     const bottom=top+parts.length*line;
     blocks.push({start:row.start,top,bottom});
@@ -131,6 +141,11 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
       }
       lastX=x;
     }
+    layoutResult(row,lastX,bottom);
+    top=bottom;
+  }
+
+  function layoutResult(row:CalculationRow,lastX:number,bottom:number){
     const issue=row.issue,waiting=issue?.kind==="waiting";
     if(row.result||issue){
       const fitted=row.result?calculatorResult(row.result,output,size,ctx):undefined;
@@ -141,12 +156,5 @@ export function calculatorLayout(item:Pick<CardObject,"content"|"width"|"label">
         color:waiting?calcColors.muted:issue?calcColors.danger:calcColors.number,result:row.result?calculationCopy(row):undefined});
       if(!issue&&x-lastX>48)bands.push({kind:"leader",x:lastX+18,y:bottom-line/2+2,width:x-lastX-36,height:1});
     }
-    top=bottom;
   }
-  offsets[rows.length*2]=glyphs.length;offsets[rows.length*2+1]=bands.length;
-  const layout={glyphs,blocks,bands,height:top+24};
-  const next={width,font,ctx,rows,offsets,layout};
-  const other=prior?.find(view=>view!==previous&&view.font===font&&view.ctx===ctx);
-  views.set(style,other?[next,other]:[next]);
-  return layout;
 }

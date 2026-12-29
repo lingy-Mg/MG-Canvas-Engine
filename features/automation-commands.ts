@@ -66,7 +66,22 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
   let web:WebAction[]=[];
   const changes:Patch[]=[],fields=new Map<string,BoardObject>(),data=new Map<string|null,Variables>();
   let clock:Clock|null|undefined,logs:string[]=[],next=state,bindings=node.bindings,hidden:Set<string>|undefined;
-  if(op.op==="setVariables"){
+  if(op.op==="setVariables")setVariables(id);
+  else runEvent(id);
+  applyBindings(id);
+  for(const value of fields.values()){
+    if(JSON.stringify(value)!==JSON.stringify(doc.objects[value.id]))changes.push({op:"putObject",value});
+  }
+  // A trial should surface the same document validation failures as a write.
+  // Timeline samples deliberately permit fractional transient geometry.
+  if(op.op==="previewAutomation"&&op.event!=="frame"&&changes.length)
+    dispatch(createHistory(doc),{label:"程序预演",patches:changes});
+  const watch=observe();
+  return {changes:op.op==="previewAutomation"?[]:changes,clock,state:next,
+    ...(web.length&&op.op==="runAutomation"?{web}:{}),
+    report:{id,writes:changes.length,...(web.length?{webActions:web.length}:{}),...(op.watch?{watch}:{}),...(clock?{clock}:{}),...(logs.length?{logs}:{})}};
+
+  function setVariables(id:string|null){
     const {op:_,id:__,...settings}=op;
     const update=automationPatches(doc,id,settings as AutomationChange);
     const change=update[0];
@@ -75,12 +90,33 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
       data.set(id,change.value?.data??{});
       changes.push(change);
     }
-  }else{
+  }
+
+  function runEvent(id:string|null){
     if(!p&&!node.bindings?.value?.twoWay)throw Error("目标没有可执行的程序或双向绑定");
     if(op.time!==undefined&&(!Number.isFinite(op.time)||Number(op.time)<0))throw Error("时间必须是非负秒数");
     const kind=op.event??p?.event??"change";
     if(typeof kind!=="string")throw Error("事件名无效");
     if(kind==="frame"&&op.op!=="previewAutomation")throw Error("动画帧只能预演");
+    const before=eventDocument(id,kind);
+    if(p){
+      const value=op.value===undefined&&kind==="change"&&id?doc.objects[id]?.interaction?.value:op.value;
+      const event={type:kind,value,time:op.time??0,playing:!!op.playing,...context?.event};
+      const result=executeJS(before,id,p,access,event,state,scriptInput(before,p,access,context));
+      web=result.web;
+      for(const [key,value] of result.fields)fields.set(key,value);
+      for(const [key,value] of result.data)data.set(key,value);
+      applyBindingEdits(result.bindings,kind);
+      clock=result.clock;logs=result.logs;next=result.state;hidden=result.hidden;
+    }
+    for(const owner of new Set([...data.keys(),...rebound.keys()])){
+      const settings:AutomationChange={...(data.has(owner)?{data:data.get(owner),reset:true}:{}),
+        ...(owner!==null&&rebound.has(owner)?{bindings:rebound.get(owner)}:{})};
+      changes.push(...automationPatches(doc,owner,settings));
+    }
+  }
+
+  function eventDocument(id:string|null,kind:string){
     let before=doc;
     if(id!==null&&op.value!==undefined&&doc.objects[id]?.interaction&&kind==="change"){
       const control=setFields(doc.objects[id],{value:op.value});
@@ -98,69 +134,56 @@ export function automationCommand(doc:BoardDocument,op:Values,access:Access,stat
       }
       before={...doc,objects:{...doc.objects,[id]:control},automation};
     }
-    if(p){
-      const value=op.value===undefined&&kind==="change"&&id?doc.objects[id]?.interaction?.value:op.value;
-      const event={type:kind,value,time:op.time??0,playing:!!op.playing,...context?.event};
-      const result=executeJS(before,id,p,access,event,state,scriptInput(before,p,access,context));
-      web=result.web;
-      for(const [key,value] of result.fields)fields.set(key,value);
-      for(const [key,value] of result.data)data.set(key,value);
-      for(const [key,edits] of Object.entries(result.bindings)){
-        editable(doc,key,access);
-        if(!isRecord(edits)||!doc.objects[key]||kind==="frame")throw Error("只能在普通事件中修改元素绑定");
-        const next:Record<string,unknown>={...automationNode(doc,key).bindings};
-        for(const [field,rule] of Object.entries(edits)){
-          if(rule===null)delete next[field];else next[field]=rule;
-        }
-        rebound.set(key,next as Bindings);
-      }
-      clock=result.clock;logs=result.logs;next=result.state;hidden=result.hidden;
-    }
-    for(const owner of new Set([...data.keys(),...rebound.keys()])){
-      const settings:AutomationChange={...(data.has(owner)?{data:data.get(owner),reset:true}:{}),
-        ...(owner!==null&&rebound.has(owner)?{bindings:rebound.get(owner)}:{})};
-      changes.push(...automationPatches(doc,owner,settings));
-    }
+    return before;
   }
-  const targets=new Set(Object.keys(doc.automation?.nodes??{}));
-  if(id!==null)targets.add(id);
-  for(const key of rebound.keys())targets.add(key);
-  for(const key of targets){
-    const rules=rebound.get(key)??(key===id?bindings:doc.automation?.nodes?.[key]?.bindings);
-    if(!rules)continue;
-    for(const [field,rule] of Object.entries(rules)){
-      const initial=rebound.has(key)||key===id&&op.op==="setVariables"&&op.bindings!==undefined;
-      if(!initial&&!data.has(rule.owner))continue;
-      if(!rule.owner&&rule.owner!==null)throw Error("绑定已失效 · "+key+"."+field);
-      editable(doc,rule.owner,access);
-      const source=data.get(rule.owner)??automationNode(doc,rule.owner).data;
-      if(!source||!Object.hasOwn(source,rule.key))throw Error("变量不存在 · "+rule.key);
-      const target=fields.get(key)??doc.objects[key];
-      if(!target)throw Error("绑定目标需要是画布元素");
-      const old=objectFields(target)[field],value=source[rule.key];
-      if(String(old)===String(value)&&!initial)continue;
+
+  function applyBindingEdits(editsById:ReturnType<typeof executeJS>["bindings"],kind:string){
+    for(const [key,edits] of Object.entries(editsById)){
       editable(doc,key,access);
-      fields.set(key,setFields(target,{[field]:value}));
+      if(!isRecord(edits)||!doc.objects[key]||kind==="frame")throw Error("只能在普通事件中修改元素绑定");
+      const next:Record<string,unknown>={...automationNode(doc,key).bindings};
+      for(const [field,rule] of Object.entries(edits)){
+        if(rule===null)delete next[field];else next[field]=rule;
+      }
+      rebound.set(key,next as Bindings);
     }
   }
-  for(const value of fields.values()){
-    if(JSON.stringify(value)!==JSON.stringify(doc.objects[value.id]))changes.push({op:"putObject",value});
-  }
-  // A trial should surface the same document validation failures as a write.
-  // Timeline samples deliberately permit fractional transient geometry.
-  if(op.op==="previewAutomation"&&op.event!=="frame"&&changes.length)
-    dispatch(createHistory(doc),{label:"程序预演",patches:changes});
-  const watch:Record<string,unknown>=Object.create(null);
-  if(op.watch!==undefined){
-    if(!Array.isArray(op.watch)||op.watch.length>32)throw Error("最多检查 32 个对象");
-    for(const key of op.watch){
-      if(typeof key!=="string")throw Error("观察对象需要编号");
-      if(!fields.has(key))editable(doc,key,access);
-      const o=fields.get(key)??doc.objects[key];
-      watch[key]={...(o?objectFields(o):{}),...(op.event==="frame"?{visible:!hidden?.has(key)}:{}),data:data.get(key)??automationNode(doc,key).data??{}};
+
+  function applyBindings(id:string|null){
+    const targets=new Set(Object.keys(doc.automation?.nodes??{}));
+    if(id!==null)targets.add(id);
+    for(const key of rebound.keys())targets.add(key);
+    for(const key of targets){
+      const rules=rebound.get(key)??(key===id?bindings:doc.automation?.nodes?.[key]?.bindings);
+      if(!rules)continue;
+      for(const [field,rule] of Object.entries(rules)){
+        const initial=rebound.has(key)||key===id&&op.op==="setVariables"&&op.bindings!==undefined;
+        if(!initial&&!data.has(rule.owner))continue;
+        if(!rule.owner&&rule.owner!==null)throw Error("绑定已失效 · "+key+"."+field);
+        editable(doc,rule.owner,access);
+        const source=data.get(rule.owner)??automationNode(doc,rule.owner).data;
+        if(!source||!Object.hasOwn(source,rule.key))throw Error("变量不存在 · "+rule.key);
+        const target=fields.get(key)??doc.objects[key];
+        if(!target)throw Error("绑定目标需要是画布元素");
+        const old=objectFields(target)[field],value=source[rule.key];
+        if(String(old)===String(value)&&!initial)continue;
+        editable(doc,key,access);
+        fields.set(key,setFields(target,{[field]:value}));
+      }
     }
   }
-  return {changes:op.op==="previewAutomation"?[]:changes,clock,state:next,
-    ...(web.length&&op.op==="runAutomation"?{web}:{}),
-    report:{id,writes:changes.length,...(web.length?{webActions:web.length}:{}),...(op.watch?{watch}:{}),...(clock?{clock}:{}),...(logs.length?{logs}:{})}};
+
+  function observe(){
+    const watch:Record<string,unknown>=Object.create(null);
+    if(op.watch!==undefined){
+      if(!Array.isArray(op.watch)||op.watch.length>32)throw Error("最多检查 32 个对象");
+      for(const key of op.watch){
+        if(typeof key!=="string")throw Error("观察对象需要编号");
+        if(!fields.has(key))editable(doc,key,access);
+        const o=fields.get(key)??doc.objects[key];
+        watch[key]={...(o?objectFields(o):{}),...(op.event==="frame"?{visible:!hidden?.has(key)}:{}),data:data.get(key)??automationNode(doc,key).data??{}};
+      }
+    }
+    return watch;
+  }
 }

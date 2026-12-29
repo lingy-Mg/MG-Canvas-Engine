@@ -72,7 +72,19 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     }else put(item);
     return {...basic,kind:next.kind,enabled:!next.disabled};
   }
-  if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control"){
+  if(op.op==="configureInteraction"||op.op==="configureScript"||op.op==="control")return configure(id,owner);
+  if(!c)throw new Error("未找到联动入口");
+  if(op.op==="previewScript")return {...basic,...trialProgram(doc,id,c,op,available,native,validate)};
+  if(op.op==="inspectInteraction")return inspect(c);
+  if(op.op==="setInteractionEnabled"){
+    if(typeof op.enabled!=="boolean")throw new Error("enabled 应为布尔值");
+    const {disabled,...rest}=c;
+    return write(op.enabled?rest:{...rest,disabled:true});
+  }
+  if(op.op==="rebindInteraction")return rebindSlot(c);
+  return trigger(id,c);
+
+  function configure(id:string,owner:BoardObject){
     if(!validInteraction(inputConfig)||inputConfig.definition||inputConfig.parts||inputConfig.kind==="hotspot"||inputConfig.sourceTopic||inputConfig.hotspots||inputConfig.outputs||inputConfig.links)throw new Error("请提供单项配置，映射和运行结果由引擎管理");
     let config=inputConfig;
     if(c&&isGantt(owner)!==(config.kind==="gantt"))throw new Error("甘特图和交互控件不能相互转换");
@@ -81,6 +93,10 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
       config=componentCode(doc,id,config,config.script);
       if(!validInteraction(config))throw new Error("无效的对象脚本");
     }else if(op.op==="configureScript"&&!config.script)throw new Error("缺少脚本正文");
+    return saveConfig(config);
+  }
+
+  function saveConfig(config:Interaction){
     if(op.op==="configureInteraction"&&config.script!==undefined)throw new Error("含脚本请使用 configureScript");
     if(!config.script&&(config.command==="script"||config.trigger))throw new Error("缺少脚本正文");
     if(c?.task&&config.kind!=="task")throw new Error("更改独立任务类型请先在工作台确认");
@@ -96,9 +112,8 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(config.script)validateProgram(next);
     return {...write(next),...(config.script?{compiled:true}:{})};
   }
-  if(!c)throw new Error("未找到联动入口");
-  if(op.op==="previewScript")return {...basic,...trialProgram(doc,id,c,op,available,native,validate)};
-  if(op.op==="inspectInteraction"){
+
+  function inspect(c:Interaction){
     const slots:Record<string,Reference>={};
     if(c.target)slots.primary=c.target;
     if(c.task?.after)slots.after=c.task.after;
@@ -115,12 +130,8 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
       ...(dependencies?.length?{dependencies}:{}),
       ...(c.version===2&&!issues.length&&(c.target||c.script)?{source:componentSource(doc,c)}:{}),slots,issues,valid:!issues.length};
   }
-  if(op.op==="setInteractionEnabled"){
-    if(typeof op.enabled!=="boolean")throw new Error("enabled 应为布尔值");
-    const {disabled,...rest}=c;
-    return write(op.enabled?rest:{...rest,disabled:true});
-  }
-  if(op.op==="rebindInteraction"){
+
+  function rebindSlot(c:Interaction){
     if(typeof op.slot!=="string"||!validInteraction({version:1,kind:"display",target}))throw new Error("目标槽或引用无效");
     const ref=target as Reference;
     if(ref.lost||!get(ref.id)||!available(ref.id))throw new Error("目标不可用 · "+ref.id);
@@ -128,15 +139,18 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
     if(timelineScript(next))validateProgram(next);
     return {...write(next),slot:op.slot,target:ref};
   }
-  if(!["previewInteraction","triggerInteraction"].includes(String(op.op))||c.script||c.kind==="form"||c.kind==="gantt"||
-    ["focus","outline","filter","gantt","child","script","locate"].includes(c.command??""))
-    throw new Error("仅支持无脚本的普通控件，表单与窗口操作请在界面中执行");
-  if(input!==undefined&&typeof input!=="string"||end!==undefined&&typeof end!=="string"||
-    op.rules!==undefined&&typeof op.rules!=="boolean")throw new Error("控件输入参数无效");
-  mapReferences(c,r=>{if(r.lost||!available(r.id))throw new Error("目标不可用 · "+r.id);return r;});
-  const direct=controlWrites(get,id,input,end,undefined,c),tx=transactionFor(get,direct),extra:Write[]=[];
-  const plan=op.rules?watchRules(doc)?.(doc,tx,available,(a,all)=>{if(a.count)extra.push(...all.slice(-a.count));})??tx:tx;
-  const changes=impacts(get,plan,[...direct,...extra]);
-  if(op.op==="triggerInteraction")for(const patch of plan.patches)if(patch.op==="putObject")put(patch.value);
-  return {...basic,preview:op.op==="previewInteraction",changes,objects:plan.patches.length,limit:256};
+
+  function trigger(id:string,c:Interaction){
+    if(!["previewInteraction","triggerInteraction"].includes(String(op.op))||c.script||c.kind==="form"||c.kind==="gantt"||
+      ["focus","outline","filter","gantt","child","script","locate"].includes(c.command??""))
+      throw new Error("仅支持无脚本的普通控件，表单与窗口操作请在界面中执行");
+    if(input!==undefined&&typeof input!=="string"||end!==undefined&&typeof end!=="string"||
+      op.rules!==undefined&&typeof op.rules!=="boolean")throw new Error("控件输入参数无效");
+    mapReferences(c,r=>{if(r.lost||!available(r.id))throw new Error("目标不可用 · "+r.id);return r;});
+    const direct=controlWrites(get,id,input,end,undefined,c),tx=transactionFor(get,direct),extra:Write[]=[];
+    const plan=op.rules?watchRules(doc)?.(doc,tx,available,(a,all)=>{if(a.count)extra.push(...all.slice(-a.count));})??tx:tx;
+    const changes=impacts(get,plan,[...direct,...extra]);
+    if(op.op==="triggerInteraction")for(const patch of plan.patches)if(patch.op==="putObject")put(patch.value);
+    return {...basic,preview:op.op==="previewInteraction",changes,objects:plan.patches.length,limit:256};
+  }
 }

@@ -88,6 +88,20 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
   const steps=op.steps===undefined?(player.duration?[{time:0},{time:player.duration/2},{time:player.duration}]:[{time:0}]):op.steps;
   if(!Array.isArray(steps)||!steps.length||steps.length>32)return fail("steps 需要 1 至 32 个步骤");
   let time=0,plannedWrites=0;
+  function checkExpect(expect:unknown,count:number,observed:Record<string,Fields>,shot:Frame){
+    const test=row(expect,["state","objects","plannedWrites"],"expect");
+    if(!Object.keys(test).length)fail("expect 不能为空");
+    if(test.state!==undefined)assertFields(player.state,test.state,"state");
+    if(test.plannedWrites!==undefined)assertFields({plannedWrites:count},{plannedWrites:test.plannedWrites},"expect");
+    if(test.objects!==undefined){
+      if(!isRecord(test.objects)||!Object.keys(test.objects).length||Object.keys(test.objects).length>8)
+        return fail("expect.objects 需要 1 至 8 个对象 ID 或脚本别名");
+      for(const [id,expected] of Object.entries(test.objects)){
+        const item=target(id);
+        assertFields(observed[id]??inspect(item,shot,player),expected,"objects."+id);
+      }
+    }
+  }
   const frames=steps.map((raw,index)=>{
     try{
       const step=row(raw,["time","event","value","playing","expect"],"步骤");
@@ -118,20 +132,7 @@ export function replayFrames(doc:BoardDocument,c:Interaction,player:Player,op:Re
       const shot=player.sample(time,playing);
       onSample?.(index,shot);
       const observed=Object.fromEntries(items.map(({key,item})=>[key,inspect(item,shot,player)]));
-      if(step.expect!==undefined){
-        const test=row(step.expect,["state","objects","plannedWrites"],"expect");
-        if(!Object.keys(test).length)fail("expect 不能为空");
-        if(test.state!==undefined)assertFields(player.state,test.state,"state");
-        if(test.plannedWrites!==undefined)assertFields({plannedWrites:count},{plannedWrites:test.plannedWrites},"expect");
-        if(test.objects!==undefined){
-          if(!isRecord(test.objects)||!Object.keys(test.objects).length||Object.keys(test.objects).length>8)
-            return fail("expect.objects 需要 1 至 8 个对象 ID 或脚本别名");
-          for(const [id,expected] of Object.entries(test.objects)){
-            const item=target(id);
-            assertFields(observed[id]??inspect(item,shot,player),expected,"objects."+id);
-          }
-        }
-      }
+      if(step.expect!==undefined)checkExpect(step.expect,count,observed,shot);
       if(op.checksOnly)return;
       return {time,objects:shot.objects.size,hidden:shot.hidden.size,
         values:Object.fromEntries([...shot.values].map(([id,n])=>[id,number(n)])),

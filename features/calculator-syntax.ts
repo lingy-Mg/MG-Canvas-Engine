@@ -60,11 +60,7 @@ export function scan(text:string,scope:ReadonlyMap<string,unknown>){
     const prefix=convert?left:word;
     if(prefix.startsWith("π")&&scope.has(prefix.slice(1))&&!scope.has(prefix))cuts.push(token.at+1);
     if(previous?.kind==="number"&&/[\d０-９xXｘＸ]/.test(prefix)){
-      // 1小时30分, 3cmx4cm. Lex the numbers again to include decimals and full-width digits.
-      for(const part of prefix.matchAll(/[^\d０-９xXｘＸ]+/g)){
-        const end=part.index+part[0].length;
-        if(end<prefix.length&&(namedUnit(part[0])||part[0]==="mod"))cuts.push(token.at+end);
-      }
+      splitUnits(token,prefix);
     }
     if(convert){
       if(to)cuts.push(token.at+to);
@@ -83,6 +79,14 @@ export function scan(text:string,scope:ReadonlyMap<string,unknown>){
     token.at-=shift;
   }
   return result;
+
+  function splitUnits(token:CalculationToken,prefix:string){
+    // 1小时30分, 3cmx4cm. Lex the numbers again to include decimals and full-width digits.
+    for(const part of prefix.matchAll(/[^\d０-９xXｘＸ]+/g)){
+      const end=part.index+part[0].length;
+      if(end<prefix.length&&(namedUnit(part[0])||part[0]==="mod"))cuts.push(token.at+end);
+    }
+  }
 }
 
 // A typed x can be a variable, part of a name or multiplication. Only split a
@@ -107,19 +111,27 @@ function multipliers(text:string,tokens:CalculationToken[],scope:ReadonlyMap<str
     if(trailing&&word.length>1)mark(token.at+word.length-1);
     const from=Number(leading),body=word.slice(from,word.length-Number(trailing));
     if(scope.has(body)||body.length<3)continue;
+    markFactors(body,token.at+from);
+  }
+  // Lex again to keep decimals and grouped amounts intact (e.g. 3x1,200.50).
+  return chars?tokenize(chars.join(""),text):tokens;
+
+  function markFactors(body:string,start:number){
     // A single-case separator can preserve the x in names such as maxXtaxRate.
     for(const separator of [times,/[XＸ]/,/[xｘ]/]){
       const parts=body.split(separator);
       if(parts.length<2||!parts.every(operand))continue;
-      let at=token.at+from;
+      let at=start;
       for(const part of parts.slice(0,-1)){at+=part.length;mark(at++);}
       break;
     }
   }
-  // Lex again to keep decimals and grouped amounts intact (e.g. 3x1,200.50).
-  return chars?tokenize(chars.join(""),text):tokens;
 }
 
+
+function displayToken(token:CalculationToken,op:string){
+  return token.pretty??(op==="*"?"×":op==="/"?"÷":op==="-"?"−":op||token.text);
+}
 
 /** Normalize on line break or commit. Never change spelling inside a name or a comment. */
 export function formatCalculationLine(row:CalculationRow){
@@ -127,7 +139,7 @@ export function formatCalculationLine(row:CalculationRow){
   const tokens=row.tokens;
   let result="",tight=false;
   for(let i=0;i<tokens.length;i++){
-    const token=tokens[i],previous=tokens[i-1],next=tokens[i+1];
+    const token=tokens[i],previous=tokens[i-1];
     if(token.role==="wrapper")continue;
     if(token.kind==="comment"){
       if(!previous)return row.text;
@@ -137,25 +149,34 @@ export function formatCalculationLine(row:CalculationRow){
     const op=operation(token);
     const sign=(op==="+"||op==="-")&&!endsValue(previous);
     if(op==="^"){
-      const signed=operation(next)==="-"||operation(next)==="+";
-      const digits=tokens[i+1+Number(signed)],after=tokens[i+2+Number(signed)];
-      if(digits?.kind==="number"&&/^\d{1,5}$/.test(digits.text)&&operation(after)!=="^"&&
-         !["!","%","‰"].includes(operation(after))&&after?.kind!=="power"&&after?.role!=="postfix"&&previous?.kind!=="power"){
-        result+=superscript((operation(next)==="-"?"-":"")+digits.text);
-        i+=1+Number(signed);tight=false;continue;
-      }
+      const power=writtenPower(i);
+      if(power){result+=power.symbol;i+=power.length;tight=false;continue;}
     }
-    const suffix=token.kind==="power"||token.role==="join"||token.role==="postfix"||op===")"||op===","||
-      op==="%"||op==="‰"||op==="!"||op==="^";
+    const suffix=token.kind==="power"||token.role==="join"||token.role==="postfix"||[")",",","%","‰","!","^"].includes(op);
     if(token.implicit)result+=" × ";
     else if(previous&&previous.role!=="wrapper"&&!tight&&!suffix)result+=" ";
-    if(token.role==="fn"&&(token.text==="sqrt"||token.text==="cbrt")&&operation(next)==="("&&
-       tokens[i+2]?.kind==="number"&&operation(tokens[i+3])===")"){
+    if(isSimpleRoot(i)){
       result+=(token.text==="sqrt"?"√":"∛")+tokens[i+2].text;
       i+=3;tight=false;continue;
     }
-    result+=token.pretty??(op==="*"?"×":op==="/"?"÷":op==="-"?"−":op||token.text);
-    tight=sign||op==="("||op==="^"||op==="√"||op==="∛"||op==="¥"||token.role==="join"||token.role==="fn";
+    result+=displayToken(token,op);
+    tight=sign||["(","^","√","∛","¥"].includes(op)||token.role==="join"||token.role==="fn";
   }
   return result||row.text;
+
+  function writtenPower(i:number){
+    const previous=tokens[i-1],next=tokens[i+1];
+    const signed=operation(next)==="-"||operation(next)==="+";
+    const digits=tokens[i+1+Number(signed)],after=tokens[i+2+Number(signed)];
+    if(digits?.kind==="number"&&/^\d{1,5}$/.test(digits.text)&&operation(after)!=="^"&&
+       !["!","%","‰"].includes(operation(after))&&after?.kind!=="power"&&after?.role!=="postfix"&&previous?.kind!=="power"){
+      return {symbol:superscript((operation(next)==="-"?"-":"")+digits.text),length:1+Number(signed)};
+    }
+  }
+
+  function isSimpleRoot(i:number){
+    const token=tokens[i],next=tokens[i+1];
+    return token.role==="fn"&&(token.text==="sqrt"||token.text==="cbrt")&&operation(next)==="("&&
+       tokens[i+2]?.kind==="number"&&operation(tokens[i+3])===")";
+  }
 }

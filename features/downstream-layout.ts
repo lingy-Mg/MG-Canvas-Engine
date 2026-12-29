@@ -193,7 +193,10 @@ function arrange(nodes:Vertex[],vertices:Map<Id,Vertex>,a:Axis,editor:EditorSess
     for(const to of dag[from])remaining[from]=Math.max(remaining[from],remaining[to]+1);
   const gap=dag.some(row=>row.length>1)?nodes.reduce((n,v)=>Math.max(n,Math.min(120,span(v.box,a.along)/2)),columnGap):columnGap;
   let extent=translated(root.box,root.node.at);
-  for(let level=1;level<layers.length;level++){
+  for(let level=1;level<layers.length;level++)if(!placeLayer(level))return;
+  return {nodes:moved,lines:routeLines()};
+
+  function placeLayer(level:number){
     const parents=entering[level];
     for(const [from,exits] of parents)if(splitAxis(exits.filter(link=>link.fixed),a.along)){
       a=acrossSplit(nodes[from],a.along,vertices);break;
@@ -225,28 +228,31 @@ function arrange(nodes:Vertex[],vertices:Map<Id,Vertex>,a:Axis,editor:EditorSess
         const node={...v.node,at};centers[i]=center(node);extent=include(extent,bounds);
         if(at.x!==v.node.at.x||at.y!==v.node.at.y)moved.push(node);
       }
-      break;
+      return true;
     }
   }
-  const lines:Connector[]=[],seen=new Set<Id>();
-  for(const {node} of nodes)for(const id of incidentConnectorIds(editor.doc,node.id)){
-    if(seen.has(id))continue;
-    seen.add(id);const line=editor.doc.objects[id];
-    if(line.kind!=="connector"||!line.autoPorts||line.arrow==="both"||editor.isHidden(id))continue;
-    for(const [source,target] of boundFlowDirections(line)){
-      const from=index.get(source.objectId),to=index.get(target.objectId);
-      if(from===undefined||to===undefined||!forward(from,to))continue;
-      const direction=axes[rank[to]],reversed=line.arrow==="start";
-      const face=(i:number,end:typeof source,field:"from"|"to",sign:number)=>{
-        if(!mayRoute(editor,line,field))return end;
-        const portId=PORT_IDS.find(port=>outlet(nodes[i].node,port)[direction.along]===direction.sign*sign);
-        return !portId||portId===end.portId?end:{...end,portId};
-      };
-      const a=face(from,source,reversed?"to":"from",1),b=face(to,target,reversed?"from":"to",-1);
-      if(a!==source||b!==target)lines.push({...line,from:reversed?b:a,to:reversed?a:b});
+
+  function routeLines(){
+    const lines:Connector[]=[],seen=new Set<Id>();
+    for(const {node} of nodes)for(const id of incidentConnectorIds(editor.doc,node.id)){
+      if(seen.has(id))continue;
+      seen.add(id);const line=editor.doc.objects[id];
+      if(line.kind!=="connector"||!line.autoPorts||line.arrow==="both"||editor.isHidden(id))continue;
+      for(const [source,target] of boundFlowDirections(line)){
+        const from=index.get(source.objectId),to=index.get(target.objectId);
+        if(from===undefined||to===undefined||!forward(from,to))continue;
+        const direction=axes[rank[to]],reversed=line.arrow==="start";
+        const face=(i:number,end:typeof source,field:"from"|"to",sign:number)=>{
+          if(!mayRoute(editor,line,field))return end;
+          const portId=PORT_IDS.find(port=>outlet(nodes[i].node,port)[direction.along]===direction.sign*sign);
+          return !portId||portId===end.portId?end:{...end,portId};
+        };
+        const a=face(from,source,reversed?"to":"from",1),b=face(to,target,reversed?"from":"to",-1);
+        if(a!==source||b!==target)lines.push({...line,from:reversed?b:a,to:reversed?a:b});
+      }
     }
+    return lines;
   }
-  return {nodes:moved,lines};
 }
 
 export function planDownstreamLayout(editor:EditorSession,scene:Occupancy):DownstreamPlan{

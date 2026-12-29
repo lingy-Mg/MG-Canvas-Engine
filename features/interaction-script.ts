@@ -75,39 +75,41 @@ function checked(v:Scalar){
   if(typeof v==="number")num(v);
   return v;
 }
-function call(name:string,args:Scalar[]):Scalar{
+function timelineCall(name:string,args:Scalar[]):Scalar{
   const [a,b,c]=args;
-  if(timelineFunctions.includes(name)){
-    const n=name==="fixed"?2:["sin","cos","clock"].includes(name)?1:3;
-    if(name!=="keys"&&args.length!==n)bad(name+" 参数数量有误");
-    if(name==="sin")return Math.sin(num(a));
-    if(name==="cos")return Math.cos(num(a));
-    if(name==="pick")return bool(a)?b:c;
-    if(name==="mix")return num(a)+(num(b)-num(a))*num(c);
-    if(name==="clock"){
-      const time=Math.round(num(a)*10),abs=Math.abs(time);
-      return (time<0?"−":"+")+String(Math.floor(abs/600)).padStart(2,"0")+":"+String(Math.floor(abs/10)%60).padStart(2,"0")+"."+abs%10;
-    }
-    if(name==="fixed"){
-      const places=num(b);
-      if(!Number.isInteger(places)||places<0||places>6)bad("小数位必须为 0 到 6");
-      return num(a).toFixed(places);
-    }
-    if(name==="ease"){
-      if(num(a)===num(b))bad("缓动的起止时间不能相同");
-      const x=Math.min(1,Math.max(0,(num(c)-num(a))/(num(b)-num(a))));
-      return x*x*(3-2*x);
-    }
-    if(args.length<5||args.length%2===0)bad("keys 需要时间和至少两对时间、数值");
-    const values=args.map(num),t=values[0];
-    let value=values[2];
-    for(let i=3;i<values.length;i+=2){
-      const start=values[i-2],end=values[i];
-      if(end<=start)bad("关键帧时间必须递增");
-      if(t>start)value=values[i-1]+(values[i+1]-values[i-1])*Math.min(1,(t-start)/(end-start));
-    }
-    return value;
+  const n=name==="fixed"?2:["sin","cos","clock"].includes(name)?1:3;
+  if(name!=="keys"&&args.length!==n)bad(name+" 参数数量有误");
+  if(name==="sin")return Math.sin(num(a));
+  if(name==="cos")return Math.cos(num(a));
+  if(name==="pick")return bool(a)?b:c;
+  if(name==="mix")return num(a)+(num(b)-num(a))*num(c);
+  if(name==="clock"){
+    const time=Math.round(num(a)*10),abs=Math.abs(time);
+    return (time<0?"−":"+")+String(Math.floor(abs/600)).padStart(2,"0")+":"+String(Math.floor(abs/10)%60).padStart(2,"0")+"."+abs%10;
   }
+  if(name==="fixed"){
+    const places=num(b);
+    if(!Number.isInteger(places)||places<0||places>6)bad("小数位必须为 0 到 6");
+    return num(a).toFixed(places);
+  }
+  if(name==="ease"){
+    if(num(a)===num(b))bad("缓动的起止时间不能相同");
+    const x=Math.min(1,Math.max(0,(num(c)-num(a))/(num(b)-num(a))));
+    return x*x*(3-2*x);
+  }
+  if(args.length<5||args.length%2===0)bad("keys 需要时间和至少两对时间、数值");
+  const values=args.map(num),t=values[0];
+  let value=values[2];
+  for(let i=3;i<values.length;i+=2){
+    const start=values[i-2],end=values[i];
+    if(end<=start)bad("关键帧时间必须递增");
+    if(t>start)value=values[i-1]+(values[i+1]-values[i-1])*Math.min(1,(t-start)/(end-start));
+  }
+  return value;
+}
+function call(name:string,args:Scalar[]):Scalar{
+  if(timelineFunctions.includes(name))return timelineCall(name,args);
+  const [a,b,c]=args;
   const arity=({number:1,trim:1,length:1,round:1,abs:1,contains:2,addDays:2,daysBetween:2,clamp:3} as Record<string,number>)[name];
   if(arity!==undefined&&args.length!==arity||!args.length)bad(name+" 参数数量有误");
   switch(name){
@@ -294,54 +296,62 @@ function compile(source:string,inputs:Inputs,extended:boolean,link:ScriptLink|un
       need("(");const test=expr();need(",");const msg=expr();need(")");
       return {op:"require",line,test,msg};
     }
-    if(app&&inEvent){
-      if(group==="set"){
-        const name=ident();
-        if(!stateKnown(name)||declared.has(name))error("只能修改已声明的状态 · "+name);
-        need("=");
-        return {op:"set",line,name,value:expr()};
-      }
-      if(group==="save"){
-        need("(");const alias=ident();need(".");const field=ident() as Field;
-        if(["param","event"].includes(alias)||!fields.includes(field)||field==="count")error("不支持的保存字段");
-        if(field==="disabled")error("临时停用控件请使用 frame.disabled");
-        record(alias,field);
-        need(",");const value=expr();need(")");
-        return {op:"save",line,alias,field,value};
-      }
-      const action=app.actions.get(group);
-      if(!action)error("事件中只能 set、save 或调用已声明的动作 · "+group);
-      need("(");
-      const args:Expr[]=[];
-      if(!eat(")")){
-        do{args.push(expr());}while(eat(","));
-        need(")");
-      }
-      if(action!.params.length!==args.length)error(group+" 参数数量有误");
-      return {op:"action",line,name:group,args};
+    if(app&&inEvent)return eventStatement(line,group,app);
+    if(timeline)return frameStatement(line,group);
+    return writeStatement(line,group);
+  }
+
+  function eventStatement(line:number,group:string,app:Application):Step{
+    if(group==="set"){
+      const name=ident();
+      if(!stateKnown(name)||declared.has(name))error("只能修改已声明的状态 · "+name);
+      need("=");
+      return {op:"set",line,name,value:expr()};
     }
-    if(timeline){
-      if(app&&group==="use")error("use 必须紧跟 app(...) 并位于所有声明之前");
-      if(group!=="frame")error("时间轴只允许 frame 画面命令，不能写入画板");
-      need(".");const method=ident() as FrameMethod;
-      if(!Object.hasOwn(frameArgs,method))error("未知画面命令 "+method);
-      if(method==="disabled"&&!app)error("frame.disabled 只允许在 app 内使用");
-      if(method==="disabled"&&app)app.hasDisabled=true;
-      need("(");const alias=ident();
-      if(!known(alias)||["event","param"].includes(alias))error("请指定画板对象");
-      let parent:string|undefined;
-      if(method==="follow"||method==="attach"){
-        need(",");parent=ident();
-        if(!known(parent)||["event","param",alias].includes(parent))error("请指定另一个跟随目标");
-      }
-      const args:Expr[]=[],[min,max]=frameArgs[method];
-      while(eat(","))args.push(expr());
+    if(group==="save"){
+      need("(");const alias=ident();need(".");const field=ident() as Field;
+      if(["param","event"].includes(alias)||!fields.includes(field)||field==="count")error("不支持的保存字段");
+      if(field==="disabled")error("临时停用控件请使用 frame.disabled");
+      record(alias,field);
+      need(",");const value=expr();need(")");
+      return {op:"save",line,alias,field,value};
+    }
+    const action=app.actions.get(group);
+    if(!action)error("事件中只能 set、save 或调用已声明的动作 · "+group);
+    need("(");
+    const args:Expr[]=[];
+    if(!eat(")")){
+      do{args.push(expr());}while(eat(","));
       need(")");
-      if(args.length<min||args.length>max)error("frame."+method+" 参数数量有误");
-      if(method==="attach"&&args.length===5)error("子件锚点需要同时填写 X 和 Y");
-      if(++frameCount>64)error("每帧最多 64 条画面命令");
-      return {op:"frame",line,method,alias,args,parent};
     }
+    if(action!.params.length!==args.length)error(group+" 参数数量有误");
+    return {op:"action",line,name:group,args};
+  }
+
+  function frameStatement(line:number,group:string):Step{
+    if(app&&group==="use")error("use 必须紧跟 app(...) 并位于所有声明之前");
+    if(group!=="frame")error("时间轴只允许 frame 画面命令，不能写入画板");
+    need(".");const method=ident() as FrameMethod;
+    if(!Object.hasOwn(frameArgs,method))error("未知画面命令 "+method);
+    if(method==="disabled"&&!app)error("frame.disabled 只允许在 app 内使用");
+    if(method==="disabled"&&app)app.hasDisabled=true;
+    need("(");const alias=ident();
+    if(!known(alias)||["event","param"].includes(alias))error("请指定画板对象");
+    let parent:string|undefined;
+    if(method==="follow"||method==="attach"){
+      need(",");parent=ident();
+      if(!known(parent)||["event","param",alias].includes(parent))error("请指定另一个跟随目标");
+    }
+    const args:Expr[]=[],[min,max]=frameArgs[method];
+    while(eat(","))args.push(expr());
+    need(")");
+    if(args.length<min||args.length>max)error("frame."+method+" 参数数量有误");
+    if(method==="attach"&&args.length===5)error("子件锚点需要同时填写 X 和 Y");
+    if(++frameCount>64)error("每帧最多 64 条画面命令");
+    return {op:"frame",line,method,alias,args,parent};
+  }
+
+  function writeStatement(line:number,group:string):Step{
     need(".");const name=group+"."+ident();need("(");const alias=ident();
     if(!known(alias)||alias==="event"||alias==="param")error("未知或只读目标 "+alias);
     const custom=name==="field.set"||name==="style.set";
@@ -371,53 +381,57 @@ function compile(source:string,inputs:Inputs,extended:boolean,link:ScriptLink|un
   }
   // Declarations come before the frame body. A routine becomes callable only
   // after its body is checked, so references form an acyclic graph by construction.
-  while(app&&["state","fn","action","on"].includes(peek())){
-    const line=tokens[pos].line,kind=take();
-    if(kind==="on"){
-      const name=ident();
-      if(!["press","reset"].includes(name)&&(!known(name)||["event","param","target"].includes(name)))error("请指定独立组件作为事件源 · "+name);
-      if(app.handlers.has(name))error("事件重复 · "+name);
-      need("{");inEvent=true;
-      app.handlers.set(name,block(1));inEvent=false;
-    }else{
-      const name=freshName();
-      if(kind==="state"){
-        if(states.size>=32)error("应用最多 32 个状态");
-        need("=");
-        app.initial.push({op:"set",line,name,value:expr()});
-        states.add(name);
-      }else{
-        if(app.functions.size+app.actions.size>=32)error("函数和动作最多 32 个");
-        need("(");
-        const params:string[]=[];
-        if(!eat(")")){
-          do{
-            if(params.length>=16)error("函数或动作最多 16 个参数");
-            const param=freshName();
-            if(param===name)error("参数与函数或动作同名");
-            declared.add(param);params.push(param);
-          }while(eat(","));
-          need(")");
-        }
-        inRoutine=true;
-        if(kind==="fn"){
-          need("=");
-          app.functions.set(name,{line,params,body:expr()});
-        }else{
-          need("{");inEvent=true;
-          app.actions.set(name,{line,params,body:block(1)});inEvent=false;
-        }
-        inRoutine=false;declared.clear();
-      }
-    }
-    eat(";");
-  }
+  if(app)parseDeclarations(app);
   const steps=block(0);
   if(peek())error("多余的 }");
   if(timeline&&!frameCount&&!app?.handlers.size&&!app?.functions.size&&!app?.actions.size)
     error("时间轴至少需要一条 frame 命令或应用事件，模块需要 fn 或 action");
   return {steps,outputs,reads,cost:tokens.length,...(timeline&&{timeline}),...(app&&{app}),
     ...((link?.dependencies.length||link?.libraries?.length)&&{dependencies:link.dependencies,libraries:link.libraries,origins:link.origins,linkedSource:source})};
+
+  function parseDeclarations(app:Application){
+    while(["state","fn","action","on"].includes(peek())){
+      const line=tokens[pos].line,kind=take();
+      if(kind==="on"){
+        const name=ident();
+        if(!["press","reset"].includes(name)&&(!known(name)||["event","param","target"].includes(name)))error("请指定独立组件作为事件源 · "+name);
+        if(app.handlers.has(name))error("事件重复 · "+name);
+        need("{");inEvent=true;
+        app.handlers.set(name,block(1));inEvent=false;
+      }else{
+        const name=freshName();
+        if(kind==="state"){
+          if(states.size>=32)error("应用最多 32 个状态");
+          need("=");
+          app.initial.push({op:"set",line,name,value:expr()});
+          states.add(name);
+        }else{
+          if(app.functions.size+app.actions.size>=32)error("函数和动作最多 32 个");
+          need("(");
+          const params:string[]=[];
+          if(!eat(")")){
+            do{
+              if(params.length>=16)error("函数或动作最多 16 个参数");
+              const param=freshName();
+              if(param===name)error("参数与函数或动作同名");
+              declared.add(param);params.push(param);
+            }while(eat(","));
+            need(")");
+          }
+          inRoutine=true;
+          if(kind==="fn"){
+            need("=");
+            app.functions.set(name,{line,params,body:expr()});
+          }else{
+            need("{");inEvent=true;
+            app.actions.set(name,{line,params,body:block(1)});inEvent=false;
+          }
+          inRoutine=false;declared.clear();
+        }
+      }
+      eat(";");
+    }
+  }
 }
 
 /** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
@@ -466,6 +480,17 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
     if(intents.length>=64||(total+=value.length)>64000)bad("脚本写入超过限额");
     const intent={alias,field,value};runtime?.write(intent);intents.push(intent);
   }
+  function writeField(step:Extract<Step,{op:"write"}>){
+    const {name,alias,field,value}=step;
+    const x=value?evalExpr(value):name==="task.toggle"?!bool(read(alias,field)):name==="task.complete";
+    if(name==="task.shift"){
+      for(const key of ["date","endDate"] as const){
+        const v=read(alias,key);
+        if(v||key==="date")emit(alias,key,offsetCalendarDate(str(v),num(x))??bad("无法平移日期"));
+      }
+    }else if(name==="content.append")emit(alias,field,str(read(alias,field))+str(x));
+    else emit(alias,field,x);
+  }
   function sequence(steps:Step[]){
     for(const step of steps){
       tick();runtime?.at?.(step.line);
@@ -500,17 +525,7 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
             break;
           }
           case "require":if(!bool(evalExpr(step.test)))bad(str(evalExpr(step.msg)).slice(0,240));break;
-          case "write":{
-            const {name,alias,field,value}=step;
-            const x=value?evalExpr(value):name==="task.toggle"?!bool(read(alias,field)):name==="task.complete";
-            if(name==="task.shift"){
-              for(const key of ["date","endDate"] as const){
-                const v=read(alias,key);
-                if(v||key==="date")emit(alias,key,offsetCalendarDate(str(v),num(x))??bad("无法平移日期"));
-              }
-            }else if(name==="content.append")emit(alias,field,str(read(alias,field))+str(x));
-            else emit(alias,field,x);
-          }
+          case "write":writeField(step);break;
         }
       }catch(e){failAt(program,step.line,e);}
     }

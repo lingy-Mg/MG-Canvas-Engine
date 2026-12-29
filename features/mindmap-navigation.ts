@@ -87,6 +87,22 @@ function gridPeer(index:ReadonlyMap<Id,LocalTopic>,from:LocalTopic,direction:num
 }
 
 type NavigationPath={coordinate:number;lastChild:Record<Side,Map<Id,Id>>;gridAbove?:Map<Id,Id>};
+function nextGridPeer(index:ReadonlyMap<Id,LocalTopic>,from:LocalTopic,direction:number,path:NavigationPath){
+  const id=from.topic.id;
+  if(direction<0){
+    const above=path.gridAbove?.get(id);
+    return above?index.get(above):gridPeer(index,from,-1);
+  }else if(from.topic.collapsed||!from.topic.childIds.length){
+    // Enter expanded children first. At the bottom of their column,
+    // continue to the next row of the enclosing grid.
+    for(let cursor:LocalTopic|undefined=from;cursor?.parent;cursor=index.get(cursor.parent)){
+      const peer=gridPeer(index,cursor,1);
+      if(!peer)continue;
+      (path.gridAbove??=new Map()).set(peer.topic.id,id);
+      return peer;
+    }
+  }
+}
 
 /** In a mixed map the same topic is both a child in one layout and the root
  * in another. Unrelated groups never participate in the nearest-neighbor search. */
@@ -163,20 +179,8 @@ export class MindNavigation{
         this.paths.set(rootId,path);
       }
       if(layout==="grid"&&from.parent&&!attachments?.has(id)){
-        if(direction<0){
-          const above=path.gridAbove?.get(id);
-          const peer=above?index.get(above):gridPeer(index,from,-1);
-          if(peer)return peer;
-        }else if(from.topic.collapsed||!from.topic.childIds.length){
-          // Enter expanded children first. At the bottom of their column,
-          // continue to the next row of the enclosing grid.
-          for(let cursor:LocalTopic|undefined=from;cursor?.parent;cursor=index.get(cursor.parent)){
-            const peer=gridPeer(index,cursor,1);
-            if(!peer)continue;
-            (path.gridAbove??=new Map()).set(peer.topic.id,id);
-            return peer;
-          }
-        }
+        const peer=nextGridPeer(index,from,direction,path);
+        if(peer)return peer;
       }
       const side=direction<0?"left":"right";
       if(from.parent&&from.side!==side){

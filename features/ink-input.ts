@@ -217,25 +217,7 @@ export class InkInput {
     }
     if(source==="raw"&&(!active?.path||active.pointer.id!==id))return [];
     if(active?.pointer.id===id){
-      if(!active.path){
-        const position=(at:Point,timeStamp?:number):LaserSample=>{
-          const world=screenToWorld(at,active.camera);
-          return active.laser&&timeStamp!==undefined?{...world,timeStamp}:world;
-        };
-        const points=[position(active.pointer.at,active.pointer.timeStamp)];
-        for(const {at,pressure,timeStamp} of samples){
-          if(!sanePoint(at)||(at.x===active.pointer.at.x&&at.y===active.pointer.at.y))continue;
-          const world=position(at,timeStamp);
-          if(!sanePoint(world))continue;
-          points.push(world);
-          const p=active.pointer;
-          if(!active.laser&&p.device!=="mouse"&&reportsPressure(pressure))active.reportedPressure=true;
-          active.pointer={...p,at:copyPoint(at),timeStamp,
-            pressure:pressure!==undefined&&pressure>=0&&pressure<=1?pressure:p.pressure};
-        }
-        if(points.length===1)return [];
-        return active.laser?[{kind:"laser-motion",points}]:[{kind:"erase-sweep",points,radius:active.radius}];
-      }
+      if(!active.path)return this.moveTool(active,samples);
       let changed=false;
       let latest:InkMotion|undefined;
       for(const sample of samples){
@@ -255,6 +237,26 @@ export class InkInput {
       this.navigation.set(id,next);return [nav("move",next)];
     }
     return [];
+  }
+
+  private moveTool(active:Extract<Owner,{path?:undefined}>,samples:readonly InkMotion[]):readonly InkAction[]{
+    const position=(at:Point,timeStamp?:number):LaserSample=>{
+      const world=screenToWorld(at,active.camera);
+      return active.laser&&timeStamp!==undefined?{...world,timeStamp}:world;
+    };
+    const points=[position(active.pointer.at,active.pointer.timeStamp)];
+    for(const {at,pressure,timeStamp} of samples){
+      if(!sanePoint(at)||(at.x===active.pointer.at.x&&at.y===active.pointer.at.y))continue;
+      const world=position(at,timeStamp);
+      if(!sanePoint(world))continue;
+      points.push(world);
+      const p=active.pointer;
+      if(!active.laser&&p.device!=="mouse"&&reportsPressure(pressure))active.reportedPressure=true;
+      active.pointer={...p,at:copyPoint(at),timeStamp,
+        pressure:pressure!==undefined&&pressure>=0&&pressure<=1?pressure:p.pressure};
+    }
+    if(points.length===1)return [];
+    return active.laser?[{kind:"laser-motion",points}]:[{kind:"erase-sweep",points,radius:active.radius}];
   }
   up(id:number,at?:Point,timeStamp?:number):readonly InkAction[] {
     const active=this.owner;

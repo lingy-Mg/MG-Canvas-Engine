@@ -151,13 +151,8 @@ const preamble={prelude,postlude,bindObjects:true};
 function modulesFor(doc:BoardDocument,p:Program){
   return {...doc.automation?.modules,...p.modules};
 }
-export function programFor(doc:BoardDocument,id:string|null,source:string,options:Values):Program{
-  const old=automationNode(doc,id).program,language=options.language??old?.language??"js";
-  const item=id?doc.objects[id]:undefined;
-  const event=options.event??old?.event??(item?.kind==="attachment"&&item.web?"web":item?.interaction?.kind==="button"?"press":"manual");
-  if(language!=="js"&&language!=="ts"||typeof event!=="string"||!event)throw Error("请指定 js 或 ts 和事件");
+function resolveProgramRefs(doc:BoardDocument,source:string,language:Program["language"],old:Program|undefined,rebind:unknown){
   const refs:Record<string,string|null>=Object.create(null);
-  const rebind=options.refs;
   if(rebind!==undefined&&!isRecord(rebind))throw Error("refs 需要键值对象");
   for(const name of staticObjectRefs(source,language)){
     if(isRecord(rebind)&&Object.hasOwn(rebind,name)){
@@ -170,6 +165,15 @@ export function programFor(doc:BoardDocument,id:string|null,source:string,option
     else refs[name]=scriptObjects(doc).resolve(name).id;
   }
   if(isRecord(rebind)&&Object.keys(rebind).some(k=>!Object.hasOwn(refs,k)))throw Error("请指定源码中 canvas.get 的静态引用");
+  return refs;
+}
+
+export function programFor(doc:BoardDocument,id:string|null,source:string,options:Values):Program{
+  const old=automationNode(doc,id).program,language=options.language??old?.language??"js";
+  const item=id?doc.objects[id]:undefined;
+  const event=options.event??old?.event??(item?.kind==="attachment"&&item.web?"web":item?.interaction?.kind==="button"?"press":"manual");
+  if(language!=="js"&&language!=="ts"||typeof event!=="string"||!event)throw Error("请指定 js 或 ts 和事件");
+  const refs=resolveProgramRefs(doc,source,language,old,options.refs);
   const local=options.modules??old?.modules;
   if(local!==undefined&&(!isRecord(local)||Object.values(local).some(v=>typeof v!=="string")))throw Error("程序模块需要名称与源码");
   const plan:Program={source,language,event,...(local?{modules:local as Program["modules"]}:{}),...(Object.keys(refs).length?{refs}:{})};
@@ -215,39 +219,53 @@ function frameFields(base:BoardObject,changed:Values){
   }
 }
 export type Clock={action:"play"|"pause"|"stop"|"seek"|"resume";seconds?:number;time?:number;speed?:number;loop?:boolean};
-export function executeJS(doc:BoardDocument,id:string|null,p:Program,access:Access,event:Values,state:Values={},objects=scriptInput(doc,p,access)){
-  const {value,logs}=runJS({...preamble,source:p.source,language:p.language,modules:modulesFor(doc,p),
-    input:{id,event,objects,state,globals:doc.automation?.globals??{},refs:p.refs??{}}});
-  if(!isRecord(value)||!isRecord(value.bindings)||!isRecord(value.data)||!isRecord(value.fields)||!isRecord(value.globals)||!isRecord(value.created)||!isRecord(value.state))
-    throw Error("程序返回了无效的变更数据");
-  const hidden=new Set<string>(),fields=new Map<string,BoardObject>(),data=new Map<string|null,Variables>();
-  for(const [key,v] of Object.entries(value.fields)){
+
+function resultFields(doc:BoardDocument,access:Access,event:Values,created:Values,edits:Values){
+  const hidden=new Set<string>(),fields=new Map<string,BoardObject>();
+  for(const [key,v] of Object.entries(edits)){
     if(!isRecord(v))throw Error("对象修改无效");
-    if(!value.created[key])editable(doc,key,access);
+    if(!created[key])editable(doc,key,access);
   }
-  if(Object.keys(value.created).length>128)throw Error("一次最多新建 128 个对象");
-  for(const key of new Set([...Object.keys(value.created),...Object.keys(value.fields)])){
-    const fresh=Object.hasOwn(value.created,key);
+  if(Object.keys(created).length>128)throw Error("一次最多新建 128 个对象");
+  for(const key of new Set([...Object.keys(created),...Object.keys(edits)])){
+    const fresh=Object.hasOwn(created,key);
     if(fresh&&(!isId(key)||owns(doc,key)||Object.hasOwn(doc.assets,key)))throw Error("新对象编号无效或重复");
     if(!fresh)editable(doc,key,access);
     const base=fresh?shapePreset("process",{x:0,y:0},key):doc.objects[key];
     if(!base)throw Error("此分组不支持直接写入图形属性");
-    const {visible,transform,...changed}=(value.fields[key]??{}) as Values;
+    const {visible,transform,...changed}=(edits[key]??{}) as Values;
     if(visible!==undefined&&event.type!=="frame")throw Error("visible 仅用于临时动画帧");
     if(visible===false)hidden.add(key);
     if(event.type==="frame"){
       if(fresh)throw Error("动画帧不能创建持久化对象");
       frameFields(base,changed);
     }
-    let output=setFields(base,changed);
-    if(transform!==undefined){
-      if(!Array.isArray(transform)||transform.length!==6||!transform.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||
-          transform[2]<0.0001||transform[2]>1000)throw Error("变换参数无效");
-      const [dx,dy,scale,angle,x,y]=transform;
-      output=transformed(output,{x,y},dx,dy,scale,angle*Math.PI/180);
-    }
-    fields.set(key,output);
+    const output=setFields(base,changed);
+    fields.set(key,transform===undefined?output:transformResult(output,transform));
   }
+  return {hidden,fields};
+}
+
+function transformResult(output:BoardObject,transform:unknown){
+  if(!Array.isArray(transform)||transform.length!==6||!transform.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||
+      transform[2]<0.0001||transform[2]>1000)throw Error("变换参数无效");
+  const [dx,dy,scale,angle,x,y]=transform;
+  return transformed(output,{x,y},dx,dy,scale,angle*Math.PI/180);
+}
+
+function validateClock(clock:Clock|null){
+  if(clock&&(!["play","pause","stop","seek","resume"].includes(clock.action)||
+      clock.action==="play"&&(!Number.isFinite(clock.seconds)||!(clock.seconds!>0&&clock.seconds!<=86400)||!Number.isFinite(clock.speed)||!(clock.speed!>0&&clock.speed!<=100))||
+      clock.action==="seek"&&(!Number.isFinite(clock.time)||clock.time!<0)))throw Error("时间轴参数无效");
+}
+
+export function executeJS(doc:BoardDocument,id:string|null,p:Program,access:Access,event:Values,state:Values={},objects=scriptInput(doc,p,access)){
+  const {value,logs}=runJS({...preamble,source:p.source,language:p.language,modules:modulesFor(doc,p),
+    input:{id,event,objects,state,globals:doc.automation?.globals??{},refs:p.refs??{}}});
+  if(!isRecord(value)||!isRecord(value.bindings)||!isRecord(value.data)||!isRecord(value.fields)||!isRecord(value.globals)||!isRecord(value.created)||!isRecord(value.state))
+    throw Error("程序返回了无效的变更数据");
+  const {hidden,fields}=resultFields(doc,access,event,value.created,value.fields);
+  const data=new Map<string|null,Variables>();
   for(const [key,v] of [...Object.entries(value.data),[null,value.globals] as const]){
     if(!isRecord(v))throw Error("变量需要键值对象");
     if(JSON.stringify(automationNode(doc,key).data??{})!==JSON.stringify(v)){
@@ -256,9 +274,7 @@ export function executeJS(doc:BoardDocument,id:string|null,p:Program,access:Acce
     }
   }
   const clock=value.clock as Clock|null;
-  if(clock&&(!["play","pause","stop","seek","resume"].includes(clock.action)||
-      clock.action==="play"&&(!Number.isFinite(clock.seconds)||!(clock.seconds!>0&&clock.seconds!<=86400)||!Number.isFinite(clock.speed)||!(clock.speed!>0&&clock.speed!<=100))||
-      clock.action==="seek"&&(!Number.isFinite(clock.time)||clock.time!<0)))throw Error("时间轴参数无效");
+  validateClock(clock);
   const web=webActions(value.web,key=>{
     editable(doc,key,access);
     const target=doc.objects[key];

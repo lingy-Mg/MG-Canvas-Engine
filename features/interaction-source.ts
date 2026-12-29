@@ -40,7 +40,7 @@ export function timelineHeader(tokens:ReturnType<typeof tokenize>,known:(name:st
   const error=(message:string)=>failAt(origin,tokens[pos]?.line??1,message);
   if(timed&&(!Number.isFinite(duration)||duration<.1||duration>3600))error("时间轴需要 0.1 到 3600 秒");
   const timeline:Timeline={duration,...(app&&{app:true as const})},used=new Set<string>();
-  while(tokens[pos]?.s!==")"){
+  function readControl(){
     if((timed||used.size)&&tokens[pos++]?.s!==",")error("缺少 , 或 )");
     const key=tokens[pos]?.s as "seek"|"reset"|"rate"|"loop";
     if(!["seek","reset","rate","loop"].includes(key)||timeline[key])error("时间轴参数需为 seek、reset、rate 或 loop，不能重复");
@@ -51,5 +51,6 @@ export function timelineHeader(tokens:ReturnType<typeof tokenize>,known:(name:st
     if(app&&(key==="rate"||key==="loop")&&(alias==="press"||alias==="reset"))error("倍速、循环控件不能与内置事件同名");
     timeline[key]=alias;used.add(alias);pos++;
   }
+  while(tokens[pos]?.s!==")")readControl();
   return {timeline,end:pos+1};
 }

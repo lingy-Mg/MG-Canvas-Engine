@@ -31,9 +31,19 @@ function remember<T>(map:Map<string,T>,limit:number,key:string,value:T){
   return value;
 }
 function canonical(name:string){return name.replace(/^\.\//,"");}
-function unwrapped(node:Node&Record<string,any>){
+type SyntaxNode=Node&Record<string,any>;
+function unwrapped(node:SyntaxNode){
   while(node.type==="ParenthesizedExpression")node=node.expression;
   return node;
+}
+function canvasLookup(node:SyntaxNode){
+  const callee=unwrapped(node.callee),argument=node.arguments[0],arg=unwrapped(argument);
+  const receiver=callee.type==="MemberExpression"?unwrapped(callee.object):undefined;
+  if(receiver?.type!=="Identifier"||receiver.name!=="canvas")return;
+  const property=callee.computed?unwrapped(callee.property).value:callee.property.name;
+  if(property!=="get")return;
+  const name=arg.type==="Literal"?arg.value:arg.type==="TemplateLiteral"&&!arg.expressions.length?arg.quasis[0].value.cooked:null;
+  if(typeof name==="string")return {name,end:argument.end};
 }
 function compile(source:string,language:Language,module=false,bindObjects=false):Unit{
   if(language!=="ts"&&language!=="js")throw new Error("请选择 JavaScript 或 TypeScript");
@@ -48,21 +58,16 @@ function compile(source:string,language:Language,module=false,bindObjects=false)
   const literals:number[]=[];
   const stack:Node[]=[tree];
   while(stack.length){
-    const node=stack.pop()! as Node&Record<string,any>;
+    const node=stack.pop()! as SyntaxNode;
     if(node.type==="ImportExpression")throw new Error("请用静态 import 引用画板模块");
     if(node.type==="ImportDeclaration"||node.type==="ExportAllDeclaration"||node.type==="ExportNamedDeclaration"&&node.source){
       imports.add(node.source.value);
     }
     if(node.type==="CallExpression"&&node.arguments.length===1){
-      const callee=unwrapped(node.callee),argument=node.arguments[0],arg=unwrapped(argument);
-      const receiver=callee.type==="MemberExpression"?unwrapped(callee.object):undefined;
-      if(receiver?.type==="Identifier"&&receiver.name==="canvas"&&
-         (callee.computed?unwrapped(callee.property).value==="get":callee.property.name==="get")){
-        const name=arg.type==="Literal"?arg.value:arg.type==="TemplateLiteral"&&!arg.expressions.length?arg.quasis[0].value.cooked:null;
-        if(typeof name==="string"){
-          refs.add(name);
-          if(bindObjects)literals.push(argument.end);
-        }
+      const lookup=canvasLookup(node);
+      if(lookup){
+        refs.add(lookup.name);
+        if(bindObjects)literals.push(lookup.end);
       }
     }
     for(const child of Object.values(node)){

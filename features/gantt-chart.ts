@@ -130,29 +130,33 @@ export function changeChart(chart:GanttObject,action:ChartAction,plan:GanttPlan,
       });
       return withRows(chart,next);
     }
-    case "reorder":{
-      const end=after(index);
-      let neighbor=action.delta===1?end:index-1;
-      while(neighbor>=0&&plan.rows[neighbor]?.depth>depth)neighbor--;
-      if(!tasks[neighbor]||tasks[neighbor].parentId!==current.parentId)throw new Error("无法继续移动此任务。");
-      const next=tasks.slice(),block=next.splice(index,end-index);
-      next.splice(action.delta===1?after(neighbor)-block.length:neighbor,0,...block);
-      return {...chart,tasks:next};
+    case "reorder":return reorder(action.delta);
+    case "save":return save(action);
+  }
+
+  function reorder(delta:1|-1){
+    const end=after(index);
+    let neighbor=delta===1?end:index-1;
+    while(neighbor>=0&&plan.rows[neighbor]?.depth>depth)neighbor--;
+    if(!tasks[neighbor]||tasks[neighbor].parentId!==current.parentId)throw new Error("无法继续移动此任务。");
+    const next=tasks.slice(),block=next.splice(index,end-index);
+    next.splice(delta===1?after(neighbor)-block.length:neighbor,0,...block);
+    return {...chart,tasks:next};
+  }
+
+  function save(action:Extract<ChartAction,{kind:"save"}>){
+    if(action.add){
+      const next=tasks.slice();
+      let key=allocateId("task");
+      while(plan.byId.has(key))key=allocateId("task");
+      next.splice(id?after(index):next.length,0,taskFromInput(key,id,action.input));
+      return withRows(chart,next);
     }
-    case "save":{
-      if(action.add){
-        const next=tasks.slice();
-        let key=allocateId("task");
-        while(plan.byId.has(key))key=allocateId("task");
-        next.splice(id?after(index):next.length,0,taskFromInput(key,id,action.input));
-        return withRows(chart,next);
-      }
-      const input=plan.rows[index].topic.childIds.length?{...action.input,progress:current.progress??0}:action.input;
-      const task=taskFromInput(id,current.parentId,input);
-      if(task.text===current.text&&task.owner===current.owner&&(task.progress??0)===(current.progress??0)&&
-        task.date===current.date&&task.endDate===current.endDate&&task.predecessors?.join(" ")===current.predecessors?.join(" "))return chart;
-      return withRows(chart,replaceTask(chart,index,task).tasks);
-    }
+    const input=plan.rows[index].topic.childIds.length?{...action.input,progress:current.progress??0}:action.input;
+    const task=taskFromInput(id,current.parentId,input);
+    if(task.text===current.text&&task.owner===current.owner&&(task.progress??0)===(current.progress??0)&&
+      task.date===current.date&&task.endDate===current.endDate&&task.predecessors?.join(" ")===current.predecessors?.join(" "))return chart;
+    return withRows(chart,replaceTask(chart,index,task).tasks);
   }
 }
 

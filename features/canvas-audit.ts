@@ -126,6 +126,22 @@ type Review=ReturnType<typeof auditCanvas>;
 export function briefReview(review:Review){
   return {...review,issues:review.issues.map(({bounds,hint,...issue})=>issue)};
 }
+function repairSize(item:BoardObject,hits:Finding[],bounds:Rect){
+  const fields:Record<string,unknown>={};
+  const {max}=bounds;
+  const end={...max};
+  if(item.kind==="attachment"&&!item.rotation&&hits.some(f=>f.code==="COMPACT_PREVIEW")){
+    const frame=fileFrame(item.name,1);
+    fields.width=Math.max(frame.width,item.width);fields.height=Math.max(frame.height,item.height);
+    end.x+=Number(fields.width)-item.width;end.y+=Number(fields.height)-item.height;
+  }
+  const height=hits.find(f=>f.requiredHeight)?.requiredHeight;
+  if(height&&(item.kind==="text"||item.kind==="shape")&&!item.rotation){
+    fields.height=height;end.y+=height-item.height;
+  }
+  return {fields,end};
+}
+
 /** Only suggest changes to explicitly named, independent objects. A new position must clear every content obstacle. */
 export function proposeRepairs(editor:EditorSession,scene:SceneProjection,ids:readonly Id[],report:Review){
   const operations:({op:"update";id:string;fields:Record<string,unknown>}|{op:"fitTableRows";id:string})[]=[],skipped:{id:string;reason:string}[]=[];
@@ -145,18 +161,8 @@ export function proposeRepairs(editor:EditorSession,scene:SceneProjection,ids:re
     if(item.kind==="table"&&hits.some(f=>f.code==="TEXT_OVERFLOW")){
       operations.push({op:"fitTableRows",id});continue;
     }
-    const fields:Record<string,unknown>={};
-    const {min,max}=group.bounds;
-    const end={...max};
-    if(item.kind==="attachment"&&!item.rotation&&hits.some(f=>f.code==="COMPACT_PREVIEW")){
-      const frame=fileFrame(item.name,1);
-      fields.width=Math.max(frame.width,item.width);fields.height=Math.max(frame.height,item.height);
-      end.x+=Number(fields.width)-item.width;end.y+=Number(fields.height)-item.height;
-    }
-    const height=hits.find(f=>f.requiredHeight)?.requiredHeight;
-    if(height&&(item.kind==="text"||item.kind==="shape")&&!item.rotation){
-      fields.height=height;end.y+=height-item.height;
-    }
+    const {min}=group.bounds;
+    const {fields,end}=repairSize(item,hits,group.bounds);
     const neighbors=(rect:Rect)=>{
       const close=(r:Rect)=>distance(rect,r)<gap;
       const area={min:{x:rect.min.x-gap,y:rect.min.y-gap},max:{x:rect.max.x+gap,y:rect.max.y+gap}};

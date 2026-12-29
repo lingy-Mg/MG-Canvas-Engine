@@ -89,23 +89,37 @@ function validStyle(key:StyleKey,v:Fields){
   const paint=()=>(v.fill==="transparent"||isHexPaint(v.fill))&&isHexPaint(v.stroke)&&
     (!("strokeWidth" in v)||range(v.strokeWidth,0,MAX_SHAPE_STROKE))&&range(v.cornerRadius,0,1e6);
   switch(key){
-    case "text":case "sticky":case "markdown":
-      return only(...frame,"content")&&paint()&&validCardStyle(v.content)&&!v.content.media&&v.content.kind===(key==="markdown"?"markdown":"sticky")&&
-        (key==="text"?v.fill==="transparent"&&v.strokeWidth===0:key==="markdown"||v.fill!=="transparent");
-    case "rect":case "diamond":case "triangle":
-      return only(...frame,...labels,"labelDirection","nodeStyle","linePattern")&&pattern()&&paint()&&label()&&
-        (!("labelDirection" in v)||isFlowLabelDirection(v.labelDirection))&&(!("nodeStyle" in v)||isFlowNodeStyle(v.nodeStyle));
+    case "text":case "sticky":case "markdown":return cardStyle();
+    case "rect":case "diamond":case "triangle":return shapeStyle();
     case "image":return only("shadow","lockAspect")&&Object.values(v).every(value=>value===false);
     case "table":return validCellStyle(v);
     case "section":return only("color")&&oneOf(v.color,SECTION_COLORS);
-    case "mindmap":return only("theme","skin","spacing","scale","density")&&(!("density" in v)||isMindDensitySettings(v.density))&&
-      (!("theme" in v)||typeof v.theme==="string"&&v.theme.length<=100)&&
-      (!("skin" in v)||oneOf(v.skin,["rounded","square","capsule"]))&&(!("spacing" in v)||range(v.spacing,4,80))&&(!("scale" in v)||range(v.scale,.5,2));
+    case "mindmap":return mapStyle();
     case "pen":case "pencil":case "fountain":case "brush":case "marker":case "highlighter":
       return only("color","baseWidth")&&validInkBrush(v as Brush);
-    case "path":case "closedPath":return only("stroke","strokeWidth","fill","linePattern")&&pattern()&&isHexPaint(v.stroke)&&range(v.strokeWidth,.25,MAX_PATH_STROKE)&&
+    case "path":case "closedPath":return pathStyle();
+    case "connector":return connectorStyle();
+  }
+
+  function cardStyle(){
+    return only(...frame,"content")&&paint()&&validCardStyle(v.content)&&!v.content.media&&v.content.kind===(key==="markdown"?"markdown":"sticky")&&
+      (key==="text"?v.fill==="transparent"&&v.strokeWidth===0:key==="markdown"||v.fill!=="transparent");
+  }
+  function shapeStyle(){
+    return only(...frame,...labels,"labelDirection","nodeStyle","linePattern")&&pattern()&&paint()&&label()&&
+      (!("labelDirection" in v)||isFlowLabelDirection(v.labelDirection))&&(!("nodeStyle" in v)||isFlowNodeStyle(v.nodeStyle));
+  }
+  function mapStyle(){
+    return only("theme","skin","spacing","scale","density")&&(!("density" in v)||isMindDensitySettings(v.density))&&
+      (!("theme" in v)||typeof v.theme==="string"&&v.theme.length<=100)&&
+      (!("skin" in v)||oneOf(v.skin,["rounded","square","capsule"]))&&(!("spacing" in v)||range(v.spacing,4,80))&&(!("scale" in v)||range(v.scale,.5,2));
+  }
+  function pathStyle(){
+    return only("stroke","strokeWidth","fill","linePattern")&&pattern()&&isHexPaint(v.stroke)&&range(v.strokeWidth,.25,MAX_PATH_STROKE)&&
       (!("fill" in v)||key==="closedPath"&&isHexPaint(v.fill));
-    case "connector":return only("routing","stroke","strokeWidth","arrow","linePattern","arrowhead",...labels)&&label()&&
+  }
+  function connectorStyle(){
+    return only("routing","stroke","strokeWidth","arrow","linePattern","arrowhead",...labels)&&label()&&
       isHexPaint(v.stroke)&&(!("strokeWidth" in v)||range(v.strokeWidth,.25,MAX_CONNECTOR_STROKE))&&
       oneOf(v.routing,["straight","orthogonal","curve"])&&oneOf(v.arrow,["none","start","end","both"])&&
       (!("linePattern" in v)||oneOf(v.linePattern,connectorPatterns))&&(!("arrowhead" in v)||oneOf(v.arrowhead,connectorHeads));

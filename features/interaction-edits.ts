@@ -25,14 +25,32 @@ export function shiftDates(get:Lookup,target:Reference,days:number):Write[]{
 type Values=Partial<Record<Field,string>>;
 
 type GridDraft={cells:(readonly TableCell[])[];rows:Map<number,TableCell[]>};
-function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>,grids?:Map<Id,GridDraft>):BoardObject{
-  const {text,note,fill,stroke,color,value,description,disabled,strike,strokeWidth,...task}=v;
+function validateAppearance({disabled,strike,strokeWidth,fill,stroke,color}:Values){
   if([disabled,strike].some(x=>x!==undefined&&x!=="true"&&x!=="false"))fail("布尔值应为 true 或 false");
   if(strokeWidth!==undefined&&(!strokeWidth.trim()||!Number.isFinite(Number(strokeWidth))||Number(strokeWidth)<0))fail("请填写有效线宽");
+  for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
+}
+
+function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>,grids?:Map<Id,GridDraft>):BoardObject{
+  const {text,note,fill,stroke,color,value,description,disabled,strike,strokeWidth,...task}=v;
+  validateAppearance(v);
   const width=strokeWidth===undefined?{}:{strokeWidth:Number(strokeWidth)};
   const struck=strike===undefined?{}:{strike:strike==="true"};
-  for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
-  if(r.row!==undefined&&item.kind==="table"){
+  if(r.row!==undefined&&item.kind==="table")return editCell(item);
+  if(r.topicId&&item.kind==="mindmap")return editTopic(item,r.topicId);
+  if(disabled!==undefined&&item.interaction){
+    const {disabled:_,...config}=item.interaction;
+    item={...item,interaction:disabled==="true"?{...config,disabled:true}:config};
+  }
+  if(value!==undefined&&item.interaction)item={...item,interaction:{...item.interaction,value}};
+  if(Object.keys(task).length&&item.interaction?.task)item={...item,interaction:{...item.interaction,task:updateTask(item.interaction.task,task)}};
+  if(item.kind==="shape"||item.kind==="connector")return editFlow(item);
+  if(item.kind==="text")return {...item,...(text!==undefined?{text}:{}),...(color&&{color,colorMode:"custom"}),...(fill&&{background:fill})};
+  if(item.kind==="section")return {...item,description:description??item.description,title:text??item.title};
+  if(item.kind==="path")return {...item,...width,...(fill&&{fill}),...(stroke&&{stroke})};
+  return item;
+
+  function editCell(item:Extract<BoardObject,{kind:"table"}>):BoardObject{
     const pos=address(item,r)??fail("单元格已删除");
     let draft=grids!.get(item.id);
     if(!draft)grids!.set(item.id,draft={cells:item.cells.slice(),rows:new Map()});
@@ -44,8 +62,9 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
     cells[pos.row]=row;
     return cells===item.cells?item:{...item,cells};
   }
-  if(r.topicId&&item.kind==="mindmap"){
-    const topic=item.topics[r.topicId];
+
+  function editTopic(item:Extract<BoardObject,{kind:"mindmap"}>,topicId:string):BoardObject{
+    const topic=item.topics[topicId];
     if(topic.childIds.length&&(v.progress!==undefined||v.status!==undefined))fail("分支进度与状态由末级任务汇总，请使用完成或重开");
     const current={...topic.work,...(topic.completed?{completed:true}:{}),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{})};
     const {completed,date,endDate,...work}=updateTask(current,task);
@@ -58,22 +77,21 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
     if(date)row.date=date;else delete row.date;
     if(endDate)row.endDate=endDate;else delete row.endDate;
     if(Object.keys(work).length)row.work=work;else delete row.work;
-    if(text!==undefined)row.text=text;
-    if(note!==undefined){if(note)row.note=note;else delete row.note;}
-    if(color||stroke||fill||strokeWidth!==undefined)row.appearance={...topic.appearance,...width,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
+    applyTopicStyle();
     const table=next===item&&topics?topics:{...next.topics};
     // Existing controls and native views share the same topic fields, even with no rule configured.
     table[topic.id]=row.task?withTask(row,{...row.task,owner:v.owner===undefined?row.task.owner:work.owner,
       progress:completed||v.status==="todo"?undefined:v.progress===undefined?row.task.progress:work.progress}):row;
     return {...next,topics:table};
+
+    function applyTopicStyle(){
+      if(text!==undefined)row.text=text;
+      if(note!==undefined){if(note)row.note=note;else delete row.note;}
+      if(color||stroke||fill||strokeWidth!==undefined)row.appearance={...topic.appearance,...width,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
+    }
   }
-  if(disabled!==undefined&&item.interaction){
-    const {disabled:_,...config}=item.interaction;
-    item={...item,interaction:disabled==="true"?{...config,disabled:true}:config};
-  }
-  if(value!==undefined&&item.interaction)item={...item,interaction:{...item.interaction,value}};
-  if(Object.keys(task).length&&item.interaction?.task)item={...item,interaction:{...item.interaction,task:updateTask(item.interaction.task,task)}};
-  if(item.kind==="shape"||item.kind==="connector"){
+
+  function editFlow(item:Extract<BoardObject,{kind:"shape"|"connector"}>):BoardObject{
     const out={...item,...width};
     if(text!==undefined)out.label=text;
     if(note!==undefined){if(note)out.note=note;else delete out.note;}
@@ -85,14 +103,10 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
     }
     return out;
   }
-  if(item.kind==="text")return {...item,...(text!==undefined?{text}:{}),...(color&&{color,colorMode:"custom"}),...(fill&&{background:fill})};
-  if(item.kind==="section")return {...item,description:description??item.description,title:text??item.title};
-  if(item.kind==="path")return {...item,...width,...(fill&&{fill}),...(stroke&&{stroke})};
-  return item;
 }
 
 /** Collect intent first. A group sees one snapshot and produces at most one put per object. */
-export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObject>{
+function collectWrites(get:Lookup,writes:readonly Write[]){
   if(writes.length>256)fail("一次操作最多写入 256 项");
   const entries=new Map<string,{r:Reference;v:Values}>();
   for(const {target:r,field,value} of writes){
@@ -105,6 +119,11 @@ export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObje
     if(entry.v[field]!==undefined&&entry.v[field]!==value)fail("同一字段存在冲突写入 · "+field);
     entry.v[field]=value;
   }
+  return entries;
+}
+
+export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObject>{
+  const entries=collectWrites(get,writes);
   const updated=new Map<Id,BoardObject>(),owned=new Map<Id,Record<Id,Topic>>();
   let grids:Map<Id,GridDraft>|undefined;
   const touched=new Map<Id,Set<Id>>();
@@ -221,6 +240,19 @@ export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:s
   }
   return writes;
 }
+function dateWrites(c:Interaction,target:Reference,value:string,end?:string):Write[]{
+  if(!validDateRange(value||undefined,end||undefined)||!value&&c.settings?.required)fail("请选择有效的起止日");
+  if(!c.target)return [{target,field:"value",value:end?value+"/"+end:value}];
+  return [{target,field:"date",value},{target,field:"endDate",value:end??""}];
+}
+
+function replacement(c:Interaction,before:string,value:string){
+  if(!c.settings?.replace)fail("请先设置待替换文字");
+  const find=c.settings!.replace!;
+  if(value.length>find.length&&before.length+(before.split(find).length-1)*(value.length-find.length)>12000)fail("替换后文字过长");
+  return before.replaceAll(find,()=>value);
+}
+
 function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c=get(id)?.interaction):Write[]{
   if(!c||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
   const target=controlSource(id,c),command=commandKind(c);
@@ -229,18 +261,9 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c
   const field=controlField(c),before=readField(get,target,field);
   if(before===undefined)throw new Error("找不到目标字段");
   let value=input??c.value??"";
-  if(c.kind==="dates"){
-    if(!validDateRange(value||undefined,end||undefined)||!value&&c.settings?.required)fail("请选择有效的起止日");
-    if(!c.target)return [{target,field:"value",value:end?value+"/"+end:value}];
-    return [{target,field:"date",value},{target,field:"endDate",value:end??""}];
-  }
+  if(c.kind==="dates")return dateWrites(c,target,value,end);
   switch(command){
-    case "replace":{
-      if(!c.settings?.replace)fail("请先设置待替换文字");
-      const find=c.settings!.replace!;
-      if(value.length>find.length&&before.length+(before.split(find).length-1)*(value.length-find.length)>12000)fail("替换后文字过长");
-      value=before.replaceAll(find,()=>value);break;
-    }
+    case "replace":value=replacement(c,before,value);break;
     case "milestone":return [{target,field:"endDate",value:""}];
     case "cycle":{
       const control=get(target.id)?.interaction,options=control&&choices(get,control);
@@ -267,6 +290,16 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c
   return [{target,field,value}];
 }
 
+function validateWeek(value:string){
+  const year=value.slice(0,4),week=Number(value.slice(6));
+  const first=calendarDay(year+"-01-01");
+  if(!/^\d{4}-W\d{2}$/.test(value)||first===undefined||week<1||week>53)fail("请填写有效的周");
+  if(week===53){
+    const weekday=new Date(year+"-01-01T00:00:00Z").getUTCDay();
+    if(weekday!==4&&(weekday!==3||calendarDay(year+"-02-29")===undefined))fail("该年没有第 53 周");
+  }
+}
+
 // Match canvas inputs and form/MCP submissions. These strings are data, never executable content.
 function validateTextInput(variant:string|undefined,value:string,limit?:number){
   const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/;
@@ -283,21 +316,18 @@ function validateTextInput(variant:string|undefined,value:string,limit?:number){
       break;
     }
     case "month":if(calendarDay(value+"-01")===undefined)fail("请填写有效的月份");break;
-    case "week":{
-      const year=value.slice(0,4),week=Number(value.slice(6));
-      const first=calendarDay(year+"-01-01");
-      if(!/^\d{4}-W\d{2}$/.test(value)||first===undefined||week<1||week>53)fail("请填写有效的周");
-      if(week===53){
-        const weekday=new Date(year+"-01-01T00:00:00Z").getUTCDay();
-        if(weekday!==4&&(weekday!==3||calendarDay(year+"-02-29")===undefined))fail("该年没有第 53 周");
-      }
-      break;
-    }
+    case "week":validateWeek(value);break;
     case "time":if(!time.test(value))fail("请填写有效的时间");break;
     case "datetime":
       if(value[10]!=="T"||calendarDay(value.slice(0,10))===undefined||!time.test(value.slice(11)))fail("请填写有效的日期和时间");
       break;
   }
+}
+
+function validateNumber(c:Interaction,value:string){
+  const n=Number(value);
+  if(!value.trim()||!Number.isFinite(n)||n<(c.min??-Infinity)||n>(c.max??Infinity)||
+    c.step&&Math.abs((n-(c.min??0))/c.step-Math.round((n-(c.min??0))/c.step))>1e-7)fail("数值超出范围或步长不匹配");
 }
 
 export function validateValue(c:Interaction,value:string,list:readonly string[],formInput=false){
@@ -307,11 +337,7 @@ export function validateValue(c:Interaction,value:string,list:readonly string[],
   if(c.settings?.limit&&Array.from(value).length>c.settings.limit)fail("超过最大字数 "+c.settings.limit);
   if(c.kind==="text"&&value)validateTextInput(c.settings?.variant,value,c.settings?.limit);
   if(c.kind==="date"&&value&&calendarDay(value)===undefined)fail("请填写有效日期");
-  if(c.kind==="range"||c.kind==="number"&&value!==""){
-    const n=Number(value);
-    if(!value.trim()||!Number.isFinite(n)||n<(c.min??-Infinity)||n>(c.max??Infinity)||
-      c.step&&Math.abs((n-(c.min??0))/c.step-Math.round((n-(c.min??0))/c.step))>1e-7)fail("数值超出范围或步长不匹配");
-  }
+  if(c.kind==="range"||c.kind==="number"&&value!=="")validateNumber(c,value);
   if(["select","radio","multi"].includes(c.kind)&&value){
     const values=c.kind==="multi"?value.split("、"):[value];
     if(values.some(v=>!list.includes(v))||new Set(values).size!==values.length)fail("不在选项中，请重新选择或清空");

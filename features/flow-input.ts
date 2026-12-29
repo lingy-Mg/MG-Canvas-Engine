@@ -1,9 +1,9 @@
 import { objectById, sameAnchor, zeroLengthConnector } from "../core/document.ts";
 import { pointDistance, gridPoint, rectBetween, screenToWorld } from "../core/geometry.ts";
-import type { Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
-import type { Box, Point, Rect } from "../core/geometry.ts";
+import type { BoardObject, Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
+import type { Box, Camera, Point, Rect } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
-import {isNodeBox,nodeButton,nodeProbe} from "../session/node-handles.ts";
+import {isNodeBox,nodeButton,nodeProbe,type NodeBox} from "../session/node-handles.ts";
 import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, connectorOrange, isFlowPreset, pickFlowHandle, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint } from "./flow.ts";
 import {hasShapePorts,pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
@@ -28,6 +28,7 @@ type Action=Readonly<{kind:"new";from:Endpoint;style:NewLineStyle;generation:sym
 type Pointer={id:number;type:string;start:Point;current:Point;action:Action;continuation:boolean;dragged:boolean};
 type LinkAction=Extract<Action,{kind:"new"|"rebind"}>;
 type Destination={end:Endpoint;point:Point;node?:ShapeObject;autoTarget?:boolean};
+type PortState={screen:Point|undefined;action:Action|undefined;allowed:ReadonlySet<Id>|undefined;hover:Port|undefined;target:Destination|undefined};
 export type ConnectionDrop=Readonly<{from:Port["end"];point:Point;style:NewLineStyle;history:EditorSession["history"];generation:symbol}>;
 export type FlowMarker=Readonly<{kind:"output"|"input"|"origin"|"endpoint"|"waypoint";point:Point;active?:boolean;selected?:boolean;floating?:boolean}>;
 export type FlowDecor=Readonly<{markers:readonly FlowMarker[];draft?:readonly Point[];suggestion?:boolean}> & Partial<ConnectorPaint>;
@@ -259,13 +260,26 @@ export class FlowInput {
       }
       return;
     }
+    if(this.returnedToPort(action,fixed,pointer,screen))return;
+    return this.snapDestination(action,{screen,touch,pointer,fixed,origin,point,empty,line,tap});
+  }
+
+  private returnedToPort(action:LinkAction,fixed:Endpoint,pointer:Pointer|undefined,screen:Point){
+    const {doc,camera}=this.editor;
     if(!this.mode&&action.kind==="new"&&pointer?.dragged&&!pointer.continuation&&fixed.kind==="anchor"&&fixed.portId){
       const box=objectById(doc,fixed.objectId);
       if(hasShapePorts(box)&&isNodeBox(box)){
         const back=nodeProbe(box,camera,screen,this.touchControls);
-        if(back.onPort&&back.port===fixed.portId&&nodeProbe(box,camera,pointer.start,this.touchControls).onPort)return;
+        if(back.onPort&&back.port===fixed.portId&&nodeProbe(box,camera,pointer.start,this.touchControls).onPort)return true;
       }
     }
+    return false;
+  }
+
+  private snapDestination(action:LinkAction,probe:{screen:Point;touch:boolean;pointer?:Pointer;fixed:Endpoint;
+      origin:Point;point:Point;empty:Destination;line?:BoardObject;tap?:boolean}):Destination|undefined{
+    const {screen,touch,pointer,fixed,origin,point,empty,line,tap}=probe;
+    const {doc,camera}=this.editor;
     const pins=line?.kind==="connector"&&line.routing!=="straight"?line.waypoints:[];
     const approach=action.kind==="rebind"?(action.field==="from"?pins[0]:pins.at(-1))??origin:origin;
     const radius=(touch?TARGET_TOUCH_RADIUS:TARGET_MOUSE_RADIUS)/camera.zoom;
@@ -393,16 +407,7 @@ export class FlowInput {
     const id=this.single();
     return Boolean(id&&!this.handle(screen,false)&&this.hit(screen)===id&&addWaypoint(this.editor,id,screenToWorld(screen,this.editor.camera)));
   }
-  decor(viewport?:Readonly<{width:number;height:number}>,preview?:Connector):FlowDecor{
-    const doc=this.editor.doc, id=this.single();
-    const drop=this.drop;
-    if(drop){
-      const origin=resolveFlowEndpoint(doc,drop.from,this.topicRows)!;
-      return {markers:[{kind:"origin",point:origin}],...drop.style,
-        draft:anchoredFlowPath(origin,gridPoint(drop.point),drop.style.routing,[],drop.from,undefined,key=>objectById(doc,key),
-          {portCurve:true,topicRows:this.topicRows})};
-    }
-    if(this.shapeTool)return {markers:[],draft:this.draft()};
+  private portState():PortState{
     const screen=this.screen;
     let action=this.pointer?.action??this.pending;
     const allowed=this.sourceIds(),touch=this.pointer?this.pointer.type==="touch":this.touch;
@@ -413,10 +418,43 @@ export class FlowInput {
       target=this.directional(hover);
       if(target)action=this.startLine(hover.end);
     }
-    const draft=this.draft(target,action);
-    if(this.freeDrawing)return {markers:[],draft,...(action?.kind==="new"?action.style:{})};
+    return {screen,action,allowed,hover,target};
+  }
+
+  private addNodeButtons(markers:FlowMarker[],item:ShapeObject & NodeBox,id:Id,state:PortState,camera:Camera){
+    const {hover,screen}=state;
+    // Passive selection shows just the approached side. A touch selection
+    // has no hover phase, so all four buttons remain available after a tap.
+    const focused=hover?.end.objectId===id?hover.end.portId:undefined;
+    const buttons=this.touchControls;
+    const near=screen&&nodeProbe(item,camera,screen,buttons);
+    const side=focused??near?.port;
+    if(buttons?id!==this.single():!side||!focused&&this.hovered&&this.hovered!==id)return;
+    for(const p of shapePorts(item)){
+      const key=p.end.portId;
+      if(!buttons&&key!==side)continue;
+      const point=screenToWorld(nodeButton(item,camera,key,buttons),camera);
+      markers.push({point,kind:"output",active:key===focused,floating:true});
+    }
+  }
+
+  private addSurfacePorts(markers:FlowMarker[],item:BoardObject,id:Id,state:PortState,source:Endpoint|undefined,bounds:Rect|undefined){
+    const {allowed,target,action,hover}=state;
+    for(const surface of portSurfaces(item,bounds,this.topicRows?.(id))){
+      if(allowed&&surface.topicId!==undefined&&
+        (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
+      for(const p of surfacePorts(surface)){
+        if(bounds&&(p.point.x<bounds.min.x||p.point.x>bounds.max.x||p.point.y<bounds.min.y||p.point.y>bounds.max.y))continue;
+        const origin=sameAnchor(source,p.end);
+        if(!this.mode&&action&&!origin&&!sameAnchor(target?.end,p.end))continue;
+        markers.push({point:p.point,kind:origin?"origin":action?"input":"output",active:sameAnchor(action?target?.end:hover?.end,p.end)});
+      }
+    }
+  }
+
+  private addPortMarkers(markers:FlowMarker[],state:PortState,viewport?:Readonly<{width:number;height:number}>){
+    const {action,allowed,target}=state,doc=this.editor.doc;
     const source=action?.kind==="new"?action.from:undefined;
-    const markers:FlowMarker[]=[];
     const pad=PORT_TOUCH_RADIUS, camera=this.editor.camera;
     const bounds=viewport?rectBetween(screenToWorld({x:-pad,y:-pad},camera),
       screenToWorld({x:viewport.width+pad,y:viewport.height+pad},camera)):undefined;
@@ -428,32 +466,13 @@ export class FlowInput {
       const item=objectById(doc,id);
       if(!hasShapePorts(item)&&item?.kind!=="mindmap")continue;
       if(allowed&&hasShapePorts(item)&&isNodeBox(item)&&(!action||source?.kind==="anchor"&&source.objectId===id)){
-        // Passive selection shows just the approached side. A touch selection
-        // has no hover phase, so all four buttons remain available after a tap.
-        const focused=hover?.end.objectId===id?hover.end.portId:undefined;
-        const buttons=this.touchControls;
-        const near=screen&&nodeProbe(item,camera,screen,buttons);
-        const side=focused??near?.port;
-        if(buttons?id!==this.single():!side||!focused&&this.hovered&&this.hovered!==id)continue;
-        for(const p of shapePorts(item)){
-          const key=p.end.portId;
-          if(!buttons&&key!==side)continue;
-          const point=screenToWorld(nodeButton(item,camera,key,buttons),camera);
-          markers.push({point,kind:"output",active:key===focused,floating:true});
-        }
-        continue;
-      }
-      for(const surface of portSurfaces(item,bounds,this.topicRows?.(id))){
-        if(allowed&&surface.topicId!==undefined&&
-          (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
-        for(const p of surfacePorts(surface)){
-          if(bounds&&(p.point.x<bounds.min.x||p.point.x>bounds.max.x||p.point.y<bounds.min.y||p.point.y>bounds.max.y))continue;
-          const origin=sameAnchor(source,p.end);
-          if(!this.mode&&action&&!origin&&!sameAnchor(target?.end,p.end))continue;
-          markers.push({point:p.point,kind:origin?"origin":action?"input":"output",active:sameAnchor(action?target?.end:hover?.end,p.end)});
-        }
-      }
+        this.addNodeButtons(markers,item,id,state,camera);
+      }else this.addSurfacePorts(markers,item,id,state,source,bounds);
     }
+  }
+
+  private addHandleMarkers(markers:FlowMarker[],id:Id|undefined,state:PortState,preview?:Connector){
+    const {screen,action}=state,{doc,camera}=this.editor;
     const hot=screen?this.handle(screen,this.pointer?.type==="touch"):undefined;
     const selected=this.selectedWaypoint;
     const editingHandles=this.mode!=="connect"||action?.kind==="rebind"||action?.kind==="waypoint"||!action&&hot;
@@ -466,6 +485,24 @@ export class FlowInput {
         markers.push({point,kind:"waypoint",active:true,selected:true});
       }else markers.push({point:handle.point,kind:handle.kind,active});
     }
+  }
+
+  decor(viewport?:Readonly<{width:number;height:number}>,preview?:Connector):FlowDecor{
+    const doc=this.editor.doc, id=this.single();
+    const drop=this.drop;
+    if(drop){
+      const origin=resolveFlowEndpoint(doc,drop.from,this.topicRows)!;
+      return {markers:[{kind:"origin",point:origin}],...drop.style,
+        draft:anchoredFlowPath(origin,gridPoint(drop.point),drop.style.routing,[],drop.from,undefined,key=>objectById(doc,key),
+          {portCurve:true,topicRows:this.topicRows})};
+    }
+    if(this.shapeTool)return {markers:[],draft:this.draft()};
+    const state=this.portState(),{action,target,hover}=state;
+    const draft=this.draft(target,action);
+    if(this.freeDrawing)return {markers:[],draft,...(action?.kind==="new"?action.style:{})};
+    const markers:FlowMarker[]=[];
+    this.addPortMarkers(markers,state,viewport);
+    this.addHandleMarkers(markers,id,state,preview);
     if(target?.node)markers.push({point:target.point,kind:"input",active:true});
     if(action?.kind==="new")return {markers,draft,...action.style,...(hover?{suggestion:true}:{})};
     const line=action&&(action.kind==="rebind"||action.kind==="waypoint")?objectById(doc,action.id):undefined;

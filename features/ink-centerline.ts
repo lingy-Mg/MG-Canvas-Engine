@@ -97,15 +97,7 @@ export class InkCenterline {
     // A long fast move can supply the missing right-hand support to several
     // points behind the *previous* tip in one event.
     while(first>1&&end-first<MAX_SIDE_KNOTS&&(end-first<3||raw[end-1].s-raw[first-1].s<2*reach))first--;
-    for(let i=first;i<end;i++){
-      const p=raw[i],d=Math.min(reach*.55,p.s-raw[0].s,raw[end].s-p.s);
-      const a=along(raw,i,0,-d),b=along(raw,i,end,d);
-      const ax=p.x-a.x,ay=p.y-a.y,bx=b.x-p.x,by=b.y-p.y;
-      p.corner=ax*bx+ay*by<=.55*Math.hypot(ax,ay)*Math.hypot(bx,by);
-      const prev=raw[i-1],next=raw[i+1],l=p.s-prev.s,h=next.s-p.s;
-      if(Math.min(l,h)>Math.max(1.5*grid/this.zoom,.5*limit)&&
-        (p.x-prev.x)*(next.x-p.x)+(p.y-prev.y)*(next.y-p.y)<.15*l*h)p.corner=true;
-    }
+    this.markCorners(first,end,reach,grid,limit);
     for(let i=first;i<end;i++){
       const p=raw[i];
       // On a fast integer-pixel device, include nearby independent readings
@@ -124,18 +116,32 @@ export class InkCenterline {
       const j=offset+i,was=points[j];
       if(was[0]!==nx||was[1]!==ny)points[j]=Object.freeze([nx,ny,was[2]]);
     }
-    // Compact only settled samples, using a world-space accuracy ceiling.
-    // Never throw away a staircase's evidence before fitting its centerline.
-    const j=offset-1;
-    if(mayCompact&&j>0){
-      const a=points[j-1],p=points[j],b=points[j+1];
-      const ax=p[0]-a[0],ay=p[1]-a[1],bx=b[0]-p[0],by=b[1]-p[1];
-      const len=Math.hypot(ax+bx,ay+by);
-      const cross=Math.abs(ax*by-ay*bx);
-      if(a[2]===p[2]&&p[2]===b[2]&&(!readings||readings[j-1]===readings[j]&&readings[j]===readings[j+1])&&
-        ax*bx+ay*by>0&&(cross===0||len<=Math.min(6,3.6/this.zoom)&&cross<=Math.min(.008,.016/this.zoom)*len)){
-        points.splice(j,1);readings?.splice(j,1);
-      }
+    if(mayCompact&&offset>1)this.compact(points,readings,offset-1);
+  }
+
+  private markCorners(first:number,end:number,reach:number,grid:number,limit:number){
+    const raw=this.raw;
+    for(let i=first;i<end;i++){
+      const p=raw[i],d=Math.min(reach*.55,p.s-raw[0].s,raw[end].s-p.s);
+      const a=along(raw,i,0,-d),b=along(raw,i,end,d);
+      const ax=p.x-a.x,ay=p.y-a.y,bx=b.x-p.x,by=b.y-p.y;
+      p.corner=ax*bx+ay*by<=.55*Math.hypot(ax,ay)*Math.hypot(bx,by);
+      const prev=raw[i-1],next=raw[i+1],l=p.s-prev.s,h=next.s-p.s;
+      if(Math.min(l,h)>Math.max(1.5*grid/this.zoom,.5*limit)&&
+        (p.x-prev.x)*(next.x-p.x)+(p.y-prev.y)*(next.y-p.y)<.15*l*h)p.corner=true;
+    }
+  }
+
+  // Compact only settled samples, using a world-space accuracy ceiling.
+  // Never throw away a staircase's evidence before fitting its centerline.
+  private compact(points:InkSample[],readings:number[]|undefined,j:number){
+    const a=points[j-1],p=points[j],b=points[j+1];
+    const ax=p[0]-a[0],ay=p[1]-a[1],bx=b[0]-p[0],by=b[1]-p[1];
+    const len=Math.hypot(ax+bx,ay+by);
+    const cross=Math.abs(ax*by-ay*bx);
+    if(a[2]===p[2]&&p[2]===b[2]&&(!readings||readings[j-1]===readings[j]&&readings[j]===readings[j+1])&&
+      ax*bx+ay*by>0&&(cross===0||len<=Math.min(6,3.6/this.zoom)&&cross<=Math.min(.008,.016/this.zoom)*len)){
+      points.splice(j,1);readings?.splice(j,1);
     }
   }
 }

@@ -41,19 +41,7 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   for(let token; (token=tokens.exec(text));){
     const raw=token[0],index=token.index;
     if(token.groups?.url){
-      if(text[index-1]==="_"&&open.at(-1)?.end!==index)continue;
-      let url=trimUrlEnd(raw);
-      // Leave closing emphasis and any following punctuation for the next token.
-      for(let i=open.length-1;i>=0;i--){
-        const d=open[i],length=d.end-d.start;
-        if(length>=url.length||!url.endsWith(d.char.repeat(length)))break;
-        url=url.slice(0,-length);
-      }
-      if(url.length<raw.length)url=trimUrlEnd(url);
-      if(stickyLinkHref(url)){
-        tokens.lastIndex=index+url.length;
-        spans.push({start:index,end:tokens.lastIndex,mark:{kind:"url",open:"",close:"",url}});
-      }
+      link(raw,index);
       continue;
     }
     if(token[1]||raw[0]==="\\"||token[2]||token[3]){
@@ -61,26 +49,7 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
         token[2]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[4]+")",url:token[4]};
       spans.push({start:index,end:index+raw.length,mark});continue;
     }
-    const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";
-    const left=!/\s/.test(after)&&(!punctuation.test(after)||/\s/.test(before)||punctuation.test(before));
-    const right=!/\s/.test(before)&&(!punctuation.test(before)||/\s/.test(after)||punctuation.test(after));
-    const canOpen=left&&(char!=="_"||!right||punctuation.test(before)),canClose=right&&(char!=="_"||!left||punctuation.test(after));
-    let start=index;const end=index+raw.length;
-    if(canClose){
-      const key=char+Number(canOpen)+raw.length%3;
-      while(end-start>=(char==="~"?2:1)){
-        let i=open.length-1;
-        for(;i>=0&&open[i].start>=(bottoms.get(key)??0);i--){
-          const d=open[i];
-          if(d.char===char&&!(char!=="~"&&(canOpen||d.both)&&(d.length+raw.length)%3===0&&(raw.length%3!==0||d.length%3!==0)))break;
-        }
-        if(i<0||open[i].start<(bottoms.get(key)??0)){bottoms.set(key,index);break;}
-        const d=open[i],n=Math.min(d.end-d.start,end-start)>=2?2:1,delimiter=char.repeat(n);
-        spans.push({start:d.end-n,end:start+n,mark:{kind:char==="~"?"strike":n===2?"bold":"italic",open:delimiter,close:delimiter}});
-        d.end-=n;start+=n;open.length=i+(d.end-d.start>=(char==="~"?2:1)?1:0);
-      }
-    }
-    if(canOpen&&end-start>=(char==="~"?2:1))open.push({char,start,end,length:raw.length,both:canClose});
+    delimiter(raw,index);
   }
   const marks=[...inherited],runs:Inline[]=[];
   function append(start:number,end:number){
@@ -101,6 +70,49 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   }
   if(cursor<text.length||!runs.length)append(cursor,text.length);
   return runs;
+
+  function link(raw:string,index:number){
+    if(text[index-1]==="_"&&open.at(-1)?.end!==index)return;
+    let url=trimUrlEnd(raw);
+    // Leave closing emphasis and any following punctuation for the next token.
+    for(let i=open.length-1;i>=0;i--){
+      const d=open[i],length=d.end-d.start;
+      if(length>=url.length||!url.endsWith(d.char.repeat(length)))break;
+      url=url.slice(0,-length);
+    }
+    if(url.length<raw.length)url=trimUrlEnd(url);
+    if(stickyLinkHref(url)){
+      tokens.lastIndex=index+url.length;
+      spans.push({start:index,end:tokens.lastIndex,mark:{kind:"url",open:"",close:"",url}});
+    }
+  }
+
+  function delimiter(raw:string,index:number){
+    const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";
+    const left=!/\s/.test(after)&&(!punctuation.test(after)||/\s/.test(before)||punctuation.test(before));
+    const right=!/\s/.test(before)&&(!punctuation.test(before)||/\s/.test(after)||punctuation.test(after));
+    const canOpen=left&&(char!=="_"||!right||punctuation.test(before)),canClose=right&&(char!=="_"||!left||punctuation.test(after));
+    let start=index;const end=index+raw.length;
+    if(canClose)start=closeDelimiter(raw,index,char,canOpen);
+    if(canOpen&&end-start>=(char==="~"?2:1))open.push({char,start,end,length:raw.length,both:canClose});
+  }
+
+  function closeDelimiter(raw:string,index:number,char:string,canOpen:boolean){
+    let start=index;const end=index+raw.length;
+    const key=char+Number(canOpen)+raw.length%3;
+    while(end-start>=(char==="~"?2:1)){
+      let i=open.length-1;
+      for(;i>=0&&open[i].start>=(bottoms.get(key)??0);i--){
+        const d=open[i];
+        if(d.char===char&&!(char!=="~"&&(canOpen||d.both)&&(d.length+raw.length)%3===0&&(raw.length%3!==0||d.length%3!==0)))break;
+      }
+      if(i<0||open[i].start<(bottoms.get(key)??0)){bottoms.set(key,index);break;}
+      const d=open[i],n=Math.min(d.end-d.start,end-start)>=2?2:1,delimiter=char.repeat(n);
+      spans.push({start:d.end-n,end:start+n,mark:{kind:char==="~"?"strike":n===2?"bold":"italic",open:delimiter,close:delimiter}});
+      d.end-=n;start+=n;open.length=i+(d.end-d.start>=(char==="~"?2:1)?1:0);
+    }
+    return start;
+  }
 }
 const fence=/^ {0,3}(`{3,}|~{3,})(.*)$/;
 // Keep the source intact, including indentation and line breaks around display math.
@@ -309,7 +321,12 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
   let y=pad,hasMath=false,hasJson=false;
   const media:MediaBox[]=[];
-  for(const block of layoutBlocks(label,style)){
+  for(const block of layoutBlocks(label,style))layoutBlock(block);
+  const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),
+    ...(hasMath?{hasMath:true}:{}),...(hasJson?{hasJson:true}:{})};
+  cache.set(style,{label,width,context:ctx,layout,revision});return layout;
+
+  function layoutBlock(block:CardBlock & {ref?:BoundRef}){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
     const marker=block.marker?listSpacing(block,style,width-2*pad):undefined;
     const indent=marker?.indent??(block.kind==="quote"||block.kind==="code"?size*.8:0);
@@ -318,7 +335,12 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
     if(block.ref){
-      const ref=block.ref,image=!!ref.media.width&&ref.embed;
+      layoutMedia(block.ref);
+      return;
+    }
+
+    function layoutMedia(ref:NonNullable<typeof block.ref>){
+      const image=!!ref.media.width&&ref.embed;
       const dims=image?mediaSize(ref,room):{width:room,height:line*1.65};
       const x=pad+(room-dims.width)*(style.align==="right"?1:style.align==="center"?.5:0);
       media.push({...ref,...dims,x,y:y+4,image});
@@ -332,20 +354,20 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
         }
         glyphs.push({text,at:ref.from,x,baseline:y+4+dims.height/2+size*.32,width:Math.min(measure(text),room),font,size,underline:true});
       }
-      y+=dims.height+8;blocks.push({start:block.start,top,bottom:y});continue;
+      y+=dims.height+8;blocks.push({start:block.start,top,bottom:y});
     }
-    if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
+    if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});return;}
     if(block.kind==="rule"){
       const height=Math.max(1,size/16);
       bands.push({kind:"rule",x:pad,y:top+(line-height)/2,width:room,height});
-      y+=line;blocks.push({start:block.start,top,bottom:y});continue;
+      y+=line;blocks.push({start:block.start,top,bottom:y});return;
     }
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code"){
       const font=runFont(style,block,{text:"",code:true});
       const bottom=layoutJsonBlock(label,block,{x:pad-codeOutset,y:top+2,width:width-2*(pad-codeOutset)},
         font,size,cardMeasure(ctx,font,size),glyphs,bands);
-      if(bottom!==undefined){hasJson=true;y=bottom+2;blocks.push({start:block.start,top,bottom:y});continue;}
+      if(bottom!==undefined){hasJson=true;y=bottom+2;blocks.push({start:block.start,top,bottom:y});return;}
       y+=size*.5;
     }
     // A level-six heading and the body share a font size but use different line boxes.
@@ -360,7 +382,10 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       y+=line+above+below;x=above=below=0;lineStart=glyphs.length;
     }
     if(marker&&block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:pad+marker.x,baseline:y+ascent,width:marker.width,font:marker.font,size});
-    for(const run of block.runs){
+    for(const run of block.runs)layoutRun(run);
+    endLine();
+
+    function layoutRun(run:Inline){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
       if(run.math)hasMath=true;
@@ -372,7 +397,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
         above=Math.max(above,-formula.top*scale+gap-ascent);
         below=Math.max(below,(formula.height+formula.top)*scale+gap-(line-ascent));
         glyphs.push({text:run.text,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,formula});
-        x+=w;continue;
+        x+=w;return;
       }
       const measure=cardMeasure(ctx,font,size);
       const autoLink=run.link&&(style.kind==="sticky"||run.marks?.some(m=>m.kind==="url"));
@@ -395,7 +420,6 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
         for(const [j,row] of rows.entries()){if(j)endLine();paintRow(row);}
       }
     }
-    endLine();
     if(block.kind==="code"){
       y+=size*.5;
       const right=width-pad+codeOutset;
@@ -405,9 +429,6 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }
-  const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),
-    ...(hasMath?{hasMath:true}:{}),...(hasJson?{hasJson:true}:{})};
-  cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
 export type CardHints=Readonly<Record<keyof typeof cardPlaceholders,string>>;
@@ -451,7 +472,10 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   }
   if(!nearest)return inkOnly?undefined:row?.start??0;
   if(!item.label)return 0;
-  const g=nearest;
+  return glyphOffset(nearest,point);
+}
+
+function glyphOffset(g:CardGlyphs,point:Point){
   if(g.formula)return g.at+formulaRange(g.text).end;
   if(g.marker||point.x<=g.x)return g.at;
   if(point.x>=g.x+g.width)return g.at+g.text.length;

@@ -66,6 +66,19 @@ export function editStickers(library:StickerLibrary,change:StickerEdit):StickerL
   const photo=(id:string)=>requireItem(uploads.find(f=>f.id===id));
   const members=(target:StickerGroup,items:string[])=>groups.map(g=>g===target?{...g,items}:g);
   const exists=(id:string)=>presetIds.some(key=>key===id)||uploads.some(f=>f.id===id);
+  function upload(change:Extract<StickerEdit,{kind:"upload"}>){
+    const next=[...uploads],ids:string[]=[];
+    for(const item of change.items){
+      const found=next.find(f=>f.hash===item.hash);
+      if(!found){
+        if(next.some(f=>f.id===item.id)||exists(item.id))throw new StickerEditError("duplicate-image");
+        next.unshift({...item,name:named(item.name)});
+      }
+      ids.push(found?.id??item.id);
+    }
+    const updated={...library,uploads:next};
+    return change.group?editStickers(updated,{kind:"join",ids,group:change.group,newGroup:change.newGroup}):updated;
+  }
   switch(change.kind){
     case "addGroup":case "nameGroup":{
       const name=named(change.name);
@@ -104,19 +117,7 @@ export function editStickers(library:StickerLibrary,change:StickerEdit):StickerL
       return {...library,favorites:change.on?unique([...change.ids,...favorites]):without(favorites,new Set(change.ids))};
     }
     case "used":return recent[0]!==change.id&&exists(change.id)?{...library,recent:unique([change.id,...recent]).slice(0,24)}:library;
-    case "upload":{
-      const next=[...uploads],ids:string[]=[];
-      for(const item of change.items){
-        const found=next.find(f=>f.hash===item.hash);
-        if(!found){
-          if(next.some(f=>f.id===item.id)||exists(item.id))throw new StickerEditError("duplicate-image");
-          next.unshift({...item,name:named(item.name)});
-        }
-        ids.push(found?.id??item.id);
-      }
-      const updated={...library,uploads:next};
-      return change.group?editStickers(updated,{kind:"join",ids,group:change.group,newGroup:change.newGroup}):updated;
-    }
+    case "upload":return upload(change);
     case "rename":case "replace":{
       const old=photo(change.kind==="rename"?change.id:change.item.id);
       const updated=change.kind==="rename"?{...old,name:named(change.name)}:{...change.item,name:old.name};

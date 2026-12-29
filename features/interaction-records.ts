@@ -65,97 +65,117 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
     const end=request.end??table.cells.length-1;
     const map=target?.topicId?base(target.id):undefined;
     if(target&&!available(target.id))bad("目标已锁定或隐藏");
-    if(action==="records"){
-      if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
-      const existing=new Set(previous.filter(l=>l.cell.col===cell.col&&!l.task.lost&&!l.cell.lost).map(l=>referenceKey(l.task)));
-      const children=map.topics[target.topicId].childIds;
-      if(children.length>10000)bad("检查任务超过 10000 项");
-      const missing=children.map(topicId=>({id:map.id,topicId})).filter(r=>!existing.has(referenceKey(r)));
-      reads=children.length;reused=children.length-missing.length;
-      if(missing.length){
-        budget(missing.length);
-        const t=editTableAxis(table,"row",table.cells.length,false,missing.length)??bad("追加后超出表格上限");
-        staged.set(t.id,t);
-        missing.forEach((r,i)=>bind(bindCell(t,table.cells.length+i,pos.col),r,"text"));
-      }
-    }else{
-      if(!Number.isInteger(end)||end<pos.row||end>=table.cells.length)bad("最后一行超出范围");
-      const matches=new Map<string,Reference|null>();
-      const matchBy=request.matchBy??"text",matched=new Map<string,number>();
-      if(action==="match"){
-        if(!["id","note","tags","text"].includes(matchBy))throw new Error("匹配字段应为 id、note、tags 或 text");
-        if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
-        for(const topicId of map.topics[target.topicId].childIds){
-          if(++reads>10000)bad("任务数量超过限制");
-          const t=map.topics[topicId];
-          const key=(matchBy==="id"?topicId:matchBy==="note"?t.note:matchBy==="tags"?t.work?.tags:t.text)?.trim();
-          if(!key)continue;
-          matches.set(key,matches.has(key)?null:{id:map.id,topicId});
-        }
-      }
-      const rows=request.rows??Array.from({length:end-pos.row+1},(_,i)=>pos.row+i);
-      if(!rows.length||rows.length>table.cells.length||new Set(rows).size!==rows.length||rows.some(r=>!Number.isInteger(r)||!table.cells[r]))
-        bad("无效的表格记录范围");
-      const children=action==="tasks"&&map?.kind==="mindmap"&&target?.topicId?map.topics[target.topicId]?.childIds:undefined;
-      let childSet:Set<string>|undefined;
-      for(const [offset,i] of rows.entries()){
-        const ref=bindCell(table,i,pos.col),text=table.cells[i][pos.col].text,prior=links.get(referenceKey(ref));
-        reads++;
-        if(action==="column"||action==="match"){
-          const col=request.keyCol??0,key=bindCell(table,i,col);
-          if(key.lost)bad("标题列无效");
-          const label=table.cells[i][col].text.trim();
-          if(action==="match"){
-            if(!label&&request.matchBy)bad("第 "+(i+1)+" 行缺少匹配键");
-            if(label&&!request.mirrors&&matched.has(label))bad("第 "+(i+1)+" 行与第 "+matched.get(label)+" 行匹配键重复");
-            matched.set(label,i+1);
-          }
-          if(!label)continue;
-          const source=action==="column"?links.get(referenceKey(key))?.task:matches.get(label);
-          if(!source||source.lost)throw new Error("第 "+(i+1)+" 行的任务未绑定、缺失或重名");
-          bind(ref,source,field);continue;
-        }
-        if(prior){
-          const value=readField(get,prior.task,"text");
-          if(prior.task.lost||prior.cell.lost||value===undefined)throw new Error("请先修复第 "+(i+1)+" 行的绑定");
-          if(children&&!childSet){
-            if((reads+=children.length)>10000)bad("检查任务超过 10000 项");
-            childSet=new Set(children);
-          }
-          if(prior.field!=="text"||(action==="nodes"?get(prior.task.id)?.kind!=="shape":
-            prior.task.id!==target?.id||!prior.task.topicId||!childSet?.has(prior.task.topicId)))
-            bad("第 "+(i+1)+" 行已有其他用途的绑定，请先核对或改绑");
-          reused++;
-          if(text!==value)changed++;
-          continue;
-        }
-        if(!text.trim()){empty++;continue;}
-        budget();
-        if(action==="nodes"){
-          const sample=request.template,origin=sample&&get(sample.id);
-          if(sample&&(sample.lost||!available(sample.id)||origin?.kind!=="shape"))throw new Error("样板图形不可用");
-          const x=request.x??table.at.x+table.width+80;
-          const {interaction,...plain}=origin?.kind==="shape"?origin:{...shapePreset("process",{x,y:0}),interaction:undefined};
-          const at={x,y:(request.y??table.at.y)+offset*(plain.height+36)};
-          const node={...withFlowNodeLabel(plain,text),id:allocateId("node"),at};
-          staged.set(node.id,node);created.push(node.id);
-          bind(ref,{id:node.id},"text");
-        }else{
-          const current=target&&get(target.id);
-          if(!target?.topicId||current?.kind!=="mindmap")throw new Error("请选择父主题");
-          const topicId=allocateId("topic");
-          const plan=planTopicAddition(current,target.topicId,"child",topicId)??bad("无法增加主题");
-          staged.set(current.id,withTopicInput(plan.map,topicId,text,true));created.push(topicId);
-          bind(ref,{id:current.id,topicId},"text");
-        }
-        if(!temporary)generated.push(changes.at(-1)!);
-      }
-    }
+    if(action==="records")appendMissing(map,pos.col);
+    else processRows(map,pos,end);
   }
   if(reads>10000)bad("检查记录超过 10000 项");
   for(const [id,item] of applyWrites(get,writes))staged.set(id,item);
   if(!temporary&&changes.length&&action!=="refresh")staged.set(cell.id,withMappings(get(cell.id)!,[...links.values()]));
   return {staged,writes,changes,units,reads,created,reused,empty,changed,generated};
+
+  function appendMissing(map:BoardObject|undefined,col:number){
+    if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
+    const existing=new Set(previous.filter(l=>l.cell.col===cell.col&&!l.task.lost&&!l.cell.lost).map(l=>referenceKey(l.task)));
+    const children=map.topics[target.topicId].childIds;
+    if(children.length>10000)bad("检查任务超过 10000 项");
+    const missing=children.map(topicId=>({id:map.id,topicId})).filter(r=>!existing.has(referenceKey(r)));
+    reads=children.length;reused=children.length-missing.length;
+    if(missing.length){
+      budget(missing.length);
+      const t=editTableAxis(table,"row",table.cells.length,false,missing.length)??bad("追加后超出表格上限");
+      staged.set(t.id,t);
+      missing.forEach((r,i)=>bind(bindCell(t,table.cells.length+i,col),r,"text"));
+    }
+  }
+
+  function processRows(map:BoardObject|undefined,pos:NonNullable<ReturnType<typeof address>>,end:number){
+    if(!Number.isInteger(end)||end<pos.row||end>=table.cells.length)bad("最后一行超出范围");
+    const matches=new Map<string,Reference|null>();
+    const matchBy=request.matchBy??"text",matched=new Map<string,number>();
+    if(action==="match")indexTopics();
+    const rows=request.rows??Array.from({length:end-pos.row+1},(_,i)=>pos.row+i);
+    if(!rows.length||rows.length>table.cells.length||new Set(rows).size!==rows.length||rows.some(r=>!Number.isInteger(r)||!table.cells[r]))
+      bad("无效的表格记录范围");
+    const children=action==="tasks"&&map?.kind==="mindmap"&&target?.topicId?map.topics[target.topicId]?.childIds:undefined;
+    let childSet:Set<string>|undefined;
+    for(const [offset,i] of rows.entries()){
+      const ref=bindCell(table,i,pos.col),text=table.cells[i][pos.col].text,prior=links.get(referenceKey(ref));
+      reads++;
+      if(action==="column"||action==="match"){
+        bindByKey(i,ref);
+        continue;
+      }
+      if(prior){
+        reuseLink(i,prior,text);
+        continue;
+      }
+      if(!text.trim()){empty++;continue;}
+      budget();
+      createLinkedItem(ref,text,offset);
+      if(!temporary)generated.push(changes.at(-1)!);
+    }
+
+    function indexTopics(){
+      if(!["id","note","tags","text"].includes(matchBy))throw new Error("匹配字段应为 id、note、tags 或 text");
+      if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
+      for(const topicId of map.topics[target.topicId].childIds){
+        if(++reads>10000)bad("任务数量超过限制");
+        const t=map.topics[topicId];
+        const key=(matchBy==="id"?topicId:matchBy==="note"?t.note:matchBy==="tags"?t.work?.tags:t.text)?.trim();
+        if(!key)continue;
+        matches.set(key,matches.has(key)?null:{id:map.id,topicId});
+      }
+    }
+
+    function bindByKey(i:number,ref:Reference){
+      const col=request.keyCol??0,key=bindCell(table,i,col);
+      if(key.lost)bad("标题列无效");
+      const label=table.cells[i][col].text.trim();
+      if(action==="match"){
+        if(!label&&request.matchBy)bad("第 "+(i+1)+" 行缺少匹配键");
+        if(label&&!request.mirrors&&matched.has(label))bad("第 "+(i+1)+" 行与第 "+matched.get(label)+" 行匹配键重复");
+        matched.set(label,i+1);
+      }
+      if(!label)return;
+      const source=action==="column"?links.get(referenceKey(key))?.task:matches.get(label);
+      if(!source||source.lost)throw new Error("第 "+(i+1)+" 行的任务未绑定、缺失或重名");
+      bind(ref,source,field);
+    }
+
+    function reuseLink(i:number,prior:CellLink,text:string){
+      const value=readField(get,prior.task,"text");
+      if(prior.task.lost||prior.cell.lost||value===undefined)throw new Error("请先修复第 "+(i+1)+" 行的绑定");
+      if(children&&!childSet){
+        if((reads+=children.length)>10000)bad("检查任务超过 10000 项");
+        childSet=new Set(children);
+      }
+      if(prior.field!=="text"||(action==="nodes"?get(prior.task.id)?.kind!=="shape":
+        prior.task.id!==target?.id||!prior.task.topicId||!childSet?.has(prior.task.topicId)))
+        bad("第 "+(i+1)+" 行已有其他用途的绑定，请先核对或改绑");
+      reused++;
+      if(text!==value)changed++;
+    }
+  }
+
+  function createLinkedItem(ref:Reference,text:string,offset:number){
+    if(action==="nodes"){
+      const sample=request.template,origin=sample&&get(sample.id);
+      if(sample&&(sample.lost||!available(sample.id)||origin?.kind!=="shape"))throw new Error("样板图形不可用");
+      const x=request.x??table.at.x+table.width+80;
+      const {interaction,...plain}=origin?.kind==="shape"?origin:{...shapePreset("process",{x,y:0}),interaction:undefined};
+      const at={x,y:(request.y??table.at.y)+offset*(plain.height+36)};
+      const node={...withFlowNodeLabel(plain,text),id:allocateId("node"),at};
+      staged.set(node.id,node);created.push(node.id);
+      bind(ref,{id:node.id},"text");
+    }else{
+      const current=target&&get(target.id);
+      if(!target?.topicId||current?.kind!=="mindmap")throw new Error("请选择父主题");
+      const topicId=allocateId("topic");
+      const plan=planTopicAddition(current,target.topicId,"child",topicId)??bad("无法增加主题");
+      staged.set(current.id,withTopicInput(plan.map,topicId,text,true));created.push(topicId);
+      bind(ref,{id:current.id,topicId},"text");
+    }
+  }
 }
 
 export function recordRequest(name:import("./interaction-catalog.ts").Operation,a:import("./interaction-table.ts").ScriptArgs):RecordRequest|undefined{

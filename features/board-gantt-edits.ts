@@ -1,4 +1,5 @@
 import type {BoardObject,MindMap,Id} from "../core/document.ts";
+import type {Reference} from "../core/interactions.ts";
 import {validGanttTitle,type GanttObject} from "../core/gantt.ts";
 import {boxBounds} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
@@ -102,17 +103,46 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
     return commit(boardDatePatches(e,chart,action.kind==="resolve"?shifts!:new Map([[id,action.dates]])),
       action.kind==="resolve"?"按依赖顺延":"调整甘特图排期");
   const get=(key:string)=>doc.objects[key],item=ref&&get(ref.id);
-  if(action.kind==="complete"){
+  if(action.kind==="complete")return setCompletion(action.complete);
+  if(action.kind==="delete"||action.kind==="reorder")return changeStructure(action);
+
+  const {input,add}=action;
+  if(!input.text.trim()||!validDateRange(input.date,input.endDate))throw new Error("请检查任务名称与起止日期。");
+  const changes=new Map<string,BoardObject>();
+  const read=(key:string)=>changes.get(key)??get(key);
+  const target=add?addTask():ref;
+  if(!target)throw new Error(stale);
+  const previous=add?undefined:chart.tasks.find(row=>row.id===id);
+  updateDetails(target);
+  if((previous?.predecessors??[]).join(" ")!==input.predecessors.join(" "))changeDependencies(target);
+  return commit(Array.from(changes.values(),put),add?"新增甘特图任务":"编辑甘特图任务",taskKey(target));
+
+  function setCompletion(complete:boolean){
     if(!ref||!item)throw new Error(stale);
     if(item.kind==="mindmap"&&ref.topicId){
-      const next=withTopicCompletion(item,item.topics[ref.topicId],action.complete);
+      const next=withTopicCompletion(item,item.topics[ref.topicId],complete);
       return commit(item===next?[]:[put(next)],"更新任务完成状态");
     }
     if(!item.interaction?.task)throw new Error(stale);
-    const task=updateTask(item.interaction.task,{completed:String(action.complete)});
+    const task=updateTask(item.interaction.task,{completed:String(complete)});
     return commit([put({...item,interaction:{...item.interaction,task}})],"更新任务完成状态");
   }
-  if(action.kind==="delete"||action.kind==="reorder"){
+
+  function updateDetails(target:Reference){
+    const object=read(target.id);
+    if(object.kind==="mindmap"&&target.topicId){
+      const current=object.topics[target.topicId];
+      const next=editTask(object,target.topicId,{...input,predecessors:current.task?.predecessors??[]});
+      if(next!==object)changes.set(object.id,next);
+    }else if(object.kind==="shape"&&object.interaction?.task){
+      const task=updateTask(object.interaction.task,{date:input.date??"",endDate:input.endDate??"",owner:input.owner.trim(),
+        ...(input.progress!==previous?.progress?{progress:String(input.progress)}:{})});
+      if(object.label!==input.text||JSON.stringify(task)!==JSON.stringify(object.interaction.task))
+        changes.set(object.id,{...object,label:input.text,interaction:{...object.interaction,task}});
+    }else throw new Error(stale);
+  }
+
+  function changeStructure(action:Extract<ChartAction,{kind:"delete"|"reorder"}>){
     if(!item||!ref)throw new Error(stale);
     if(item.kind==="mindmap"&&ref.topicId){
       const key=ref.topicId;
@@ -132,12 +162,8 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
     return commit(selectionRemovalPatches(doc,[item.id],e.deleteConnectedLines),"删除独立任务","");
   }
 
-  const {input,add}=action;
-  if(!input.text.trim()||!validDateRange(input.date,input.endDate))throw new Error("请检查任务名称与起止日期。");
-  const changes=new Map<string,BoardObject>();
-  const read=(key:string)=>changes.get(key)??get(key);
-  let target=ref;
-  if(add){
+  function addTask():Reference{
+    let target:Reference;
     if(id){
       if(item?.kind!=="mindmap"||!ref?.topicId)throw new Error("请选择一个脑图主题作为父任务。");
       const topicId=allocateId("topic"),next=planTopicAddition(item,ref.topicId,"child",topicId);
@@ -166,27 +192,16 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
         changes.set(view.id,{...view,interaction:{...c,aliases}});
       }
     }
+    return target;
   }
-  if(!target)throw new Error(stale);
-  const previous=add?undefined:chart.tasks.find(row=>row.id===id),object=read(target.id);
-  if(object.kind==="mindmap"&&target.topicId){
-    const current=object.topics[target.topicId];
-    const next=editTask(object,target.topicId,{...input,predecessors:current.task?.predecessors??[]});
-    if(next!==object)changes.set(object.id,next);
-  }else if(object.kind==="shape"&&object.interaction?.task){
-    const task=updateTask(object.interaction.task,{date:input.date??"",endDate:input.endDate??"",owner:input.owner.trim(),
-      ...(input.progress!==previous?.progress?{progress:String(input.progress)}:{})});
-    if(object.label!==input.text||JSON.stringify(task)!==JSON.stringify(object.interaction.task))
-      changes.set(object.id,{...object,label:input.text,interaction:{...object.interaction,task}});
-  }else throw new Error(stale);
 
   // Local topic dependencies allow multiple predecessors. Board records can
   // additionally refer to one task on another object, including a saved gap.
-  if((previous?.predecessors??[]).join(" ")!==input.predecessors.join(" ")){
+  function changeDependencies(target:Reference){
     const record=read(target.id)!;
     const node=record.kind==="mindmap"&&target.topicId?record.topics[target.topicId]:undefined;
     const work=node?.work??record.interaction?.task;
-    const local=(node?.task?.predecessors??[]).filter(key=>!refs.has(taskKey({id:target!.id,topicId:key})));
+    const local=(node?.task?.predecessors??[]).filter(key=>!refs.has(taskKey({id:target.id,topicId:key})));
     let after=work?.after&&!refs.has(taskKey(work.after))?work.after:undefined;
     for(const key of input.predecessors){
       const dep=refs.get(key);
@@ -204,5 +219,4 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
     const graph=Object.fromEntries(tasks.map(t=>[t.id,{id:t.id,task:{predecessors:t.predecessors}}]));
     if(!taskOrder(graph))throw new Error("前置任务形成循环。");
   }
-  return commit(Array.from(changes.values(),put),add?"新增甘特图任务":"编辑甘特图任务",taskKey(target));
 }

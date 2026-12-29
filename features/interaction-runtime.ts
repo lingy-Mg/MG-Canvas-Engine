@@ -78,12 +78,17 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
   const spec=program.timeline!,app=program.app,redacted=privateRuntime(c,get,program);
   const {seek,reset,rate,loop}=controls,duration=spec.duration;
   const events=new Map<string,string>(),byAlias=new Map<string,string>();
+  function validSource(control:Interaction){
+    return !(
+       control.script||control.command||control.target||control.effects?.length||control.trigger||control.field&&control.field!=="value"||
+       control.settings?.confirm&&control.kind!=="button"||control.disabled||control.settings?.readOnly||control.settings?.feedback==="loading");
+  }
+
   function register(alias:string|undefined){
     if(!alias||alias==="press"||alias==="reset")return;
     const ref=c.aliases?.[alias],control=ref&&get(ref.id)?.interaction;
     if(!ref||ref.lost||ref.topicId||ref.row!==undefined||!available(ref.id)||!control||!sources.includes(control.kind)||
-       control.script||control.command||control.target||control.effects?.length||control.trigger||control.field&&control.field!=="value"||
-       control.settings?.confirm&&control.kind!=="button"||control.disabled||control.settings?.readOnly||control.settings?.feedback==="loading")
+        !validSource(control))
       throw new Error("应用事件需要可用且未绑定动作的普通按钮或输入组件 · "+alias);
     const id=ref.id;
     if(id===seek||id===reset||events.has(id)&&events.get(id)!==alias)throw new Error("不能重复使用事件源 · "+alias);
@@ -143,17 +148,11 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
     const id=byAlias.get(event);
     if(!id&&event!=="press"&&!resetting)throw new Error("未声明应用事件 · "+event);
     const control=id&&get(id)?.interaction;
-    let nextInputs=resetting?empty:inputs;
     const draft={...(resetting?initial:state)};
     const old=id?valueOf(inputs,id)??"":"";
     if(id&&(!control||!available(id)||!enabled(get,id,control)||app.hasDisabled&&sample(time,playing).disabled.has(id)))
       throw new Error("控件当前不可用 · "+event);
-    if(control&&control.kind!=="button"){
-      validate(event,value);
-      nextInputs=Object.freeze({...inputs,[event]:value});
-      checkState(nextInputs);
-      speedOf(nextInputs);
-    }else if(value!=="")throw new Error("按钮事件不接受输入值");
+    const nextInputs=eventInputs();
     const next=nextInputs===inputs?context:project(nextInputs);
     const lines=new Map<string,number>(),assignments:StateChange[]=[],saveLines:number[]=[];
     let atLine=0,truncated=false;
@@ -180,20 +179,35 @@ export function runtimeInstance(c:Interaction,program:Program,base:Inputs,get:Lo
     // A derived property can fail even after every assignment succeeded.
     // Validate the entire candidate before publishing state, input or diagnostics.
     render(next,draft,time,playing);
-    const changes:StateChange[]=[];
-    for(const [name,line] of lines)if(state[name]!==draft[name])
-      changes.push(Object.freeze({name,from:state[name],to:draft[name],line}));
-    const receipt:AppEvent=Object.freeze({
-      event,time,changes:Object.freeze(changes),writes:Object.freeze(writes.map(w=>Object.freeze(w))),
-      ...(control&&control.kind!=="button"&&!redacted&&{input:Object.freeze({from:runtimeText(old),to:runtimeText(value)})}),
-      ...((assignments.length!==changes.length||assignments.some((step,i)=>step.line!==changes[i].line))&&
-          {assignments:Object.freeze(assignments)}),
-      ...(saveLines.length&&{saveLines:Object.freeze(saveLines)}),
-      ...(truncated?{truncated:true as const}:{})
-    });
+    const receipt=eventReceipt();
     state=Object.freeze(draft);inputs=nextInputs;context=next;
     if(!redacted)trace=remember(trace,diagnostic(receipt));
     return receipt;
+
+    function eventInputs():InputValues{
+      if(control&&control.kind!=="button"){
+        validate(event,value);
+        const nextInputs=Object.freeze({...inputs,[event]:value});
+        checkState(nextInputs);
+        speedOf(nextInputs);
+        return nextInputs;
+      }
+      if(value!=="")throw new Error("按钮事件不接受输入值");
+      return resetting?empty:inputs;
+    }
+    function eventReceipt():AppEvent{
+      const changes:StateChange[]=[];
+      for(const [name,line] of lines)if(state[name]!==draft[name])
+        changes.push(Object.freeze({name,from:state[name],to:draft[name],line}));
+      return Object.freeze({
+        event,time,changes:Object.freeze(changes),writes:Object.freeze(writes.map(w=>Object.freeze(w))),
+        ...(control&&control.kind!=="button"&&!redacted&&{input:Object.freeze({from:runtimeText(old),to:runtimeText(value)})}),
+        ...((assignments.length!==changes.length||assignments.some((step,i)=>step.line!==changes[i].line))&&
+            {assignments:Object.freeze(assignments)}),
+        ...(saveLines.length&&{saveLines:Object.freeze(saveLines)}),
+        ...(truncated?{truncated:true as const}:{})
+      });
+    }
   }
   /** Re-link a previously active app after a document revision. No handler is replayed. */
   function restore(saved:AppState,history:readonly AppEvent[]=[],values:InputValues=empty){

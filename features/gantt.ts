@@ -48,14 +48,24 @@ export function ganttPlan<T extends GanttSource>(map:T,today:string){
     if(!topic.childIds.length){total++;if(complete)done++;sum+=progress;}
     const row:GanttRow={topic:work?{...topic,task}:topic,depth:includeRoot?depth:depth-1,parentId,number:rows.length+1,branch,
       start:date,finish,summary:false,progress,leaves:topic.childIds.length?0:1,done:complete?1:0,status,conflicts:[],waiting:[]};
+    checkPredecessors(row);
+    if(row.conflicts.length)conflicts++;
+    rows.push(row);byId.set(id,row);
+  }
+  summarizeBranches(rows,byId);
+  return {map,rootId,topics,title,rows,byId,first,last,progress:percent(sum,total),total,done,overdue,conflicts,today};
+
+  function checkPredecessors(row:GanttRow){
+    const {task,id,date}=row.topic;
     for(const previous of task?.predecessors??[]){
       const before=topics[previous],end=before.endDate??before.date;
       if(!end||!date)row.waiting.push(previous);
       else if(calendarDay(end)!+(gaps?.get(id)?.after===previous?gaps.get(id)!.days:0)>=calendarDay(date)!)row.conflicts.push(previous);
     }
-    if(row.conflicts.length)conflicts++;
-    rows.push(row);byId.set(id,row);
   }
+}
+
+function summarizeBranches(rows:GanttRow[],byId:ReadonlyMap<Id,GanttRow>){
   // Keep the unrounded leaf sums and complete subtree extents even across manually dated parents.
   const totals=new Map<Id,{sum:number;start?:string;finish?:string}>();
   for(let i=rows.length-1;i>=0;i--){
@@ -76,7 +86,6 @@ export function ganttPlan<T extends GanttSource>(map:T,today:string){
     }
     totals.set(topic.id,{sum:value,start,finish});
   }
-  return {map,rootId,topics,title,rows,byId,first,last,progress:percent(sum,total),total,done,overdue,conflicts,today};
 }
 function percent(sum:number,count:number){
   return count===0?0:sum===count*100?100:Math.min(99,Math.round(sum/count));

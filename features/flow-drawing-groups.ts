@@ -39,6 +39,24 @@ function ink(points:readonly Point[],label:string):RouteInk{
   const w=estimatedTextWidth(label,drawingEdgeSize*1.1),h=drawingEdgeSize*1.2,x=anchor.point.x-(anchor.align==="center"?w/2:0),y=anchor.point.y-h/2;
   return {points,caption:{x,y,r:x+w,b:y+h}};
 }
+function sharedSegmentLength(u:Point,v:Point,a:Point,b:Point){
+  const axis=u.x===v.x&&u.x===a.x&&u.x===b.x?"y":u.y===v.y&&u.y===a.y&&u.y===b.y?"x":undefined;
+  if(!axis)return 0;
+  const end=Math.min(Math.max(u[axis],v[axis]),Math.max(a[axis],b[axis]));
+  const start=Math.max(Math.min(u[axis],v[axis]),Math.min(a[axis],b[axis]));
+  return Math.max(0,end-start);
+}
+function routeMetrics(path:readonly Point[]){
+  let length=0,bends=0,lastX=0,lastY=0;
+  for(let i=1;i<path.length;i++){
+    const u=path[i-1],v=path[i],x=Math.sign(v.x-u.x),y=Math.sign(v.y-u.y);
+    if(!x&&!y)continue;
+    if(lastX*x+lastY*y<0)return;
+    if(x*lastY||y*lastX)bends++;
+    length+=Math.abs(v.x-u.x)+Math.abs(v.y-u.y);lastX=x;lastY=y;
+  }
+  return {length,bends};
+}
 /** Prefer short native port routes. Try empty side aisles when a group heading or member blocks one. */
 function crossRoute(e:LayoutEdge,nodes:ShapeObject[],byId:Map<string,ShapeObject>,horizontal:boolean,previous:RouteInk[]):Connector{
   const a=byId.get(e.from)!,b=byId.get(e.to)!;
@@ -51,14 +69,9 @@ function crossRoute(e:LayoutEdge,nodes:ShapeObject[],byId:Map<string,ShapeObject
   function tryRoute(p:PortId,q:PortId,pins:Point[]=[]){
     const from=anchor(a,p),to=anchor(b,q),f=portWorld(a,a.shape,p),t=portWorld(b,b.shape,q);
     const path=anchoredFlowPath(f,t,"orthogonal",pins,from,to,get);
-    let length=0,bends=0,lastX=0,lastY=0;
-    for(let i=1;i<path.length;i++){
-      const u=path[i-1],v=path[i],x=Math.sign(v.x-u.x),y=Math.sign(v.y-u.y);
-      if(!x&&!y)continue;
-      if(lastX*x+lastY*y<0)return;
-      if(x*lastY||y*lastX)bends++;
-      length+=Math.abs(v.x-u.x)+Math.abs(v.y-u.y);lastX=x;lastY=y;
-    }
+    const metrics=routeMetrics(path);
+    if(!metrics)return;
+    const {length,bends}=metrics;
     let score=length+bends*12+preferred(p,"from")+preferred(q,"to");
     if(score>=cost)return;
     const {caption}=ink(path,e.label??"");
@@ -73,11 +86,7 @@ function crossRoute(e:LayoutEdge,nodes:ShapeObject[],byId:Map<string,ShapeObject
       for(let i=1;i<path.length;i++){
         const u=path[i-1],v=path[i];
         if(c&&hits(u,v,c.x,c.y,c.r,c.b))score+=150;
-        for(let j=1;j<old.points.length;j++){
-          const a=old.points[j-1],b=old.points[j];
-          const axis=u.x===v.x&&u.x===a.x&&u.x===b.x?"y":u.y===v.y&&u.y===a.y&&u.y===b.y?"x":undefined;
-          if(axis)score+=2*Math.max(0,Math.min(Math.max(u[axis],v[axis]),Math.max(a[axis],b[axis]))-Math.max(Math.min(u[axis],v[axis]),Math.min(a[axis],b[axis])));
-        }
+        for(let j=1;j<old.points.length;j++)score+=2*sharedSegmentLength(u,v,old.points[j-1],old.points[j]);
       }
     }
     if(score>=cost)return;

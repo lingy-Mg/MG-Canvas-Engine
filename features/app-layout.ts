@@ -168,19 +168,23 @@ export function layoutApps(doc:BoardDocument,op:Args,available:Available){
     }
     return {...b,x,y,id:units[i].id};
   });
+  translatePins();
+  return {objects:[...changes.values()],ids:units.map(u=>u.id),count,columns,rows,...box,...position,frames};
+
   // Remote anchors and manual world pins stay fixed. Internal pins travel
   // exactly once, including connections between units shifted by the same delta.
-  const links=incident(doc),affected=new Set(translations.keys());
-  for(const id of affected)for(const lineId of links.get(id)??[]){
-    if(!available(lineId))fail("关联连线已锁定或隐藏 · "+lineId);
-    affected.add(lineId);
-    const line=doc.objects[lineId];
-    if(line.kind!=="connector"||line.from.kind!=="anchor"||line.to.kind!=="anchor"||translations.has(lineId))continue;
-    const a=translations.get(line.from.objectId),b=translations.get(line.to.objectId);
-    if(a&&b&&a.x===b.x&&a.y===b.y){
-      translations.set(lineId,a);
-      if(line.waypoints.length)for(const [key,item] of moveObjects({movers:[],connectors:[line]},a))changes.set(key,item);
+  function translatePins(){
+    const links=incident(doc),affected=new Set(translations.keys());
+    for(const id of affected)for(const lineId of links.get(id)??[]){
+      if(!available(lineId))fail("关联连线已锁定或隐藏 · "+lineId);
+      affected.add(lineId);
+      const line=doc.objects[lineId];
+      if(line.kind!=="connector"||line.from.kind!=="anchor"||line.to.kind!=="anchor"||translations.has(lineId))continue;
+      const a=translations.get(line.from.objectId),b=translations.get(line.to.objectId);
+      if(a&&b&&a.x===b.x&&a.y===b.y){
+        translations.set(lineId,a);
+        if(line.waypoints.length)for(const [key,item] of moveObjects({movers:[],connectors:[line]},a))changes.set(key,item);
+      }
     }
   }
-  return {objects:[...changes.values()],ids:units.map(u=>u.id),count,columns,rows,...box,...position,frames};
 }

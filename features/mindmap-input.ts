@@ -36,12 +36,26 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
   if(!root)return;
   const center=root.box.at.x+root.box.width/2,dx=x-center;
   const side=Math.abs(dx)<6/zoom?source.outerSide??source.side:dx<0?"left":"right";
-  if(hit&&hit.topicId!==primary){
-    const target=index.get(hit.topicId)!;
+  if(hit&&hit.topicId!==primary)return onTopic(hit.topicId,source);
+  if(primary)return besideRoot(primary,root);
+  // The gutter between siblings is also a drop target. Distant empty canvas cancels the drop.
+  let best=Math.max(10/zoom,mindSpacing(map)*(map.scale??1)/2),drop:TopicDrop|undefined;
+  for(const row of rows){
+    const {axis,reverse}=rowOrder(map,row),cross=axis==="x"?"y":"x";
+    const along=axis==="x"?x:y,across=axis==="x"?y:x;
+    const b=row.box,span=axis==="x"?b.height:b.width,extent=axis==="x"?b.width:b.height;
+    if(branches.includes(row.topic.id)||!(row.outerDepth??row.depth)||across<b.at[cross]-6/zoom||across>b.at[cross]+span+6/zoom)continue;
+    const before=along<b.at[axis],gap=before?b.at[axis]-along:along-b.at[axis]-extent;
+    if(gap>=0&&gap<=best){best=gap;drop={target:row.topic.id,place:before!==reverse?"before":"after"};}
+  }
+  return drop;
+
+  function onTopic(topicId:Id,source:LocalTopic):TopicDrop{
+    const target=index.get(topicId)!;
     const {axis,reverse}=rowOrder(map,target);
     const local=target.box,size=axis==="x"?local.width:local.height,offset=(axis==="x"?x:y)-local.at[axis],band=Math.min(size*.25,12/zoom);
     let place:TopicDrop["place"]="child";
-    if(hit.topicId!==map.rootId){
+    if(topicId!==map.rootId){
       if(offset<=band)place=reverse?"after":"before";
       else if(offset>=size-band)place=reverse?"before":"after";
       else if(source.gridRow!==undefined&&target?.gridRow!==undefined&&source.gridRow!==target.gridRow&&
@@ -51,11 +65,12 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
       }
     }
     const targetSide=primary&&place!=="child"&&target.parent===primary?target.outerSide??target.side:
-      place==="child"&&(hit.topicId===map.rootId?map.layout:target.topic.branchStructure?.layout)==="balanced"?
+      place==="child"&&(topicId===map.rootId?map.layout:target.topic.branchStructure?.layout)==="balanced"?
         x<local.at.x+local.width/2?"left":"right":undefined;
-    return {target:hit.topicId,place,...(targetSide?{side:targetSide}:{})};
+    return {target:topicId,place,...(targetSide?{side:targetSide}:{})};
   }
-  if(primary){
+
+  function besideRoot(primary:Id,root:LocalTopic):TopicDrop|undefined{
     const excluded=new Set(branches);
     // A side change is meaningful beside this root, not in unrelated empty
     // canvas. Include the mirrored side even when it has no children yet.
@@ -78,17 +93,6 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
     }
     return previous?{target:previous,place:"after",side}:{target:primary,place:"child",side};
   }
-  // The gutter between siblings is also a drop target. Distant empty canvas cancels the drop.
-  let best=Math.max(10/zoom,mindSpacing(map)*(map.scale??1)/2),drop:TopicDrop|undefined;
-  for(const row of rows){
-    const {axis,reverse}=rowOrder(map,row),cross=axis==="x"?"y":"x";
-    const along=axis==="x"?x:y,across=axis==="x"?y:x;
-    const b=row.box,span=axis==="x"?b.height:b.width,extent=axis==="x"?b.width:b.height;
-    if(branches.includes(row.topic.id)||!(row.outerDepth??row.depth)||across<b.at[cross]-6/zoom||across>b.at[cross]+span+6/zoom)continue;
-    const before=along<b.at[axis],gap=before?b.at[axis]-along:along-b.at[axis]-extent;
-    if(gap>=0&&gap<=best){best=gap;drop={target:row.topic.id,place:before!==reverse?"before":"after"};}
-  }
-  return drop;
 }
 
 export class MindMapInput {
@@ -216,22 +220,26 @@ export class MindMapInput {
       return true;
     }
     if(!pointer.ref||!pointer.map||!pointer.branches?.length||pointer.ref.topicId===pointer.map.rootId)return true;
-    const map=pointer.map, zoom=this.editor.camera.zoom, world=screenToWorld(screen,this.editor.camera);
+    return this.moveBranches(pointer,screen,pointer.map,pointer.ref.topicId,pointer.branches);
+  }
+
+  private moveBranches(pointer:Pointer,screen:Point,map:MindMap,topicId:Id,branches:readonly Id[]){
+    const zoom=this.editor.camera.zoom, world=screenToWorld(screen,this.editor.camera);
     const under=this.hit(screen,pointer.type==="touch");
     if((under&&under!==map.id)||getMap(this.editor,map.id)!==map||pointer.generation!==this.editor.generation||
       this.editor.isLocked(map.id)||this.editor.isHidden(map.id)){this.clearDrop();return true;}
-    const shown=this.displayMap(map),topicId=pointer.ref.topicId,parents=parentIndex(map);
-    const parent=parents.get(pointer.branches[0]);
+    const shown=this.displayMap(map),parents=parentIndex(map);
+    const parent=parents.get(branches[0]);
     const primary=parent&&isDirectionalMindLayout(parent===map.rootId?map.layout:map.topics[parent].branchStructure?.layout)&&
-      pointer.branches.every(id=>parents.get(id)===parent)?parent:undefined;
+      branches.every(id=>parents.get(id)===parent)?parent:undefined;
     const rows=this.displayedRows?.(map.id)??layoutMap(shown);
-    const drop=topicDropAt(shown,rows,topicId,pointer.branches,world,zoom,primary);
+    const drop=topicDropAt(shown,rows,topicId,branches,world,zoom,primary);
     if(!drop){this.clearDrop();return true;}
     const last=this.target?.drop;
     if(last?.target!==drop.target||last.place!==drop.place||last.side!==drop.side){
-      const next=!allowsTimelineDrop(map,pointer.branches,drop)?undefined:
+      const next=!allowsTimelineDrop(map,branches,drop)?undefined:
         primary&&drop.side&&(drop.target===primary||parents.get(drop.target)===primary&&drop.place!=="child")?
-        planPrimaryDrop(map,pointer.branches,drop,primary):planTopicMoves(map,pointer.branches,drop);
+        planPrimaryDrop(map,branches,drop,primary):planTopicMoves(map,branches,drop);
       this.proposed=next!==map?next:undefined;
     }
     // Keep the hit layout fixed until release. Show the new box on an empty side.

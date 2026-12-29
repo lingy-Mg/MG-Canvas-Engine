@@ -104,7 +104,19 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
       frame(method,alias,[a,b,s=1,r=0,anchorX,anchorY],parent){
         const source=item(alias),{id}=source;
         const o=objects.get(id)??source;
-        if(method==="value"){
+        if(method==="value")return setValue();
+        if(method==="disabled"){
+          if(!track.events.has(id)||typeof a!=="boolean")throw new Error("frame.disabled 需要应用的事件组件和布尔值");
+          if(a)disabled.add(id);else disabled.delete(id);
+          return;
+        }
+        if(!("at" in o)||o.interaction)throw new Error("请指定非控件的画板图形");
+        if(method==="text"||method==="fill"||method==="size")return setAppearance();
+        const ids=transformTargets();
+        if(method==="visible")return setVisibility(ids);
+        transform(ids,o.at);
+
+        function setValue(){
           if(o.interaction?.kind==="display"&&!o.interaction.target&&!o.interaction.settings?.format){
             const value=String(a??"");
             if(value.length>512)throw new Error("展示值不能超过 512 个字符");
@@ -116,29 +128,28 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
           values.set(id,Math.max(0,Math.min(100,finite(a))));
           return;
         }
-        if(method==="disabled"){
-          if(!track.events.has(id)||typeof a!=="boolean")throw new Error("frame.disabled 需要应用的事件组件和布尔值");
-          if(a)disabled.add(id);else disabled.delete(id);
-          return;
+
+        function setAppearance(){
+          if(method==="text"){
+            const text=String(a??"");
+            if(text.length>512)throw new Error("动画文字不能超过 512 个字符");
+            if(o.kind==="text")objects.set(id,{...o,text});
+            else if(o.kind==="shape"&&!o.content)objects.set(id,{...o,label:text});
+            else throw new Error("需要文字或普通图形");
+          }else if(method==="fill"){
+            if(typeof a!=="string"||!/^#[\da-fA-F]{6}$/.test(a))throw new Error("请使用六位颜色");
+            if(o.kind==="text")objects.set(id,{...o,color:a,colorMode:"custom"});
+            else if(o.kind==="shape"||o.kind==="path")objects.set(id,{...o,fill:a});
+            else throw new Error("需要文字、图形或路径");
+          }else if(method==="size"){
+            if(o.kind!=="shape")throw new Error("调整宽高需要普通图形");
+            const width=finite(a,10000),height=finite(b,10000);
+            if(width<=0||height<=0)throw new Error("动画尺寸必须为正");
+            objects.set(id,{...o,width,height});
+          }
         }
-        if(!("at" in o)||o.interaction)throw new Error("请指定非控件的画板图形");
-        if(method==="text"){
-          const text=String(a??"");
-          if(text.length>512)throw new Error("动画文字不能超过 512 个字符");
-          if(o.kind==="text")objects.set(id,{...o,text});
-          else if(o.kind==="shape"&&!o.content)objects.set(id,{...o,label:text});
-          else throw new Error("需要文字或普通图形");
-        }else if(method==="fill"){
-          if(typeof a!=="string"||!/^#[\da-fA-F]{6}$/.test(a))throw new Error("请使用六位颜色");
-          if(o.kind==="text")objects.set(id,{...o,color:a,colorMode:"custom"});
-          else if(o.kind==="shape"||o.kind==="path")objects.set(id,{...o,fill:a});
-          else throw new Error("需要文字、图形或路径");
-        }else if(method==="size"){
-          if(o.kind!=="shape")throw new Error("调整宽高需要普通图形");
-          const width=finite(a,10000),height=finite(b,10000);
-          if(width<=0||height<=0)throw new Error("动画尺寸必须为正");
-          objects.set(id,{...o,width,height});
-        }else{
+
+        function transformTargets(){
           let ids:readonly string[]=[id];
           if(method==="group"||method==="follow"||method==="attach"||method==="visible"){
             if(!groups.has(id)){
@@ -149,16 +160,20 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
             ids=groups.get(id)!;
           }
           if((count+=ids.length)>256)throw new Error("每帧最多变换 256 个对象");
-          if(method==="visible"){
-            if(typeof a!=="boolean")throw new Error("显隐条件应为 true 或 false");
-            for(const key of ids){
-              const target=doc.objects[key];
-              if(!available(key)||target.interaction||!["text","shape","image","path"].includes(target.kind))
-                throw new Error("显隐仅支持可用的画板图形或图形组");
-              if(!a){hidden.add(key);if(!objects.has(key))objects.set(key,target);}
-            }
-            return;
+          return ids;
+        }
+
+        function setVisibility(ids:readonly string[]){
+          if(typeof a!=="boolean")throw new Error("显隐条件应为 true 或 false");
+          for(const key of ids){
+            const target=doc.objects[key];
+            if(!available(key)||target.interaction||!["text","shape","image","path"].includes(target.kind))
+              throw new Error("显隐仅支持可用的画板图形或图形组");
+            if(!a){hidden.add(key);if(!objects.has(key))objects.set(key,target);}
           }
+        }
+
+        function transform(ids:readonly string[],pivot:{x:number;y:number}){
           let dx=finite(a===undefined?0:a),dy=finite(b===undefined?0:b),scale=finite(s,10),angle=finite(r,36000)*Math.PI/180;
           if(scale<0)throw new Error("比例不能为负");
           if(parent){
@@ -166,7 +181,7 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
             if(!pose)throw new Error("请先变换跟随目标 · "+parent);
             // follow adds to the original displacement. attach gives a fixed point
             // on the parent even if the child was drawn or parked elsewhere.
-            const x=o.at.x-pose.pivot.x,y=o.at.y-pose.pivot.y;
+            const x=pivot.x-pose.pivot.x,y=pivot.y-pose.pivot.y;
             const cos=Math.cos(pose.angle)*pose.scale,sin=Math.sin(pose.angle)*pose.scale;
             let vx=method==="attach"?dx:x+dx,vy=method==="attach"?dy:y+dy;
             if(method==="attach"){
@@ -186,14 +201,14 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
             dx=finite(pose.dx+vx*cos-vy*sin-x);dy=finite(pose.dy+vx*sin+vy*cos-y);
             angle+=pose.angle;scale=hidden.has(key)?0:finite(scale*pose.scale,10);
           }
-          const pose={pivot:o.at,dx,dy,scale,angle};
+          const pose={pivot,dx,dy,scale,angle};
           for(const key of ids){
             if(poses.has(key))throw new Error("同一对象每帧只能变换一次，请合并为一条 pose 或 group 命令");
             poses.set(key,pose);
             if(!available(key))throw new Error("动画组包含隐藏或锁定的成员");
             const target=objects.get(key)??doc.objects[key];
             if(target.kind==="path"&&(vertices+=target.vertices.length)>8192)throw new Error("每帧路径顶点过多");
-            const next=transformed(target,o.at,dx,dy,scale||1,angle);
+            const next=transformed(target,pivot,dx,dy,scale||1,angle);
             if(!scale)hidden.add(key);
             objects.set(key,next);
           }

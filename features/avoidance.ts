@@ -43,6 +43,25 @@ export function touches(a:Footprint,da:Point,b:Footprint,db:Point,gap=objectGap)
   return !(a.outline&&separated(a.outline,a,b,d,gap)||b.outline&&separated(b.outline,a,b,d,gap));
 }
 
+function sweptDirection(box:Footprint,part:Footprint,offset:Point,across:Axis,travel:Point):Direction|undefined{
+  const otherAxis=across==="x"?"y":"x",sign=Math.sign(travel[across]);
+  if(part.min[otherAxis]+offset[otherAxis]>=box.max[otherAxis]+objectGap||
+    part.max[otherAxis]+offset[otherAxis]<=box.min[otherAxis]-objectGap)return;
+  const lo=part.min[across]+offset[across],hi=part.max[across]+offset[across];
+  if(sign>0?lo<box.max[across]-travel[across]||hi>box.min[across]:
+    hi>box.min[across]-travel[across]||lo<box.max[across])return;
+  return {axis:across,sign};
+}
+
+function contactDirection(box:Footprint,part:Footprint,offset:Point,travel:Point):Direction{
+  const amount=(k:Axis)=>Math.min(box.max[k]-part.min[k]-offset[k],part.max[k]+offset[k]-box.min[k]);
+  const axis=Math.abs(travel.x)>Math.abs(travel.y)&&amount("y")>objectGap?"x":
+    Math.abs(travel.y)>Math.abs(travel.x)&&amount("x")>objectGap?"y":amount("x")<=amount("y")?"x":"y";
+  const before=box.min[axis]+box.max[axis]-2*travel[axis];
+  const sign=Math.sign(part.min[axis]+part.max[axis]-before)||Math.sign(travel[axis])||1;
+  return {axis,sign};
+}
+
 /** Propagate only unmet separation along a contact chain. Bodies in the
  * initial batch share the user's transform and never push each other. */
 export function pushApart(roots:readonly Obstacle[],near:Neighbors,travel:Point,relocate:(body:Obstacle,offset:Point)=>void,
@@ -74,23 +93,11 @@ export function pushApart(roots:readonly Obstacle[],near:Neighbors,travel:Point,
           let direction=a.direction;
           if(!touches(box,a.offset,part,b.offset)){
             if(!across)continue;
-            const otherAxis=across==="x"?"y":"x",sign=Math.sign(travel[across]);
-            if(part.min[otherAxis]+b.offset[otherAxis]>=box.max[otherAxis]+objectGap||
-              part.max[otherAxis]+b.offset[otherAxis]<=box.min[otherAxis]-objectGap)continue;
-            const lo=part.min[across]+b.offset[across],hi=part.max[across]+b.offset[across];
-            if(sign>0?lo<box.max[across]-travel[across]||hi>box.min[across]:
-              hi>box.min[across]-travel[across]||lo<box.max[across])continue;
-            direction={axis:across,sign};
+            direction=sweptDirection(box,part,b.offset,across,travel);
+            if(!direction)continue;
           }
           if(other.fixed||fixed.has(other.id))return "blocked";
-          if(!direction){
-            const amount=(k:Axis)=>Math.min(box.max[k]-part.min[k]-b.offset[k],part.max[k]+b.offset[k]-box.min[k]);
-            const axis=Math.abs(travel.x)>Math.abs(travel.y)&&amount("y")>objectGap?"x":
-              Math.abs(travel.y)>Math.abs(travel.x)&&amount("x")>objectGap?"y":amount("x")<=amount("y")?"x":"y";
-            const before=box.min[axis]+box.max[axis]-2*travel[axis];
-            const sign=Math.sign(part.min[axis]+part.max[axis]-before)||Math.sign(travel[axis])||1;
-            direction={axis,sign};
-          }
+          direction??=contactDirection(box,part,b.offset,travel);
           const {axis,sign}=direction;
           const distance=sign>0?Math.ceil(box.max[axis]+a.offset[axis]+objectGap-part.min[axis]):
             Math.floor(box.min[axis]+a.offset[axis]-objectGap-part.max[axis]);

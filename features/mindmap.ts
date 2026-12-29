@@ -250,7 +250,17 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
   const grouped=split!==undefined&&split.length>0&&targetId===map.rootId;
   const slots=grouped&&map.layout==="balanced"?summaryPasteSlots(trees,split):undefined;
   const nextSide=appendSides(map,targetId);
-  for(const [i,tree] of trees.entries()){
+  for(const [i,tree] of trees.entries())pasteTree(tree,i);
+  topics[targetId]={...parent,childIds,collapsed:false};
+  for(const {summary,owners:keys} of split??[]){
+    const topicIds=summary.topicIds.map((id,i)=>owners.get(keys[i])!.get(id)!);
+    summaries.push({...summary,id:allocateId("summary"),topicIds});
+  }
+  if(summaries.length)map={...map,summaries};
+  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,targetId)});
+  return {map:next,topicId:childIds[parent.childIds.length]};
+
+  function pasteTree(tree:MindMap,i:number){
     const ids=new Map<Id,Id>();
     for(const oldId of Object.keys(tree.topics)){
       let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
@@ -274,14 +284,6 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[],
           storedSide&&!inherited?.has(source.id)?{side:storedSide}:{})};
     }
   }
-  topics[targetId]={...parent,childIds,collapsed:false};
-  for(const {summary,owners:keys} of split??[]){
-    const topicIds=summary.topicIds.map((id,i)=>owners.get(keys[i])!.get(id)!);
-    summaries.push({...summary,id:allocateId("summary"),topicIds});
-  }
-  if(summaries.length)map={...map,summaries};
-  const next=keepBranchColors(map,{...map,topics:stabilizeRootSides(map,topics,undefined,targetId)});
-  return {map:next,topicId:childIds[parent.childIds.length]};
 }
 
 export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef,layout?:SelectableMindLayout):TopicRef|undefined{
@@ -565,6 +567,17 @@ export function selectedBranchRoots(map:MindMap,selected:ReadonlySet<Id>):Id[]{
   }
   return roots;
 }
+function movedChildren(parent:Topic,moved:ReadonlySet<Id>,ids:readonly Id[],drop:TopicDrop){
+  const nextKids=parent.childIds.filter(id=>!moved.has(id));
+  let slot=nextKids.length;
+  if(drop.place!=="child"){
+    const i=nextKids.indexOf(drop.target);
+    if(i<0)return;
+    slot=i+(drop.place==="after"?1:0);
+  }
+  nextKids.splice(slot,0,...ids);
+  return nextKids;
+}
 export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,preserveSides=false):MindMap|undefined{
   const moved=new Set(ids);
   if(!ids.length||moved.size!==ids.length||moved.has(drop.target)||!Object.hasOwn(map.topics,drop.target))return;
@@ -573,20 +586,16 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,pres
     const parent=index.get(id);if(!parent)return;
     oldParents.add(parent);
   }
-  if(ids.length>1)for(const parent of oldParents){
-    for(let id:Id|undefined=parent;id;id=index.get(id))if(moved.has(id))return;
+  // Reject overlapping branches and cycles in the new parent chain.
+  function inMovedBranch(id:Id|undefined){
+    for(;id;id=index.get(id))if(moved.has(id))return true;
+    return false;
   }
+  if(ids.length>1)for(const parent of oldParents)if(inMovedBranch(parent))return;
   const nextParentId = drop.place==="child"?drop.target:index.get(drop.target);
-  if(!nextParentId)return;
-  for(let cursor:Id|undefined=nextParentId;cursor;cursor=index.get(cursor))if(moved.has(cursor))return;
-  const parent=map.topics[nextParentId],nextKids=parent.childIds.filter(id=>!moved.has(id));
-  let slot=nextKids.length;
-  if(drop.place!=="child"){
-    const i=nextKids.indexOf(drop.target);
-    if(i<0)return;
-    slot=i+(drop.place==="after"?1:0);
-  }
-  nextKids.splice(slot,0,...ids);
+  if(!nextParentId||inMovedBranch(nextParentId))return;
+  const parent=map.topics[nextParentId],nextKids=movedChildren(parent,moved,ids,drop);
+  if(!nextKids)return;
   const sameOrder=nextKids.length===parent.childIds.length&&nextKids.every((child,i)=>child===parent.childIds[i]);
   const layout=rootLayout(map,nextParentId);
   const sideOf=(topic:Topic):Topic["side"]=>{

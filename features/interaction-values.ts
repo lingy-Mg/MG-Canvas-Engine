@@ -55,32 +55,46 @@ export function taskSummary(map:MindMap,id:Id):Summary{
 export function readField(get:Lookup,ref:Reference,field:Field):string|undefined{
   const item=!ref.lost&&get(ref.id);
   if(!item)return;
-  if(ref.row!==undefined){
-    if(item.kind!=="table")return;
-    const pos=address(item,ref),cell=pos&&item.cells[pos.row][pos.col];
-    if(cell)return field==="text"?cell.text:field==="strike"?String(cell.style?.strike??item.style?.strike??false):
-      field==="fill"?cell.style?.background??item.style?.background??"":field==="color"?cell.style?.color??item.style?.color??"":undefined;
-    return;
-  }
+  if(ref.row!==undefined)return readCellField(item,ref,field);
   const topic=ref.topicId&&item.kind==="mindmap"?item.topics[ref.topicId]:undefined;
   if(ref.topicId&&!topic)return;
+  switch(field){
+    case "text":case "note":case "description":case "disabled":case "value":
+      return readContentField(item,topic,field);
+    case "strike":case "strokeWidth":case "color":case "fill":case "stroke":
+      return readStyleField(item,topic,field);
+    default:return readTaskField(item,topic,field);
+  }
+}
+
+function readCellField(item:BoardObject,ref:Reference,field:Field):string|undefined{
+  if(item.kind!=="table")return;
+  const pos=address(item,ref),cell=pos&&item.cells[pos.row][pos.col];
+  if(cell)return field==="text"?cell.text:field==="strike"?String(cell.style?.strike??item.style?.strike??false):
+    field==="fill"?cell.style?.background??item.style?.background??"":field==="color"?cell.style?.color??item.style?.color??"":undefined;
+}
+
+function readContentField(item:BoardObject,topic:Topic|undefined,field:Field):string|undefined{
   if(field==="disabled")return !topic&&item.interaction?String(!!item.interaction.disabled):undefined;
   if(field==="description")return item.kind==="section"?item.description:undefined;
-  if(field==="strike")return item.kind==="shape"&&item.content?String(!!item.content.strike):undefined;
-  if(field==="strokeWidth")return topic?String(topic.appearance?.strokeWidth??""):
-    item.kind==="path"||item.kind==="shape"&&!item.content||item.kind==="connector"?String(item.strokeWidth??""):undefined;
   if(field==="text")return topic?.text??(item.kind==="text"?item.text:item.kind==="section"?item.title:
     item.kind==="shape"||item.kind==="connector"?item.label:undefined);
   if(field==="note")return topic?topic.note??"":(item.kind==="shape"&&!item.content||item.kind==="connector")?item.note??"":undefined;
   if(field==="value")return item.interaction&&!topic&&!item.interaction.target?item.interaction.value??"":undefined;
-  if(field==="color"||field==="fill"||field==="stroke"){
-    if(topic)return topic.appearance?.[field==="color"?"textColor":field]??"";
-    if(field==="color")return item.kind==="text"?item.color:item.kind==="shape"?(item.content?item.content.color:item.nodeStyle?.textColor)??"":undefined;
-    if(item.kind==="shape"&&!item.content||item.kind==="path")return item[field]??"";
-    if(item.kind==="connector"&&field==="stroke")return item.stroke;
-    if(item.kind==="text"&&field==="fill")return item.background??"";
-    return;
-  }
+}
+
+function readStyleField(item:BoardObject,topic:Topic|undefined,field:"strike"|"strokeWidth"|"color"|"fill"|"stroke"):string|undefined{
+  if(field==="strike")return item.kind==="shape"&&item.content?String(!!item.content.strike):undefined;
+  if(field==="strokeWidth")return topic?String(topic.appearance?.strokeWidth??""):
+    item.kind==="path"||item.kind==="shape"&&!item.content||item.kind==="connector"?String(item.strokeWidth??""):undefined;
+  if(topic)return topic.appearance?.[field==="color"?"textColor":field]??"";
+  if(field==="color")return item.kind==="text"?item.color:item.kind==="shape"?(item.content?item.content.color:item.nodeStyle?.textColor)??"":undefined;
+  if(item.kind==="shape"&&!item.content||item.kind==="path")return item[field]??"";
+  if(item.kind==="connector"&&field==="stroke")return item.stroke;
+  if(item.kind==="text"&&field==="fill")return item.background??"";
+}
+
+function readTaskField(item:BoardObject,topic:Topic|undefined,field:Field):string|undefined{
   const task=topic??item.interaction?.task;
   if(!task)return;
   const work=topic?topic.work:item.interaction?.task;
@@ -128,14 +142,18 @@ export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
     });
   }
   if(value===undefined)return prefix+(label||"目标已失效");
+  return prefix+valueLabel(label,c,get,ref,field,value);
+}
+
+function valueLabel(label:string,c:Interaction,get:Lookup,ref:Reference,field:Field,value:string){
   if(c.kind==="checkbox"||c.kind==="switch"||c.kind==="task"){
     const count=field==="completed"&&value!=="true"&&readField(get,ref,"count");
-    return prefix+(value==="true"?"☑ ":(c.kind==="checkbox"&&!c.target&&value==="mixed"||count&&!count.startsWith("0/"))?"◩ ":"☐ ")+label;
+    return (value==="true"?"☑ ":(c.kind==="checkbox"&&!c.target&&value==="mixed"||count&&!count.startsWith("0/"))?"◩ ":"☐ ")+label;
   }
   const shown=c.settings?.labels&&c.options?value.split("、").map(v=>c.settings!.labels![c.options!.indexOf(v)]||v).join("、"):undefined;
   const visible=shown??(field==="status"?statusNames[value as keyof typeof statusNames]:
     field==="progress"?value+"%":field==="completed"?value==="true"?"已完成":"未完成":value);
-  return prefix+(label?label+"  ":"")+(visible||"—")+(c.settings?.unit??"")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
+  return (label?label+"  ":"")+(visible||"—")+(c.settings?.unit??"")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
 }
 
 /** A standalone task also has a shape. Its status takes precedence over

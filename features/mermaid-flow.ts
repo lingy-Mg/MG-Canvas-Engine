@@ -78,7 +78,7 @@ class Line{
   }
 }
 
-export function parseMermaidFlow(source:string):CompactFlowGraph{
+function mermaidLines(source:string){
   if(typeof source!=="string")throw new FlowDrawingError("mermaid","应为 Mermaid 源码字符串");
   const lines=source.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").split("\n");
   const first=lines.findIndex(s=>s.trim()!=="");
@@ -87,6 +87,11 @@ export function parseMermaidFlow(source:string):CompactFlowGraph{
     if(last===first||lines[last].trim()!=="\x60\x60\x60")throw new FlowDrawingError("mermaid","代码围栏未闭合",{line:first+1,column:1});
     lines[first]=lines[last]="";
   }
+  return lines;
+}
+
+export function parseMermaidFlow(source:string):CompactFlowGraph{
+  const lines=mermaidLines(source);
   let direction:FlowDirection|undefined;
   const nodes:DrawingNode[]=[],edges:DrawingEdge[]=[],index=new Map<string,number>(),locations=new Map<string,SourceLocation>();
   const groups:{id:string;label:string;nodeIds:string[];open:SourceLocation}[]=[],groupIds=new Set<string>();
@@ -124,13 +129,7 @@ export function parseMermaidFlow(source:string):CompactFlowGraph{
       if(p.starts("%%"))break;
       if(p.take(";"))continue;
       if(!direction){
-        const where=p.at(),head=/^(?:flowchart|graph)\b/.exec(line.slice(p.pos));
-        if(!head)return p.error("以 flowchart TD 或 graph LR 等流程图声明开头");
-        p.pos+=head[0].length;p.space();
-        const dir=/^[A-Za-z]+/.exec(line.slice(p.pos));
-        if(dir&&!flowDirections.some(d=>d===dir[0]))p.error("方向应为 TD、TB、BT、LR 或 RL");
-        direction=(dir?.[0]??"TD") as FlowDirection;p.pos+=dir?.[0].length??0;
-        locations.set("graph",where);
+        readDirection();
       }else if(/^subgraph\b/.test(line.slice(p.pos))){
         if(current)p.error("目前只支持单层 subgraph，请先用 end 结束当前分区");
         const open=p.at();p.pos+="subgraph".length;p.space();const id=p.id();p.space();
@@ -142,21 +141,35 @@ export function parseMermaidFlow(source:string):CompactFlowGraph{
         if(!current)p.error("此处没有待结束的 subgraph");
         current=undefined;p.pos+=3;
       }else{
-        const where=p.at();let from=group(),hasEdge=false;p.space();
-        while(p.pos<line.length&&!p.starts(";")&&!p.starts("%%")){
-          hasEdge=true;
-          const {id,label,arrow,spot}=p.edge(),to=group();
-          if(id&&from.length*to.length!==1)p.error("一条显式边 ID 只能对应一条连线",spot.column-1);
-          for(const a of from)for(const b of to){
-            if(nodes.length+edges.length>=batchLimit)p.error("超过单次原生操作上限 "+batchLimit,spot.column-1);
-            locations.set("graph.edges["+edges.length+"]",spot);
-            edges.push({from:a,to:b,id,label,arrow});
-          }
-          from=to;p.space();
-        }
-        if(!hasEdge)for(const id of from)claim(id,where);
+        readEdges();
       }
       p.space();if(p.pos<line.length&&!p.starts(";")&&!p.starts("%%"))p.error("声明后请使用换行或分号");
+    }
+
+    function readDirection(){
+      const where=p.at(),head=/^(?:flowchart|graph)\b/.exec(line.slice(p.pos));
+      if(!head)return p.error("以 flowchart TD 或 graph LR 等流程图声明开头");
+      p.pos+=head[0].length;p.space();
+      const dir=/^[A-Za-z]+/.exec(line.slice(p.pos));
+      if(dir&&!flowDirections.some(d=>d===dir[0]))p.error("方向应为 TD、TB、BT、LR 或 RL");
+      direction=(dir?.[0]??"TD") as FlowDirection;p.pos+=dir?.[0].length??0;
+      locations.set("graph",where);
+    }
+
+    function readEdges(){
+      const where=p.at();let from=group(),hasEdge=false;p.space();
+      while(p.pos<line.length&&!p.starts(";")&&!p.starts("%%")){
+        hasEdge=true;
+        const {id,label,arrow,spot}=p.edge(),to=group();
+        if(id&&from.length*to.length!==1)p.error("一条显式边 ID 只能对应一条连线",spot.column-1);
+        for(const a of from)for(const b of to){
+          if(nodes.length+edges.length>=batchLimit)p.error("超过单次原生操作上限 "+batchLimit,spot.column-1);
+          locations.set("graph.edges["+edges.length+"]",spot);
+          edges.push({from:a,to:b,id,label,arrow});
+        }
+        from=to;p.space();
+      }
+      if(!hasEdge)for(const id of from)claim(id,where);
     }
   }
   if(!direction)throw new FlowDrawingError("mermaid","缺少 flowchart 或 graph 声明",{line:1,column:1});
