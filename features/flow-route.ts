@@ -1,12 +1,7 @@
 import type {Connector,Endpoint,PortAnchor} from "../core/document.ts";
-import type {Point} from "../core/geometry.ts";
+import {addPoints,samePoint,pointDistance,midpoint,type Point} from "../core/geometry.ts";
 import {facingPortGap,portCurvePath} from "./flow-curve.ts";
 import type {PortSurface} from "./flow-ports.ts";
-
-const add=(a:Point,b:Point):Point=>({x:a.x+b.x,y:a.y+b.y});
-const midpoint=(a:Point,b:Point):Point=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-const same=(a:Point,b:Point):boolean=>a.x===b.x&&a.y===b.y;
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 /** Sample display curves so drawing and hit testing share the same points. */
 export function flowPath(from:Point,to:Point,routing:Connector["routing"],manual:readonly Point[]):readonly Point[]{
@@ -16,11 +11,11 @@ export function flowPath(from:Point,to:Point,routing:Connector["routing"],manual
     for(let i=1;i<points.length;i++){
       const a=out[out.length-1],b=points[i];
       if(a.x!==b.x&&a.y!==b.y)out.push({x:b.x,y:a.y});
-      if(!same(out[out.length-1],b))out.push(b);
+      if(!samePoint(out[out.length-1],b))out.push(b);
     }
     return out;
   }
-  const pins=manual.length ? [from,...manual,to] : [from,add(midpoint(from,to),{x:0,y:42}),to];
+  const pins=manual.length ? [from,...manual,to] : [from,addPoints(midpoint(from,to),{x:0,y:42}),to];
   const out:Point[]=[pins[0]];
   for(let i=0;i<pins.length-1;i++){
     const a=pins[Math.max(0,i-1)],b=pins[i],c=pins[i+1],d=pins[Math.min(pins.length-1,i+2)];
@@ -55,8 +50,8 @@ export function routedFlowPath(from:Point,to:Point,routing:Connector["routing"],
     return portCurvePath(from,to,manual,fromEnd,toEnd,surface);
   if(routing==="curve"&&settings.portCurve&&!manual.length){
     // Bend free curves perpendicular to the drag, including short vertical arrows.
-    const scale=Math.min(.2,42/(distance(from,to)||1));
-    const via=add(midpoint(from,to),{x:(from.y-to.y)*scale,y:(to.x-from.x)*scale});
+    const scale=Math.min(.2,42/(pointDistance(from,to)||1));
+    const via=addPoints(midpoint(from,to),{x:(from.y-to.y)*scale,y:(to.x-from.x)*scale});
     return flowPath(from,to,routing,[via]);
   }
   if(routing!=="orthogonal")return flowPath(from,to,routing,manual);
@@ -70,10 +65,10 @@ export function routedFlowPath(from:Point,to:Point,routing:Connector["routing"],
   };
   const start=normal(fromEnd),end=normal(toEnd);
   if(!start&&!end)return flowPath(from,to,routing,manual);
-  const d=Math.min(18,Math.max(1,distance(from,to)*.2),manual.length?Infinity:facingPortGap(from,to,start,end)/2);
+  const d=Math.min(18,Math.max(1,pointDistance(from,to)*.2),manual.length?Infinity:facingPortGap(from,to,start,end)/2);
   const outside=(p:Point,n:Point|undefined)=>n?{x:p.x+n.x*d,y:p.y+n.y*d}:p;
   const a=outside(from,start),b=outside(to,end);
-  const unique=(points:readonly Point[])=>points.filter((p,i)=>i===0||!same(points[i-1],p));
+  const unique=(points:readonly Point[])=>points.filter((p,i)=>i===0||!samePoint(points[i-1],p));
   const via=(pins:readonly Point[])=>unique([from,...flowPath(a,b,routing,pins),to]);
   if(manual.length)return via(manual);
   const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
@@ -88,7 +83,7 @@ export function routedFlowPath(from:Point,to:Point,routing:Connector["routing"],
   for(const pins of candidates){
     const points=via(pins);let length=0,bends=0,reversals=0;
     for(let i=1;i<points.length;i++){
-      const p=points[i-1],q=points[i];length+=distance(p,q);
+      const p=points[i-1],q=points[i];length+=pointDistance(p,q);
       if(i<2)continue;
       const r=points[i-2],u={x:p.x-r.x,y:p.y-r.y},v={x:q.x-p.x,y:q.y-p.y};
       if(u.x*v.x+u.y*v.y<0)reversals++;

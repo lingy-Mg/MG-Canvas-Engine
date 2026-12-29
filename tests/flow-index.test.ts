@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolveEndpoint } from "../core/document.ts";
 import type { BoardDocument, Endpoint, ShapeObject } from "../core/document.ts";
 import { screenToWorld,worldToScreen } from "../core/geometry.ts";
-import type { Camera,Point,Rect } from "../core/geometry.ts";
+import type { Camera,Rect } from "../core/geometry.ts";
 import { FlowInput } from "../features/flow-input.ts";
 import { pickPort } from "../features/flow.ts";
 import { SceneProjection } from "../scene/projector.ts";

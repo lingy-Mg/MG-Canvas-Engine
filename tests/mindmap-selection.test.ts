@@ -233,11 +233,23 @@ test("partial selection copies and removes only the intersecting topics and inva
   assert(current().topics[next.topicId]);assert(!current().topics["child-a"]);
 });
 
+test("cutting siblings produces two clipboard trees but edits only the original map",()=>{
+  const {e,current,vault}=setup(),map=current(),before=e.doc;
+  e.toggleTopic(map.id,"child-a");e.toggleTopic(map.id,"child-b");
+  const cut=prepareClipboardCut(e,vault)!;
+  assert.equal(cut.fragment.document.order.length,2);
+  assert(cut.remove());
+  assert.deepEqual(Object.keys(current().topics),[map.rootId]);
+  assert.deepEqual(e.doc.order,before.order);
+  e.undo();assert.strictEqual(e.doc,before);
+});
+
 test("deleting a root selected on its own removes the map in one undoable edit",()=>{
-  const {e,current,marquee}=setup(),map=current();
+  const {e,current,marquee,vault}=setup(),map=current();
   const root=boxBounds(topicBox(map,map.rootId)!.box);
   marquee(root);
   assert.deepEqual([...e.selectedTopics.get(map.id)!],[map.rootId]);
+  assert.equal(prepareClipboardCut(e,vault),undefined);
   assert(e.setLayerLocks([map.id],true));
   assert(!deleteBoardSelection(e));
   assert(e.setLayerLocks([map.id],false));

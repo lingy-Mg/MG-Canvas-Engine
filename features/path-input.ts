@@ -2,7 +2,7 @@ import {MAX_BOARD_PATH_VERTICES,MAX_PATH_VERTICES} from "../core/document.ts";
 import type {BoardDocument,VectorPath} from "../core/document.ts";
 import {pathSegments,closestSegment,nearestParameter,segmentPoint} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
+import {samePoint,pointDistance,gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {MovePreview} from "../session/transform.ts";
@@ -11,16 +11,14 @@ import {commitPathEdit,finishPath,withPathVertex,withoutPathVertex,withPathContr
 export type PathDecor=Readonly<{points:readonly Point[];vertex?:number;hover?:Point;drawing:boolean;polygon?:boolean;selected?:PathSegment;insertAt?:Point}>;
 type Insertion=Readonly<{index:number;t:number;point:Point}>;
 type Press={id:number;type:string;camera:Camera;start:Point;current:Point;index?:number;control?:"out"|"in";site?:Insertion;dragged?:boolean};
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 function worldVertices(item:VectorPath){return item.vertices.map(p=>({x:item.at.x+p.x,y:item.at.y+p.y}));}
 function samePathGeometry(a:VectorPath,b:VectorPath,vertex?:number){
-  const same=(x:Point,y:Point)=>x.x===y.x&&x.y===y.y;
-  if(a.closed!==b.closed||!same(a.at,b.at)||a.vertices.length!==b.vertices.length||
-    !a.vertices.every((p,i)=>i===vertex||same(p,b.vertices[i])))return false;
+  if(a.closed!==b.closed||!samePoint(a.at,b.at)||a.vertices.length!==b.vertices.length||
+    !a.vertices.every((p,i)=>i===vertex||samePoint(p,b.vertices[i])))return false;
   const handles=Object.entries(a.curves??{});
   return handles.length===Object.keys(b.curves??{}).length&&handles.every(([key,curve])=>{
     const other=b.curves?.[key];
-    return other&&same(curve.in,other.in)&&same(curve.out,other.out);
+    return other&&samePoint(curve.in,other.in)&&samePoint(curve.out,other.out);
   });
 }
 
@@ -75,7 +73,7 @@ export class PathInput {
     const s=this.segments[index];
     if(!s||!interiorSplit(t))return;
     const point=gridPoint(segmentPoint(s,t)),clearance=(touch?12:6)/this.editor.camera.zoom;
-    const nearEnd=(p:Point)=>Math.min(distance(p,s.from),distance(p,s.to))<=clearance;
+    const nearEnd=(p:Point)=>Math.min(pointDistance(p,s.from),pointDistance(p,s.to))<=clearance;
     if(nearEnd(point)||click&&nearEnd(click))return;
     return {index,t,point};
   }
@@ -174,7 +172,7 @@ export class PathInput {
       const camera=this.editor.camera,radius=type==="touch"?17:8,segments=this.segments;
       let best=Infinity,preferred=false;
       const offer=(p:Point,i:number,side?:"out"|"in")=>{
-        const d=distance(worldToScreen(p,camera),screen),favor=this.part===(side??"vertex");
+        const d=pointDistance(worldToScreen(p,camera),screen),favor=this.part===(side??"vertex");
         if(d>radius||preferred&&!favor||preferred===favor&&d>=best)return;
         index=i;control=side;best=d;preferred=favor;
       };
@@ -199,7 +197,7 @@ export class PathInput {
     if(this.inserting){
       const press=this.pointer;
       if(!press){this.marker=this.locate(screen,type);return;}
-      if(distance(press.start,screen)>=(press.type==="touch"?6:3))press.dragged=true;
+      if(pointDistance(press.start,screen)>=(press.type==="touch"?6:3))press.dragged=true;
       const hit=!press.dragged&&press.site?this.locate(screen,press.type):undefined;
       this.marker=hit?.index===press.site?.index?hit:undefined;return;
     }
@@ -208,7 +206,7 @@ export class PathInput {
     const press=this.pointer,item=this.item;
     if(!press||!item||press.index===undefined)return;
     const start=screenToWorld(press.start,this.editor.camera);
-    const moved=distance(press.start,screen)>=(press.type==="touch"?6:2);
+    const moved=pointDistance(press.start,screen)>=(press.type==="touch"?6:2);
     const delta={x:world.x-start.x,y:world.y-start.y};
     this.candidate=moved?(press.control?withPathControl(item,press.index,press.control,delta):withPathVertex(item,press.index,delta)):undefined;
     this.preview=this.candidate?{ids:[item.id],objects:new Map([[item.id,this.candidate]])}:undefined;
@@ -233,7 +231,7 @@ export class PathInput {
       return;
     }
     if(this.mode!=="draw")return;
-    if(this.points.length>=3&&distance(worldToScreen(this.points[0],this.editor.camera),screen)<=(press.type==="touch"?14:8)){
+    if(this.points.length>=3&&pointDistance(worldToScreen(this.points[0],this.editor.camera),screen)<=(press.type==="touch"?14:8)){
       this.finish(true);return;
     }
     const point=gridPoint(screenToWorld(screen,this.editor.camera)),last=this.points.at(-1);

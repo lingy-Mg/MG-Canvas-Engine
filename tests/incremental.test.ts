@@ -6,7 +6,7 @@ import {assertDocument,DocumentValidationError,resolveEndpoint,prepareGeometryCo
 import {prepareConnections,incident} from "../core/connection-index.ts";
 import type {BoardObject,Connector,MindMap,ShapeObject} from "../core/document.ts";
 import {rectBetween} from "../core/geometry.ts";
-import {buildScene,hitTest,marqueeHit} from "../scene/board.ts";
+import {hitTest,marqueeHit} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {layoutMap} from "../features/mindmap-layout.ts";
 import {withTopicCompletion} from "../features/mindmap-completion.ts";

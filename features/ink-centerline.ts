@@ -1,4 +1,4 @@
-import type { InkSample } from "./ink.ts";
+import type { InkSample } from "../core/ink.ts";
 import type { Rect } from "../core/geometry.ts";
 
 type Knot={x:number;y:number;s:number;corner:boolean};

@@ -11,9 +11,10 @@ import {libraryReferences,moduleLinks,resolveAppSource} from "./interaction-link
 import {portableAutomation,copyAutomation,initializeCopy} from "./automation-copy.ts";
 import {scopeContents} from "./automation-scopes.ts";
 import {app,appMembers,independentInteraction} from "./app-members.ts";
-import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
+import {getMap,planTopicPaste,selectedTopicTrees} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
-import {detachEndpoints,removedEndpointPatches} from "./flow-ports.ts";
+import {detachEndpoints} from "./flow-ports.ts";
+import {selectionRemovalPatches} from "./flow.ts";
 import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
@@ -25,7 +26,7 @@ import { buildScene, groupBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {movePatches} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
-import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectAssets,sameAssetMetadata } from "./image-assets.ts";
+import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, sameAssetMetadata } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
@@ -503,27 +504,12 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
   const selected=[...editor.selectedIds],fragment=focused?captureTopicClipboard(before,focused,vault,editor.hiddenIds):
     captureClipboard(before,selected,vault,editor.hiddenIds,cutRanges);
   if(!fragment)return;
-  const removed=new Set<Id>(),maps=new Map<Id,MindMap>(),patches:Patch[]=[];
   // A cut carries the same self-contained data as a copy, but never deletes
   // additional objects that were included only to satisfy an app reference.
   const originals=selectionDocument(before,selected,editor.hiddenIds,cutRanges);
   if(!originals)return;
-  for(const id of originals.order){
-    const item=before.objects[id];
-    if(!item)continue;
-    const range=cutRanges.get(id);
-    if(range&&item.kind==="mindmap"){
-      const rest=withoutSelectedTopics(item,range);
-      if(rest){
-        if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
-        continue;
-      }
-    }
-    removed.add(id);patches.push({op:"removeObject",id});
-  }
   // Unselected connectors are not in the clipboard. Leave them on the board.
-  patches.push(...removedEndpointPatches(before,removed,false,maps));
-  patches.push(...releaseObjectAssets(before,removed));
+  const patches=selectionRemovalPatches(before,originals.order,false,cutRanges);
   const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
   return {fragment,payload:encodeClipboard(fragment),remove(){

@@ -250,7 +250,7 @@ export function sitePage(files:ReadonlyMap<string,Uint8Array>,address:string,mis
   }
   function stylesheet(css:string,from:string):string{
     return css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|@import\s+["']([^"']+)["']/gi,
-      (match,a,b,c,d)=> (d?"@import ":"")+"url("+JSON.stringify(asset((a??b??c??d).trim(),from))+")");
+      (_match,a,b,c,d)=> (d?"@import ":"")+"url("+JSON.stringify(asset((a??b??c??d).trim(),from))+")");
   }
   for(const node of doc.querySelectorAll("*")){
     for(const attr of node.getAttributeNames())if(attr.startsWith("on")){

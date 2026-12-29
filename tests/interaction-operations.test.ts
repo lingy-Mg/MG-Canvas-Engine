@@ -8,7 +8,8 @@ import {encodeProjectArchive,readProjectInput} from "../platform/project-archive
 import {planBoardOperations} from "../features/board-commands.ts";
 import {compileScript} from "../features/interaction-script.ts";
 import {activateProgram,contextFor,scriptInputs} from "../features/interaction-programs.ts";
-import {transactionFor,watchRules,lookup,choices,controlWrites} from "../features/interaction-edits.ts";
+import {transactionFor,lookup,choices,controlWrites} from "../features/interaction-edits.ts";
+import {watchRules} from "../features/interaction-rules.ts";
 import type {PlanningOptions} from "../features/interaction-planner.ts";
 import {cleanup,rememberGenerated,staleMapping} from "../features/interaction-cleanup.ts";
 import {planCommands} from "../features/interaction-planner.ts";

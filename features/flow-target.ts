@@ -1,12 +1,10 @@
-import {portNormal,worldToLocal} from "../core/geometry.ts";
+import {pointDistance,portNormal,worldToLocal} from "../core/geometry.ts";
 import type {Box,Point,PortId} from "../core/geometry.ts";
 import {insideVector,nearestParameter,segmentPoint} from "../core/path-geometry.ts";
 import type {BoardDocument,Endpoint,Id} from "../core/document.ts";
 import {anchorSurface,portSearchArea,portSurfaces,resolveFlowEndpoint,surfacePorts} from "./flow-ports.ts";
 import type {Port,PortSurface,SnapTarget,TopicRows} from "./flow-ports.ts";
 import {objectTarget} from "./object-snap.ts";
-
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 /** Negative inside the painted outline. The AABB used for spatial lookup is
  * deliberately not the final hit surface for a rotated, slanted or rounded node. */
@@ -20,7 +18,7 @@ function outlineDistance(surface:PortSurface,q:Point):number{
   const points=surface.shape==="diamond"?[{x:w/2,y:0},{x:w,y:h/2},{x:w/2,y:h},{x:0,y:h/2}]:
     [{x:w/2,y:0},{x:w,y:h},{x:0,y:h}];
   const edges=points.map((from,i)=>({from,to:points[(i+1)%points.length]}));
-  const gap=Math.min(...edges.map(edge=>distance(q,segmentPoint(edge,nearestParameter(edge,q)))));
+  const gap=Math.min(...edges.map(edge=>pointDistance(q,segmentPoint(edge,nearestParameter(edge,q)))));
   return insideVector(edges,q)?-gap:gap;
 }
 
@@ -48,7 +46,7 @@ export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,r
       let exact:Port|undefined,portDistance=Infinity;
       for(const port of ports){
         if(!usable(port))continue;
-        const d=distance(point,port.point);
+        const d=pointDistance(point,port.point);
         if(d<=portRadius&&d<portDistance){exact=port;portDistance=d;}
       }
       // A source can form an intentional loop at a different explicit port.

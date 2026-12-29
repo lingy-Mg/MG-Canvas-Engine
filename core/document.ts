@@ -1,6 +1,5 @@
 import {validReference,type AttachmentReference} from "./attachment-reference.ts";
-import { validInkGeometry } from "../features/ink.ts";
-import type { InkGeometry } from "../features/ink.ts";
+import { validInkGeometry, type InkGeometry } from "./ink.ts";
 import { localToWorld, PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
@@ -157,6 +156,21 @@ export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
   }
   const id=objectAssetId(item);
   return id?[id]:[];
+}
+/** Only unreferenced candidates can be released. Unplaced component definitions
+ * own their originals just like visible objects. */
+export function excludeReferencedAssets(candidates:Set<Id>,objects:Iterable<BoardObject>,
+  definitions:BoardDocument["componentDefinitions"],removed?:{objects?:ReadonlySet<Id>;definition?:string}){
+  for(const item of objects){
+    if(removed?.objects?.has(item.id))continue;
+    for(const id of objectAssetIds(item))candidates.delete(id);
+    if(!candidates.size)return;
+  }
+  for(const [name,def] of Object.entries(definitions??{})){
+    if(removed?.definition===name)continue;
+    for(const id of Object.keys(def.members.assets))candidates.delete(id);
+    if(!candidates.size)return;
+  }
 }
 export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;

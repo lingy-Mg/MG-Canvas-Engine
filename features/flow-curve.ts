@@ -1,12 +1,11 @@
 import type {PortAnchor,Endpoint} from "../core/document.ts";
-import {boxBounds,portNormal} from "../core/geometry.ts";
+import {pointDistance,boxBounds,portNormal} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {appendFlattenedSegment} from "../core/path-geometry.ts";
 
 import type {PortSurface} from "./flow-ports.ts";
 
 type Dock={surface:PortSurface;out:Point};
-const distance=(a:Point,b:Point)=>Math.hypot(b.x-a.x,b.y-a.y);
 const advance=(p:Point,dir:Point,n:number):Point=>({x:p.x+n*dir.x,y:p.y+n*dir.y});
 /** Limit the forward handles of a lateral turn before the two controls cross. */
 export function facingPortGap(from:Point,to:Point,start?:Point,end?:Point){
@@ -17,7 +16,7 @@ export function facingPortGap(from:Point,to:Point,start?:Point,end?:Point){
   return forward>0?forward:Infinity;
 }
 function direction(a:Point,b:Point):Point{
-  const n=distance(a,b);
+  const n=pointDistance(a,b);
   return n?{x:(b.x-a.x)/n,y:(b.y-a.y)/n}:{x:0,y:0};
 }
 
@@ -28,7 +27,7 @@ function detour(from:Point,to:Point,start?:Dock,end?:Dock):Point[]{
   const turn=start&&(sameSurface||dot(start.out)<-.75)?start:end&&dot(end.out)>.75?end:undefined;
   if(!turn)return [];
   const across=Math.abs(turn.out.x)>=Math.abs(turn.out.y)?"y":"x";
-  const gap=Math.max(18,Math.min(48,distance(from,to)/3));
+  const gap=Math.max(18,Math.min(48,pointDistance(from,to)/3));
   const a=start?advance(from,start.out,gap):from,b=end?advance(to,end.out,gap):to;
   const boxes=[start,end].flatMap(dock=>dock?[boxBounds(dock.surface.box)]:[]);
   const low=Math.min(a[across],b[across],...boxes.map(box=>box.min[across]))-gap;
@@ -53,7 +52,7 @@ export function portCurvePath(from:Point,to:Point,manual:readonly Point[],fromEn
   const handles=knots.map((p,i)=>{
     const previous=knots[i-1]??p,next=knots[i+1]??p;
     const tangent=i===0&&start?start.out:i===last&&end?{x:-end.out.x,y:-end.out.y}:direction(previous,next);
-    const reach=Math.min(limit,.4*Math.min(i?distance(previous,p):Infinity,i<last?distance(p,next):Infinity));
+    const reach=Math.min(limit,.4*Math.min(i?pointDistance(previous,p):Infinity,i<last?pointDistance(p,next):Infinity));
     return {x:tangent.x*reach,y:tangent.y*reach};
   });
   const points=[from];

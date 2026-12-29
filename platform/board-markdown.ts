@@ -6,7 +6,7 @@ import {appointments} from "../features/calendar-notes.ts";
 import {ganttPlan} from "../features/gantt.ts";
 import {localToday} from "../features/gantt-chart.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
-import {escapeMarkdownLine,summaryMarkdownRows} from "../features/mindmap-markdown.ts";
+import {escapeMarkdownLine,markdownInline as inline,summaryMarkdownRows} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {bindMedia} from "../features/markdown-media.ts";
@@ -19,7 +19,6 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 type PositionedObject=Exclude<BoardObject,Connector>;
 const position=(item:PositionedObject)=>item.kind==="mindmap"?item.origin:item.at;
 const singleLine=(text:string)=>text.replace(/\s+/g," ").trim();
-const inline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
 const firstLine=(text:string)=>normalizeBreaks(text).trim().split("\n",1)[0].trim();
 const maxListIndent=24;
 

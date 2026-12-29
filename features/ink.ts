@@ -1,55 +1,26 @@
 import type { Point, Rect } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
+import {inkVersions,NOTE_BRUSH_VERSION,ROUND_HIGHLIGHTER_VERSION,MAX_INK_SAMPLES,MAX_INK_COORDINATE,
+  finiteInkPoint,validInkBrush,validInkGeometry,type InkTool,type InkBrushVersion,type InkSample,type InkBrush,type InkGeometry} from "../core/ink.ts";
 import {noteNib} from "./note-nib.ts";
-import {expressiveNib,inkVersions,SpeedPressure} from "./ink-nibs.ts";
+import {expressiveNib,SpeedPressure} from "./ink-nibs.ts";
 import {InkCenterline} from "./ink-centerline.ts";
 import {linearPressure,mapInkPressure,type InkPressureCurve} from "./ink-pressure.ts";
 
-export {inkVersions};
+export {inkVersions,NOTE_BRUSH_VERSION,ROUND_HIGHLIGHTER_VERSION,MAX_INK_SAMPLES,MAX_INK_COORDINATE,
+  validInkBrush,validInkGeometry,type InkTool,type InkBrushVersion,type InkSample,type InkBrush,type InkGeometry};
+export {gridInk,MIN_INK_WIDTH,MAX_INK_WIDTH} from "../core/ink.ts";
 export {nibScale} from "./ink-nibs.ts";
 export const INK_BRUSH_VERSION = inkVersions.pen;
 export const HIGHLIGHTER_BRUSH_VERSION = inkVersions.highlighter;
-export const ROUND_HIGHLIGHTER_VERSION = 2;
 export const isHighlighter=(version:InkBrushVersion)=>version===HIGHLIGHTER_BRUSH_VERSION||version===ROUND_HIGHLIGHTER_VERSION;
-export const NOTE_BRUSH_VERSION = 3;
-export type InkTool=keyof typeof inkVersions;
 export const inkTools=Object.keys(inkVersions) as InkTool[];
-export type InkBrushVersion = typeof inkVersions[InkTool] | typeof ROUND_HIGHLIGHTER_VERSION | typeof NOTE_BRUSH_VERSION;
-const versions=new Set<InkBrushVersion>([...Object.values(inkVersions),ROUND_HIGHLIGHTER_VERSION,NOTE_BRUSH_VERSION]);
-export const MAX_INK_SAMPLES = 16_384;
-export const MIN_INK_WIDTH = 0.25;
-export const MAX_INK_WIDTH = 128;
-export const MAX_INK_COORDINATE = 1_000_000_000;
 export const FIXED_INK_PRESSURE = 0.5;
 export type InkDevice = "pen" | "mouse" | "touch";
-export type InkSample = readonly [dx: number, dy: number, pressure: number];
-export type InkBrush = Readonly<{ color:string; baseWidth:number; brushVersion?:InkBrushVersion }>;
-/** The object anchor is editable on the world grid. A subpixel stroke keeps
- * the actual first contact (within half a unit of that anchor) and every
- * subsequent position in world units relative to it. */
-export type InkGeometry = InkBrush & Readonly<{
-  at:Point; brushVersion:InkBrushVersion; samples:readonly InkSample[]; subpixel?:true;
-}>;
 export type InkPoint = Point & Readonly<{ radius:number;pressure?:number }>;
 export type InkNib=Pick<InkGeometry,"brushVersion"|"baseWidth">;
 export type InkQuad = readonly [Point, Point, Point, Point];
 
-/** Bring imported coordinates onto the document's world grid. */
-export function gridInk<T extends InkGeometry>(stroke:T):T {
-  if(stroke.subpixel){
-    const [x,y]=stroke.samples[0],at=gridPoint({x:stroke.at.x+x,y:stroke.at.y+y});
-    const samples=stroke.samples.map(([dx,dy,p]):InkSample=>Object.freeze([dx+(stroke.at.x-at.x),dy+(stroke.at.y-at.y),p]));
-    return {...stroke,at:Object.freeze(at),samples:Object.freeze(samples)};
-  }
-  const at=Object.freeze(gridPoint(stroke.at));
-  const samples=stroke.samples.map(([x,y,p]):InkSample=>Object.freeze([
-    roundWorld(stroke.at.x+x)-at.x,roundWorld(stroke.at.y+y)-at.y,p,
-  ]));
-  return {...stroke,at,samples:Object.freeze(samples)};
-}
-
-const finitePoint=(point:Point)=>Number.isFinite(point.x)&&Number.isFinite(point.y)&&
-  Math.abs(point.x)<=MAX_INK_COORDINATE&&Math.abs(point.y)<=MAX_INK_COORDINATE;
 const clamp01=(value:number)=>Math.max(0,Math.min(1,value));
 
 export function normalizeInkPressure(device:InkDevice,observed:number|undefined,fallback=FIXED_INK_PRESSURE):number {
@@ -60,33 +31,12 @@ export function inkRadius(baseWidth:number,pressure:number):number {
   // At p=0.5 thickness is exactly baseWidth. Keep a visible floor for the pen.
   return baseWidth*(0.2+1.6*clamp01(pressure))/2;
 }
-export function validInkBrush(brush:InkBrush):boolean {
-  return (brush.brushVersion===undefined||versions.has(brush.brushVersion))&&
-    typeof brush.color==="string"&&/^#[0-9a-f]{6}$/i.test(brush.color)&&Number.isFinite(brush.baseWidth)&&brush.baseWidth>=MIN_INK_WIDTH&&brush.baseWidth<=MAX_INK_WIDTH;
-}
-export function validInkGeometry(value:unknown):value is InkGeometry {
-  if(!value||typeof value!=="object")return false;
-  const v=value as Partial<InkGeometry>;
-  if(v.brushVersion===undefined||!v.at||!finitePoint(v.at)||!validInkBrush(v as InkBrush)||
-    (v.subpixel!==undefined&&(v.subpixel!==true||v.brushVersion===NOTE_BRUSH_VERSION))||
-    !Array.isArray(v.samples)||v.samples.length<1||v.samples.length>MAX_INK_SAMPLES)return false;
-  let first=true;
-  for(const s of v.samples){
-    if(!Array.isArray(s)||s.length!==3||!s.every(Number.isFinite)||
-      !finitePoint({x:s[0]+v.at.x,y:s[1]+v.at.y})||s[2]<0||s[2]>1||
-      // Sparse arrays normally cannot enter JSON, but reject them for live validation too.
-      !Object.hasOwn(s,0)||!Object.hasOwn(s,1)||!Object.hasOwn(s,2))return false;
-    if(first&&(v.subpixel?(Math.abs(s[0])>.5||Math.abs(s[1])>.5):(s[0]!==0||s[1]!==0)))return false;
-    first=false;
-  }
-  return true;
-}
 
 export const MIN_INK_SCALE=.01, MAX_INK_SCALE=100;
 /** Bakes a relative transform around the first sample. No new serialized fields.
  * The radius and local centerline scale together; captured pressures are untouched. */
 export function transformCompletedInk<T extends InkGeometry>(stroke:T,brush:InkBrush,degrees=0,scale=1,origin:Point=stroke.at):T|undefined{
-  if(!finitePoint(origin)||!validInkBrush(brush)||!Number.isFinite(degrees)||!Number.isFinite(scale)||scale<MIN_INK_SCALE||scale>MAX_INK_SCALE)return;
+  if(!finiteInkPoint(origin)||!validInkBrush(brush)||!Number.isFinite(degrees)||!Number.isFinite(scale)||scale<MIN_INK_SCALE||scale>MAX_INK_SCALE)return;
   origin=gridPoint(origin);
   const rotation=degrees%360;
   const baseWidth=brush.baseWidth*scale,color=brush.color.toLowerCase();
@@ -138,7 +88,7 @@ export class InkAccumulator {
   constructor(device:InkDevice,at:Point,brush:InkBrush,pressure?:number,capacity=MAX_INK_SAMPLES,
     capture:{zoom?:number;timeStamp?:number;reportedPressure?:boolean;pressureCurve?:InkPressureCurve}={}){
     const zoom=capture.zoom??1;
-    if(!finitePoint(at)||!validInkBrush(brush)||!Number.isSafeInteger(capacity)||capacity<1||capacity>MAX_INK_SAMPLES||!Number.isFinite(zoom)||zoom<=0)
+    if(!finiteInkPoint(at)||!validInkBrush(brush)||!Number.isSafeInteger(capacity)||capacity<1||capacity>MAX_INK_SAMPLES||!Number.isFinite(zoom)||zoom<=0)
       throw new RangeError("invalid ink brush, origin, capacity or zoom");
     this.device=device;this.capacity=capacity;
     this.pressureCurve=capture.pressureCurve??linearPressure;
@@ -178,7 +128,7 @@ export class InkAccumulator {
   }
   append(at:Point,pressure?:number,timeStamp?:number):InkAppend {
     if(this.overflowed)return "overflow";
-    if(!finitePoint(at))return "ignored";
+    if(!finiteInkPoint(at))return "ignored";
     const {x,y}=at;
     const observed=typeof pressure==="number"&&pressure>=0&&pressure<=1?pressure:undefined;
     const pending=this.pendingReadings;

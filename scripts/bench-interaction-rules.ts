@@ -1,7 +1,8 @@
 /** Time planning separately from session history, full validation, geometry and drawing. */
 import assert from "node:assert/strict";
 import type {BoardDocument,BoardObject,ShapeObject} from "../core/document.ts";
-import {controlWrites,lookup,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {controlWrites,lookup,transactionFor} from "../features/interaction-edits.ts";
+import {watchRules} from "../features/interaction-rules.ts";
 import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {compileScript} from "../features/interaction-script.ts";
 function rect(id:string):ShapeObject{

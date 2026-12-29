@@ -179,7 +179,7 @@ test("sketch Markdown keeps its lettering and fitted advances in cold, warmed an
     getContext(){
       const {samples,copies}=this;
       return new Proxy({font:"",createPattern:false,
-        fillText(text:string,x:number,y:number,limit?:number){
+        fillText(text:string,_x:number,_y:number,limit?:number){
           painted++;
           if(text==="Saturated"||text==="Hydrocarbon"||text==="正文")samples.push({text,font:this.font,limit});
         },

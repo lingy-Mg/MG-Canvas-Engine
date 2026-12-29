@@ -1,4 +1,5 @@
 import {tr} from "./i18n.ts";
+import {localDay} from "../features/calendar.ts";
 import {offsetCalendarDate} from "../core/calendar-date.ts";
 import {btn,el} from "./interaction-ui.ts";
 import type {FaceContext} from "./component-face.ts";
@@ -38,14 +39,10 @@ export function drawSummary({box,c,title,caption,named}:FaceContext,text:string)
   }
 }
 export function dateShortcuts({box,c,submit}:FaceContext){
-  const today=()=>{
-    const d=new Date();
-    return [String(d.getFullYear()).padStart(4,"0"),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
-  };
   const row=el("div","","mc-relative-dates");
-  if(c.kind==="date")row.append(btn(tr("今天"),()=>submit(today())));
+  if(c.kind==="date")row.append(btn(tr("今天"),()=>submit(localDay())));
   else for(const n of [7,14,30])row.append(btn(tr("近 ")+n+tr(" 天"),()=>{
-    const end=today();submit(offsetCalendarDate(end,1-n),end);
+    const end=localDay();submit(offsetCalendarDate(end,1-n),end);
   }));
   if(!c.settings?.required)row.append(btn(tr("清空"),()=>submit("","")));
   box.append(row);

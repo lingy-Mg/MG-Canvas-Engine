@@ -1,4 +1,4 @@
-import { DocumentValidationError, FILE_ASSET_MIME, isId, isMindLayout, isRecord, MIND_LAYOUTS, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
+import { DocumentValidationError, FILE_ASSET_MIME, isId, isMindLayout, isRecord, MIND_LAYOUTS, excludeReferencedAssets, objectAssetIds, objectById, validAttachmentName } from "../core/document.ts";
 import type { BoardDocument, BoardObject, GroupMembers, MindMap, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { dissolvedMembers, expandGroupSelection, flowGroupOf, groupedMembers, groupUnit, insideGroup } from "../core/flow-groups.ts";
@@ -474,6 +474,8 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       patches.push(patch);
     }
   }
+  const occupiedBoardId=(key:string)=>objects.has(key)||Object.hasOwn(doc.assets,key)||
+    assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key);
   function planOperation(raw:unknown,index:number){
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
@@ -688,8 +690,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       patches.push({op:"setLocks",ids:[...next]});return;
     }
     if(name==="table"){
-      const id=newId(string(op.id,"table ID"),"table",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
-        assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
+      const id=newId(string(op.id,"table ID"),"table",occupiedBoardId);
       const table=reportTable(id,op);
       put(table);
       results.push({index,op:name,id,width:table.width,height:table.height,rows:table.cells.length,cols:table.cells[0].length});
@@ -706,8 +707,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         reject("INVALID","Minimum card width is "+minimumCardWidth(kind));
       if(fill!==undefined&&(typeof fill!=="string"||!(/^#[0-9a-f]{6}$/i.test(fill)||kind==="sticky"&&fill==="transparent")))
         reject("INVALID","Expected #RRGGBB or transparent for a sticky");
-      const id=newId(string(op.id,"card ID"),"card",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
-        assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
+      const id=newId(string(op.id,"card ID"),"card",occupiedBoardId);
       const base=newCard(kind,{x:x as number,y:y as number},text,fill,width);
       if(kind==="todo"&&!todosFit(base.label))reject("INVALID","Todo list exceeds 12000 characters");
       const card={...base,id,content:typeof title==="string"?{...base.content,title}:base.content};
@@ -873,8 +873,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   }
   if (released.size) {
-    for (const item of objects.values())for(const asset of objectAssetIds(item))released.delete(asset);
-    for(const def of Object.values(stagedDocument().componentDefinitions??{}))for(const id of Object.keys(def.members.assets))released.delete(id);
+    excludeReferencedAssets(released,objects.values(),stagedDocument().componentDefinitions);
     for (const id of released) patches.push({op:"removeAsset",id});
   }
   if(input.some(o=>isRecord(o)&&o.op==="taskLink")){

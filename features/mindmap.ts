@@ -26,7 +26,6 @@ export type TopicRelation="child"|"sibling"|"sibling-before";
 export type TopicDrop=Readonly<{target:Id;place:"child"|"before"|"after";side?:Topic["side"]}>;
 export const MIND_THEMES=["spectrum","indigo","mint","warm"] as const;
 export {MAX_TOPIC_LENGTH} from "./plain-text.ts";
-export type MindTheme=typeof MIND_THEMES[number];
 export type TopicDraft=Readonly<{generation:symbol;before?:MindMap;map:MindMap;topicId:Id;newTopic:boolean;
   addition?:{relativeTo:Id;relation:TopicRelation;side?:Topic["side"]}}>;
 export function getMap(editor:EditorSession,id:Id):MindMap|undefined{

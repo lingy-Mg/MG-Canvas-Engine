@@ -77,14 +77,14 @@ export function escapeMarkdownLine(text:string){
     .replace(/^(\d{1,9})([.)])(?=\s|$)/,"$1\\$2");
 }
 
-const inline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
+export const markdownInline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
 
 // Only name collisions among exported siblings need a qualifier. Never count
 // siblings of an exported root that were left out of the selection.
 function duplicateSuffixes(rows:readonly {id:Id;text:string}[]){
   const first=new Map<string,Id>(),counts=new Map<string,number>(),suffixes=new Map<Id,string>();
   for(const {id,text} of rows){
-    const name=inline(text).replace(/[ \t]+/g," ")||"未命名",prior=first.get(name);
+    const name=markdownInline(text).replace(/[ \t]+/g," ")||"未命名",prior=first.get(name);
     if(prior===undefined){first.set(name,id);continue;}
     const n=(counts.get(name)??1)+1;
     if(n===2)suffixes.set(prior,"（同名 1）");
@@ -114,13 +114,13 @@ export function summaryTopicPaths(map:MindMap,rootId=map.rootId,maxDepth=Infinit
     if(!parents.has(id))return;
     const names:string[]=[];
     for(let key:Id|null=id;key!==null;key=parents.get(key)!)
-      names.push((inline(labels?.get(key)??map.topics[key].text)||"未命名")+suffix(key));
+      names.push((markdownInline(labels?.get(key)??map.topics[key].text)||"未命名")+suffix(key));
     return names.reverse().join(" › ")+(includeIds?" ["+id+"]":"");
   };
 }
 
 export function summaryMarkdownLine(text:string,paths:readonly string[],first:boolean){
-  return (first?"\n> **概要**\n":"")+">\n> **"+inline(text)+"** · "+(paths.length?paths.join("、"):"暂无来源")+"\n";
+  return (first?"\n> **概要**\n":"")+">\n> **"+markdownInline(text)+"** · "+(paths.length?paths.join("、"):"暂无来源")+"\n";
 }
 
 /** Keep references out of the task list and the topic hierarchy when re-imported. */

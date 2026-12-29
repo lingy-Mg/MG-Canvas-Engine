@@ -8,7 +8,7 @@ import {componentPatches,defineComponent,insertComponent,inspectComponents,remov
 import {portableComponent,stageComponent} from "../features/portable-component.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {scopeContents} from "../features/automation-scopes.ts";
-import {AssetVault} from "../features/image-assets.ts";
+import {AssetVault,releaseObjectAssets} from "../features/image-assets.ts";
 import {writeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {runDiskTool} from "../app/desktop-disk-tools.ts";
 import {animatedGif} from "./fixtures/images.ts";
@@ -97,8 +97,18 @@ test("portable GIF and original attachments deduplicate across boards, reload, r
   assert.ok(again.hasAnimations);
   assert.deepEqual(again.get(again.assetIds().find(id=>!again.isAnimated(id))!)!.bytes,new Uint8Array([1,2,3,4]));
   assert.equal(removeComponent(h.doc,name).length,1);
+  assert.deepEqual(releaseObjectAssets(h.doc,new Set(h.doc.order)),[]);
   const libraryOnly=dispatch(h,{label:"清画布",patches:h.doc.order.map(id=>({op:"removeObject" as const,id}))}).state.doc;
   assert.equal(removeComponent(libraryOnly,name).length,3);
+  // A second unplaced definition still owns both originals after the first is deleted.
+  const shared=dispatch(createHistory(libraryOnly),{label:"另存组件",patches:[
+    {op:"setComponentDefinition",name:"副本",value:libraryOnly.componentDefinitions![name]}
+  ]}).state;
+  const retained=dispatch(shared,{label:"删除原定义",patches:removeComponent(shared.doc,name)}).state;
+  assert.deepEqual(retained.doc.assets,shared.doc.assets);
+  const released=dispatch(retained,{label:"删除最后的定义",patches:removeComponent(retained.doc,"副本")}).state;
+  assert.equal(Object.keys(released.doc.assets).length,0);
+  assert.deepEqual(undo(released).state.doc,retained.doc);
 });
 
 test("global placements carry TS modules privately, remap internal references, and never bind to coincident external IDs",()=>{

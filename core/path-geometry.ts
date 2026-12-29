@@ -1,17 +1,16 @@
 import type {CubicHandles,VectorPath} from "./document.ts";
-import type {Point,Rect} from "./geometry.ts";
+import {addPoints,pointDistance,type Point,type Rect} from "./geometry.ts";
 
 export type PathSegment=Readonly<{from:Point;to:Point;controls?:Readonly<{c1:Point;c2:Point}>}>;
-const add=(a:Point,b:Point):Point=>({x:a.x+b.x,y:a.y+b.y});
 const lerp=(a:Point,b:Point,t:number):Point=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
 export function segmentBetween(from:Point,to:Point,handles?:CubicHandles):PathSegment{
-  return handles?{from,to,controls:{c1:add(from,handles.out),c2:add(to,handles.in)}}:{from,to};
+  return handles?{from,to,controls:{c1:addPoints(from,handles.out),c2:addPoints(to,handles.in)}}:{from,to};
 }
 export function mapSegment({from,to,controls}:PathSegment,map:(point:Point)=>Point):PathSegment{
   return {from:map(from),to:map(to),...(controls?{controls:{c1:map(controls.c1),c2:map(controls.c2)}}:{})};
 }
 export function pathSegments(path:VectorPath):PathSegment[]{
-  const vertices=path.vertices.map(p=>add(path.at,p));
+  const vertices=path.vertices.map(p=>addPoints(path.at,p));
   return Array.from({length:vertices.length-(path.closed?0:1)},(_,i)=>{
     return segmentBetween(vertices[i],vertices[(i+1)%vertices.length],path.curves?.[i]);
   });
@@ -97,13 +96,12 @@ export function appendFlattenedSegment(points:Point[],segment:PathSegment,depth=
   const [left,right]=splitSegment(segment,.5);
   appendFlattenedSegment(points,left,depth+1);appendFlattenedSegment(points,right,depth+1);
 }
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 /** Find a click position on the actual cubic. Collinear handles can give it nonuniform speed. */
 export function nearestParameter(s:PathSegment,p:Point):number{
   if(!s.controls)return chordParameter(p,s.from,s.to);
-  let best=distance(p,s.from),time=0;
+  let best=pointDistance(p,s.from),time=0;
   const consider=(t:number,point:Point)=>{
-    const d=distance(p,point);
+    const d=pointDistance(p,point);
     if(d<best||d===best&&t<time){best=d;time=t;}
   };
   consider(1,s.to);
@@ -113,8 +111,8 @@ export function nearestParameter(s:PathSegment,p:Point):number{
     const u=chordParameter(p,from,to),chord=lerp(from,to,u);
     // An elevated linear Bézier has controls at thirds. Their largest displacement
     // bounds the error at the same parameter anywhere within this subinterval.
-    const error=Math.max(distance(controls.c1,lerp(from,to,1/3)),distance(controls.c2,lerp(from,to,2/3)));
-    if(distance(chord,p)>best+error)return;
+    const error=Math.max(pointDistance(controls.c1,lerp(from,to,1/3)),pointDistance(controls.c2,lerp(from,to,2/3)));
+    if(pointDistance(chord,p)>best+error)return;
     if(error<=.0001||depth>=36){consider(lo+(hi-lo)*u,segmentPoint(part,u));return;}
     const [left,right]=splitSegment(part,.5),mid=(lo+hi)/2;
     consider(mid,left.to);

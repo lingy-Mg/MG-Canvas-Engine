@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {createHistory,dispatch} from "../core/history.ts";
 import type {BoardDocument,BoardObject,MindMap,Topic} from "../core/document.ts";
-import {controlWrites,lookup,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {controlWrites,lookup,transactionFor} from "../features/interaction-edits.ts";
+import {watchRules} from "../features/interaction-rules.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {largeBoard} from "../tests/fixtures/large-board.ts";
 import {withTopicCompletion,completedTopicIds} from "../features/mindmap-completion.ts";

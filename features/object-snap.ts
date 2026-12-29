@@ -1,6 +1,6 @@
 import {DEFAULT_CONNECTOR_STROKE,isCard,objectAnchorPoint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ObjectAnchor} from "../core/document.ts";
-import {worldToLocal,type Point} from "../core/geometry.ts";
+import {pointDistance,worldToLocal,type Point} from "../core/geometry.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import {closestSegment,insideVector,nearestParameter,pathSegments,segmentPoint} from "../core/path-geometry.ts";
 import {connectorRoutes,pointAlong,type TopicRows} from "./flow-ports.ts";
@@ -10,7 +10,6 @@ import {sectionHeaderHeight} from "./sections.ts";
 
 type Hit={point:Point;gap:number};
 type Target=Hit&{end:ObjectAnchor};
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
 
 /** Nearest point on a rounded rectangle in its unrotated local frame. */
@@ -30,7 +29,7 @@ function strokeTarget(item:Extract<BoardObject,{kind:"ink"|"path"}>,point:Point,
     const index=closestSegment(segments,point,radius+pad);
     if(index!==undefined){
       const s=segments[index],p=segmentPoint(s,nearestParameter(s,point));
-      return {point:p,gap:Math.max(0,distance(point,p)-pad)};
+      return {point:p,gap:Math.max(0,pointDistance(point,p)-pad)};
     }
     if(item.closed&&item.fill&&insideVector(segments,point))return {point,gap:0};
     return;
@@ -40,7 +39,7 @@ function strokeTarget(item:Extract<BoardObject,{kind:"ink"|"path"}>,point:Point,
   for(let i=0;i<samples.length;i++){
     const a=samples[i],b=samples[i+1]??a;
     const segment={from:a,to:b},t=nearestParameter(segment,point),p=segmentPoint(segment,t);
-    const gap=Math.max(0,distance(p,point)-(a.radius+(b.radius-a.radius)*t));
+    const gap=Math.max(0,pointDistance(p,point)-(a.radius+(b.radius-a.radius)*t));
     if(gap<=radius&&(!best||gap<best.gap))best={point:p,gap};
     if(!gap)break;
   }
@@ -50,8 +49,8 @@ function strokeTarget(item:Extract<BoardObject,{kind:"ink"|"path"}>,point:Point,
 function lineTarget(line:Extract<BoardObject,{kind:"connector"}>,path:readonly Point[],point:Point,radius:number):Target|undefined{
   let total=0,nearest=Infinity,at=0;
   for(let i=1;i<path.length;i++){
-    const segment={from:path[i-1],to:path[i]},length=distance(segment.from,segment.to);
-    const t=nearestParameter(segment,point),gap=distance(point,segmentPoint(segment,t));
+    const segment={from:path[i-1],to:path[i]},length=pointDistance(segment.from,segment.to);
+    const t=nearestParameter(segment,point),gap=pointDistance(point,segmentPoint(segment,t));
     if(gap<nearest){nearest=gap;at=total+t*length;}
     total+=length;
   }

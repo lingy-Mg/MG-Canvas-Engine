@@ -15,8 +15,7 @@ import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boardSchedule,scheduleRows,taskKey} from "./task-view.ts";
 import {dropPlan,parentIndex,planTopicAddition,planTopicDeletion,topSide,withTopicInput} from "./mindmap.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
-import {removedEndpointPatches} from "./flow.ts";
-import {releaseObjectAssets} from "./image-assets.ts";
+import {selectionRemovalPatches} from "./flow.ts";
 import {heightWithRows,type ChartAction} from "./gantt-chart.ts";
 import {withTask} from "./topic-task.ts";
 import {withSchedule,type TopicDates} from "./mindmap-schedule.ts";
@@ -130,8 +129,7 @@ export function commitBoardChart(e:EditorSession,chart:GanttObject,generation:sy
     }
     if(action.kind==="reorder")throw new Error("全板顶层任务按画板顺序排列。");
     if(item.kind!=="shape"||!item.interaction?.task)throw new Error(stale);
-    const removed=new Set([item.id]);
-    return commit([{op:"removeObject",id:item.id},...removedEndpointPatches(doc,removed,e.deleteConnectedLines),...releaseObjectAssets(doc,removed)],"删除独立任务","");
+    return commit(selectionRemovalPatches(doc,[item.id],e.deleteConnectedLines),"删除独立任务","");
   }
 
   const {input,add}=action;

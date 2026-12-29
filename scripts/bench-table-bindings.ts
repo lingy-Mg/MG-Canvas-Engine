@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {decodeProject} from "../platform/project.ts";
 import {bindCell} from "../core/binding-keys.ts";
-import {lookup,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {lookup,transactionFor} from "../features/interaction-edits.ts";
+import {watchRules} from "../features/interaction-rules.ts";
 import {EditorSession} from "../session/editor.ts";
 import {createTable} from "../features/table.ts";
 

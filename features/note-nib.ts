@@ -1,6 +1,6 @@
+import {pointDistance} from "../core/geometry.ts";
 import type {InkPoint} from "./ink.ts";
 
-const distance=(a:InkPoint,b:InkPoint)=>Math.hypot(b.x-a.x,b.y-a.y);
 const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
 function ease(value:number):number {
   const t=Math.max(0,Math.min(1,value));
@@ -13,7 +13,7 @@ export function roundJoins(raw:readonly InkPoint[],width:number):InkPoint[] {
   const line:InkPoint[]=[raw[0]];
   let a=raw[0];
   for(let i=1;i<raw.length-1;i++){
-    const b=raw[i],c=raw[i+1],incoming=distance(a,b),outgoing=distance(b,c);
+    const b=raw[i],c=raw[i+1],incoming=pointDistance(a,b),outgoing=pointDistance(b,c);
     if(!incoming)continue;
     if(!outgoing)continue;
     const ux=(b.x-a.x)/incoming,uy=(b.y-a.y)/incoming,vx=(c.x-b.x)/outgoing,vy=(c.y-b.y)/outgoing;
@@ -43,7 +43,7 @@ export function noteNib(raw:readonly InkPoint[],width:number,endPressure:number)
   if(raw.length<2)return raw;
   const line=roundJoins(raw,width);
   let length=0;
-  const lengths=line.map((p,i)=>length+=i?distance(line[i-1],p):0);
+  const lengths=line.map((p,i)=>length+=i?pointDistance(line[i-1],p):0);
   const strength=ease((length/width-.8)/1.6);
   if(!strength)return line;
   const flick=ease((.56-endPressure)/.115);

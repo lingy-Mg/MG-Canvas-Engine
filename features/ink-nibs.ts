@@ -1,11 +1,10 @@
-import type {Point} from "../core/geometry.ts";
-import type {InkBrushVersion,InkGeometry,InkPoint} from "./ink.ts";
+import {pointDistance,type Point} from "../core/geometry.ts";
+import {inkVersions,type InkBrushVersion,type InkGeometry} from "../core/ink.ts";
+import type {InkPoint} from "./ink.ts";
 import {mapInkPressure} from "./ink-pressure.ts";
 import {roundJoins} from "./note-nib.ts";
 
-// Versions 2 (round highlighter) and 3 (simulated nib) retain their old geometry.
-export const inkVersions={pen:1,pencil:4,fountain:5,brush:6,marker:7,highlighter:8} as const;
-const distance=(a:Point,b:Point)=>Math.hypot(b.x-a.x,b.y-a.y);
+export {inkVersions};
 
 /** Contact diameter relative to the size dial, before projection and taper.
  * The device curve calibrates the hand first. Each material then responds
@@ -31,7 +30,7 @@ export class SpeedPressure {
   private readonly zoom:number;
   constructor(zoom:number){this.zoom=zoom;}
   sample(at:Point,time?:number){
-    const step=this.previous?distance(this.previous,at)*this.zoom:0;
+    const step=this.previous?pointDistance(this.previous,at)*this.zoom:0;
     const dt=(time??NaN)-(this.time??NaN);
     if(step>0&&Number.isFinite(dt)&&dt>0){
       const speed=step/Math.min(64,dt);
@@ -49,7 +48,7 @@ const ease=(v:number)=>{const t=Math.max(0,Math.min(1,v));return t*t*(3-2*t);};
  * sampled flicks. A tap or very short dash retains the footprint of the tip. */
 function flex(line:readonly InkPoint[],width:number,tip:{entry:number;exit:number;attack:number;lift:number}){
   let length=0;
-  const arc=line.map((p,i)=>length+=i?distance(line[i-1],p):0);
+  const arc=line.map((p,i)=>length+=i?pointDistance(line[i-1],p):0);
   const strength=ease((length/width-.35)/1.7);
   if(!strength)return line;
   const entry=Math.min(width*tip.entry,length*.24);
@@ -84,7 +83,7 @@ function splay(line:readonly InkPoint[],width:number){
   let radius=line[0].radius;
   return line.map((p,i)=>{
     const a=line[i-1];
-    const ds=i?distance(a,p)/width:0;
+    const ds=i?pointDistance(a,p)/width:0;
     if(!ds){radius=p.radius;return p;}
     const step=ds/(p.radius>=a.radius ? .18 : .34),gain=-Math.expm1(-step);
     radius+=(a.radius-radius)*gain+(p.radius-a.radius)*(1-gain/step);
@@ -98,7 +97,7 @@ function splay(line:readonly InkPoint[],width:number){
 function directional(line:readonly InkPoint[],width:number,degrees:number,aspect:number,flat=false){
   const angle=degrees*Math.PI/180,ux=Math.cos(angle),uy=Math.sin(angle);
   let s=0,lo=0,hi=0;
-  const arc=line.map((p,i)=>s+=i?distance(line[i-1],p):0);
+  const arc=line.map((p,i)=>s+=i?pointDistance(line[i-1],p):0);
   function at(i:number,j:number,d:number){
     const a=line[i],b=line[j];
     if(!b||arc[j]===arc[i])return a;
@@ -109,7 +108,7 @@ function directional(line:readonly InkPoint[],width:number,degrees:number,aspect
     const start=arc[i]-width*.45,end=arc[i]+width*.45;
     while(lo<i&&arc[lo+1]<=start)lo++;
     while(hi<line.length-1&&arc[hi]<end)hi++;
-    const a=at(lo,lo+1,start),b=at(hi,hi-1,end),len=distance(a,b);
+    const a=at(lo,lo+1,start),b=at(hi,hi-1,end),len=pointDistance(a,b);
     if(!len)return p;
     const x=(b.x-a.x)/len,y=(b.y-a.y)/len;
     const across=Math.abs(x*uy-y*ux),along=Math.abs(x*ux+y*uy);

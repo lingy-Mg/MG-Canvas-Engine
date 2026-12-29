@@ -1,5 +1,5 @@
 import { objectById, sameAnchor, zeroLengthConnector } from "../core/document.ts";
-import { gridPoint, rectBetween, screenToWorld } from "../core/geometry.ts";
+import { pointDistance, gridPoint, rectBetween, screenToWorld } from "../core/geometry.ts";
 import type { Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
 import type { Box, Point, Rect } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
@@ -38,8 +38,7 @@ const TARGET_MOUSE_RADIUS=20,TARGET_TOUCH_RADIUS=30;
 // Suggestions measure port-to-port distance on the board. Pointer tolerances above are CSS pixels.
 const SUGGESTION_RADIUS_WORLD=280;
 type ObjectQuery=(screen:Point,touch?:boolean)=>Id|undefined;
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
-const dragMoved=(from:Point,to:Point,type:string)=>distance(from,to)>=(type==="touch"?9:3);
+const dragMoved=(from:Point,to:Point,type:string)=>pointDistance(from,to)>=(type==="touch"?9:3);
 function shapeOutline(box:Pick<Box,"at"|"width"|"height">,preset:Preset):Point[]{
   const {x,y}=box.at,w=box.width,h=box.height;
   if(preset==="circle"||preset==="capsule"){
@@ -220,7 +219,7 @@ export class FlowInput {
     // Keep a movable interior, including when a node is shorter than the hit area.
     if(port&&hasShapePorts(body)&&body.id===port.end.objectId&&isNodeBox(body)){
       const local=nodeProbe(body,this.editor.camera,screen,touch);
-      if(!local.port&&!local.control&&distance(point,port.point)*this.editor.camera.zoom>1e-6)return;
+      if(!local.port&&!local.control&&pointDistance(point,port.point)*this.editor.camera.zoom>1e-6)return;
     }
     return port;
   }
@@ -249,7 +248,7 @@ export class FlowInput {
     if(!fixed||!origin)return;
     const tap=pointer&&!pointer.dragged&&!dragMoved(pointer.start,screen,pointer.type);
     if(action.kind==="new"&&fixed.kind==="free"){
-      if(distance(origin,empty.point)===0||tap&&!pointer?.continuation)return;
+      if(pointDistance(origin,empty.point)===0||tap&&!pointer?.continuation)return;
       if(this.freeDrawing)return empty;
     }
     if(action.kind==="new"&&fixed.kind==="anchor"&&tap&&!pointer?.continuation){
@@ -276,8 +275,8 @@ export class FlowInput {
     const target=endpointTarget(doc,this.nearby(point,radius),point,radius,portRadius,fixed,approach,allowLoop,this.topicRows,
       action.kind==="rebind"?action.exclude:undefined);
     if(target){
-      if(!allowLoop&&distance(origin,target.point)===0)return;
-      return {...target,autoTarget:distance(point,target.point)>portRadius};
+      if(!allowLoop&&pointDistance(origin,target.point)===0)return;
+      return {...target,autoTarget:pointDistance(point,target.point)>portRadius};
     }
     // The explicit two-tap Connect tool also offers its existing add-a-node
     // operation on blank space. A continuous drag previews its free endpoint.

@@ -46,29 +46,11 @@ export const readLocalComponent=async(name:string)=>{
   return value;
 };
 
-function validateName(name:string){
-  if(!componentName(name))throw new Error("请填写 1 到 48 字的组件名");
-}
-
 export function addLocalComponent(label:LocalComponentLabel,value:PortableComponent){
-  validateName(label.name);
+  if(!componentName(label.name))throw new Error("请填写 1 到 48 字的组件名");
   return transaction<void>(true,tx=>{
     tx.objectStore(catalogue).add(label,label.name);
     tx.objectStore(content).add(value,label.name);
-  });
-}
-export function renameLocalComponent(old:string,name:string){
-  validateName(name);
-  if(old===name)return Promise.resolve();
-  return transaction<void>(true,tx=>{
-    for(const store of [catalogue,content]){
-      const table=tx.objectStore(store),read=table.get(old);
-      read.onsuccess=()=>{
-        if(!read.result){tx.abort();return;}
-        table.add(store===catalogue?{...read.result,name}:read.result,name);
-        table.delete(old);
-      };
-    }
   });
 }
 export function deleteLocalComponent(name:string){

@@ -1,7 +1,7 @@
 import type { BoardObject, Connector, CubicHandles, Endpoint, Topic, VectorPath } from "./document.ts";
-import { gridBox, gridPoint, onGrid, roundWorld } from "./geometry.ts";
+import { addPoints, samePoint, gridBox, gridPoint, onGrid, roundWorld } from "./geometry.ts";
 import type { Point } from "./geometry.ts";
-import { gridInk } from "../features/ink.ts";
+import { gridInk } from "./ink.ts";
 
 /** Called after the ordinary schema checks, or for geometry on a validated object. */
 export function hasIntegerGeometry(item: BoardObject): boolean {
@@ -22,19 +22,17 @@ export function hasIntegerGeometry(item: BoardObject): boolean {
   }
 }
 
-const add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
 const subtract = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
-const same = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 
 /** Legacy paths can be shorter than one unit. Keep every vertex and its segment indices. */
 function nearestDistinct(raw: Point, avoid: readonly Point[]): Point {
   const p = gridPoint(raw);
-  if (!avoid.some(other => same(other, p))) return p;
+  if (!avoid.some(other => samePoint(other, p))) return p;
   let best: Point | undefined;
   let distance = Infinity;
   for (const dx of [0, 1, -1]) for (const dy of [0, 1, -1]) {
     const next = { x: p.x + dx, y: p.y + dy };
-    if (Math.abs(next.x) > 1e9 || Math.abs(next.y) > 1e9 || avoid.some(other => same(other, next))) continue;
+    if (Math.abs(next.x) > 1e9 || Math.abs(next.y) > 1e9 || avoid.some(other => samePoint(other, next))) continue;
     const d = Math.hypot(next.x - raw.x, next.y - raw.y);
     if (d < distance) { best = next; distance = d; }
   }
@@ -44,7 +42,7 @@ function nearestDistinct(raw: Point, avoid: readonly Point[]): Point {
 /** Round absolute anchors and controls together, then express them relative to their new owners. */
 export function gridPath(path: VectorPath, preserveLegacyVertices = false): VectorPath {
   let at = gridPoint(path.at);
-  const raw = path.vertices.map(vertex => add(path.at, vertex));
+  const raw = path.vertices.map(vertex => addPoints(path.at, vertex));
   const points: Point[] = [];
   const distinct: Point[] = [];
   for (const p of raw) {
@@ -57,20 +55,20 @@ export function gridPath(path: VectorPath, preserveLegacyVertices = false): Vect
         if (distinct.length < 3) avoid.push(...distinct);
       }
       next = nearestDistinct(p, avoid);
-      if (distinct.length < 3 && !distinct.some(other => same(other, next))) distinct.push(next);
+      if (distinct.length < 3 && !distinct.some(other => samePoint(other, next))) distinct.push(next);
     }
     points.push(next);
   }
   // Old files allow a remote local origin. Keep it unless subtracting it would lose a snapped vertex.
-  if (preserveLegacyVertices && points.some(p => !same(add(at, subtract(p, at)), p))) at = points[0];
+  if (preserveLegacyVertices && points.some(p => !samePoint(addPoints(at, subtract(p, at)), p))) at = points[0];
   const vertices = points.map(p => subtract(p, at));
   if (!path.curves) return { ...path, at, vertices };
   const curves: Record<string, CubicHandles> = {};
   for (const [key, pair] of Object.entries(path.curves)) {
     const i = Number(key), j = (i + 1) % vertices.length;
     curves[key] = {
-      out: subtract(gridPoint(add(raw[i], pair.out)), points[i]),
-      in: subtract(gridPoint(add(raw[j], pair.in)), points[j]),
+      out: subtract(gridPoint(addPoints(raw[i], pair.out)), points[i]),
+      in: subtract(gridPoint(addPoints(raw[j], pair.in)), points[j]),
     };
   }
   return { ...path, at, vertices, curves };

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import {gridInk} from "../core/ink.ts";
 import {
   FIXED_INK_PRESSURE,InkAccumulator,inkBounds,inkPoints,inkRadius,inkSegmentHull,hitInk,
   normalizeInkPressure,validInkGeometry,inkVersions,nibScale,
@@ -276,6 +277,19 @@ test("tap is one selectable pressure-weighted dot; tapered strokes have width-aw
   assert(!inkSegmentHull(a,{...b,x:2}));
   assert(hitInk([a,b],pt(5,3.2)),"edge lies in variable-radius sweep");
   assert(!hitInk([a,b],pt(5,4)));
+});
+
+test("imported ink rounds legacy samples but keeps precise contacts relative to the new anchor",()=>{
+  const old={brushVersion:3,at:{x:1.375,y:-3.75},color:"#223344",baseWidth:4,
+    samples:[[0,0,.25],[4.25,-.375,.75]]} as const;
+  assert(validInkGeometry(old));
+  assert(!validInkGeometry({...old,subpixel:true}));
+  assert.deepEqual(gridInk(old),{...old,at:{x:1,y:-4},samples:[[0,0,.25],[5,0,.75]]});
+
+  const precise={...old,brushVersion:2,subpixel:true,samples:[[.25,.375,.25],old.samples[1]]} as const;
+  const migrated=gridInk(precise);
+  assert(validInkGeometry(migrated));
+  assert.deepEqual(migrated,{...precise,at:{x:2,y:-3},samples:[[-.375,-.375,.25],[3.625,-1.125,.75]]});
 });
 
 test("validate portable stroke limits and mark capacity exhaustion instead of committing a clipped stroke",()=>{

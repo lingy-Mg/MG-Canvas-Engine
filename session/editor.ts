@@ -16,7 +16,7 @@ import type {ImageTransform} from "./image-properties.ts";
 import type {ShapeTransform} from "./shape-properties.ts";
 import { objectById } from "../core/document.ts";
 import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, integrateDocument, redo, undo } from "../core/history.ts";
-import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
+import { pointDistance, gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
 import { constrainRotation,cornerPoint,dragRotation,gridResizeDelta,isResizeSide,resizable,resizeObject,rotatable } from "./resize.ts";
@@ -73,7 +73,6 @@ type Gesture = GroupTransform
   | { kind:"tableBand"; id:number; item:TableObject; divider:TableDivider; start:Point; moved:boolean }
   | { kind: "blocked" };
 const sub = (a: Point, b: Point): Point => ({ x: a.x-b.x, y: a.y-b.y });
-const dist = (a: Point, b: Point): number => Math.hypot(a.x-b.x,a.y-b.y);
 
 export class EditorSession {
   /** Local defaults are consulted only by interactive creation tools. */
@@ -940,7 +939,7 @@ export class EditorSession {
       const {previous,next,scale}=pinchDelta(old.point,screen,other.point);
       this.setCamera(moveZoomAnchor(this.camera,previous,next,scale));
     }else if(g.kind==="groupTransform"&&g.id===id){
-      if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
+      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
       g.moved=true;
       if(g.update(screen,snap)){this.preview=g.scaling?g.preview:this.rotationPreview(g.preview);this.emit();}
     } else if(g.kind==="gantt"&&g.id===id){
@@ -976,7 +975,7 @@ export class EditorSession {
       this.preview=next===g.item?undefined:{ids:[g.item.id],objects:new Map([[g.item.id,next]])};
       this.emit();
     } else if(g.kind==="pathTransform"&&g.id===id){
-      if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
+      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
       g.moved=true;
       let angle=0,scale=1;
       if(g.axis){
@@ -992,7 +991,7 @@ export class EditorSession {
       g.angle=candidate?angle:0;g.scale=candidate?scale:1;
       this.emit();
     } else if(g.kind==="rotate"&&g.id===id){
-      if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
+      if(!g.moved&&pointDistance(g.start,screen)<(old.type==="touch"?8:3))return;
       g.moved=true;
       g.rawAngle=dragRotation(g.item.rotation,g.pivot,g.start,screen,g.rawAngle)??g.rawAngle;
       const rotation=constrainRotation(g.rawAngle,g.item.rotation,snap);
@@ -1002,7 +1001,7 @@ export class EditorSession {
       this.preview=this.rotationPreview(g.preview);
       this.emit();
     } else if (g.kind==="pending"&&g.id === id) {
-      const distance = dist(g.start, screen);
+      const distance = pointDistance(g.start, screen);
       if (g.action === "pan") {
         if (old.type === "touch" && !g.moved && distance < 8) return;
         const delta = sub(screen, g.moved ? old.point : g.start);

@@ -1,3 +1,4 @@
+import {localDay as localToday} from "./calendar.ts";
 import {allocateId} from "../core/id.ts";
 import type {GanttObject as BoardView} from "../core/document.ts";
 import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
@@ -15,10 +16,7 @@ export function heightWithRows(chart:GanttObject,count:number){
   if(height>1_000_000)throw new Error("请先缩小甘特图。");
   return Math.max(1,height);
 }
-export function localToday(){
-  const now=new Date();
-  return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-}
+export {localToday};
 
 /** Board bindings keep the existing file format and reference their original tasks. */
 export function createBoardGantt(at:Point,id=allocateId("gantt")):BoardView{

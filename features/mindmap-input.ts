@@ -1,4 +1,4 @@
-import { screenToWorld } from "../core/geometry.ts";
+import { pointDistance, screenToWorld } from "../core/geometry.ts";
 import {gridTarget} from "../scene/canvas-grid.ts";
 import {isDirectionalMindLayout} from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
@@ -19,7 +19,6 @@ type DropAxis="x"|"y";
 type DropPreview=Readonly<{box:Box;drop:TopicDrop;axis:DropAxis;reverse?:boolean;valid:boolean}>;
 export type MindDecor=Readonly<{selected?:Box;range?:readonly Box[];drop?:DropPreview}>;
 type TopQuery=(screen:Point,touch?:boolean)=>Id|undefined;
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 function rowOrder(map:MindMap,row:LocalTopic){
   const scope=row.outerDepth!==undefined&&row.parent?topicStructureView(map,row.parent):
     row.scopeRoot&&row.scopeRoot!==map.rootId?topicStructureView(map,row.scopeRoot):map;
@@ -208,7 +207,7 @@ export class MindMapInput {
     const pointer=this.pointer;
     if(!pointer||pointer.id!==id)return false;
     pointer.current=screen;
-    if(!pointer.moving&&distance(pointer.start,screen)<(pointer.type==="touch"?10:5))return true;
+    if(!pointer.moving&&pointDistance(pointer.start,screen)<(pointer.type==="touch"?10:5))return true;
     pointer.moving=true;
     if(pointer.timeline&&pointer.map){
       const {drag,start}=pointer.timeline,along=drag.grip.along;

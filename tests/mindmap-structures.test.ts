@@ -252,7 +252,7 @@ test("default topic boxes use whole grid cells and parent-to-child clearances us
   assert(Math.abs(second.at.y-first.at.y-first.height-13*.8*.55)<1e-6);
 });
 test("logic shares a single rail per sibling group in the center of a level gutter",()=>{
-  const map={...source,layout:"logic"} as const,rows=layoutMap(map),index=layoutIndex(rows);
+  const map={...source,layout:"logic"} as const,rows=layoutMap(map);
   const column=(depth:number)=>rows.filter(row=>row.depth===depth);
   for(let depth=1;depth<=3;depth++){
     const current=column(depth),prior=column(depth-1),left=current[0].box.at.x;

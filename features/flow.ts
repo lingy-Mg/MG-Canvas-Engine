@@ -3,7 +3,7 @@ import {MAX_LABEL_LENGTH} from "./plain-text.ts";
 import {withoutSelectedTopics} from "./mindmap.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { allocateId } from "../core/id.ts";
-import { gridBox, gridPoint } from "../core/geometry.ts";
+import { addPoints, samePoint, pointDistance, midpoint, gridBox, gridPoint } from "../core/geometry.ts";
 import {gridDimensions} from "../core/grid-metrics.ts";
 import { gridEndpoint } from "../core/document-grid.ts";
 import type { BoardDocument, Connector, Endpoint, Id, MindMap, ShapeObject } from "../core/document.ts";
@@ -42,10 +42,6 @@ export function placementStyle(preset:Preset,styles:EditorSession["creationStyle
 }
 export type FlowHandle = Readonly<{kind:"endpoint";id:Id;field:"from"|"to";point:Point}|{kind:"waypoint";id:Id;index:number;point:Point}>;
 export const free=(point:Point):Endpoint=>({kind:"free",point:gridPoint(point)});
-const add=(a:Point,b:Point):Point=>({x:a.x+b.x,y:a.y+b.y});
-const midpoint=(a:Point,b:Point):Point=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-const same=(a:Point,b:Point):boolean=>a.x===b.x&&a.y===b.y;
-const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 export function shapePreset(preset:Preset,center:Point,id:Id=allocateId("node")):ShapeObject{
   const style=flowPresets[preset];
   return {id,kind:"shape",...style,at:gridPoint({x:center.x-style.width/2,y:center.y-style.height/2}),rotation:0};
@@ -74,7 +70,7 @@ export function setFlowNodeLabel(editor:EditorSession,id:Id,value:string):boolea
 }
 function facingPort(shape:ShapeObject,from:Point):Port {
   const ports=shapePorts(shape);
-  return ports.reduce((best,port)=>distance(port.point,from)<distance(best.point,from)?port:best);
+  return ports.reduce((best,port)=>pointDistance(port.point,from)<pointDistance(best.point,from)?port:best);
 }
 export function newConnector(from:Endpoint,to:Endpoint,style:Connector["routing"]|NewLineStyle,id:Id=allocateId("line")):Connector {
   const paint=typeof style==="string"?{routing:style,arrow:style==="straight"?"none" as const:"end" as const,stroke:"#617797"}:style;
@@ -95,7 +91,7 @@ export function connectToNewNode(editor:EditorSession,from:Endpoint,center:Point
 }
 export function planConnectedNode(doc:BoardDocument,from:Endpoint,center:Point,preset:Preset,nodeId?:Id,connectorId?:Id,style?:NewLineStyle){
   const origin=resolveFlowEndpoint(doc,from);
-  if(!origin||distance(origin,center)<24)return;
+  if(!origin||pointDistance(origin,center)<24)return;
   return linkToNode(from,origin,shapePreset(preset,center,nodeId),connectorId,style);
 }
 function linkToNode(from:Endpoint,origin:Point,node:ShapeObject,connectorId?:Id,style?:NewLineStyle){
@@ -104,7 +100,7 @@ function linkToNode(from:Endpoint,origin:Point,node:ShapeObject,connectorId?:Id,
 }
 export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Point,preset:DropNode,style:NewLineStyle|undefined=editor.creationStyles.connector):Connector|undefined{
   const origin=resolveFlowEndpoint(editor.doc,from),center=gridPoint(point);
-  if(!origin||same(origin,center))return;
+  if(!origin||samePoint(origin,center))return;
   let node=shapePreset(preset,center);
   const dx=center.x-origin.x,dy=center.y-origin.y;
   // On a short drag the default box would cover the source port. Let the
@@ -112,7 +108,7 @@ export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Poin
   if(Math.abs(dx)<=node.width/2&&Math.abs(dy)<=node.height/2){
     const horizontal=Math.abs(dx)*node.height>=Math.abs(dy)*node.width;
     const shift=horizontal?{x:Math.sign(dx)*node.width/2,y:0}:{x:0,y:Math.sign(dy)*node.height/2};
-    node={...node,at:add(node.at,shift)};
+    node={...node,at:addPoints(node.at,shift)};
   }
   return commitConnectedNode(editor,linkToNode(from,origin,node,undefined,style));
 }
@@ -185,11 +181,11 @@ export function addWaypoint(editor:EditorSession,id:Id,requested?:Point):boolean
   let index=0, score=Infinity;
   for(let i=0;i<skeleton.length-1;i++){
     const a=skeleton[i],b=skeleton[i+1], m=midpoint(a,b);
-    const current=requested?distance(m,requested):-distance(a,b);
+    const current=requested?pointDistance(m,requested):-pointDistance(a,b);
     if(current<score){score=current;index=i;}
   }
   const point=gridPoint(requested??midpoint(skeleton[index],skeleton[index+1]));
-  if(same(point,skeleton[index])||same(point,skeleton[index+1]))return false;
+  if(samePoint(point,skeleton[index])||samePoint(point,skeleton[index+1]))return false;
   return editLine(editor,id,"增加拐点",line=>{
     const waypoints=[...line.waypoints];waypoints.splice(index,0,point);
     return {...line,waypoints,routing:line.routing==="straight"?"orthogonal":line.routing};
@@ -210,7 +206,7 @@ export function flowHandles(doc:BoardDocument,id?:Id,preview?:Connector,topicRow
 export function pickFlowHandle(handles:readonly FlowHandle[],point:Point,tolerance:number):FlowHandle|undefined{
   let found:FlowHandle|undefined,best=tolerance;
   for(const h of handles){
-    const d=distance(h.point,point);
+    const d=pointDistance(h.point,point);
     if(d<best||(!found&&d===best)){found=h;best=d;}
   }
   return found;
@@ -223,15 +219,25 @@ export function deleteFlowSelection(editor:EditorSession):boolean{
   return deleteBoardSelection(editor);
 }
 export function deleteBoardSelection(editor:EditorSession):boolean{
-  if(editor.selectionLocked)return false;
-  const ids=new Set(editor.selectedIds);
-  if(!ids.size)return false;
+  const ids=editor.selectedIds;
+  if(editor.selectionLocked||!ids.length)return false;
+  const first=editor.doc.objects[ids[0]],range=editor.selectedTopics.get(ids[0]);
+  // Delete on a lone root removes the whole map. Cut keeps a partial selection's root.
+  const onlyRoot=ids.length===1&&first?.kind==="mindmap"&&range?.size===1&&range.has(first.rootId);
+  const patches=selectionRemovalPatches(editor.doc,ids,editor.deleteConnectedLines,onlyRoot?undefined:editor.selectedTopics);
+  if(!patches.length)return false;
+  return editor.commitEdit({label:"删除所选对象",patches},editor.generation,[]);
+}
+
+/** Plan topic edits, lost bindings and asset releases against the same original document. */
+export function selectionRemovalPatches(doc:BoardDocument,ids:readonly Id[],deleteConnectedLines:boolean,
+  ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):Patch[]{
   const patches:Patch[]=[],removed=new Set<Id>(),maps=new Map<Id,MindMap>();
   for(const id of ids){
-    const range=editor.selectedTopics.get(id),item=editor.doc.objects[id];
+    const item=doc.objects[id],range=ranges?.get(id);
+    if(!item)continue; // Splitting a map for the clipboard creates extra fragment IDs.
     if(range&&item.kind==="mindmap"){
-      const onlyRoot=ids.size===1&&range.size===1&&range.has(item.rootId);
-      const rest=onlyRoot?undefined:withoutSelectedTopics(item,range);
+      const rest=withoutSelectedTopics(item,range);
       if(rest){
         if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
         continue;
@@ -240,10 +246,9 @@ export function deleteBoardSelection(editor:EditorSession):boolean{
     removed.add(id);
     patches.push({op:"removeObject",id});
   }
-  if(!patches.length)return false;
-  patches.push(...removedEndpointPatches(editor.doc,removed,editor.deleteConnectedLines,maps));
-  patches.push(...releaseObjectAssets(editor.doc,removed));
-  return editor.commitEdit({label:"删除所选对象",patches},editor.generation,[]);
+  patches.push(...removedEndpointPatches(doc,removed,deleteConnectedLines,maps));
+  patches.push(...releaseObjectAssets(doc,removed));
+  return patches;
 }
 
 function labelBesideSegment(a:Point,b:Point,p:Point,size:number){
@@ -253,9 +258,9 @@ function labelBesideSegment(a:Point,b:Point,p:Point,size:number){
 export function flowLabelAnchor(path:readonly Point[],centerOnCurve=false,size=10):Readonly<{point:Point;align:"center"|"left"}>|undefined{
   if(centerOnCurve){
     let half=0;
-    for(let i=1;i<path.length;i++)half+=distance(path[i-1],path[i])/2;
+    for(let i=1;i<path.length;i++)half+=pointDistance(path[i-1],path[i])/2;
     for(let i=1;i<path.length;i++){
-      const a=path[i-1],b=path[i],length=distance(a,b);
+      const a=path[i-1],b=path[i],length=pointDistance(a,b);
       if(length&&half<=length){
         const t=half/length,p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
         return labelBesideSegment(a,b,p,size);
@@ -265,7 +270,7 @@ export function flowLabelAnchor(path:readonly Point[],centerOnCurve=false,size=1
   }
   let best:Readonly<{a:Point;b:Point;score:number}>|undefined;
   for(let i=1;i<path.length;i++){
-    const a=path[i-1],b=path[i],length=distance(a,b);
+    const a=path[i-1],b=path[i],length=pointDistance(a,b);
     if(length===0)continue;
     const score=length+(a.y===b.y&&length>=28?24:0);
     if(!best||score>best.score)best={a,b,score};

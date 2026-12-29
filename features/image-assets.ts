@@ -1,4 +1,4 @@
-import {isImageAsset,objectAssetIds} from "../core/document.ts";
+import {isImageAsset,objectAssetIds,excludeReferencedAssets} from "../core/document.ts";
 import type { BoardAsset, BoardDocument, Id, ImageAsset } from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 
@@ -227,11 +227,7 @@ export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):P
   const unused=new Set<Id>();
   for(const id of removed)for(const asset of objectAssetIds(doc.objects[id]))unused.add(asset);
   if(!unused.size)return [];
-  for(const item of Object.values(doc.objects)){
-    if(!removed.has(item.id))for(const asset of objectAssetIds(item))unused.delete(asset);
-    if(!unused.size)break;
-  }
-  for(const def of Object.values(doc.componentDefinitions??{}))for(const key of Object.keys(def.members.assets))unused.delete(key);
+  excludeReferencedAssets(unused,Object.values(doc.objects),doc.componentDefinitions,{objects:removed});
   return [...unused].map(id=>({op:"removeAsset",id}));
 }
 
@@ -260,6 +256,13 @@ export class AssetVault {
   }
   get revision(){return this.version;}
   get byteLength(){return this.bytes;}
+  assetByteLength(id:Id){return this.data.get(id)?.bytes.byteLength??0;}
+  /** Count each current resource once, excluding originals retained only for undo. */
+  activeByteLength(active:BoardDocument["assets"]){
+    let current=0;
+    for(const id of Object.keys(active))current+=this.assetByteLength(id);
+    return current;
+  }
   get hasAnimations(){return this.animated.size>0;}
   isAnimated(id:Id){return this.animated.has(id);}
   assetIds():readonly Id[]{return [...this.data.keys()];}
@@ -305,8 +308,7 @@ export class AssetVault {
     };
   }
   capacityMessage(error:AssetCapacityError,active:BoardDocument["assets"]):string {
-    let current=0;
-    for(const id of Object.keys(active))current+=this.data.get(id)?.bytes.length??0;
+    const current=this.activeByteLength(active);
     const retained=this.bytes-current,mib=(size:number)=>Math.round(size/(1024*1024)*10)/10;
     if(!retained)return error.message+"请移除不需要的图片或附件后保存并重开画板。";
     return error.message+"当前画板使用 "+mib(current)+" MiB，撤销与重做保留 "+mib(retained)+

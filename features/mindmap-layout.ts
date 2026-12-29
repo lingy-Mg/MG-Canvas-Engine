@@ -253,7 +253,6 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     }
     return span;
   }
-  type Side="left"|"right";
   const pending:Array<[Topic,number,boolean]>=[[root,0,false]];
   while(pending.length){
     const [topic,depth,exit]=pending.pop()!,kids=topic.collapsed?[]:topic.childIds;

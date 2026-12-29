@@ -525,10 +525,17 @@ test("a mixed deletion affects only the removed topics and objects, even for bra
   assert(!editor.doc.objects.step&&!editor.doc.objects[primary.id]&&!editor.doc.objects[branch.id]);
   assert.deepEqual(line(keep.id),keep);
   editor.undo();assert.strictEqual(editor.doc,before);
-  editor.deleteConnectedLines=false;
-  editor.select("step");editor.toggleTopic(map.id,"t1");assert(deleteBoardSelection(editor));
-  assert.equal(line(primary.id).from.kind,"free");assert.equal(line(primary.id).to.kind,"free");
-  assert.deepEqual(line(branch.id),branch);assert.deepEqual(line(keep.id),keep);
+  // A cut keeps unselected lines even with follow-delete enabled.
+  for(const cut of [true,false]){
+    editor.deleteConnectedLines=cut;
+    editor.select("step");editor.toggleTopic(map.id,"t1");
+    assert(cut?prepareClipboardCut(editor,new AssetVault())?.remove():deleteBoardSelection(editor));
+    const rest=editor.doc.objects[map.id];
+    assert(rest.kind==="mindmap"&&!rest.topics.t1&&rest.topics.t2&&!editor.doc.objects.step);
+    assert.equal(line(primary.id).from.kind,"free");assert.equal(line(primary.id).to.kind,"free");
+    assert.deepEqual(line(branch.id),branch);assert.deepEqual(line(keep.id),keep);
+    editor.undo();assert.strictEqual(editor.doc,before);
+  }
 });
 
 test("copying, cutting and deleting topics keep surviving connector ends valid",()=>{

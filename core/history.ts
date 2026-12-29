@@ -8,7 +8,7 @@ import {maintainScriptObjects,scriptType} from "./script-identities.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
-import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,objectAssetIds,validFlowLabelSize} from "./document.ts";
+import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,excludeReferencedAssets,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
 import {validTimer,type TimerProgress} from "./timer.ts";
 import {componentName,moduleName} from "./script-library.ts";
@@ -16,7 +16,7 @@ import {validCellStyle,validTableCells} from "./table.ts";
 import type {TableObject} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
-import { validInkGeometry } from "../features/ink.ts";
+import { validInkGeometry } from "./ink.ts";
 import type { BoardAsset,BoardDocument,BoardObject,ComponentDefinition,GroupMembers,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
@@ -401,11 +401,7 @@ function releaseTopicImages(before:BoardDocument,next:BoardDocument,patches:read
     }
   }
   if(!candidates.size)return next;
-  for(const item of Object.values(next.objects)){
-    for(const id of objectAssetIds(item))candidates.delete(id);
-    if(!candidates.size)return next;
-  }
-  for(const def of Object.values(next.componentDefinitions??{}))for(const id of Object.keys(def.members.assets))candidates.delete(id);
+  excludeReferencedAssets(candidates,Object.values(next.objects),next.componentDefinitions);
   if(!candidates.size)return next;
   const assets={...next.assets};
   for(const id of candidates)delete assets[id];

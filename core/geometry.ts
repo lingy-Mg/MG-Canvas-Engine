@@ -7,6 +7,11 @@ export type ShapeKind = "rect" | "triangle" | "diamond";
 export const PORT_IDS: readonly PortId[] = ["north", "east", "south", "west"];
 export const ZOOM = Object.freeze({ min: 0.05, max: 16 });
 
+export const addPoints = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
+export const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+export const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
+export const pointDistance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
+
 /** One document unit is one world pixel. Camera, projection and device math stay continuous. */
 export function roundWorld(value: number): number {
   if (!Number.isFinite(value)) return NaN;

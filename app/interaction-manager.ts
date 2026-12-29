@@ -9,7 +9,7 @@ import {mapReferences} from "../core/interactions.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {readField,controlField} from "../features/interaction-values.ts";
 import {lookup} from "../features/interaction-edits.ts";
-import type {Activity} from "../features/interaction-edits.ts";
+import type {Activity} from "../features/interaction-rules.ts";
 import {detach,problems} from "../features/interaction-templates.ts";
 import {btn,choose,dialog,el,input,labelled,names,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";

@@ -2,6 +2,7 @@ import {language,tr} from "../i18n.ts";
 import {useRef,useState} from "react";
 import {calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE,offsetCalendarDate,validDateRange} from "../../core/calendar-date.ts";
 import type {Id,Topic} from "../../core/document.ts";
+import {localDay} from "../../features/calendar.ts";
 import {durationDays,scheduleEnd} from "../../features/mindmap-schedule.ts";
 import type {ScheduledAddition,ScheduleRow,TopicDates} from "../../features/mindmap-schedule.ts";
 import {MAX_TOPIC_LENGTH} from "../../features/plain-text.ts";
@@ -15,18 +16,13 @@ export type ScheduleView={kind:"schedule";title:string;rows:readonly ScheduleRow
   locate:(id:Id)=>boolean;save:(changes:ReadonlyMap<Id,TopicDates>,additions:readonly ScheduledAddition[])=>boolean};
 export type TimelineView=PointView|ScheduleView;
 
-function todayLocal(){
-  const now=new Date();
-  return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-}
-
 export function TimelineDialog(){
   const ui=useWorkspace(),view=useView(ui.timeline);
   const status=(caption:string)=>ui.patch("mind-timeline-status",{caption});
   return <dialog id="mind-timeline-dialog" className={"workspace-dialog timeline-dialog"+(view?.kind==="schedule"?" schedule-dialog":"")}
     aria-labelledby="mind-timeline-title">
-    {view&&(view.kind==="schedule"?<ScheduleEditor view={view} today={todayLocal()} status={status}/>:
-      <TimePoint view={view} today={todayLocal()} status={status}/>)}
+    {view&&(view.kind==="schedule"?<ScheduleEditor view={view} today={localDay()} status={status}/>:
+      <TimePoint view={view} today={localDay()} status={status}/>)}
   </dialog>;
 }
 
