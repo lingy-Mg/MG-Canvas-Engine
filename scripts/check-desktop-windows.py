@@ -121,8 +121,71 @@ def visible_workbenches(pid):
     return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
+def verify_desktop_z_order(user, pid, process, children, view, child, attached):
+    """Only lower the isolated test child. Explorer and its other children are read-only."""
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsWindowEnabled.argtypes = [wintypes.HWND]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, wintypes.UINT]
+    user.ChildWindowFromPointEx.restype = wintypes.HWND
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    shell_pid = process(view)
+    last = {}
+
+    def bounds():
+        r = wintypes.RECT()
+        assert user.GetWindowRect(child, ctypes.byref(r))
+        return r.left, r.top, r.right, r.bottom
+
+    def above_icons():
+        if not attached() or not user.IsWindowVisible(child) or not user.IsWindowEnabled(child):
+            return False
+        # FindWindowEx walks siblings in Z order. Comparing against the icon
+        # list is essential even if another app's desktop widget covers a probe.
+        order = list(children(view, None))
+        icons = next((h for h in children(view, "SysListView32") if process(h) == shell_pid), None)
+        last.update(child=child, icons=icons, order=order, hits=[])
+        if child not in order or icons not in order or order.index(child) >= order.index(icons):
+            return False
+        higher = order[:order.index(child)]
+        left, top, right, bottom = bounds()
+        for fx, fy in ((2, 2), (1, 1), (3, 1), (1, 3), (3, 3)):
+            p = wintypes.POINT(left + (right - left) * fx // 4, top + (bottom - top) * fy // 4)
+            assert user.ScreenToClient(view, ctypes.byref(p))
+            hit = user.ChildWindowFromPointEx(view, p, 7)  # Skip invisible, disabled and transparent children.
+            last["hits"].append(hit)
+            if hit == child:
+                return True
+            if hit not in higher or process(hit) in (0, shell_pid, pid):
+                return False
+        # All samples have an unrelated widget above them. The relative order
+        # with Explorer's list still decides whether the desktop hid this HWND.
+        return True
+
+    def check(stage):
+        try:
+            wait_for(above_icons, timeout=6)
+        except AssertionError as error:
+            raise AssertionError(f"Desktop child obscured by Explorer {stage}", last) from error
+
+    check("on attachment")
+    original = bounds()
+    if not attached() or process(child) != pid or pid == shell_pid:
+        raise AssertionError("Refusing to reorder anything except the attached test window")
+    # HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER.
+    # The app may prevent the demotion synchronously or repair it asynchronously.
+    if not user.SetWindowPos(child, 1, 0, 0, 0, 0, 0x213):
+        raise ctypes.WinError(ctypes.get_last_error())
+    check("after moving the test child to HWND_BOTTOM")
+    assert bounds() == original, (original, bounds())
+    print("Verified desktop child order above Explorer icons before and after HWND_BOTTOM.")
+    return above_icons
+
+
 def desktop_attachment(pid, editor):
-    """Inspect only the test HWND and its possible Explorer host."""
+    """Find the test process's desktop child and verify that it stays accessible."""
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetShellWindow.restype = user.FindWindowExW.restype = user.GetParent.restype = wintypes.HWND
     user.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -160,7 +223,8 @@ def desktop_attachment(pid, editor):
             return user.GetParent(child) != view and not user.GetWindowLongW(child, -16) & 0x40000000
 
         assert attached(), "Compatible desktop must use the real shell view, not bottom placement"
-        return child, attached, detached
+        accessible = verify_desktop_z_order(user, pid, process, children, view, child, attached)
+        return child, accessible, detached
 
 
 def verify_desktop_pin_host(pid, page):

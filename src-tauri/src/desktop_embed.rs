@@ -423,6 +423,7 @@ impl Session {
             }
         }
         self.host.set(host);
+        crate::desktop_layer::watch(hwnd, host);
         self.place(next, true)
     }
 
@@ -509,6 +510,7 @@ impl Session {
                     return Err("无法从桌面分离工作台。".into());
                 }
                 self.host.set(null_mut());
+                crate::desktop_layer::unwatch(hwnd);
             }
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -651,9 +653,19 @@ unsafe extern "system" fn message(
 ) -> LRESULT {
     let session = unsafe { retain(data) };
     if msg == WM_NCDESTROY {
+        crate::desktop_layer::unwatch(hwnd);
         session.remove();
     } else if session.embedded() {
         match msg {
+            crate::desktop_layer::CHECK => {
+                crate::desktop_layer::check(hwnd);
+                return 0;
+            }
+            WM_WINDOWPOSCHANGED
+                if lp != 0 && unsafe { (*(lp as *const WINDOWPOS)).flags & SWP_NOZORDER == 0 } =>
+            {
+                crate::desktop_layer::schedule(hwnd);
+            }
             // TAO normally provides an invisible resize frame around this
             // undecorated workbench. In Explorer, WebView owns all eight grips.
             WM_NCCALCSIZE => return 0,

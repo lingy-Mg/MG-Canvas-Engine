@@ -49,6 +49,8 @@ mod desktop_windows;
 #[cfg(windows)]
 mod desktop_embed;
 #[cfg(windows)]
+mod desktop_layer;
+#[cfg(windows)]
 mod desktop_pin_shell;
 #[cfg(windows)]
 mod desktop_pins;

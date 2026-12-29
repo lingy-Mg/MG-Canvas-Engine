@@ -503,6 +503,7 @@ impl Pin {
                     return Err("无法取消桌面嵌入。".into());
                 }
                 self.host.set(null_mut());
+                crate::desktop_layer::unwatch(self.hwnd);
                 self.parent_notifications(false);
                 let style = GetWindowLongW(self.hwnd, GWL_STYLE) as u32;
                 SetWindowLongW(
@@ -550,6 +551,7 @@ impl Pin {
             SetParent(self.hwnd, view);
             if GetParent(self.hwnd) == view {
                 self.host.set(view);
+                crate::desktop_layer::watch(self.hwnd, view);
             } else {
                 SetWindowLongW(self.hwnd, GWL_STYLE, old);
                 self.parent_notifications(false);
@@ -776,7 +778,12 @@ unsafe extern "system" fn message(
 ) -> LRESULT {
     let pin = unsafe { retain(data) };
     match msg {
+        crate::desktop_layer::CHECK => {
+            crate::desktop_layer::check(hwnd);
+            return 0;
+        }
         WM_NCDESTROY => unsafe {
+            crate::desktop_layer::unwatch(hwnd);
             RemoveWindowSubclass(hwnd, Some(message), id);
             drop(Rc::from_raw(data as *const Pin));
         },
@@ -807,8 +814,18 @@ unsafe extern "system" fn message(
             // Fallback for a missing or incompatible Explorer desktop.
             (*(lp as *mut WINDOWPOS)).hwndInsertAfter = HWND_BOTTOM;
         },
-        WM_WINDOWPOSCHANGED if !pin.changing.get() && pin.preview.get().is_none() => {
-            if pin.mode.get().movable() && unsafe { IsIconic(hwnd) } == 0 {
+        WM_WINDOWPOSCHANGED => {
+            if !pin.host.get().is_null()
+                && lp != 0
+                && unsafe { (*(lp as *const WINDOWPOS)).flags & SWP_NOZORDER == 0 }
+            {
+                crate::desktop_layer::schedule(hwnd);
+            }
+            if !pin.changing.get()
+                && pin.preview.get().is_none()
+                && pin.mode.get().movable()
+                && unsafe { IsIconic(hwnd) } == 0
+            {
                 if let Some(r) = rectangle(hwnd) {
                     pin.normal.set(r);
                 }
