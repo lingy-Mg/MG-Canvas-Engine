@@ -193,7 +193,11 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
       event.preventDefault();event.stopPropagation();finish();
       const field=event.target as HTMLInputElement,root=form.closest("#inspector,#mind-quick-panel");
       const attr=field?.getAttribute("aria-label"),name=field?.name;
+      const mindRadio=field.type==="radio"&&name&&form.matches(".windows-workspace #mind-quick-panel .mind-style");
       if(key==="y"||event.shiftKey)editor.redo();else editor.undo();
+      // Resume arrow navigation from the restored choice. A mixed group may have no checked value.
+      const restored=mindRadio&&root?.querySelector<HTMLInputElement>('.mind-style input[type=radio][name="'+CSS.escape(name)+'"]:checked');
+      if(restored){restored.focus({preventScroll:true});return;}
       const controls=root?.querySelectorAll?.<HTMLInputElement|HTMLTextAreaElement>("input,textarea");
       if(controls)Array.from(controls).find(i=>i.name===name&&i.getAttribute("aria-label")===attr&&
         (field.type!=="radio"||i.value===field.value))?.focus({preventScroll:true});

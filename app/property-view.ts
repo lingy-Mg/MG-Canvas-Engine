@@ -14,7 +14,7 @@ export type PropertyWidget=
   | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"mind-adjustment";name:string;caption:string;slider:string;min:number;max:number;percent:boolean}
-  | {kind:"topic-measure";name:string;caption:string;min:number;max:number;presets:readonly number[];stroke:boolean}
+  | {kind:"topic-measure";name:string;caption:string;min:number;max:number;presets:readonly number[];sample:"columns"|"width"|"stroke"}
   | {kind:"mind-choice";name:string;caption:string;values:Record<string,string>}
   | {kind:"mind-glyph";layout:string}
   | {kind:"action";label:string;glyph?:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};

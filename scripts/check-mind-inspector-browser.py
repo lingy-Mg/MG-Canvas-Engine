@@ -65,6 +65,27 @@ class Inspector:
         self.board.key("Control+z")
         assert self.read() == previous
 
+    def keyboard_choice(self, name):
+        choices = self.field(name)
+        for choice in choices.all():
+            tooltip = choice.get_attribute("title")
+            assert tooltip, (name, choice.input_value())
+            expect(choice).to_have_accessible_name(tooltip)
+            expect(choice.locator("..").locator("svg, i").first).to_be_visible()
+        selected = self.panel.locator(f'input[name="{name}"]:checked')
+        previous, value = self.read(), selected.input_value()
+        selected.focus()
+        self.page.keyboard.press("ArrowRight")
+        expect(selected).not_to_have_value(value)
+        expect(selected).to_be_focused()
+        changed = self.read()
+        assert changed != previous
+        self.page.keyboard.press("Control+z")
+        expect(selected).to_have_value(value)
+        expect(selected).to_be_focused()
+        assert self.read() == previous
+        return changed
+
     def compact(self, title, subtitle):
         expect(self.panel.locator("#mind-panel-title")).to_have_text(title)
         expect(self.panel.locator("#mind-panel-topic")).to_have_text(subtitle)
@@ -86,6 +107,16 @@ class Inspector:
             issues.push(['panel', r.toJSON()]);
           if (fields.clientHeight < 44 || fields.scrollWidth > fields.clientWidth+1)
             issues.push(['fields', fields.clientHeight, fields.clientWidth, fields.scrollWidth]);
+          for (const input of fields.querySelectorAll('.choice-strip input[type=radio]')) {
+            if (!input.getClientRects().length) continue;
+            const sample = input.nextElementSibling;
+            if (!sample.querySelector('svg,i') || sample.innerText.trim() || !input.title || !input.getAttribute('aria-label'))
+              issues.push(['choice', input.name, input.value]);
+          }
+          for (const button of fields.querySelectorAll('.topic-measure:has([name$=topicWidth]) .topic-presets button')) {
+            if (button.getClientRects().length && (!button.querySelector('svg') || button.innerText || !button.title.includes(button.value)))
+              issues.push(['wrap width', button.value]);
+          }
           for (const node of panel.querySelectorAll('.mi-heading, .mi-caption, [data-scope], button, summary, input, textarea, select')) {
             if (!node.getClientRects().length) continue;
             const box = node.getBoundingClientRect();
@@ -123,7 +154,8 @@ def branch_controls(ui):
     expect(field("topicWidth")).to_be_hidden()
     expect(ui.scope("actions").locator('[data-topic-action="delete"]')).to_have_count(1)
     expect(ui.scope("actions")).not_to_contain_text("新增子主题")
-    expect(field("branchStructure")).to_have_value("timeline")
+    expect(field("branchStructure", "timeline")).to_be_checked()
+    expect(ui.scope("branch").locator(".mi-layout-preview")).to_be_visible()
     expect(field("branch-timelineFlow", "vertical")).to_be_checked()
     expect(field("branch-timelineTicks")).to_have_value("week")
     expect(field("topicSide").first).to_be_hidden()
@@ -138,7 +170,7 @@ def branch_controls(ui):
     expected["topics"]["first"]["branchStructure"]["options"] = dict(gridColumns=3)
     assert ui.read() == expected
     expect(reset).to_be_hidden()
-    expect(field("branchStructure")).to_be_focused()
+    expect(ui.scope("branch").locator("summary")).to_be_focused()
     expect(field("branch-timelineFlow", "off-axis")).to_be_checked()
     expect(field("branch-timelineTicks")).to_have_value("auto")
     page.keyboard.press("Control+z")
@@ -249,11 +281,9 @@ def topic_and_map(ui):
     assert ui.read()["topics"]["leaf"]["endDate"] == "2027-01-08"
     ui.undo(diagram)
     expect(end).to_have_value("2027-01-06")
-    field("topicAlign", "right").check()
-    expected = ui.read()
+    expected = ui.keyboard_choice("topicAlign")
     assert expected["topics"]["leaf"]["appearance"]["align"] == "right"
     assert [k for k, t in expected["topics"].items() if t.get("appearance")] == ["leaf"]
-    ui.undo(diagram)
 
     board.label("实施步骤")
     ui.branch.click()
@@ -267,6 +297,17 @@ def topic_and_map(ui):
     expect(ui.scope("schedule")).to_have_count(0)
     expect(ui.branch).to_be_hidden()
     expect(ui.fields).to_have_js_property("scrollTop", 0)
+    # The first blur reveals reset controls. It must not move the summary out from under the pointer.
+    actions = ui.scope("actions").locator('details[data-mi-fold="actions"]')
+    for name, key, value in (("topicWidth", "width", 143), ("topicInk", "textColor", "#332233")):
+        field(name).fill(str(value))
+        actions.locator("summary").click()
+        expect(actions).to_have_js_property("open", True)
+        assert ui.read()["topics"]["second"]["appearance"][key] == value
+        if key == "textColor":
+            ui.snapshot("leaf-custom-light", "appearance", "actions")
+        actions.locator("summary").click()
+        ui.undo(diagram)
     page.keyboard.down("Shift")
     board.label("实施步骤")
     page.keyboard.up("Shift")
@@ -298,12 +339,25 @@ def topic_and_map(ui):
     expect(preview.locator(".mind-layout-glyph")).to_be_visible()
     expect(ui.scope("schedule")).to_have_count(0)
     ui.snapshot("map-light", "layout", "spacing", "levels", "colors", "actions")
-    ui.scope("layout").locator("summary").press("Enter")
+    expect(ui.panel.locator(".mind-swatches")).to_have_count(4)
+    expect(ui.panel.locator(".mind-swatches rect")).to_have_count(24)
+    assert ui.keyboard_choice("mindSkin")["skin"] == "square"
+    assert ui.keyboard_choice("mindPalette")["theme"] == "mint"
+    gallery = ui.scope("layout").locator("summary")
+    gallery.press("Enter")
     expect(field("mindLayout", "balanced")).to_be_visible()
     ui.snapshot("gallery-light", "layout")
-    field("mindLayout", "right").check()
+    # Rebuilding the gallery must not redirect the next arrow to canvas nudging.
+    field("mindLayout", "balanced").focus()
+    for key, layout in (("ArrowRight", "right"), ("ArrowRight", "tree"), ("Control+z", "right")):
+        page.keyboard.press(key)
+        expect(field("mindLayout", layout)).to_be_checked()
+        expect(field("mindLayout", layout)).to_be_focused()
+        assert ui.read() == {**diagram, "layout": layout}
+    page.keyboard.press("Escape")
+    expect(gallery).to_be_focused()
+    expect(field("mindLayout", "right")).to_be_hidden()
     right = ui.read()
-    assert right["layout"] == "right"
     expect(preview).to_have_text("向右")
     compact = field("mindDensity", "compact")
     compact.check()
@@ -421,17 +475,30 @@ def touch_layouts(ui):
     }
     header = ui.scope("layout").locator("summary")
     count = ui.scope("levels").locator(".mi-depth-count")
+    previews = set()
     for layout, (name, value) in settings.items():
         header.tap()
-        field("mindLayout", layout).tap()
+        choice = field("mindLayout", layout)
+        caption = choice.locator("..").inner_text().strip()
+        choice.tap()
         board.frame()
         assert ui.read()["layout"] == layout
         header.tap()
+        expect(header.locator(".mi-subtitle")).to_have_text(caption)
+        preview = header.locator(".mi-layout-preview")
+        expect(preview).to_be_visible()
+        drawing = preview.inner_html()
+        assert drawing and drawing not in previews, layout
+        previews.add(drawing)
         option = field(name, value)
         option.tap()
         board.frame()
         expect(option).to_be_checked()
         expect(field("mindLayout", layout)).to_be_hidden()
+        if layout == "grid":
+            ui.panel.locator('.topic-measure:has([name=gridColumns]) button[value="3"]').tap()
+            expect(field("gridColumns")).to_have_value("3")
+            assert ui.read()["structureOptions"]["gridColumns"] == 3
         header.scroll_into_view_if_needed()
         ui.snapshot(f"touch-{layout}-en", "layout")
         if name != "mindDensity":
@@ -465,7 +532,8 @@ def short_touch(ui):
     transfer.locator("summary").tap()
     buttons = transfer.locator("button:visible")
     expect(buttons).to_have_count(2)
-    buttons.last.scroll_into_view_if_needed()
+    expect(buttons.last).to_be_in_viewport(ratio=0.95)
+    expect(buttons.first).to_be_in_viewport(ratio=0.95)
     ui.snapshot("touch-transfer-en", "transfer")
     ui.single.tap()
     expect(ui.field("topicText")).to_have_count(0)

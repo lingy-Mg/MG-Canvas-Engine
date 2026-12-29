@@ -5,7 +5,7 @@ import {mindLayoutLabels} from "../mind-structure-options.ts";
 import {autoPopup,hidePopup,openPopover} from "../popovers.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
-import {MindLayoutGlyph} from "./PropertyFields.tsx";
+import {MindLayoutGlyph} from "./MindLayoutPreview.tsx";
 
 function useCreationLayout(){
   const {value}=useView(useWorkspace().control("mind-create-layout"));

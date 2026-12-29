@@ -24,27 +24,8 @@ import type {LiveProperties} from "./property-draft.ts";
 import {fillPresets,propertyColor,liveSwatches,strokePresets} from "./property-color.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
-import {mindFontSlot,mindGroup,mindPair} from "./mind-inspector.ts";
+import {mindDraftField,mindFontSlot,mindGroup,mindLayoutPreview,mindMeasure,mindPair} from "./mind-inspector.ts";
 import {mindDepthState} from "./mind-inspector-state.ts";
-
-// Keep typed values local until committed. A canceled or invalid draft must
-// never override a mixed selection or create an undo step.
-function mindDraftField(live:LiveProperties,input:HTMLInputElement,apply:()=>void,restore:()=>void){
-  let canceled=false;
-  input.addEventListener("focus",()=>{canceled=false;input.select();});
-  input.addEventListener("blur",()=>{
-    if(!live.current())return;
-    if(!canceled)apply();
-    restore();
-  });
-  input.addEventListener("keydown",e=>{
-    if(e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey)return;
-    if(e.key==="Escape"||e.key==="Enter"){
-      e.preventDefault();e.stopPropagation();
-      canceled=e.key==="Escape";input.blur();
-    }
-  });
-}
 
 function levelControls(editor:EditorSession,map:MindMap,live:LiveProperties,body:HTMLElement,ref:TopicRef,reveal:(ref:TopicRef)=>void){
   const topic=map.topics[ref.topicId];
@@ -107,7 +88,7 @@ function levelControls(editor:EditorSession,map:MindMap,live:LiveProperties,body
   const layout=ref.topicId===map.rootId?map.layout:topic.branchStructure?.layout;
   if(isDirectionalMindLayout(layout)&&topic.childIds.length>=2){
     const label=layout==="balanced"?tr("均衡两侧"):tr("切换为双向并均衡");
-    propertyWidget(section,{kind:"action",label,title:label+" · "+tr("按分支高度分配左右位置，保持大纲顺序"),
+    propertyWidget(section,{kind:"action",label,glyph:"distribute-x",title:label+" · "+tr("按分支高度分配左右位置，保持大纲顺序"),
       run:()=>run(label,m=>withBalancedSides(m,topic.id))}).dataset.topicAction="balance";
   }
 }
@@ -194,31 +175,44 @@ function mindLayoutAdjustments(editor:EditorSession,map:MindMap,live:LivePropert
   adjustment(true);
 }
 
-function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,actions:TopicActions){
-  const desktop=actions.desktopScopes;
-  const layout=section("layout",tr("整图布局")),themeBody=section("theme",desktop?tr("脑图配色"):tr("主题与配色"));
-  const choices=mindGroup(layout,"layout",tr("整图布局"),{count:mindLayoutLabels[map.layout],fold:"layout",open:!desktop});
-  const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
-  const caption=tr("排列方式");
-  const group=propertyWidget(choices,{kind:"mind-choice",name:"mindLayout",caption,values:mindLayoutLabels});
-  if(desktop){
-    const preview=choices.previousElementSibling!.querySelector<HTMLElement>(".mi-subtitle")!;
-    propertyWidget(preview,{kind:"mind-glyph",layout:map.layout});
-  }
-  for(const input of group.querySelectorAll("input")){
-    live.watch(()=>{input.checked=input.value===get(editor.doc).layout;});
+// Both scopes use the same layout gallery. Only an independent branch can return to inheritance.
+function layoutGallery(parent:HTMLElement,live:LiveProperties,read:()=>MindMap,change:(layout:string)=>void,
+  desktop:boolean,branch?:{id:Id;inherited:string}){
+  const view=read(),layout=view.layout;
+  const kind=branch?"branch":"layout",name=branch?"branchStructure":"mindLayout";
+  const inherited=branch&&view.rootId!==branch.id;
+  const title=branch?tr("分支布局")+(inherited?" · "+tr("继承"):""):tr("整图布局");
+  const choices=mindGroup(parent,kind,title,{count:mindLayoutLabels[layout],fold:kind,open:!desktop});
+  const caption=branch?tr("子分支结构"):tr("排列方式");
+  const values=branch?{...mindLayoutLabels,"":tr("继承上层")+" · "+branch.inherited}:mindLayoutLabels;
+  const group=propertyWidget(choices,{kind:"mind-choice",name,caption,values});
+  if(desktop)mindLayoutPreview(choices.previousElementSibling!.querySelector<HTMLElement>(".mi-subtitle")!,live,read);
+  const radios=group.querySelectorAll("input");
+  live.watch(()=>{
+    const current=read();
+    for(const input of radios)input.checked=input.value===(branch&&current.rootId!==branch.id?"":current.layout);
+  });
+  for(const input of radios){
     input.addEventListener("change",()=>{
-      if(!input.checked||!live.current())return;
-      // Layout can change the type of a topic. Rebuild its property controls.
-      const m=get(editor.doc),next=withMindStyle(m,input.value as MindMap["layout"],m.theme);
-      if(next&&next.layout!==m.layout&&editor.commitEdit({label:"修改"+caption,patches:[{op:"putObject",value:next}]},editor.generation))
-        actions.revealLayout({mapId:m.id,topicId:m.rootId});
+      if(input.checked&&live.current())change(input.value);
     });
   }
-  // Keep current layout settings in reach even when the gallery is folded.
+  // Keep the current settings in reach even while the gallery is folded.
   const options=document.createElement("div");
   options.className="mi-fields mi-layout-options";
   choices.closest(".mi-group")!.append(options);
+  return options;
+}
+
+function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,actions:TopicActions){
+  const desktop=actions.desktopScopes;
+  const layout=section("layout",tr("整图布局")),themeBody=section("theme",desktop?tr("脑图配色"):tr("主题与配色"));
+  const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
+  const options=layoutGallery(layout,live,()=>get(editor.doc),value=>{
+    const m=get(editor.doc),next=withMindStyle(m,value as MindMap["layout"],m.theme);
+    if(next&&next.layout!==m.layout&&editor.commitEdit({label:"修改"+tr("排列方式"),patches:[{op:"putObject",value:next}]},editor.generation))
+      actions.revealLayout({mapId:m.id,topicId:m.rootId});
+  },!!desktop);
   structureOptionControls(editor,live,options,get,(d,key,value)=>withMindStructureOption(get(d),key,value),
     ()=>actions.revealLayout({mapId:map.id,topicId:map.rootId}));
   mindLayoutAdjustments(editor,map,live,mindGroup(layout,"spacing",tr("间距与大小")),!desktop||map.topics[map.rootId].childIds.length>0);
@@ -302,27 +296,21 @@ function topicDateControl(editor:EditorSession,live:LiveProperties,body:HTMLElem
   });
 }
 
-function branchStructureControls(editor:EditorSession,live:LiveProperties,body:HTMLElement,{mapId,topicId}:TopicRef,reveal:(ref:TopicRef)=>void){
-  const section=document.createElement("div"),field=document.createElement("div");
-  section.className="branch-structure-options";field.className="transform-fields appearance-fields";
-  section.append(field);body.append(section);
+function branchStructureControls(editor:EditorSession,live:LiveProperties,body:HTMLElement,{mapId,topicId}:TopicRef,reveal:(ref:TopicRef)=>void,desktop=false){
   const get=(doc:BoardDocument)=>doc.objects[mapId] as MindMap;
-  const layouts=Object.entries(mindLayoutLabels).map(([value,label])=>[value,value==="left"||value==="right"||value==="balanced"?tr("思维导图 · ")+label:label] as const);
   const map=get(editor.doc),parent=parentIndex(map).get(topicId);
   const parentLayout=parent?topicStructureView(map,parent).layout:map.layout;
   const inherited=mindLayoutLabels[parentLayout];
-  const input=propertyWidget(field,{kind:"select",name:"branchStructure",caption:tr("子分支结构"),
-    values:[["",tr("继承上层")+" · "+inherited],...layouts]}).querySelector("select")!;
-  live.watch(()=>{input.value=get(editor.doc).topics[topicId].branchStructure?.layout??"";});
-  input.addEventListener("change",()=>{
-    if(!live.current())return;
-    const map=get(editor.doc),next=withBranchLayout(map,topicId,input.value||undefined);
+  const section=layoutGallery(body,live,()=>topicStructureView(get(editor.doc),topicId),value=>{
+    const map=get(editor.doc),next=withBranchLayout(map,topicId,value||undefined);
     if(next&&next!==map&&editor.commitEdit({label:"修改子分支结构",patches:[{op:"putObject",value:next}]},editor.generation))reveal({mapId,topicId});
-  });
+  },desktop,{id:topicId,inherited});
+  section.classList.add("branch-structure-options");
   structureOptionControls(editor,live,section,d=>{
     const map=get(d),topic=map.topics[topicId];
     return topic.branchStructure?branchStructureView(map,topic):undefined;
   },(d,key,value)=>withBranchOption(get(d),topicId,key,value),()=>reveal({mapId,topicId}),"branch-");
+  return section;
 }
 
 function mapActionControls(editor:EditorSession,map:MindMap,live:LiveProperties,body:HTMLElement,actions:TopicActions){
@@ -373,8 +361,9 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     branch?section("structure",tr("整个分支")):appearance??whole!.themeBody;
   const local=desktop&&appearance?appearance:structure;
   if(!desktop||ref)topicDateControl(editor,live,local,target,actions);
-  const branchFields=!root&&(!desktop||branch||topic.branchStructure)?mindGroup(structure,"branch",tr("分支布局")):undefined;
-  if(branchFields)branchStructureControls(editor,live,branchFields,target,actions.revealLayout);
+  const branchFields=!root&&(!desktop||branch||topic.branchStructure)?
+    branchStructureControls(editor,live,structure,target,actions.revealLayout,desktop):undefined;
+  let topicReset:ReturnType<typeof topicAppearanceControls>,branchReset:ReturnType<typeof topicAppearanceControls>;
   if(ref&&appearance){
     if(!actions.editing&&!actions.outlineMode&&actions.picture&&(!desktop||topic.image)){
       const picture=desktop?mindGroup(appearance,"picture",tr("图片设置"),{fold:"picture",open:!!topic.image?.only}):appearance;
@@ -382,7 +371,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     }
     if(!desktop||!topic.image?.only){
       if(desktop)mindFontSlot(appearance,"appearance");
-      topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},desktop);
+      topicReset=topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},desktop);
     }
   }
 
@@ -395,7 +384,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     if(canChooseSide){
       const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
       const group=propertyWidget(levels,{kind:"radio",name:"topicSide",caption:tr("主分支位置"),
-        values:[["auto",tr("自动")],["left",tr("左侧")],["right",tr("右侧")]],initial:topic.side??"auto",
+        values:[["left",tr("左侧")],["auto",tr("自动")],["right",tr("右侧")]],initial:topic.side??"auto",
         change:input=>{if(input.checked&&live.write(input,tr("修改主分支位置"),d=>withTopicSide(get(d),topic.id,
           input.value==="left"||input.value==="right"?input.value:undefined),false))actions.reveal(target);}});
       live.watch(()=>{
@@ -411,7 +400,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(branch){
     mindFontSlot(structure,"structure");
-    topicAppearanceControls(editor,new Map([[map.id,[...branch.all]]]),live,structure,undefined,desktop,true);
+    branchReset=topicAppearanceControls(editor,new Map([[map.id,[...branch.all]]]),live,structure,undefined,desktop,true);
   }
 
   const shortcuts=mindGroup(local,"actions",tr("快捷操作"),desktop?{fold:"actions"}:undefined);
@@ -423,6 +412,8 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   if(desktop&&ref&&actions.note&&!actions.editing)
     command(shortcuts,topic.note?tr("编辑备注"):tr("添加备注"),()=>actions.note?.(ref),"note");
   const branchActions=branch?mindGroup(structure,"actions",tr("快捷操作"),{fold:"actions"}):shortcuts;
+  topicReset?.(shortcuts);
+  branchReset?.(branchActions);
   if(!desktop||!root){
     const canFold=topic.childIds.length>0;
     const state=canFold?mindPair(branchActions):branchActions;
@@ -495,6 +486,15 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     const map=d.objects[single.ref.mapId] as MindMap;
     return topicPaint(map,map.topics[single.ref.topicId],single.row??"right",single.theme());
   });
+  const sample=desktop&&section.querySelector<HTMLElement>(".mi-font");
+  if(sample&&effective&&single)live.watch(()=>{
+    const paint=effective(editor.doc);
+    sample.style.setProperty("--mi-fill",paint.fill);
+    sample.style.setProperty("--mi-ink",paint.textColor);
+    sample.style.setProperty("--mi-stroke",paint.stroke);
+    sample.dataset.skin=(editor.doc.objects[single.ref.mapId] as MindMap).skin??"rounded";
+    sample.toggleAttribute("data-underline",paint.underline);
+  });
   function appearance(d:BoardDocument,key?:keyof TopicAppearance,value?:string|number){
     const changed=new Map<Id,MindMap>();
     for(const [mapId,ids] of key==="fill"?fills:targets){
@@ -533,9 +533,11 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     live.watch(()=>{reset.disabled=!fieldValue(editor.doc,key).overridden;});
   }
   const underline=!hasFrame;
+  const paints=desktop?document.createElement("div"):grid;
+  const presets=desktop?document.createElement("div"):undefined;
   function paint(key:"fill"|"stroke"|"textColor",name:string,title:string,resetTitle:string){
     const row=document.createElement("div");
-    row.className="topic-paint";grid.append(row);
+    row.className="topic-paint";paints.append(row);
     row.toggleAttribute("data-batch",!single);
     const read=()=>fieldValue(editor.doc,key).value as string|undefined;
     const placeholder=key==="textColor"?tr("自动"):tr("继承");
@@ -559,30 +561,22 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     });
     propertyWidget(row,{kind:"action",className:"mind-reset",label:"",glyph:"reset",title:resetTitle});
     bindReset(row,key,resetTitle);
-    if(desktop&&key===(fills.size?"fill":"stroke")){
-      liveSwatches(live,grid,key,title,key==="fill"?fillPresets.slice(1):strokePresets,read,(d,v)=>appearance(d,key,v));
+    if(presets&&key===(fills.size?"fill":"stroke")){
+      const label=document.createElement("span");
+      presets.className="mi-presets";label.textContent=(key==="fill"?tr("填充"):tr("描边"))+tr("预设");
+      presets.append(label);grid.append(presets);
+      liveSwatches(live,presets,key,title,key==="fill"?fillPresets.slice(1):strokePresets,read,(d,v)=>appearance(d,key,v));
     }
   }
-  paint("textColor","topicInk",tr("文字颜色"),tr("恢复自动字色"));
+  const ink=()=>paint("textColor","topicInk",tr("文字颜色"),tr("恢复自动字色"));
+  if(!desktop)ink();
   function measure(key:"width"|"strokeWidth",name:string,caption:string,min:number,max:number){
     const stroke=key==="strokeWidth";
-    const row=propertyWidget(grid,{kind:"topic-measure",name:fieldName(name),caption,min,max,stroke,presets:stroke?[1,2,3,4]:[80,112,144,176]});
-    const input=row.querySelector("input")!,presets=row.querySelectorAll<HTMLButtonElement>(".topic-presets button");
-    input.title=caption+" ("+min+"–"+max+")";
-    const write=(field:HTMLElement,value?:number)=>live.write(field,"修改"+caption,d=>appearance(d,key,value),false);
-    for(const button of presets)button.addEventListener("click",()=>write(button,Number(button.value)));
-    const sync=()=>{
+    const row=mindMeasure(grid,live,{kind:"topic-measure",name:fieldName(name),caption,min,max,
+      sample:stroke?"stroke":"width",presets:stroke?[1,2,3,4]:[80,112,144,176]},()=>{
       const {value,mixed}=fieldValue(editor.doc,key);
-      input.value=String(value??"");
-      input.placeholder=mixed?tr("不同值"):stroke?tr("继承"):tr("自动");
-      for(const button of presets)button.setAttribute("aria-pressed",String(value===Number(button.value)));
-    };
-    live.watch(sync);
-    mindDraftField(live,input,()=>{
-      const value=numericInput(input,!stroke);
-      if(value!==undefined&&(!Number.isFinite(value)||value<min||value>max))return;
-      if(value!==fieldValue(editor.doc,key).value)write(input,value);
-    },sync);
+      return {value:typeof value==="number"?value:undefined,mixed};
+    },(field,value)=>live.write(field,"修改"+caption,d=>appearance(d,key,value),false));
     bindReset(row,key,stroke?tr("恢复继承的")+caption:tr("恢复自动宽度"));
   }
   const align=propertyWidget(grid,{kind:"radio",name:fieldName("topicAlign"),caption:tr("文字对齐"),initial:"center",values:topicAlignmentChoices,
@@ -593,13 +587,24 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     for(const input of align.querySelectorAll("input"))input.checked=input.value===value;
   });
   measure("width","topicWidth",desktop?tr("换行宽度"):tr("节点宽度"),MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH);
+  if(desktop){
+    paints.className="mi-paints";grid.append(paints);
+    ink();
+  }
   if(fills.size)paint("fill","topicFill",tr("主题填充"),tr("恢复继承的")+tr("填充"));
   const lineColor=underline?tr("下划线颜色"):tr("描边颜色");
   paint("stroke","topicStroke",lineColor,tr("恢复继承的")+lineColor);
   measure("strokeWidth","topicStrokeWidth",underline?tr("下划线粗细"):tr("描边粗细"),0,MAX_TOPIC_STROKE);
-  const inherit=propertyWidget(grid,{kind:"action",className:"topic-inherit",glyph:"reset",label:tr("继承脑图样式"),
-    run:()=>live.write(inherit,tr("继承脑图样式"),d=>appearance(d),false)}) as HTMLButtonElement;
-  live.watch(()=>{inherit.disabled=![...targets].some(([mapId,ids])=>{
-    const map=editor.doc.objects[mapId] as MindMap;return ids.some(id=>map.topics[id].appearance);
-  });});
+  // Resetting every override is a scope action, separate from the individual paint controls.
+  function resetControl(actions?:HTMLElement){
+    const heading=actions?.previousElementSibling as HTMLElement|null;
+    const label=tr("继承脑图样式");
+    const inherit=propertyWidget(heading??grid,{kind:"action",className:"topic-inherit",glyph:"reset",label,title:label,
+      run:()=>live.write(inherit,label,d=>appearance(d),false)}) as HTMLButtonElement;
+    live.watch(()=>{inherit.disabled=![...targets].some(([mapId,ids])=>{
+      const map=editor.doc.objects[mapId] as MindMap;return ids.some(id=>map.topics[id].appearance);
+    });});
+  }
+  if(desktop&&(single||branch))return resetControl;
+  resetControl();
 }

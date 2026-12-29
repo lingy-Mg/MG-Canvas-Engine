@@ -99,14 +99,15 @@ def check(board, nested, shots=None):
         expected = read()
         scope(expected)["layout"] = layout
         if nested:
-            control = panel.locator("select[name=branchStructure]")
-            exercise(layout, lambda: select(control, layout), expected)
-            expect(control).to_have_value(layout)
+            gallery = panel.locator('details[data-mi-fold="branch"]')
+            if gallery.get_attribute("open") is None:
+                gallery.locator("summary").click()
         else:
             open_mind_layout(panel)
-            control = panel.locator(f'input[name=mindLayout][value="{layout}"]')
-            exercise(layout, control.check, expected)
-            expect(control).to_be_checked()
+        name = "branchStructure" if nested else "mindLayout"
+        control = panel.locator(f'input[name={name}][value="{layout}"]')
+        exercise(layout, control.check, expected)
+        expect(control).to_be_checked()
 
     def set_value(name, value, reset=False):
         expected = read()
@@ -126,7 +127,16 @@ def check(board, nested, shots=None):
             else:
                 options[name] = value
         selector = f'[name="{prefix}{name}"]'
-        if name in ("gridColumns", "timelineTicks"):
+        if name == "gridColumns":
+            control = panel.locator('input[type="number"]' + selector)
+
+            def enter_columns():
+                control.fill(str(value))
+                control.press("Enter")
+
+            exercise(name, enter_columns, expected)
+            expect(control).to_have_value(str(value))
+        elif name == "timelineTicks":
             control = panel.locator("select" + selector)
             exercise(name, lambda: select(control, value), expected)
             expect(control).to_have_value(str(value))
@@ -141,7 +151,7 @@ def check(board, nested, shots=None):
         return page.evaluate("labels => labels.map(text => paintedLabels[text])", LABELS)
 
     if nested:
-        values = panel.locator("select[name=branchStructure] option").evaluate_all("es => es.map(e=>e.value)")
+        values = panel.locator("input[name=branchStructure]").evaluate_all("es => es.map(e=>e.value)")
         assert set(values) == set(LAYOUTS) | {""}
     else:
         values = panel.locator("input[name=mindLayout]").evaluate_all("es => es.map(e=>e.value)")
@@ -162,6 +172,16 @@ def check(board, nested, shots=None):
                     assert all(side * (p[1] - head[1]) > 0 for p in causes), (flow, head, causes)
                     assert all(a[0] < b[0] for a, b in zip(causes, causes[1:])), (flow, causes)
         elif layout == "grid":
+            columns = panel.locator(f'input[name="{prefix}gridColumns"]')
+            expect(columns).to_have_attribute("min", "1")
+            expect(columns).to_have_attribute("max", "12")
+            set_value("gridColumns", 12)
+            fixed = read()
+            for draft, key in (("5", "Escape"), ("0", "Enter"), ("13", "Enter")):
+                columns.fill(draft)
+                columns.press(key)
+                expect(columns).to_have_value("12")
+                assert read() == fixed
             set_value("gridColumns", 1)
             points = positions()
             assert all(a[1] < b[1] for a, b in zip(points, points[1:]))

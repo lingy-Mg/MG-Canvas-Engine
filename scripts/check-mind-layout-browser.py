@@ -293,9 +293,11 @@ def verify(browser, assets, shots):
 
         load(project_fixture())
         choose_layout("grid")
-        columns = panel.locator('[name="gridColumns"]')
+        columns = panel.locator('input[name="gridColumns"]')
         expect(columns).to_have_value("")
-        columns.select_option("2")
+        presets = panel.locator('.topic-measure:has([name="gridColumns"]) .topic-presets')
+        expect(presets.locator("button")).to_have_text(["1", "2", "3", "4"])
+        presets.locator('button[value="2"]').click()
         expect(columns).to_have_value("2")
         menu("fit")
         page.wait_for_function("""() => ['项目评审', '归档记录']
@@ -314,7 +316,7 @@ def verify(browser, assets, shots):
 
         select("项目计划")
         fields = map_fields()
-        columns.select_option("1")
+        columns.fill("1")
         fields.locator('[name="gridAlignment"][value="left"]').check()
         grid = snapshot()
         assert mind(grid)["structureOptions"] == {"gridColumns":1,"gridAlignment":"left"}
@@ -327,7 +329,8 @@ def verify(browser, assets, shots):
         choose_layout("logic")
         select("实施步骤")
         panel.get_by_role("button", name="整个分支").click()
-        panel.get_by_label("子分支结构").select_option("timeline")
+        panel.locator('details[data-mi-fold="branch"] summary').click()
+        panel.locator('[name=branchStructure][value=timeline]').check()
         panel.locator('[name="branch-timelineFlow"][value="vertical"]').check()
         menu("fit")
         select("编写草案")
@@ -341,15 +344,16 @@ def verify(browser, assets, shots):
         load(mixed)
         select("实施步骤")
         panel.get_by_role("button", name="整个分支").click()
-        expect(panel.get_by_label("子分支结构")).to_have_value("timeline")
+        expect(panel.locator('[name=branchStructure][value=timeline]')).to_be_checked()
         expect(panel.locator('[name="branch-timelineFlow"][value="vertical"]')).to_be_checked()
         if shots:
             page.screenshot(path=shots / "mixed-diagram.png")
-        panel.get_by_label("子分支结构").select_option("")
+        panel.locator('details[data-mi-fold="branch"] summary').click()
+        panel.locator('[name=branchStructure][value=""]').check()
         assert not topic_values(snapshot(), "branchStructure")
         canvas.focus()
         menu("undo")
-        expect(panel.get_by_label("子分支结构")).to_have_value("timeline")
+        expect(panel.locator('[name=branchStructure][value=timeline]')).to_be_checked()
 
         load(project_fixture())
         select("项目计划")

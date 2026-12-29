@@ -4,71 +4,65 @@ import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
 import {ConnectorSample} from "./ConnectorTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
-import {isMindLayout,type SelectableMindLayout} from "../../core/document.ts";
+import {MindLayoutGlyph} from "./MindLayoutPreview.tsx";
 import {textFamilies} from "../../core/text-style.ts";
 import {defaultQuickFonts,quickFontName} from "../font-presets.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
 import {sectionColors} from "../../scene/section-layout.ts";
 
-type GlyphTopic=[x:number,y:number,width:number,height:number];
-
-const layoutGlyphs:Record<SelectableMindLayout,{structure?:string;topics:GlyphTopic[]}>={
-  left:{
-    structure:"M25 10h-5q-3 0-4-3t-5-3h-1 M20 10q-3 0-4 3t-5 3h-1",
-    topics:[[25,7,8,6],[5,2.5,6,3],[5,14.5,6,3]],
-  },
-  balanced:{
-    structure:"M15 10c-4 0-4-6-7-6 M15 10c-4 0-4 6-7 6 M23 10c4 0 4-6 7-6 M23 10c4 0 4 6 7 6",
-    topics:[[15,7,8,6],[5,2.5,5,3],[5,14.5,5,3],[28,2.5,5,3],[28,14.5,5,3]],
-  },
-  right:{
-    structure:"M13 10h5q3 0 4-3t5-3h1 M18 10q3 0 4 3t5 3h1",
-    topics:[[5,7,8,6],[27,2.5,6,3],[27,14.5,6,3]],
-  },
-  tree:{
-    structure:"M8 3v12h9 M8 9h9",
-    topics:[[5,1.5,11,3],[16,7.5,16,3],[16,13.5,16,3]],
-  },
-  logic:{
-    structure:"M12 10h6 M18 4v12 M18 4h7 M18 10h7 M18 16h7",
-    topics:[[5,7.5,7,5],[24,2.5,9,3],[24,8.5,9,3],[24,14.5,9,3]],
-  },
-  org:{
-    structure:"M19 6v8 M8 14V9h22v5",
-    topics:[[15,2,8,4],[5,13.5,6,4],[16,13.5,6,4],[27,13.5,6,4]],
-  },
-  bracket:{
-    structure:"M21 2q-3 0-3 4t-4 4q4 0 4 4t3 4",
-    topics:[[5,8.5,8,3],[24,2.5,9,3],[24,8.5,7,3],[24,14.5,9,3]],
-  },
-  grid:{
-    topics:[[5,3,12,5],[21,3,12,5],[5,12,12,5],[21,12,12,5]],
-  },
-  fishbone:{
-    structure:"M4 10h23 M7 3l6 7-6 7 M18 3l6 7-6 7 M5 6h4 M16 14h4",
-    topics:[[27,7,8,6],[4,1,5,3],[15,1,5,3],[4,16,5,3],[15,16,5,3]],
-  },
-  timeline:{
-    structure:"M5 10h28 M10 10V4 M19 10v6 M28 10V4",
-    topics:[[10,2.5,5,3],[19,14.5,5,3],[28,2.5,5,3]],
-  },
-};
-export function MindLayoutGlyph({layout}:{layout:string}){
-  if(!isMindLayout(layout))return null;
-  const {structure,topics}=layoutGlyphs[layout];
-  return <svg className="mind-layout-glyph" width="46" height="24" viewBox="0 0 38 20" aria-hidden="true">
-    {structure&&<path d={structure} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>}
-    <g fill="currentColor">
-      {topics.map(([x,y,width,height])=><rect key={x+":"+y} x={x} y={y} width={width} height={height} rx="0.8"/>)}
+function MindSwatches({theme}:{theme:string}){
+  return <svg className="mind-swatches" width="40" height="16" viewBox="0 0 40 16" aria-hidden="true">
+    <g transform="translate(3 0) skewX(-10)">
+      {mindPalette(theme).branches.map((branch,i)=>
+        <rect key={i} x={i*6} width="7" height="16" rx="2.7" fill={branch.primary.fill}/>)}
     </g>
   </svg>;
 }
 
-function MindSwatches({theme}:{theme:string}){
-  const light=mindPalette(theme).branches,dark=mindPalette(theme,"dark").branches;
-  return <i className="mind-swatches" aria-hidden="true">{light.map((branch,i)=><i key={i}
-    style={{"--swatch-light":branch.line,"--swatch-dark":dark[i].line} as CSSProperties}/>)}</i>;
+// The option's caption remains its accessible name and tooltip in the visual inspector.
+function mindSymbol(field:string,value:string){
+  const key=field.replace(/^branch-/,"");
+  if(key==="mindSkin")return <i className="mind-skin-icon" data-skin={value} aria-hidden="true"/>;
+  if(key==="mindPalette")return <MindSwatches theme={value}/>;
+  if(key==="topicAlign")return <HeaderGlyph name={"topic-align-"+value}/>;
+  const icon=(paths:React.ReactNode,flip=false)=><svg className="mi-symbol" aria-hidden="true"
+    width="30" height="18" viewBox="0 0 30 18" fill="none" stroke="currentColor" strokeWidth="1.6"
+    strokeLinecap="round" strokeLinejoin="round"><g transform={flip?"translate(30 0) scale(-1 1)":undefined}>{paths}</g></svg>;
+  switch(key){
+    case "mindDensity":{
+      const gap=value==="compact"?3.5:value==="default"?5.5:7.5;
+      return icon(<path d={`M5 ${9-gap}h20 M5 9h20 M5 ${9+gap}h20`}/>);
+    }
+    case "topicSide":return icon(value==="auto"?
+      <path d="M2 9h26 M6 5l-4 4 4 4 M24 5l4 4-4 4 M12 6h6v6h-6z" fill="currentColor"/>:
+      <path d="M5 6h6v6H5z M11 9h14m-4-4 4 4-4 4" fill="currentColor"/>,value==="left");
+    case "gridAlignment":return icon(<path d={value==="center"?"M4 3h22 M9 9h12 M6 15h18":"M4 3h22 M4 9h12 M4 15h18"}/>,value==="right");
+    case "treeDirection":return icon(<path d="M4 3h9 M6 3v10q0 2 2 2h17 M6 9h16"/>,value==="left");
+    case "logicDirection":return icon(<path d="M3 9h21 M14 3v12 M14 3h11 M14 15h11"/>,value==="left");
+    case "bracketDirection":return icon(<path d="M3 9h6 M16 2c-4 0 0 7-5 7 5 0 1 7 5 7 M19 3h8 M19 9h6 M19 15h8"/>,value==="left");
+    case "orgDirection":return icon(<path transform={value==="up"?"translate(0 18) scale(1 -1)":undefined}
+      d="M11 2h8 M15 2v12 M5 14V8h20v6 M2 15h6 M12 15h6 M22 15h6"/>);
+    case "fishboneDirection":return icon(<path d="M3 9h18 M7 3l5 6-5 6 M14 3l5 6-5 6 M22 6h5v6h-5z"/>,value==="right");
+    case "fishboneFlow":return icon(<path d={value==="paired"?"M2 9h26 M5 2l6 7-6 7 M15 2l6 7-6 7":
+      value==="above"?"M2 14h26 M5 4l7 10 M15 4l7 10":"M2 4h26 M5 14l7-10 M15 14l7-10"}/>);
+    case "timelineFlow":return icon(<path d={value==="vertical"?"M15 1v16 M15 3h9 M6 9h9 M15 15h9":
+      value==="horizontal"?"M2 14h26 M5 14V4 M15 14V4 M25 14V4":"M2 9h26 M5 9V2 M15 9v7 M25 9V2"}/>);
+    case "timelineScale":return icon(<>
+      <path d="M3 9h24" strokeWidth="1.3"/>
+      {(value==="calendar"?[3,8,14,27]:[3,11,19,27]).map(x=>
+        <circle key={x} cx={x} cy="9" r="2.2" stroke="none" fill="currentColor"/>)}
+    </>);
+  }
+}
+
+function WrapWidthSample({index}:{index:number}){
+  const inset=7-index*2;
+  return <svg className="mi-wrap-width" width="24" height="18" viewBox="0 0 24 18" aria-hidden="true"
+    fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d={`M${inset} 2v14 M${24-inset} 2v14`} opacity=".66"/>
+    <path d={`M${inset+3} 5H${21-inset} M${inset+3} 9H${21-inset} M${inset+3} 13H${18-inset}`}/>
+  </svg>;
 }
 
 function MindReset(){
@@ -97,15 +91,17 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         </label>)}
     </div>;
     case "radio":return <fieldset className="property-choice"><legend>{f.caption}</legend><div className="choice-strip">
-      {f.values.map(([value,title])=><label key={value}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
+      {f.values.map(([value,title])=>{
+        const symbol=mindSymbol(f.name,value),caption=symbol?title:undefined;
+        return <label key={value} title={caption}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
+        title={caption} aria-label={caption}
         onChange={e=>f.change(e.currentTarget)}/><span>
           {f.name.startsWith("connector")&&<ConnectorSample value={value}/>}
-          {["textAlign","topicAlign","branch-topicAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
+          {["textAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
           {f.name==="nodeVerticalAlign"&&<HeaderGlyph name={value}/>}
           {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
-          {f.name==="mindSkin"&&<i className="mind-skin-icon" data-skin={value} aria-hidden="true"/>}
-          {f.name==="mindPalette"&&<MindSwatches theme={value}/>}
-          {title}</span></label>)}</div></fieldset>;
+          {symbol?<>{symbol}<span className="mi-option-name">{title}</span></>:title}</span></label>;
+      })}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
       autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?tr("输入六位十六进制颜色或 transparent，或使用选色器"):tr("输入六位十六进制颜色，或使用选色器")}
       aria-label={f.caption}/></label><label className="paint-choice" title={tr("选择")+f.caption}><span className="paint-chip" aria-hidden="true"/>
@@ -174,19 +170,19 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     case "topic-measure":return <div className="mind-adjustment topic-measure">
       <label htmlFor={"field-"+f.name}>{f.caption}</label>
       <div className="topic-presets" role="group" aria-label={f.caption+tr("预设")}>
-        {f.presets.map(n=><button key={n} type="button" value={n} title={f.caption+" "+n} aria-label={f.caption+" "+n}>
-          {f.stroke?<i aria-hidden="true" style={{height:n}}/>:n}
+        {f.presets.map((n,i)=><button key={n} type="button" value={n} title={f.caption+" "+n} aria-label={f.caption+" "+n}>
+          {f.sample==="stroke"?<i aria-hidden="true" style={{height:n}}/>:f.sample==="width"?<WrapWidthSample index={i}/>:n}
         </button>)}
       </div>
       <div className="mind-value">
         <input id={"field-"+f.name} name={f.name} type="number" aria-label={f.caption} min={f.min} max={f.max}
-          step={f.stroke?"any":1} inputMode={f.stroke?"decimal":"numeric"}/>
+          step={f.sample==="stroke"?"any":1} inputMode={f.sample==="stroke"?"decimal":"numeric"}/>
       </div>
       <MindReset/>
     </div>;
-    case "mind-glyph":return <MindLayoutGlyph layout={f.layout}/>;
+    case "mind-glyph":return <MindLayoutGlyph layout={f.layout} preview/>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
-      {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
+      {Object.entries(f.values).map(([v,title])=><label key={v} title={title}><input type="radio" name={f.name} value={v} aria-label={title}/><span className="mind-choice-card">
         <MindLayoutGlyph layout={v}/><span>{title}</span></span></label>)}</div></fieldset>;
     case "actions":return <>{f.actions.map(action=><button key={action.label} type="button" className="button"
       data-action={action.destructive?"delete":undefined} disabled={action.disabled} onClick={action.run}>{action.label}</button>)}</>;

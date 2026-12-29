@@ -100,21 +100,25 @@ def check(board, shots):
     for tall, expected in ((False, 2), (True, 4)):
         page.evaluate("window.paintedLabels = {}")
         panel = OPTIONS["select_scope"](board, fixture("grid", tall), TITLE)
-        control = panel.locator('select[name="gridColumns"]')
+        control = panel.locator('input[name="gridColumns"]')
         expect(control).to_have_value("")
         auto = columns()
         assert auto == expected, (tall, auto)
         variant = "tall" if tall else "wide"
         capture("grid-" + variant)
         page.evaluate("window.paintedLabels = {}")
-        control.select_option("3")
+        preset = panel.locator('.topic-measure:has([name="gridColumns"]) .topic-presets button[value="3"]')
+        preset.click()
+        expect(control).to_have_value("3")
         assert columns() == 3
         capture(f"grid-{variant}-fixed")
         page.evaluate("window.paintedLabels = {}")
         board.key("Control+z")
+        expect(control).to_have_value("")
         assert columns() == auto
         page.evaluate("window.paintedLabels = {}")
         board.key("Control+y")
+        expect(control).to_have_value("3")
         assert columns() == 3
         print(f"grid {variant} verified automatic {auto} columns, explicit three columns and undo")
 

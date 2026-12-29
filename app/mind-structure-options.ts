@@ -6,6 +6,7 @@ import type {EditorSession} from "../session/editor.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {layoutOverrides,resetLayoutOptions} from "./mind-inspector-state.ts";
+import {mindMeasure} from "./mind-inspector.ts";
 
 export const mindLayoutLabels=localized(()=>({
   left:tr("向左"),balanced:tr("双向"),right:tr("向右"),tree:tr("树形图"),logic:tr("逻辑图"),
@@ -34,7 +35,7 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
         reveal();
         if(reset.hidden){
           const group=heading.closest(".mi-group");
-          const target=group?.querySelector<HTMLElement>('details:not([open])>summary,[name=branchStructure],[name=mindLayout]:checked,select[name=mindLayout]');
+          const target=group?.querySelector<HTMLElement>('details:not([open])>summary,[name=branchStructure]:checked,[name=mindLayout]:checked,select[name=mindLayout]');
           target?.focus({preventScroll:true});
         }
       }});
@@ -42,6 +43,8 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
   }
   function setting<K extends keyof typeof STRUCTURE_CHOICES>(layout:MindMap["layout"],key:K,caption:string,labels:readonly string[]){
     const values=STRUCTURE_CHOICES[key].map((value,i)=>[value,labels[i]] as const),fallback=values[0][0];
+    // Keep the default centered in the document and the left option on the left in the control.
+    if(key==="gridAlignment")[values[0],values[1]]=[values[1],values[0]];
     const currentValue=(map:MindMap|undefined)=>key==="fishboneDirection"?map?.fishboneDirection:map?.structureOptions?.[key];
     const group=propertyWidget(parent,{kind:"radio",name:prefix+key,caption,values,initial:currentValue(read(editor.doc))??fallback,
       change:input=>{if(input.checked)change(input,"修改"+caption,key,input.value===fallback?undefined:input.value as MindStructureOptions[K]);}});
@@ -70,12 +73,16 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
     ticks.value=current?.structureOptions?.timelineTicks??"auto";
   });
   setting("grid","gridAlignment",tr("卡片对齐"),[tr("居中"),tr("左对齐"),tr("右对齐")]);
-  const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";parent.append(gridSection);
-  const columns=propertyWidget(gridSection,{kind:"select",name:prefix+"gridColumns",caption:tr("网格列数"),
-    values:gridColumnChoices}).querySelector("select")!;
-  columns.addEventListener("change",()=>change(columns,"修改网格列数","gridColumns",columns.value?Number(columns.value):undefined));
+  const gridSection=document.createElement("div");gridSection.className="mind-options appearance-fields";parent.append(gridSection);
+  const columns=mindMeasure(gridSection,live,{kind:"topic-measure",sample:"columns",name:prefix+"gridColumns",
+    caption:tr("网格列数"),min:1,max:MAX_MIND_GRID_COLUMNS,presets:[1,2,3,4]},
+    ()=>({value:read(editor.doc)?.structureOptions?.gridColumns}),
+    (field,value)=>change(field,"修改网格列数","gridColumns",value));
+  const restore=columns.querySelector<HTMLButtonElement>(".mind-reset")!;
+  restore.title=tr("网格列数")+" · "+tr("自动");restore.setAttribute("aria-label",restore.title);
+  restore.addEventListener("click",()=>change(restore,"修改网格列数","gridColumns",undefined));
   live.watch(()=>{
     const current=read(editor.doc);gridSection.hidden=current?.layout!=="grid";
-    columns.value=String(current?.structureOptions?.gridColumns??"");
+    restore.disabled=current?.structureOptions?.gridColumns===undefined;
   });
 }

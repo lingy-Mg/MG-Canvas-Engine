@@ -1662,10 +1662,15 @@ function updateSelectionControls(change?:ChangeSet) {
   // while the user is still choosing a structure with the keyboard.
   const previousControl=document.activeElement;
   if(previousControl?.closest(".mind-style")&&previousControl.matches("input[type=radio],select,button")){
-    const owner=editor.selection,chosen=previousControl instanceof HTMLSelectElement?previousControl.name:"";
+    const owner=editor.selection,generation=editor.generation;
+    const chosen=previousControl instanceof HTMLSelectElement&&previousControl.name?
+      'select[name="'+CSS.escape(previousControl.name)+'"]':
+      desktop&&mindPanelFields.contains(previousControl)&&previousControl instanceof HTMLInputElement&&previousControl.name?
+        'input[type=radio][name="'+CSS.escape(previousControl.name)+'"]:checked':undefined;
     queueMicrotask(()=>{
-      if(previousControl.isConnected||document.activeElement!==document.body||textOverlay.active||outlineEditor.active)return;
-      const replacement=chosen&&owner===editor.selection&&root.querySelector<HTMLSelectElement>('.mind-style select[name="'+CSS.escape(chosen)+'"]');
+      if(previousControl.isConnected||document.activeElement!==document.body||textOverlay.active||outlineEditor.active||
+        lifetime.signal.aborted||generation!==editor.generation)return;
+      const replacement=chosen&&owner===editor.selection&&root.querySelector<HTMLElement>(".mind-style "+chosen);
       if(replacement&&replacement.getClientRects().length)replacement.focus({preventScroll:true});
       else canvas.focus({preventScroll:true});
     });
