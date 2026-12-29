@@ -51,6 +51,7 @@ function unpack(files:Files,assets:readonly BoardAsset[]):AssetPayload[]{
 export function openSnapshot(snapshot:Snapshot):ProjectPackage{
   if(snapshot.kind!=="snapshot"||!number(snapshot.seq))return invalid();
   const document=readDocument(snapshot.document);
+  if(document.schemaVersion===16)return invalid();
   return {document,assets:unpack(snapshot.files,Object.values(document.assets))};
 }
 
@@ -107,6 +108,7 @@ function expand(before:BoardDocument,{delta,moves}:Change):Revision{
 }
 
 function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iterable<AssetPayload>){
+  if(doc.schemaVersion===16)return invalid();
   editor.integrate(doc,replayRevision,()=>{
     const storage=vault(),before=new Set(storage.assetIds());
     try{
@@ -123,6 +125,7 @@ function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iter
 }
 
 function change(before:BoardDocument,after:BoardDocument,vault:AssetVault,validatedFiles?:Files):Change|undefined{
+  if(after.schemaVersion===16)return invalid();
   const diff=diffDocuments(before,after);
   const delta=revisionBetween(before,after,diff);
   if(!revisionKeys(delta).length)return;
@@ -158,6 +161,7 @@ export class HostBoard {
   get document(){return this.head;}
   leave(member:number){this.accepted.delete(member);}
   snapshot():Snapshot{
+    if(this.head.schemaVersion===16)return invalid();
     return {kind:"snapshot",seq:this.seq,document:this.head,files:pack(this.board.vault(),Object.values(this.head.assets))};
   }
   private accept(doc:BoardDocument,edit:Change,author:number):Decision{

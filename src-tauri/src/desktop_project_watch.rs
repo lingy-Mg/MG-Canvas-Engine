@@ -77,13 +77,23 @@ impl ProjectWatch {
     }
 
     pub fn wait(self, file: ProjectFile) -> io::Result<()> {
-        let parent = file.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = file.path.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned();
         let names = [&file.path, &project_tail::marker(&file.path)].map(|path| {
             path.file_name()
                 .unwrap_or_default()
                 .encode_wide()
                 .collect::<Vec<_>>()
         });
+        self.watch_names(&parent, &names, Some(file), || false)
+    }
+
+    pub fn watch_names(
+        self,
+        parent: &std::path::Path,
+        names: &[Vec<u16>],
+        mut initial: Option<ProjectFile>,
+        mut changed: impl FnMut() -> bool,
+    ) -> io::Result<()> {
         let folder = OpenOptions::new()
             .access_mode(FILE_LIST_DIRECTORY)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -93,9 +103,6 @@ impl ProjectWatch {
         let ready = event()?;
         let handles = [self.0.as_raw_handle(), ready.as_raw_handle()];
         let mut buffer = Buffer([0; 8192]);
-        // Release the snapshot (including any recovery journal) as soon as
-        // the initial stamp has been compared.
-        let mut initial = Some(file);
         loop {
             let mut operation = OVERLAPPED {
                 hEvent: ready.as_raw_handle(),
@@ -148,7 +155,7 @@ impl ProjectWatch {
                 return Err(io::Error::last_os_error());
             }
             pending.completed = true;
-            if relevant(&buffer.0[..bytes as usize / 2], &names) {
+            if relevant(&buffer.0[..bytes as usize / 2], names) && !changed() {
                 return Ok(());
             }
         }
@@ -158,7 +165,7 @@ impl ProjectWatch {
 // FILE_NOTIFY_INFORMATION stores byte offsets and non-terminated UTF-16 names.
 // Overflow (zero bytes), ambiguous short names or an incomplete record must
 // trigger the normal probe rather than possibly swallowing a replacement.
-fn relevant(mut records: &[u16], names: &[Vec<u16>; 2]) -> bool {
+fn relevant(mut records: &[u16], names: &[Vec<u16>]) -> bool {
     while records.len() >= 6 {
         let next = records[0] as usize | ((records[1] as usize) << 16);
         let bytes = records[4] as usize | ((records[5] as usize) << 16);

@@ -243,6 +243,17 @@ pub fn install(webview: &Webview) {
             }
             args.TryGetWebMessageAsString(&mut s)?;
             let json = take_pwstr(s);
+            if let Ok(request) = serde_json::from_str::<crate::attachment_files::DropRequest>(&json) {
+                let Ok(file) = objects.GetValueAtIndex(0)?.cast::<ICoreWebView2File>() else {
+                    return Ok(());
+                };
+                file.Path(&mut s)?;
+                let raw = PathBuf::from(take_pwstr(s));
+                let app = app.clone();
+                let label = label.clone();
+                tauri::async_runtime::spawn_blocking(move || crate::attachment_files::dropped(app, label, raw, request));
+                return Ok(());
+            }
             let Ok(request) = serde_json::from_str::<Request>(&json) else {
                 return Ok(());
             };

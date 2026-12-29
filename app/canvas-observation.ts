@@ -23,7 +23,7 @@ export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:Canv
       const format=previewFormat(item.name)??null,eligible=!!filePreview(item);
       const status=!format?{state:"unsupported"}:!eligible?{state:"compact"}:base.hidden?{state:"hidden"}:
         display?.files.status(id,assetId,item.name)??{state:"unknown"};
-      entries.push({...base,name:item.name,previewFormat:format,previewFrame:eligible,...status});
+      entries.push({...base,...item.reference&&{reference:item.reference.kind},name:item.name,previewFormat:format,previewFrame:eligible,...status});
     }else{
       const animated=vault.isAnimated(assetId);
       const status=base.hidden?{state:"hidden"}:!animated?{state:"static"}:display?.animations.status(id,assetId)??{state:"unknown"};

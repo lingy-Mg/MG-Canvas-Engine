@@ -459,6 +459,7 @@ export function attachSharing(hooks:Hooks){
     }catch{fail(r);}
   }
   async function start(invitation?:Invitation){
+    if(!invitation&&editor.doc.schemaVersion===16)return display({message:tr("共享前请将外部引用转为附加。")});
     if(room||signal.aborted)return;
     const name=invitation?shareName(dialog.querySelector<HTMLInputElement>("#share-name")?.value):undefined;
     if(invitation&&!name)return display({message:tr("请输入加入共享时使用的名称。")});

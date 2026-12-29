@@ -39,10 +39,10 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
       return isImageAsset(asset)?{...base,assetId:asset.id,mime:asset.mime,pixelWidth:asset.pixelWidth,pixelHeight:asset.pixelHeight}:base;
     }
     case "attachment":{
-      const asset=doc.assets[item.assetId];
+      const asset=item.assetId?doc.assets[item.assetId]:undefined;
       return {...base,text:item.name,assetId:item.assetId,width:item.width,height:item.height,
         previewFormat:previewFormat(item.name)??null,previewFrame:Boolean(filePreview(item)),
-        ...(!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
+        ...(item.reference?{reference:item.reference.kind}:asset&&!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
     }
     default:return base;
   }

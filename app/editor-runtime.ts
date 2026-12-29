@@ -181,7 +181,7 @@ import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-st
 import { decodeBase64,encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {archiveForOpen,desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor,writeCheckpoint} from "./project-transfer.ts";
-import {isProjectArchive,isProjectArchiveWire,readProjectVersion,readRecoverableJson,type ProjectInput} from "../platform/project-archive.ts";
+import {archiveHasReferences,isProjectArchive,isProjectArchiveWire,readProjectVersion,readRecoverableJson,type ProjectInput} from "../platform/project-archive.ts";
 import {renderBoardThumbnail,withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
 import {avoidanceHost} from "../session/avoidance-host.ts";
@@ -198,7 +198,15 @@ import {droppedWebData,transferredFiles,webFromDrop,type DroppedEntry,type WebDr
 import {previewFormat,projectPreviewButton} from "../features/file-preview.ts";
 import {FilePreviews} from "./file-previews.ts";
 import {showProjectViewer} from "./project-viewer.ts";
-import type {ImportedFile} from "../features/attachments.ts";
+import type {ImportedFile,ImportedReference} from "../features/attachments.ts";
+import type {AttachmentObject} from "../core/document.ts";
+import {referenceTo} from "../core/attachment-reference.ts";
+import type {Patch} from "../core/history.ts";
+import {releaseObjectAssets} from "../features/image-assets.ts";
+import {attachments,embeddedFile,hasReferences,includeFile,linkedFile,planAttachments,rebaseReferences,safeFilename} from "../features/attachment-references.ts";
+import {AttachmentFiles} from "./attachment-files.ts";
+import {referenceMode} from "./attachment-mode.ts";
+import {attachmentOptions,browserDestination,missingSource} from "./attachment-output.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
 import {canvasGanttEditor,chartCursor} from "./gantt-editor.ts";
@@ -290,7 +298,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 declare const __DESKTOP_SHARING__:boolean;
 declare const __DESKTOP_LAYOUT__:boolean;
 type GroupAction="group"|"ungroup"|"enter"|"leave";
-const copyLabels=localized(()=>({summaries:tr("脑图概要副本"),timer:tr("计时器副本"),gantt:tr("任务画板副本"),holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
+const copyLabels=localized(()=>({references:tr("附件引用副本"),summaries:tr("脑图概要副本"),timer:tr("计时器副本"),gantt:tr("任务画板副本"),holidays:tr("日期标注副本"),calendar:tr("日历副本"),scripted:tr("脚本与表格映射副本"),interactions:tr("联动副本"),objects:tr("分组与锁定副本"),section:tr("区域框副本"),table:tr("表格副本"),group:tr("流程组副本"),curve:tr("曲线副本"),path:tr("路径副本"),ink:tr("手写副本"),protected:tr("当前副本"),indexed:tr("旧主副本"),fallback:tr("旧备用")}));
 const groupLabels:Record<GroupAction,string>=localized(()=>({group:tr("创建分组"),ungroup:tr("取消分组"),enter:tr("编辑分组"),leave:tr("退出隔离")}));
 const selectionCommands=localized(()=>({...groupLabels,lock:tr("锁定所选对象"),unlock:tr("解锁所选对象")}));
 
@@ -415,7 +423,14 @@ function syncImportLabel(){if(desktopFiles)ui.patch("project-open",{caption:tr("
 syncImportLabel();
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();}
-const filesOnCanvas=new FilePreviews(assetPaintChanged);
+const externalFiles=new AttachmentFiles(desktopFiles,()=>editor.doc,keys=>{
+  filesOnCanvas.refreshReferences(keys);
+  for(const label of root.querySelectorAll<HTMLElement>("[data-file-source]")){
+    const item=editor.doc.objects[label.dataset.fileSource!];
+    if(item?.kind==="attachment"&&item.reference)label.textContent=sourceLabel(item);
+  }
+},lifetime.signal);
+const filesOnCanvas=new FilePreviews(assetPaintChanged,externalFiles);
 const cameraRaster=new CameraRaster("camera",filesOnCanvas.frame);
 const view = new CanvasView(canvas,{interactive:true,cardPlaceholders:cardHints,overviewDetail:true,
   fileFrame:filesOnCanvas.frame,cardTiles:cameraRaster.cards});
@@ -892,7 +907,9 @@ let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
 let timers:ReturnType<typeof boardTimers>|undefined;
 let timerRevision=0;
-function projectSnapshot(){return timers?.snapshot()??editor.doc;}
+function projectSnapshot(target=externalFiles.target){
+  return rebaseReferences(timers?.snapshot()??editor.doc,externalFiles.base,target);
+}
 function timerChanged(){
   timerRevision++;
   desktopEdited();
@@ -1863,8 +1880,13 @@ function updateSelectionControls(change?:ChangeSet) {
         play:()=>webPages.show(item,"play"),home:()=>webPages.show(item,"reload")});
       add("web",tr("Web 组件"),fields);inside.append(fields);
     }else if(item.kind==="attachment"){
-      const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
-      if(!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
+      const actions=node("div",undefined,"object-utilities"),asset=item.assetId&&editor.doc.assets[item.assetId];
+      if(item.reference){
+        const label=node("span",sourceLabel(item));
+        label.dataset.fileSource=item.id;label.style.overflowWrap="anywhere";label.style.userSelect="text";
+        actions.append(label);
+      }else if(asset&&!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
+      for(const {label,run} of attachmentCommands(item))actionButton(actions,inside,label,run);
       if(previewFormat(item.name)==="mgcanvas")actionButton(actions,inside,tr("只读预览"),()=>previewProject(item.id));
       actionButton(actions,inside,tr("下载附件"),()=>downloadAttachment(item.id));
       add("attachment",tr("附件"),actions);inside.append(actions);
@@ -2210,6 +2232,7 @@ function updateStatus() {
     requireChoice&&!activeCopy?(unreadableCopy?chromeText.unverified:chromeText.copies):
     auto?auto:
     unopenedLocalBoard?chromeText.unopened:
+    (editor.doc.schemaVersion===16||importedVersion===16)&&!localCopies?.hasIndexed()?tr("浏览器不能保存引用副本，请导出项目"):
     (editor.doc.schemaVersion===15||importedVersion===15)&&!localCopies?.hasIndexed()?tr("浏览器不能保存脑图概要副本，请导出项目"):
     activeCopy&&target==="summaries"&&activeCopy!==target?(localCopies!.vacant("summaries")?tr("首次保存会另建脑图概要副本，保留原件"):tr("脑图概要副本已有数据或无法核对，请重开或导出")):
     (editor.doc.schemaVersion===14||importedVersion===14)&&!localCopies?.hasIndexed()?tr("浏览器不能保存计时器副本，请导出项目"):
@@ -2633,6 +2656,15 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
   updateChrome();
 }));
 cleanups.push(editor.listen((change,origin)=>{
+  if(previousDoc!==editor.doc&&(hasReferences(editor.doc)||hasReferences(previousDoc))){
+    const referenceChanged=(id:Id)=>{
+      const before=previousDoc.objects[id],after=editor.doc.objects[id];
+      return (before?.kind==="attachment"?before.reference?.path:undefined)!==
+        (after?.kind==="attachment"?after.reference?.path:undefined);
+    };
+    if(!change||change.added.some(referenceChanged)||change.updated.some(referenceChanged)||change.removed.some(referenceChanged))
+      externalFiles.sync(true);
+  }
   if(previousDoc.schemaVersion!==editor.doc.schemaVersion)updateTimerPresence();
   timers?.sync(change);
   webPages.sync(change&&(origin==="undo"||origin==="redo")?[...change.added,...change.updated]:undefined);
@@ -5579,7 +5611,10 @@ function objectMenu(id:Id,pasteAt?:Point,pinIndex?:number):MenuEntry[]{
     const ref={objectId:id,...(single.kind==="mindmap"?{topicId:single.rootId}:{})};
     const target=elementNoteTarget(doc,ref);
     if(target&&(!locked||target.note))note=noteMenuItem(ref,target.note);
-    if(single.kind==="attachment"&&!single.web)edit.push(command("download-attachment",tr("下载附件"),()=>downloadAttachment(id)));
+    if(single.kind==="attachment"&&!single.web){
+      edit.push(command("download-attachment",tr("下载附件"),()=>downloadAttachment(id)));
+      for(const entry of attachmentCommands(single))edit.push(command(entry.id,entry.label,entry.run));
+    }
     if(single.kind==="mindmap"||isCard(single)&&single.content.kind==="markdown"){
       const map=single.kind==="mindmap";
       output.push(command("copy-markdown",tr("复制为 Markdown"),()=>void copyAsMarkdown(id)));
@@ -8334,6 +8369,7 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   desktopPublished=archive??desktopPublished;
   if(!desktopFileId)desktopDraftId=allocateId("draft");
   setDesktopFileId(result.fileId);
+  externalFiles.saved(result.filePath);
   if(mac&&archive&&!desktopEncrypted)void versionLibrary?.save(versionSource({doc:editor.doc,names:{...projectNames,fileName:result.fileName}}),archive).catch(versionFailure);
   resetDesktopDiskState();
   checkpointed=undefined;
@@ -8415,7 +8451,8 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   if(!desktopChanged&&!needsName)return null;
   if(desktopDiskState||(chooseFirstPath&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
-    const archive=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveParent()));
+    const snapshot=!fileId&&hasReferences(doc)?rebaseReferences(doc,externalFiles.base,await externalFiles.desktop()):doc;
+    const archive=await previewArchive(snapshot,projectDownload(snapshot,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveParent()));
     checkpointed=undefined;
     const result=await saveDesktopProject(archive,fileId,nodeName,"automatic",{emptyBoard:!doc.order.length});
     if(!result)throw new Error(tr("未能保存到桌面。"));
@@ -8485,7 +8522,18 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       const suggestedName=typeof mode==="object"?mode.rename:
         desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
       const boundTarget=desktopDiskState!=="deleted"&&(target==="current"||target==="automatic"||target==="rename");
-      const fileId=desktopFileId,doc=projectSnapshot(),assets=vault,resources=savedResources(assets);
+      const fileId=desktopFileId,assets=vault,resources=savedResources(assets);
+      let doc=projectSnapshot(),prepared:string|undefined;
+      if(hasReferences(doc)){
+        await externalFiles.ready();
+        if(target==="choose"){
+          const dest=await externalFiles.prepare(suggestedName,false,true);
+          if(!dest)return false;
+          prepared=dest.id;
+          doc=projectSnapshot(dest.path);
+        }else if(!fileId&&(target==="automatic"||target==="desktop"))doc=projectSnapshot(await externalFiles.desktop());
+        if(generation!==editor.generation||revision!==editor.history.revision)return false;
+      }
       const emptyBoard=!doc.order.length;
       const advancing=timers?.advancing();
       const unchanged=Boolean(fileId&&!advancing&&!desktopChanged&&names===projectNames&&boundTarget&&!refreshThumbnail);
@@ -8493,7 +8541,7 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       const receipt=!unchanged&&boundTarget?selected?.receipt??undefined:undefined;
       // Save As always sends a full archive. Only a matching, already verified
       // checkpoint is reusable, and only when no preview needs to be painted.
-      const reuseCopy=target==="choose"&&!desktopEncrypted&&!thumbnails;
+      const reuseCopy=target==="choose"&&!prepared&&!desktopEncrypted&&!thumbnails;
       let archive=receipt||reuseCopy?selected?.archive:undefined;
       if(receipt)checkpointed=undefined;
       let result:DesktopSavedProject|null=null;
@@ -8501,12 +8549,12 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
         result=await saveDesktopProject(undefined,fileId,suggestedName,target,{checkpoint:receipt,recreateMissing,emptyBoard});
       }
       if(!result){
-        archive??=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,archiveParent()));
+        archive??=await previewArchive(doc,projectDownload(doc,assets,projectMetadata(names),"archive",lifetime.signal,undefined,prepared?undefined:archiveParent()));
         // Cancelling a slow close during preparation must not open a picker later.
         if(closeSignal?.aborted)return false;
         if(target!=="choose")checkpointed=undefined;
-        result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy",emptyBoard):
-          await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing,emptyBoard});
+        result=desktopEncrypted&&target==="choose"?await writeProtectedProject(archive,"copy",emptyBoard,prepared):
+          await saveDesktopProject(archive,fileId,suggestedName,target,{recreateMissing,emptyBoard,prepared});
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint=tr("已取消选择保存位置");return false;}
@@ -9124,6 +9172,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   applyInkActions(ink.interrupt(true));setInkMode(false);laser.clear();
   taskLinks.reset();dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
+  externalFiles.reset();
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   if(!refreshAssets){
@@ -9138,6 +9187,15 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     void listAndroidBoards().catch(()=>{});
   }
   if(install)install(saved);else editor.open(project.document,saved);
+  if(hasReferences(editor.doc)){
+    const generation=editor.generation;
+    void externalFiles.check(true).then(()=>{
+      if(generation!==editor.generation||lifetime.signal.aborted)return;
+      const missing=attachments(editor.doc).filter(o=>o.reference&&externalFiles.issue(o));
+      if(!missing.length)return;
+      clipboardStatus(tr("画板已打开。右键引用的附件，选择「重新定位」或「选择附件文件夹」。"),true);
+    }).catch(()=>{});
+  }
   rescueMarkers?.dispose();
   rescueMarkers=project.rescueIssues?.length?markRescuedBoard(viewport,project.rescueIssues,locateRescuedObject):undefined;
   projectNames=readProjectNames({...names,view:project.view??names.view});updateProjectHeading();
@@ -9225,7 +9283,7 @@ async function importMarkdown(entries:DroppedEntry[],at:Point,read?:ReadMarkdown
   if(!current())return;
   importing++;updateStatus();
   try{
-    const batch=await readMarkdownDrop(entries,current,read);
+    const batch=await readMarkdownDrop(entries,current,read,linkIncoming);
     if(!batch||!current())return;
     const {documents,linked,loose,missing,name}=batch;
     const extras=await readCanvasFiles(loose,lifetime.signal,current);
@@ -9479,10 +9537,29 @@ async function readPicture(file:PictureSource,placement:PicturePlacement,generat
     }
   }catch(error){if(current()&&(!valid||valid()))clipboardStatus(tr("导入失败：")+imageFailureReason(error),!!obsidian||!!target);}
 }
+function linkIncoming(file:File){
+  return desktopFiles&&!pictureFile(file)&&referenceMode()&&!ui.shareButton.read().active;
+}
 async function readCanvasFiles(files:readonly File[],signal:AbortSignal,current:()=>boolean){
-  const imported:ImportedFile[]=[];
+  const imported:(ImportedFile|ImportedReference)[]=[];
+  let total=0;
+  if(desktopEncrypted&&files.some(linkIncoming)&&!window.confirm(tr("外部文件不受画板密码保护。")))return;
   for(const file of files){
     if(!current())return;
+    if(linkIncoming(file)){
+      let reference=await externalFiles.fromDrop(file);
+      if(!current())return;
+      if(!reference){
+        const choice=await missingSource(file.name,signal);
+        if(!choice||!current())return;
+        if(choice==="pick"){
+          reference=await externalFiles.pick();
+          if(!reference||!current())return;
+        }
+      }
+      if(reference){imported.push({name:reference.path.split("/").pop()!,size:file.size,reference});continue;}
+    }
+    if((total+=file.size)>MAX_FILE_BYTES)throw new Error(tr("这些文件超过画板 48 MiB 的容量。"));
     if(pictureFile(file)&&file.size>MAX_IMAGE_BYTES)throw new Error(tr("图片过大：单张最多 8 MiB。"));
     const bytes=new Uint8Array(await file.arrayBuffer());
     if(!current())return;
@@ -9498,7 +9575,7 @@ function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlaceme
   if(lite()&&!obsidian&&files.some(file=>!pictureFile(file))){proHint();return;}
   if(files.length===1&&pictureFile(files[0])){importPicture(files[0],{kind:"standalone",at,size:imageSize});return;}
   if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
-  const size=files.reduce((total,file)=>total+file.size,0);
+  const size=files.reduce((total,file)=>total+(linkIncoming(file)?0:file.size),0);
   if(size>MAX_FILE_BYTES){clipboardStatus(tr("这些文件超过画板 48 MiB 的容量。"),true);return;}
   if(files.some(file=>pictureFile(file)&&file.size>MAX_IMAGE_BYTES)){
     clipboardStatus(tr("图片过大：单张最多 8 MiB。"),true);return;
@@ -9721,10 +9798,16 @@ function singleTopicSelection():TopicRef|undefined{
   const map=editor.selectedIds.length===1&&editor.selection&&getMap(editor,editor.selection);
   if(map)return focusedMapTopic(map);
 }
+function transferable(fragment:ClipboardFragment){
+  if(!hasReferences(fragment.document))return fragment;
+  if(!window.confirm(tr("复制引用可能在剪贴板中保留本机完整路径。继续吗？")))throw new Error(tr("取消"));
+  return {...fragment,document:rebaseReferences(fragment.document,externalFiles.base,null)};
+}
 function canvasClipboard(){
   const topic=singleTopicSelection();
-  return topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
+  const fragment=topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
     captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
+  return fragment&&transferable(fragment);
 }
 const selectionClipboard=new SelectionClipboard();
 cleanups.push(()=>selectionClipboard.dispose());
@@ -9827,7 +9910,7 @@ listen(canvas,"cut",event=>{
   try{clipboard=window.navigator?.clipboard;}catch{/* unavailable in this origin */}
   if(!nativeWrite&&(typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function")){
     try{
-      if(event.clipboardData){setClipboardContents(event.clipboardData,canvasClipboardContents(cut.fragment,cut.payload));clipboardStatus(tr("当前环境仅提交复制，未剪切"));}
+      if(event.clipboardData){setClipboardContents(event.clipboardData,canvasClipboardContents(transferable(cut.fragment),hasReferences(cut.fragment.document)?undefined:cut.payload));clipboardStatus(tr("当前环境仅提交复制，未剪切"));}
       else clipboardStatus(tr("此环境不支持剪切；所选对象未删除"));
     }catch(error){clipboardFailure(tr("此环境不支持剪切；所选对象未删除"),error);}
     return;
@@ -9838,7 +9921,7 @@ async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipbo
   selectionClipboard.cancel();
   const map=topic&&getMap(editor,topic.mapId),parent=map&&topic?parentIndex(map).get(topic.topicId):undefined;
   try{
-    const contents=canvasClipboardContents(cut.fragment,cut.payload);
+    const contents=canvasClipboardContents(transferable(cut.fragment),hasReferences(cut.fragment.document)?undefined:cut.payload);
     if(nativeWrite)await writeNativeText(contents.text,contents.html);
     else await writeClipboardContents(navigator.clipboard,contents);
     if(paths.mode||ink.drawing||reopening||textOverlay.active||mind.pointer||!cut.remove()){
@@ -9945,7 +10028,15 @@ function pasteTransfer(data:DataTransfer,pasteAt?:Point):boolean{
   return true;
 }
 function pasteCanvasValue(value:string,{payload,rows,fragment,transfer}:CanvasClipboardData&{fragment?:ClipboardFragment;transfer?:WebDrop},markdown=false,pasteAt?:Point){
-  try{if(payload)fragment=decodeClipboard(payload);}
+  try{
+    if(payload)fragment=decodeClipboard(payload);
+    if(fragment&&hasReferences(fragment.document)){
+      if(ui.shareButton.read().active)throw new Error(tr("共享前请将外部引用转为附加。"));
+      if(attachments(fragment.document).some(o=>o.reference?.kind==="relative")&&
+        !window.confirm(tr("无法确定原位置，是否按本画板目录保留相对引用？")))return;
+      fragment={...fragment,document:rebaseReferences(fragment.document,undefined,externalFiles.base)};
+    }
+  }
   catch(error){clipboardFailure(tr("剪贴板中的画布对象无法读取"),error);return;}
   if(lite()){
     if(fragment&&Object.values(fragment.document.objects).some(professionalObject)){proHint();return;}
@@ -10423,12 +10514,12 @@ ui.on("quick-open","click",openSettings);
 ui.on("switch-workspace-mode","click",switchWorkspaceMode);
 ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
-async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change",emptyBoard:boolean){
+async function writeProtectedProject(archive:Blob,mode:"create"|"copy"|"change",emptyBoard:boolean,prepared?:string){
   const fileId=desktopFileId;
   const result=await requestPassword(mode,mode==="create"?"":currentBoardTitle(),lifetime.signal,async credentials=>{
     if(lifetime.signal.aborted||fileId!==desktopFileId)throw new Error(tr("请先完成当前编辑或文件操作。"));
     if(mode==="change")checkpointed=undefined;
-    return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",{...credentials,emptyBoard});
+    return saveDesktopProject(archive,fileId,tr("加密画板"),mode==="change"?"current":"choose",{...credentials,emptyBoard,prepared});
   });
   return result??null;
 }
@@ -10446,9 +10537,13 @@ async function protectCurrentBoard(mode:"create"|"copy"|"change"){
     if(mode==="change"&&(desktopChanged||desktopDiskState)&&!await saveToProjectFile("current"))return false;
     if(lifetime.signal.aborted||generation!==editor.generation)return false;
     const {doc,history:{revision}}=editor;
-    const archive=await projectDownload(projectSnapshot(),vault,projectMetadata(projectNames),"archive",lifetime.signal,undefined,archiveParent());
+    const choose=mode!=="change"&&hasReferences(doc);
+    if(choose&&!window.confirm(tr("外部文件不受画板密码保护。")))return false;
+    const dest=choose?await externalFiles.prepare(tr("加密画板"),false,true):undefined;
+    if(choose&&!dest)return false;
+    const archive=await projectDownload(projectSnapshot(dest?.path),vault,projectMetadata(projectNames),"archive",lifetime.signal,undefined,choose?undefined:archiveParent());
     if(lifetime.signal.aborted||doc!==editor.doc)return false;
-    const saved=await writeProtectedProject(archive,mode,!doc.order.length);
+    const saved=await writeProtectedProject(archive,mode,!doc.order.length,dest?.id);
     if(!saved||lifetime.signal.aborted||generation!==editor.generation)return false;
     desktopDraftId=allocateId("draft");
     acceptDesktopSave(saved,generation,revision,"choose",saved.fileName,undefined,archive);
@@ -11019,10 +11114,79 @@ const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(fil
     if(!desktopFileId||!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return null;
     return saveMacFile(file,name,lifetime.signal,desktopFileId);
   }:undefined);
-function previewProject(id:Id){
+function sourceLabel(item:AttachmentObject){
+  const path=externalFiles.path(item);
+  const ref=path?referenceTo(path,externalFiles.target):item.reference;
+  return [ref?.kind==="absolute"?tr("本机路径"):tr("相对路径"),ref?.path,externalFiles.description(item)].join(" · ");
+}
+function attachmentCommands(item:AttachmentObject){
+  const commands:{id:string;label:string;run:()=>void}[]=[];
+  function add(id:string,label:string){
+    commands.push({id,label,run:()=>void changeAttachment(item,id,label).catch(error=>clipboardStatus(label+" · "+String(error),true))});
+  }
+  if(item.reference){
+    if(desktopFiles)add("refresh-reference",tr("刷新"));
+    add("locate-reference",tr("重新定位"));
+    add("locate-folder",tr("选择附件文件夹"));
+    if(!editor.isLocked(item.id)&&!editor.readOnly)add("embed-reference",tr("转为附加"));
+  }else if(desktopFiles&&!editor.isLocked(item.id)&&!editor.readOnly&&!ui.shareButton.read().active)add("extract-reference",tr("转为引用"));
+  return commands;
+}
+async function changeAttachment(item:AttachmentObject,action:string,label:string){
+  const {doc,generation}=editor;
+  const current=()=>generation===editor.generation&&!reopening&&!closingDesktop&&!lifetime.signal.aborted&&doc===editor.doc;
+  if(doc.objects[item.id]!==item||!current()||choosingDesktopFile||saving)return;
+  const editable=(id:Id)=>!editor.readOnly&&!editor.isLocked(id);
+  const patches:Patch[]=[];
+  if(action==="refresh-reference"){
+    await externalFiles.check(false,true);
+    if(current())clipboardStatus(sourceLabel(item),true);
+    return;
+  }
+  if(action==="locate-reference"||action==="locate-folder"){
+    const folder=action==="locate-folder",all=attachments(doc).filter(o=>o.reference);
+    const others=all.filter(o=>o!==item&&o.reference!.path===item.reference!.path&&editable(o.id));
+    const group=folder?all:others.length&&window.confirm(tr("同时更新其他引用？"))?[item,...others]:[item];
+    const found=await externalFiles.locate(group,folder);
+    if(!current())return;
+    if(found){
+      for(const value of found){
+        if(doc.objects[value.id]!==value&&editable(value.id))patches.push({op:"putObject",value});
+      }
+      externalFiles.sync(true,true);
+    }
+  }else if(action==="embed-reference"&&editable(item.id)){
+    await externalFiles.check();
+    const bytes=await externalFiles.read(item);
+    if(!current())return;
+    const initial=new Set(vault.assetIds());
+    try{
+      const meta=includeFile(vault,bytes);
+      if(!doc.assets[meta.id])patches.push({op:"putAsset",value:meta});
+      patches.push({op:"putObject",value:embeddedFile(item,meta.id)});
+      editor.commitEdit({label,patches},generation,[item.id]);
+    }finally{if(editor.doc===doc)vault.retain(initial);}
+    return;
+  }else if(action==="extract-reference"&&editable(item.id)&&!ui.shareButton.read().active){
+    if(desktopEncrypted&&!window.confirm(tr("外部文件不受画板密码保护。")))return;
+    const reference=await externalFiles.extract(item,vault.get(item.assetId!)?.bytes);
+    if(!current()||!reference||ui.shareButton.read().active)return;
+    const value=linkedFile(item,reference,reference.path.split("/").pop());
+    patches.push({op:"putObject",value},...releaseObjectAssets(doc,new Set([item.id])));
+  }
+  if(patches.length&&current())editor.commitEdit({label,patches},generation,[item.id]);
+}
+async function previewProject(id:Id){
   const item=objectById(editor.doc,id);
   if(reopening||closingDesktop||editor.busy||root.querySelector("dialog[open]")||item?.kind!=="attachment"||
     previewFormat(item.name)!=="mgcanvas"||editor.isHidden(id))return;
+  if(item.reference){
+    try{
+      const bytes=await externalFiles.read(item);
+      if(editor.doc.objects[id]===item&&!lifetime.signal.aborted)showProjectViewer(root,item,bytes,activeTheme,lifetime.signal);
+    }catch(error){clipboardStatus(String(error),true);}
+    return;
+  }
   const file=vault.get(item.assetId);
   if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus(tr("附件数据缺失。"),true);return;}
   showProjectViewer(root,item,file.bytes,activeTheme,lifetime.signal);
@@ -11031,7 +11195,22 @@ async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
   const nativePicker=windows||android||mac;
   if(reopening||closingDesktop||nativePicker&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
-  return downloadResource(item);
+  if(!item.reference)return downloadResource(item);
+  if(nativePicker){choosingDesktopFile=true;updateStatus();}
+  try{
+    if(desktopFiles){
+      if(desktopEncrypted&&!window.confirm(tr("将生成不受密码保护的内容。")))return;
+      await externalFiles.check();
+      const error=externalFiles.issue(item);
+      if(error)throw new Error(error);
+      const saved=await externalFiles.extract(item);
+      if(saved)clipboardStatus(tr("已保存附件 · ")+saved.path,true);
+    }else{
+      const bytes=await externalFiles.read(item);
+      if(doc===editor.doc)await boardDownloads.download(doc,allocateId("file"),FILE_ASSET_MIME,item.name,()=>new Blob([bytes as Uint8Array<ArrayBuffer>]));
+    }
+  }catch(error){clipboardStatus(tr("保存附件失败 · ")+String(error),true);}
+  finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
 async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
   const {doc}=editor,nativePicker=windows||android||mac;
@@ -11049,16 +11228,16 @@ async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
   }finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
 let exportingProject:{doc:BoardDocument;key:string;vault:AssetVault;assetRevision:number;parent?:Blob;blob:Promise<Blob>}|undefined;
-async function exportToDisk(bytes:Uint8Array,format:Parameters<typeof saveDesktopExport>[1],name:string,plain=false){
-  if(!desktopEncrypted)return saveDesktopExport(bytes,format,name);
+async function exportToDisk(bytes:Uint8Array,format:Parameters<typeof saveDesktopExport>[1],name:string,plain=false,ticket?:string){
+  if(!desktopEncrypted)return saveDesktopExport(bytes,format,name,undefined,ticket);
   const fileId=desktopFileId;
   if(!fileId||closingDesktop||reopening)return null;
   if(plain||format==="mgcanvas-editable"){
     return await requestPassword("plain",name,lifetime.signal,({password})=>
-      saveDesktopExport(bytes,format,tr("未加密"),{fileId,password}))??null;
+      saveDesktopExport(bytes,format,tr("未加密"),{fileId,password},ticket))??null;
   }
   if(format!=="mgcanvas"&&!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+format.toUpperCase()+" · "+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return null;
-  return saveDesktopExport(bytes,format,format==="mgcanvas"?tr("加密画板"):name,{fileId});
+  return saveDesktopExport(bytes,format,format==="mgcanvas"?tr("加密画板"):name,{fileId},ticket);
 }
 async function exportProjectFile(encoding:"archive"|"editable",plain=false){
   const nativePicker=windows||android||mac;
@@ -11076,6 +11255,64 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
   const downloadKey=encoding==="archive"?repeat?.downloadKey??key+allocateId("export"):key;
   if(nativePicker){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
+    const snapshot=timers?.snapshot()??source;
+    const items=attachments(snapshot);
+    const history=encoding==="archive"&&!plain?archiveParent():undefined;
+    const detach=externalFiles.seen||hasReferences(snapshot)||!!history&&await archiveHasReferences(history,lifetime.signal);
+    if(items.length||detach){
+      if(hasReferences(snapshot))await externalFiles.check();
+      const option=items.length?await attachmentOptions(snapshot,externalFiles,id=>editor.isHidden(id),desktopEncrypted,lifetime.signal):{mode:"embed" as const};
+      if(!option||generation!==editor.generation||lifetime.signal.aborted)return;
+      // Never publish conversion artifacts into autosave, ZIP history, export caches or the live vault.
+      if(option.mode==="link"||detach){
+        const linked=option.mode==="link",pack=linked&&option.pack;
+        const stem=safeFilename(exportFileStem(boardTitle)||tr("画板"));
+        const folder=linked&&!desktopFiles&&(pack||items.some(o=>!o.reference))?await browserDestination(stem,pack):undefined;
+        if(linked&&!pack&&!externalFiles.base&&items.some(o=>o.reference?.kind==="relative")&&
+          !window.confirm(tr("无法确定原位置，是否按本画板目录保留相对引用？")))return;
+        const destination=linked&&desktopFiles?await externalFiles.prepare(stem,pack):undefined;
+        if(linked&&desktopFiles&&!destination)return;
+        let finished=false;
+        try{
+          if(generation!==editor.generation||lifetime.signal.aborted)return;
+          const filename=destination?.path.split("/").pop()??stem+".mgcanvas";
+          const output=await planAttachments(snapshot,assets,option,item=>externalFiles.read(item),filename,externalFiles.base,destination?.path);
+          const blob=await projectDownload(output.doc,output.vault,metadata,encoding,lifetime.signal);
+          if(generation!==editor.generation||lifetime.signal.aborted)return;
+          const format=encoding==="editable"?"mgcanvas-editable":"mgcanvas";
+          let saved:string|null|undefined;
+          if(destination){
+            const bytes=new Uint8Array(await blob.arrayBuffer());
+            if(!await exportToDisk(bytes,format,stem,plain,destination.id))return;
+            for(const file of output.files){
+              if(generation!==editor.generation||lifetime.signal.aborted)return;
+              const id=file.item.assetId;
+              await externalFiles.stage(destination.id,file,id?assets.get(id)?.bytes:undefined);
+            }
+            if(generation!==editor.generation||lifetime.signal.aborted)return;
+            saved=await externalFiles.finish(destination.id,true);
+            finished=true;
+            if(pack&&window.confirm(tr("打包完成。打开文件夹？")))await externalFiles.reveal();
+          }else if(folder){
+            const entries=new Map<string,Blob>();
+            for(const {name,item} of output.files){
+              const bytes=item.reference?await externalFiles.read(item):assets.get(item.assetId)?.bytes;
+              if(!bytes)throw new Error(tr("附件数据缺失。"));
+              entries.set(name,new Blob([bytes as Uint8Array<ArrayBuffer>]));
+            }
+            entries.set(filename,blob);
+            await folder(entries);
+            saved=filename;
+          }else if(desktopFiles){
+            saved=await exportToDisk(new Uint8Array(await blob.arrayBuffer()),format,stem,plain);
+          }else saved=await boardDownloads.download(output.doc,allocateId("export"),blob.type,filename,()=>blob);
+          if(saved)clipboardStatus(tr("已导出工程 · ")+saved,true);
+        }finally{
+          if(destination&&!finished)await externalFiles.finish(destination.id,false).catch(()=>{});
+        }
+        return;
+      }
+    }
     let produced:Blob|undefined;
     let download=windows||desktopEncrypted||encoding==="archive"?undefined:boardDownloads.repeat(doc,key,name);
     if(!download){
@@ -11118,7 +11355,9 @@ async function exportProjectFile(encoding:"archive"|"editable",plain=false){
     }
   }catch(error){
     if(!lifetime.signal.aborted&&generation===editor.generation){
+      if(error instanceof DOMException&&error.name==="AbortError")return;
       savedHint=nativePicker?tr("导出工程失败 · ")+String(error):error instanceof Error?error.message:tr("无法导出项目。");
+      showCanvasNotice(savedHint);
     }
   }finally{
     if(nativePicker)choosingDesktopFile=false;

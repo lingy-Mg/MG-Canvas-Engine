@@ -541,6 +541,23 @@ async function visitVersions(input:ProjectInput,signal:AbortSignal|undefined,
   });
 }
 
+/** A previous version can still contain local paths after the last link was embedded.
+ * Check manifests only, without decoding or loading any historical resources. */
+export async function archiveHasReferences(input:Blob,signal?:AbortSignal):Promise<boolean>{
+  try{
+    const {archive,legacy}=await versionInput(input,signal);
+    if(legacy)return legacy.document.schemaVersion===16;
+    return await withParts(archive!,false,signal,async parts=>{
+      for(const name of [MANIFEST,...HISTORY]){
+        if(!parts.has(name))continue;
+        const data=JSON.parse(await manifestContents(parts,name,signal));
+        if(data.document.schemaVersion===16)return true;
+      }
+      return false;
+    });
+  }catch{signal?.throwIfAborted();return true;}
+}
+
 export async function listProjectVersions(input:ProjectInput,signal?:AbortSignal):Promise<ProjectVersion[]>{
   const versions:ProjectVersion[]=[];
   await visitVersions(input,signal,(index,candidate,recovered)=>{

@@ -21,7 +21,7 @@ export async function readPreviewBoard(bytes:Uint8Array,signal:AbortSignal){
   const children=new Map<Id,AttachmentObject>();
   for(const id of document.order){
     const item=document.objects[id];
-    if(item.kind==="attachment"&&previewFormat(item.name)==="mgcanvas")children.set(id,item);
+    if(item.kind==="attachment"&&!item.reference&&previewFormat(item.name)==="mgcanvas")children.set(id,item);
   }
   return {document,vault,scene,bounds:groupBounds(scene),children};
 }
@@ -92,10 +92,10 @@ async function paint(board:PreviewBoard,width:number,signal:AbortSignal,budget:B
   }
 }
 
-export async function openProjectPreview(vault:AssetVault,id:Id,signal:AbortSignal):Promise<PreviewSource>{
+export async function openProjectPreview(vault:AssetVault,id:Id,signal:AbortSignal,external?:Uint8Array):Promise<PreviewSource>{
   const read=()=>{
     signal.throwIfAborted();
-    return readPreviewBoard(vault.get(id)!.bytes,signal);
+    return readPreviewBoard(external??vault.get(id)!.bytes,signal);
   };
   let first:PreviewBoard|undefined=await read();
   return {count:1,aspect:extent(first).aspect,async render(_,width){

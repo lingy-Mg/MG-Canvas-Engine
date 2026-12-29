@@ -484,6 +484,7 @@ fn recover(path: &Path, hash: Revision, base: Option<Revision>, publish: bool) -
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WriteArgs {
+    prepared: Option<String>,
     file_id: Option<String>,
     mode: Option<String>,
     suggested_name: Option<String>,
@@ -530,6 +531,27 @@ async fn run<T: Send + 'static>(
         sessions.insert(label, session);
         result
     }).await.map_err(message)?
+}
+
+pub(super) async fn attachment_board(view: &Webview) -> Result<Option<PathBuf>, String> {
+    run(view.clone(), |s, _| Ok(s.current.as_ref().map(|file| file.path.clone()))).await
+}
+
+pub(super) async fn attachment_picker(view: &Webview, folder: bool, suggested: Option<String>) -> Result<Option<PathBuf>, String> {
+    if let Some(name) = suggested {
+        return panel(view, Some(name), false).await;
+    }
+    super::macos::authorize(view)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    view.run_on_main_thread(move || {
+        let panel = NSOpenPanel::openPanel(MainThreadMarker::new().unwrap());
+        panel.setCanChooseFiles(!folder);
+        panel.setCanChooseDirectories(folder);
+        panel.setCanCreateDirectories(folder);
+        let path = if panel.runModal() == 1 { panel.URL().and_then(|u| u.to_file_path()) } else { None };
+        let _ = tx.send(path);
+    }).map_err(message)?;
+    rx.await.map_err(message)
 }
 
 async fn panel(view: &Webview, suggested: Option<String>, markdown_only: bool) -> Result<Option<PathBuf>, String> {
@@ -957,7 +979,11 @@ pub async fn desktop_save_project(webview: Webview, request: Request<'_>) -> Res
         ensure_not_shared(&webview)?;
     }
     let chosen = if args.mode.as_deref() == Some("choose") {
-        let Some(path) = panel(&webview, Some(name(args.suggested_name.as_deref().unwrap_or_default())), false).await? else {
+        let selected = match args.prepared.clone() {
+            Some(ticket) => Some(crate::attachment_files::take_save(&webview, ticket)?),
+            None => panel(&webview, Some(name(args.suggested_name.as_deref().unwrap_or_default())), false).await?,
+        };
+        let Some(path) = selected else {
             return Ok(Value::Null);
         };
         if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("mgcanvas")) { return Err("请选择 .mgcanvas 文件。".into()); }

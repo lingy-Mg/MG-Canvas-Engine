@@ -325,6 +325,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics,
       ...(item.summaries?{summaries:remapMindSummaries(item.summaries,topicIds,allocate)}:{})};
   }
+  if(item.kind==="attachment"&&item.reference)return {...item,id,at:shift(item.at,delta)};
   if(item.kind==="image"||item.kind==="attachment")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta),
     ...(item.kind==="attachment"&&item.web?{web:mapWebFiles(item.web,assets)}:{})};
   if(item.kind==="shape"&&item.content?.media)return {...item,id,at:shift(item.at,delta),

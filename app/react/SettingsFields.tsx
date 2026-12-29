@@ -1,4 +1,6 @@
 import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
+import {englishMode as attachmentEnglish} from "../i18n.ts";
+import {referenceMode,setReferenceMode,subscribeAttachmentMode} from "../attachment-mode.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
@@ -268,6 +270,18 @@ function FileIcons({label}:{label:string}){
   </fieldset>;
 }
 
+function AttachmentMode({label}:{label:string}){
+  const link=useSyncExternalStore(subscribeAttachmentMode,referenceMode);
+  return <div className="settings-row">
+    <span>{label}<small>{link?tr("只记录位置，跟随源文件更新。"):tr("原件保存在画板内，发送画板即可。")}</small></span>
+    <div role="radiogroup" aria-label={label} style={{display:"flex",gap:14,whiteSpace:"nowrap"}}>
+      {[false,true].map(value=><label key={String(value)}>
+        <input name="attachmentMode" type="radio" checked={link===value} onChange={()=>setReferenceMode(value)}/>
+        {value?attachmentEnglish?"Link":"引用":tr("附加")}
+      </label>)}
+    </div>
+  </div>;
+}
 function SaveMode({label}:{label:string}){
   return <div id="desktop-save-settings">
     <div className="settings-row recovery-location">
@@ -427,6 +441,7 @@ const FieldControl=memo(function FieldControl({item,surface,compact,searching}:F
       role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="file-display-hint">
       <span>{label}<Control as="small" id="file-display-hint"/></span><span className="view-switch" aria-hidden="true"/>
     </Control>;
+    case "attachmentMode":return <AttachmentMode label={label}/>;
     case "saveMode":return <SaveMode label={label}/>;
     case "drafts":return <Drafts/>;
     case "name":return <><ShareName/><ManageSharing/></>;

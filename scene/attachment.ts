@@ -66,7 +66,7 @@ export function attachmentHeader(items:Primitive[],item:AttachmentObject,preview
     size:Math.min(11,height*.23),weight:700,align:"left",maxWidth:space});
   const offset=Math.max(26,label.length*8+5);
   const sizeSpace=space-offset-(preview&&!nested&&!pager?Math.min(78,item.width-196):0);
-  if(sizeSpace>=44)items.push({kind:"text",at:{x:meta.x+offset,y:meta.y},text:"·  "+attachmentSizeLabel(bytes),
+  if(sizeSpace>=44)items.push({kind:"text",at:{x:meta.x+offset,y:meta.y},text:item.reference?"↗ 引用":"·  "+attachmentSizeLabel(bytes),
     color:"#647184",darkColor:"#b4bfd0",size:Math.min(11,height*.23),weight:500,align:"left",maxWidth:sizeSpace});
   items.push({kind:"box",box:download,shape:"rect",radius:9,fill:nested?"#ffeddc":"#eff3f8",darkFill:nested?"#543728":"#343f50",stroke:"transparent"});
   const scale=download.width/34;

@@ -1,3 +1,4 @@
+import {validReference,type AttachmentReference} from "./attachment-reference.ts";
 import { validInkGeometry } from "../features/ink.ts";
 import type { InkGeometry } from "../features/ink.ts";
 import { localToWorld, PORT_IDS, portWorld } from "./geometry.ts";
@@ -74,7 +75,8 @@ export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
 export type BoardAsset=ImageAsset|FileAsset;
 export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
-export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string;web?:WebSource}>;
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;name:string}&(
+  {assetId:Id;web?:WebSource;reference?:never}|{reference:AttachmentReference;assetId?:never;web?:never})>;
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
@@ -156,7 +158,7 @@ export function objectAssetIds(item:BoardObject|undefined):readonly Id[]{
   const id=objectAssetId(item);
   return id?[id]:[];
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -185,7 +187,9 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="mindmap"&&item.summaries)return 15;
+    if(item.kind==="attachment"&&item.reference)return 16;
+    if(item.kind==="mindmap"&&item.summaries)version=15;
+    if(version===15)continue;
     if(item.kind==="timer")version=14;
     if(version===14)continue;
     if(item.kind==="gantt"||item.taskLinks)version=13;
@@ -491,7 +495,7 @@ function validateComponents(value:unknown,assets:Record<string,unknown>,add:(pat
       return add(path,"自定义组件名称或成员无效，单套最多 1000 个对象，全板定义最多 10000 个对象");
     const d=def as ComponentDefinition;
     if(!knownDefinitions.has(d)){
-      if(validateDocument(d.members).length||!Object.hasOwn(d.members.objects,d.owner)||
+      if(validateDocument(d.members).length||d.members.schemaVersion===16||!Object.hasOwn(d.members.objects,d.owner)||
           d.members.order.some(id=>d.members.objects[id].interaction?.definition))
         return add(path+"."+name,"组件定义需要完整的成员和有效的对象引用");
       if(d.kind!=="fragment"){
@@ -545,7 +549,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion>=9;
-  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false,hasTimer=false,hasSummaries=false;
+  let extendedScripts=false,hasCalendar=false,hasHolidayNames=false,hasPlan=false,hasTimer=false,hasSummaries=false,hasReferences=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -634,7 +638,13 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       reportUnknownFields(obj,["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"],path,add);
       if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
-      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name","fontFamily","web"],path,add);
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name","fontFamily","web","reference"],path,add);
+      if("reference" in obj){
+        hasReferences=true;
+        if("web" in obj||"assetId" in obj||!isBox(obj)||!validAttachmentName(obj.name)||!validReference(obj.reference))
+          add(path,"invalid external attachment");
+        continue;
+      }
       if("web" in obj&&!validWebSource(obj.web,obj.assetId,id=>has(assets,id)&&isRecord(assets[id])&&assets[id].mime===FILE_ASSET_MIME))
         add(path+".web","invalid web source or missing project resource");
       const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
@@ -682,14 +692,15 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     try{checkLinks(objects as Record<string,BoardObject>);}
     catch(error){add("taskLinks",error instanceof Error?error.message:"任务绑定无效");}
   }
-  if(hasSummaries!==(input.schemaVersion===15))add("schemaVersion","脑图概要使用版本 15");
-  if(!hasSummaries&&hasTimer!==(input.schemaVersion===14))add("schemaVersion","计时器使用版本 14");
-  if(!hasSummaries&&!hasTimer&&hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
-  if(!hasSummaries&&!hasTimer&&!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
+  if(hasReferences!==(input.schemaVersion===16))add("schemaVersion","附件引用使用版本 16");
+  if(!hasReferences&&hasSummaries!==(input.schemaVersion===15))add("schemaVersion","脑图概要使用版本 15");
+  if(!hasReferences&&!hasSummaries&&hasTimer!==(input.schemaVersion===14))add("schemaVersion","计时器使用版本 14");
+  if(!hasReferences&&!hasSummaries&&!hasTimer&&hasPlan!==(input.schemaVersion===13))add("schemaVersion","任务绑定和画布甘特图使用版本 13");
+  if(!hasReferences&&!hasSummaries&&!hasTimer&&!hasPlan&&(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12)))
     add("schemaVersion","日历使用版本 11，日期标注使用版本 12");
-  if((!hasSummaries&&!hasTimer&&!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
+  if((!hasReferences&&!hasSummaries&&!hasTimer&&!hasPlan&&!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,hasSummaries?15:hasTimer?14:hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion>=5)validateOrganization(input,hasReferences?16:hasSummaries?15:hasTimer?14:hasPlan?13:hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");

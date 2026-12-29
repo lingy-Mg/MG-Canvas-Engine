@@ -44,7 +44,7 @@ test("settings expose only the controls available on the current surface",()=>{
     for(const term of ["音效","静音","音量","风铃","音效丰富度","极简","逐项设置","纸笔音效","纸笔音量","手写摩擦声","橡皮擦声","擦除","eraser","sound","pixel","minimal"])
       assert.deepEqual(results(surface,term),["sounds"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
-    for(const id of ["boardView","windowSize","windowPosition","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts"])
+    for(const id of ["boardView","windowSize","windowPosition","startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","attachmentMode","saveMode","drafts"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     for(const term of ["黑白印刷","彩色直角","Color Blocks","轻线白板","蓝墨手稿","Fine Line","Blue Manuscript","柔雾彩色","工程蓝图","钢笔淡彩","荧光手账","Blueprint","Highlighter"])
       assert.deepEqual(results(surface,term),["drawingTheme"],term);
@@ -54,7 +54,7 @@ test("settings expose only the controls available on the current surface",()=>{
 
 test("search matches labels, aliases, option names and combined terms across categories",()=>{
   for(const [query,expected] of [
-    ["默认",["drawingTheme","flowDirection","defaultFont","styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
+    ["默认",["drawingTheme","flowDirection","defaultFont","styles","saveMode","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],
@@ -70,10 +70,10 @@ test("settings reuse the index and only reveal the requested groups",()=>{
   assert.equal(settingsFor("windows"),pages);
   assert.equal(visibleSettings(pages,undefined,"").items.size,0);
   const saving=visibleSettings(pages,"save","");
-  assert.deepEqual([...saving.items],["saveMode","drafts"]);
-  assert.deepEqual([...saving.groups].map(group=>group.title),["自动保存","恢复未命名画板"]);
+  assert.deepEqual([...saving.items],["attachmentMode","saveMode","drafts"]);
+  assert.deepEqual([...saving.groups].map(group=>group.title),["附件","自动保存","恢复未命名画板"]);
   const found=visibleSettings(pages,"canvas","默认");
-  assert.deepEqual([...found.pages],["canvas","selection","creation","share"]);
+  assert.deepEqual([...found.pages],["canvas","selection","creation","save","share"]);
   assert.deepEqual(found.matches.get("creation"),["defaultFont","styles"]);
   assert.deepEqual([...found.matches.values()].flat(),[...found.items]);
 });

@@ -173,6 +173,8 @@ codex mcp add mg_canvas -- python -B -X utf8 "$HOME/.agents/skills/mg-canvas-dia
 
 ### 动图和文件框
 
+[引用文件框](Project-Format.md#附件引用)没有内嵌资源 ID。上下文中的 `reference` 标明相对或绝对引用。读取和校验工程只检查结构，不能由此推断源文件存在或已授权。磁盘和实时导入命令仍添加内嵌原件。重新定位、转为附加或引用、导出时打包到文件夹使用[工作台](Editing.md#附件引用与交接)。
+
 制作 [Web 组件](Editing.md#web-组件)可用技能的 [web-component.py](../skills/mg-canvas-diagrams/examples/web-component.py) 从网址、HTML 单文件或站点目录生成新画板，再用 `apply` 添加按钮与[网页事件](../skills/mg-canvas-diagrams/references/web.md)。`read --ids` 显示入口和文件数，`read --assets` 可按路径核对项目资源。处理带 `web` 的附件时保留 `web.files` 中的全部资源及入口。`previewAutomation` 只报告 `webActions` 数量，CLI 和 MCP 的 `runAutomation` 遇到需要操作实际网页的指令会拒绝整次修改。静态渲染只显示封面。
 
 [嵌入 GIF、文档与子画板](AI-Batches.md#动图和文件框)。磁盘 `addImageFile`、`addAttachmentFile` 读取明确路径，实时只传小型 Base64。`previewFrame` 标识预览条件，实际播放或翻页查 `canvas_media`。

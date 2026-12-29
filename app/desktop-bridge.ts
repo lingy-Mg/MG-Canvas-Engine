@@ -288,10 +288,11 @@ export function copyDesktopImage(bytes:Uint8Array,mime:string,fileId?:string){
   return invoke<void>("desktop_copy_image",bytes,{headers});
 }
 export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png"|"zip"|"html"|"mgcanvas"|"mgcanvas-editable"|"attachment",title:string,
-    release?:{fileId:string;password?:string}){
+    release?:{fileId:string;password?:string},ticket?:string){
   const name=title.toWellFormed();
   const suggestedName=format==="attachment"?name:Array.from(name).slice(0,120).join("");
   const headers:Record<string,string>={"x-mgcanvas-format":format,"x-mgcanvas-title":encodeURIComponent(suggestedName)};
+  if(ticket)headers["x-mgcanvas-folder"]=ticket;
   const command=isMacApp()?"macos_export":"desktop_export_document";
   if(command==="macos_export"){
     const suffix=format==="attachment"?"":format==="mgcanvas-editable"?".mgcanvas":"."+format;
@@ -332,7 +333,7 @@ async function writeNativeProject<T>(command:string,args:Record<string,unknown>,
   finally{new Uint8Array(frame).fill(0);}
 }
 export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,
-    options:{emptyBoard:boolean;checkpoint?:string;manifest?:boolean;recreateMissing?:boolean;password?:string;oldPassword?:string}){
+    options:{emptyBoard:boolean;checkpoint?:string;manifest?:boolean;recreateMissing?:boolean;prepared?:string;password?:string;oldPassword?:string}){
   // Native filenames use the first 110 Unicode characters of the suggestion.
   return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
     {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,...options},archive);

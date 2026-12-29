@@ -13,6 +13,7 @@ import {newCard} from "./card-content.ts";
 import {bindResources,type Resource} from "./card-resources.ts";
 
 export type ImportedFile=Readonly<{name:string;bytes:Uint8Array;image?:Omit<ImageAsset,"id">}>;
+export type ImportedReference=Readonly<{name:string;reference:import("../core/attachment-reference.ts").AttachmentReference;size:number}>;
 export type ImportedNote=Readonly<{markdown:string;files:readonly Resource[]}>;
 
 function basename(name:string):string{
@@ -22,7 +23,7 @@ function basename(name:string):string{
   return base.slice(0,MAX_ATTACHMENT_NAME-extension.length).toWellFormed()+extension;
 }
 
-export function commitCanvasFiles(editor:EditorSession,vault:AssetVault,files:readonly (ImportedFile|ImportedNote)[],at:Point,expected:symbol,imageSize?:ImagePlacementSize):boolean{
+export function commitCanvasFiles(editor:EditorSession,vault:AssetVault,files:readonly (ImportedFile|ImportedNote|ImportedReference)[],at:Point,expected:symbol,imageSize?:ImagePlacementSize):boolean{
   if(!files.length||editor.busy||editor.generation!==expected)return false;
   const before=editor.doc,assets=new Set(Object.keys(before.assets)),initial=new Set(vault.assetIds());
   const patches:Patch[]=[],ids:Id[]=[];
@@ -39,6 +40,12 @@ export function commitCanvasFiles(editor:EditorSession,vault:AssetVault,files:re
         for(const media of value.content.media??[])include(vault.metadata(media.assetId)!);
         ids.push(value.id);patches.push({op:"putObject",value});
         y=value.at.y+value.height+12;
+        continue;
+      }
+      if("reference" in file){
+        const name=basename(file.name);
+        const value:AttachmentObject={...fileFrame(name,file.size),kind:"attachment",id:allocateId("attachment"),at:position,name,reference:file.reference};
+        ids.push(value.id);patches.push({op:"putObject",value});y+=value.height+12;
         continue;
       }
       const {name,bytes,image}=file;

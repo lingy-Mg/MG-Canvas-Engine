@@ -4612,6 +4612,25 @@ dialog.board-versions::backdrop{background:#17161455}
   padding:7px 12px;border-radius:8px;min-height:38px;cursor:pointer;flex:none}
 .board-versions select{width:100%;margin-top:10px}
 .board-versions button:hover{background:var(--soft);color:var(--accent-ink)}
+dialog.attachment-output{box-sizing:border-box;width:min(454px,calc(100vw - 24px));max-height:90dvh;padding:22px;border:1px solid var(--line);
+  border-radius:var(--radius-panel);background:var(--surface);color:var(--text);box-shadow:0 16px 52px var(--shadow-lg);overflow:auto}
+.attachment-output::backdrop{background:#10101463}
+.attachment-output[open]{display:grid;gap:12px}
+.attachment-output h2,.attachment-output p,.attachment-output ul{margin:0;overflow-wrap:anywhere}
+.attachment-output h2{font-size:18px;line-height:1.4;color:var(--head)}
+.attachment-output p,.attachment-output small,.attachment-output ul{display:block;font-size:13px;line-height:1.55;color:var(--muted)}
+.attachment-output label:not([hidden]){display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-weight:600}
+.attachment-output small{font-weight:400;margin-top:2px}
+.attachment-output input{margin:3px 0 0;accent-color:var(--focus)}
+.attachment-output .pack-files{margin-left:23px}
+.attachment-output ul{max-height:15dvh;overflow:auto;padding:0 0 0 20px;user-select:text}
+.attachment-output .attachment-totals{padding:10px 12px;background:var(--well);color:var(--text);border-radius:var(--radius-control)}
+.attachment-output [role=alert]{color:var(--warning)}
+.attachment-output [role=alert]:empty,.attachment-output .pack-files[hidden]{display:none}
+.attachment-output footer{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:4px}
+.attachment-output .primary{background:var(--brand);color:var(--on-brand);border-color:transparent}
+.attachment-output .primary:enabled:hover{background:var(--brand-hover)}
+
 dialog.board-security{box-sizing:border-box;width:min(398px,calc(100vw - 28px));padding:24px;border:1px solid var(--line);
   border-radius:var(--radius-panel);background:var(--surface);color:var(--text);box-shadow:0 16px 52px var(--shadow-lg);overflow:auto}
 .board-security::backdrop{background:#10101463}

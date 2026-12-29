@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {demo} from "../app/demo.ts";
-import {FILE_ASSET_MIME,assertDocument,type BoardDocument} from "../core/document.ts";
+import {DOCUMENT_SCHEMA_VERSIONS,FILE_ASSET_MIME,assertDocument,type BoardDocument} from "../core/document.ts";
 import {rescueDocument} from "../core/document-rescue.ts";
 import {createHistory,readHistoryInput} from "../core/history.ts";
 import {numberScriptObjects,validScriptIdentities} from "../core/script-identities.ts";
@@ -92,7 +92,7 @@ test("unreadable records get an editable same-position marker without guessing f
   assert.deepEqual(document.objects["flow-arrow"],demo.objects["flow-arrow"]);
   assert.deepEqual(document.layerLocks?.ids,["flow-decision"]);
   assert.equal(issues.filter(i=>i.placeholder).length,2);
-  for(const input of [null,[],{}, {...damaged,schemaVersion:16},{...demo,objects:{}},{...demo,objects:[]}]){
+  for(const input of [null,[],{}, {...damaged,schemaVersion:Math.max(...DOCUMENT_SCHEMA_VERSIONS)+1},{...demo,objects:{}},{...demo,objects:[]}]){
     assert.equal(rescueDocument(input),undefined);
   }
 });

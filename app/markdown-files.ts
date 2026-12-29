@@ -39,7 +39,7 @@ function siblings(file:File,paths:string[]):Promise<Resource[]>{
   });
 }
 // Resolve paths relative to each note, but read shared attachments only once per drop.
-export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:()=>boolean,read?:ReadMarkdownFiles){
+export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:()=>boolean,read?:ReadMarkdownFiles,external?:(file:File)=>boolean){
   const notes=entries.filter(e=>e.file?markdownFile(e.file):markdownPath(e.path));
   if(!notes.length)throw new Error(tr("请拖入或粘贴 Markdown 文档及相关附件"));
   const resolve=mediaResolver(entries),cache=new Map<DroppedEntry,Resource>();
@@ -84,7 +84,8 @@ export async function readMarkdownDrop(entries:readonly DroppedEntry[],current:(
     if(!current())return;
     if(cache.has(entry)||(entry.file?markdownFile(entry.file):markdownPath(entry.path)||entry.path.includes("/")))continue;
     const file=await entry.read();
-    reserve(file.size);loose.push(file);
+    if(!external?.(file))reserve(file.size);
+    loose.push(file);
   }
   return {documents,loose,missing,linked,name:notes[0].path.split("/").pop()!};
 }

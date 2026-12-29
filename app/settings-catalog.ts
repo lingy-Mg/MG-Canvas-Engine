@@ -111,6 +111,9 @@ const catalog=localized(()=>([
     ]},
   ]},
   {id:"save",title:tr("保存与恢复"),short:tr("保存"),summary:tr("自动保存与草稿"),icon:"save",windowsOnly:true,groups:[
+    {title:tr("附件"),items:[
+      {id:"attachmentMode",label:tr("添加附件时"),terms:"附加 引用 内嵌 外部文件 附件 link embed attachment"},
+    ]},
     {title:tr("自动保存"),items:[
       {id:"saveMode",label:tr("未命名画板保存位置"),terms:"临时笔记 保存在应用内 自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点 间隔 自动写回 自动保存位置 目录 选择文件夹 自定义 恢复默认 迁移"},
     ]},

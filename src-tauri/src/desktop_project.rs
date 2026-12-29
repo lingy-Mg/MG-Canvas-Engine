@@ -1410,6 +1410,8 @@ fn project_changed() -> Failure {
 }
 
 pub enum ProjectDialog {
+    AttachmentFolder,
+    AttachmentFile,
     RecoveryFolder,
     Open,
     Import,
@@ -1440,12 +1442,14 @@ fn show_dialog(
     start_in: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
-    let folder_picker = matches!(purpose, ProjectDialog::RecoveryFolder);
+    let folder_picker = matches!(purpose, ProjectDialog::RecoveryFolder | ProjectDialog::AttachmentFolder);
     let attachment = matches!(
         purpose,
-        ProjectDialog::ExportDocument(DocumentExportFormat::Attachment, _)
+        ProjectDialog::ExportDocument(DocumentExportFormat::Attachment, _) | ProjectDialog::AttachmentFile
     );
     let (title, extension, filter, save_name) = match &purpose {
+        ProjectDialog::AttachmentFolder => (w!("选择附件文件夹 · Select folder"),w!(""),COMDLG_FILTERSPEC::default(),None),
+        ProjectDialog::AttachmentFile => (w!("选择引用的文件 · Select source file"),w!(""),COMDLG_FILTERSPEC {pszName:w!("所有文件"),pszSpec:w!("*.*")},None),
         ProjectDialog::RecoveryFolder => (
             w!("选择自动保存文件夹"),
             w!(""),
@@ -1548,7 +1552,8 @@ fn show_dialog(
     .map_err(|error| error.to_string())?;
     let export_extension;
     let allowed: &[&str] = match purpose {
-        ProjectDialog::RecoveryFolder => return Ok(path),
+        ProjectDialog::RecoveryFolder | ProjectDialog::AttachmentFolder => return Ok(path),
+        ProjectDialog::AttachmentFile => &[],
         ProjectDialog::Save(_) => &["mgcanvas"],
         ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
         ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],

@@ -1,6 +1,7 @@
 import {tr} from "./i18n.ts";
 import {boxIntersectsRect,worldToLocal} from "../core/geometry.ts";
-import type {BoardDocument,Id} from "../core/document.ts";
+import type {AttachmentFiles} from "./attachment-files.ts";
+import type {AttachmentObject,BoardDocument,Id} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
 import {clampScroll,pageControls,pageLayout,pagePosition,previewFormat,type FileHover,type PreviewFormat} from "../features/file-preview.ts";
 import type {AssetVault} from "../features/image-assets.ts";
@@ -11,6 +12,7 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 
 export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
+  linked?:AttachmentObject;
   id:Id;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
   source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;hover?:FileHover;error?:string;projectLabel?:string;
 };
@@ -37,13 +39,15 @@ function discardPages(entry:Entry){
 const failure=(format:PreviewFormat)=>format==="ai"?tr("无法预览，请用 AI 另存为 PDF 兼容文件"):
   format==="psd"?tr("无法读取 PSD 合成图，可下载原件"):tr("无法预览此文件，可下载原件");
 
-async function readFile(entry:Entry,vault:AssetVault){
+async function readFile(entry:Entry,vault:AssetVault,external?:AttachmentFiles){
   const {format,controller:{signal}}=entry;
-  if(format==="mgcanvas")return openProjectPreview(vault,entry.assetId,signal);
+  const bytes=entry.linked?await external!.read(entry.linked):undefined;
+  signal.throwIfAborted();
+  if(format==="mgcanvas")return openProjectPreview(vault,entry.assetId,signal,bytes);
   const design=format==="ai"||format==="pdf"||format==="psd";
   const reader=design?await import("../platform/design-preview.ts"):undefined;
   signal.throwIfAborted();
-  const file=vault.get(entry.assetId);
+  const file=bytes?{bytes}:vault.get(entry.assetId);
   if(!file)throw new Error();
   if(design)return reader!.openDesignPreview(format,file.bytes,signal);
   return openOfficePreview(format,file.bytes,signal);
@@ -59,7 +63,12 @@ export class FilePreviews{
   private running=0;
   private refresh:()=>void;
   drag?:Drag;
-  constructor(refresh:()=>void){this.refresh=refresh;}
+  private external?:AttachmentFiles;
+  constructor(refresh:()=>void,external?:AttachmentFiles){this.refresh=refresh;this.external=external;}
+  refreshReferences(paths:Set<string>){
+    for(const entry of this.active.values())if(entry.linked?.reference&&paths.has(entry.linked.reference.path))this.release(entry);
+    this.refresh();
+  }
 
   private hovered?:Entry;
   hover(id?:Id,action?:FileHover){
@@ -73,7 +82,7 @@ export class FilePreviews{
   frame=(id:Id)=>this.active.get(id);
   status(id:Id,asset:Id,name:string){
     const entry=this.active.get(id);
-    if(!entry||entry.assetId!==asset||entry.format!==previewFormat(name))return {state:"inactive"};
+    if(!entry||!entry.linked&&entry.assetId!==asset||entry.format!==previewFormat(name))return {state:"inactive"};
     if(entry.error)return {state:"failed",error:entry.error};
     if(!entry.source)return {state:"loading"};
     const {current,first,last}=pageLayout(entry.box,entry.source,entry.position);
@@ -143,11 +152,12 @@ export class FilePreviews{
       (keep??=new Set()).add(id);
       const width=Math.min(1536,Math.ceil(box.width*scale*1.5/384)*384);
       let entry=this.active.get(id);
-      if(!entry||entry.assetId!==file.assetId||entry.format!==format){
+      const key=file.reference?"file:"+file.reference.path:file.assetId;
+      if(!entry||entry.assetId!==key||entry.format!==format){
         if(entry)this.release(entry);
         const prior=this.positions.get(id);
-        const position=prior?.assetId===file.assetId?prior.position:0;
-        entry={id,assetId:file.assetId,format,box,position,controller:new AbortController(),pages:new Map(),width};
+        const position=prior?.assetId===key?prior.position:0;
+        entry={id,assetId:key,linked:file.reference?file:undefined,format,box,position,controller:new AbortController(),pages:new Map(),width};
         this.active.set(id,entry);
       }
       entry.box=box;
@@ -196,7 +206,7 @@ export class FilePreviews{
     const timeout=setTimeout(()=>controller.abort(),20000);
     try{
       if(index===undefined){
-        const source=await Promise.race([readFile(entry,vault),stopped]);
+        const source=await Promise.race([readFile(entry,vault,this.external),stopped]);
         if(!signal.aborted)entry.source=source;
       }else{
         const render=entry.source!.render(index,entry.width).then(page=>{
@@ -206,7 +216,7 @@ export class FilePreviews{
       }
     }catch{
       if(index===undefined||controller.signal.aborted){
-        entry.error=failure(entry.format);entry.source=undefined;controller.abort();
+        entry.error=(entry.linked&&this.external?.issue(entry.linked))??failure(entry.format);entry.source=undefined;controller.abort();
       }else entry.pages.set(index,null);
     }finally{clearTimeout(timeout);signal.removeEventListener("abort",stop!);}
   }
@@ -240,7 +250,7 @@ export class FilePreviews{
     const value={id:entry.id,assetId:entry.assetId,position};
     this.remember(value);
     this.refresh();
-    this.onScroll?.(value);
+    if(!entry.linked)this.onScroll?.(value);
   }
   wheel(hit:Hit,delta:number){this.scroll(hit.entry,hit.entry.position+delta/hit.layout.range);}
   begin(hit:Hit,id:number,type:string,point:Point,zoom:number){

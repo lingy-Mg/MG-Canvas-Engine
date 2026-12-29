@@ -15,6 +15,7 @@ function validatePackage(value:PortableComponent){
   if(!value||value.version!==1||value.definition?.kind!=="fragment"||!value.definition.members||!Array.isArray(value.assets))
     throw new Error("本机组件格式不正确");
   const {members}=value.definition;
+  if(Object.values(members.objects).some(o=>o.kind==="attachment"&&o.reference))throw new Error("保存为组件前请将外部引用转为附加。");
   // Validate as a definition, including nested-fragment and resource limits.
   assertDocument({id:"library",schemaVersion:1,theme:"paper",objects:{},order:[],assets:members.assets,
     componentDefinitions:{entry:value.definition}});

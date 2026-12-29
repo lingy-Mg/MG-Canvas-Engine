@@ -517,11 +517,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       items.push({kind:"text",at:point(at.x+width/2,at.y+height/2),text:title.length>limit?title.slice(0,limit)+"…":title,
         size:16,weight:600,color:"#45576c",darkColor:"#ccd6e5",align:"center"});
     } else if(object.kind==="attachment"){
-      const preview=filePreview(object),asset=doc.assets[object.assetId];
+      const preview=filePreview(object),asset=object.assetId?doc.assets[object.assetId]:undefined;
       const format=preview?.format??previewFormat(object.name),nested=format==="mgcanvas";
       box(object,"rect",14,nested?"#fffbf6":"#ffffff",nested?"#eaa66f":"#cad2dd",1,undefined,
         {fill:nested?"#302722":"#222934",stroke:nested?"#ad7048":"#465364"});
-      attachmentHeader(items,object,preview,format,isImageAsset(asset)?0:asset.byteLength);
+      attachmentHeader(items,object,preview,format,!asset||isImageAsset(asset)?0:asset.byteLength);
       if(preview&&bounds){
         const group={id,items,picks,bounds,filePreview:preview.box};
         groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);

@@ -321,11 +321,21 @@ pub async fn macos_export(
 ) -> Result<Option<String>, String> {
     authorize(&webview)?;
     let export = super::macos_project::security::Export::prepare(&webview, &request).await?;
+    if let Some(ticket) = request.headers().get("x-mgcanvas-folder").and_then(|h| h.to_str().ok()) {
+        let path = crate::attachment_files::stage_board(&webview, ticket)?;
+        return export.save(webview, path).await;
+    }
     let name = request
         .headers()
         .get("x-mgcanvas-name")
         .ok_or("缺少文件名。")?;
     let name: String = serde_json::from_slice(name.as_bytes()).map_err(|_| "文件名无效。")?;
+    let Some(path) = attachment_destination(&webview,name).await? else {return Ok(None);};
+    export.save(webview, path).await
+}
+
+pub(super) async fn attachment_destination(webview:&Webview,name:String)->Result<Option<std::path::PathBuf>,String>{
+    authorize(webview)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     webview
         .run_on_main_thread(move || {
@@ -340,8 +350,5 @@ pub async fn macos_export(
             let _ = tx.send(path);
         })
         .map_err(|e| e.to_string())?;
-    let Some(path) = rx.await.map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
-    export.save(webview, path).await
+    rx.await.map_err(|e| e.to_string())
 }

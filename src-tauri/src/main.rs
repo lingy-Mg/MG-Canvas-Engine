@@ -6,6 +6,8 @@ mod collaboration;
 mod desktop_buffer;
 #[cfg(any(windows, target_os = "macos"))]
 mod markdown_media;
+#[cfg(any(windows, target_os = "macos"))]
+mod attachment_files;
 #[cfg(windows)]
 mod desktop_entry;
 #[cfg(windows)]
@@ -156,6 +158,12 @@ mod workbench {
             return Err("当前工程已切换，请重试。".into());
         }
         Ok(files.current.clone())
+    }
+
+    pub(super) async fn attachment_board(view: &Webview) -> Result<Option<PathBuf>, String> {
+        let state = authorize(view)?;
+        let files = state.files.lock().await;
+        Ok(files.current.as_ref().map(|file| file.path.clone()))
     }
 
     fn authorize(webview: &Webview) -> Result<Arc<ProjectWindow>, String> {
@@ -612,6 +620,7 @@ mod workbench {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct SaveArguments {
+        prepared: Option<String>,
         password: Option<Password>,
         old_password: Option<Password>,
         file_id: Option<String>,
@@ -858,6 +867,7 @@ mod workbench {
         let state = authorize(&webview)?;
         let (
             SaveArguments {
+                prepared,
                 password,
                 old_password,
                 file_id,
@@ -924,6 +934,9 @@ mod workbench {
         }
         let selected = match mode {
             SaveMode::Current | SaveMode::Rename => None,
+            SaveMode::Choose if prepared.is_some() => {
+                Some((crate::attachment_files::take_save(&webview, prepared.unwrap())?, false))
+            }
             SaveMode::Choose => {
                 let Some(path) = choose_path(
                     webview.window(),
@@ -1769,6 +1782,18 @@ mod workbench {
                 return Err("请确认导出未加密内容。".into());
             }
         }
+        if project_copy.is_some() {
+            if let Some(ticket) = header("x-mgcanvas-folder") {
+                let path = crate::attachment_files::stage_board(&webview, ticket)?;
+                return tokio::task::spawn_blocking(move || {
+                    mg_canvas_desktop::desktop_control::write_new(&path, &bytes).map_err(|e| e.message)?;
+                    if std::fs::read(&path).map_err(|e|e.to_string())? != bytes {
+                        return Err("画板副本校验失败。".into());
+                    }
+                    Ok(Some(path.file_name().unwrap().to_string_lossy().into_owned()))
+                }).await.map_err(|e| e.to_string())?;
+            }
+        }
         let folder = files
             .current
             .as_ref()
@@ -2417,6 +2442,7 @@ mod workbench {
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
                     WindowEvent::Destroyed => {
+                        crate::attachment_files::clear(label);
                         workbenches.remove(label);
                         standby::closed(window.app_handle(), label, false);
                     }
@@ -2451,6 +2477,8 @@ mod workbench {
                 desktop_new_project,
                 desktop_close_project,
                 desktop_cancel_quit,
+                crate::attachment_files::attachment_action,
+                crate::attachment_files::attachment_data,
                 desktop_project_settings,
                 desktop_placement,
                 desktop_save_project,
@@ -2565,6 +2593,8 @@ fn main() {
             macos_mcp::desktop_next,
             macos_mcp::desktop_complete,
             macos_share::desktop_share,
+            attachment_files::attachment_action,
+            attachment_files::attachment_data,
             macos_project::desktop_project_settings,
             macos_project::desktop_placement,
             macos_project::desktop_open_project,
@@ -2604,6 +2634,7 @@ fn main() {
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             match _event {
+                tauri::RunEvent::WindowEvent {label, event:tauri::WindowEvent::Destroyed, ..} => attachment_files::clear(&label),
                 tauri::RunEvent::Exit => macos_mcp::shutdown(_app),
                 tauri::RunEvent::ExitRequested { code: None, api, .. } => {
                     if macos_standby::last_closed(_app) { api.prevent_exit(); }
