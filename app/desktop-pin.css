@@ -1,0 +1,30 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--paper:#fff;--ink:#25282d;--hover:#edf0f4;--edge:#20283226;--hot:#c04c09;color:var(--ink);user-select:none}
+:root.dark{color-scheme:dark;--paper:#242629;--ink:#eceff3;--hover:#393b40;--edge:#fff2;--hot:#ff975b}
+body{margin:0;overflow:hidden;background:transparent}
+main,#tab{position:fixed;inset:0;display:grid;place-items:center;touch-action:none;overflow:hidden;background:var(--paper)}
+main:not(.clear){border:1px solid var(--edge)}
+main.clear{background:transparent}
+#sheet{position:relative;overflow:hidden}
+#outline{position:absolute;pointer-events:none;border:1.5px dashed #3888ec;background:#3888ec18;min-width:3px;min-height:3px}
+img,canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+img:not([src]){visibility:hidden}
+#tab{width:100%;height:100%;align-content:center;gap:7px;border-radius:11px 0 0 11px;padding:4px;border:1px solid var(--edge)}
+#tab b{color:var(--hot);font-size:19px}
+#tab span{writing-mode:vertical-rl;overflow:hidden;max-height:70px;white-space:nowrap;text-overflow:ellipsis}
+dialog{width:min(284px,96vw);max-width:none;max-height:96vh;padding:12px 16px;border:1px solid var(--edge);border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:0 4px 22px #0002}
+dialog::backdrop{background:#17253514}
+button,select,textarea{font:inherit;color:inherit;border:none;background:var(--paper);border-radius:7px;padding:6px 10px}
+button,select{cursor:pointer}
+button:hover,select:hover{background:var(--hover)}
+#menu{width:min(188px,95vw);padding:5px}
+#menu>*{width:100%;text-align:left}
+#menu #unpin,#edit output{color:var(--hot)}
+#keys p{margin:6px 0}
+#dismiss{float:right;margin:-6px;font-size:17px}
+#edit{padding:8px;width:96vw}
+textarea{resize:none;width:100%;height:clamp(40px,calc(92vh - 70px),350px);border:1px solid var(--edge);outline-color:var(--hot);user-select:text}
+footer{display:flex;justify-content:flex-end;gap:6px}
+#save{color:#fff;background:#b34408}
+#status{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);border-radius:8px;color:var(--ink);background:var(--paper);box-shadow:0 2px 12px #0002;padding:5px 10px;max-width:96%;width:max-content;pointer-events:none;font-size:12px}

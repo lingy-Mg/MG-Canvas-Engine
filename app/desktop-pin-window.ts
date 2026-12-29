@@ -1,0 +1,197 @@
+import type {PinMode,PinRequest,PinResponse,PinSample} from "./desktop-pin-types.ts";
+
+// No workbench or native API is loaded in a pin. Only completed gestures
+// cross the channel. The ink preview stays on this window's own 2D surface.
+const token=(window as Window&{__MG_PIN__?:string}).__MG_PIN__;
+if(token&&/^[a-f0-9]{32}$/.test(token))mount(new BroadcastChannel(token));
+
+function mount(channel:BroadcastChannel){
+  const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+  const area=$("area"),sheet=$("sheet"),outline=$("outline"),img=document.querySelector("img")!,canvas=document.querySelector("canvas")!;
+  const tab=$("tab"),menu=$<HTMLDialogElement>("menu"),keys=$<HTMLDialogElement>("keys"),edit=$<HTMLDialogElement>("edit");
+  const field=document.querySelector("textarea")!,alert=edit.querySelector("output")!,save=$<HTMLButtonElement>("save");
+  const status=$("status"),mode=$<HTMLSelectElement>("mode"),context=canvas.getContext("2d")!;
+  const send=(request:PinRequest)=>channel.postMessage(request);
+  const tools={v:["选择","Select"],p:["手写","Pen"],e:["擦笔迹","Erase ink"],t:["便签","Note"],r:["矩形","Rectangle"],l:["直线","Line"]};
+  type Tool=keyof typeof tools;
+  type Gesture={id:number;tool:Tool;frame:number;box:DOMRect;samples:PinSample[];device:"pen"|"mouse"|"touch";request?:number};
+  let serial=0;
+  let config:Extract<PinResponse,{kind:"config"}>|undefined,gesture:Gesture|undefined;
+  let tool:Tool="v",frame=0,url="",notice=0,geometry=0,resize=0;
+  const words=new Map(Array.from(document.querySelectorAll<HTMLElement>("[data-en]"),e=>[e,e.textContent!]));
+  const label=(zh:string,en:string)=>config?.english?en:zh;
+  const size=(action:"ready"|"resize")=>send({action,width:innerWidth,height:innerHeight,ratio:devicePixelRatio});
+  function flash(message:string){
+    status.textContent=message;status.hidden=false;
+    clearTimeout(notice);notice=window.setTimeout(()=>status.hidden=true,1900);
+  }
+  function layout(){
+    if(!config||config.pin.collapsed)return;
+    const r=config.pin.region,z=Math.min(area.clientWidth/r.width,area.clientHeight/r.height);
+    sheet.style.width=r.width*z+"px";sheet.style.height=r.height*z+"px";
+  }
+  function previewClear(){context.clearRect(0,0,canvas.width,canvas.height);}
+  function cancel(){gesture=undefined;outline.hidden=true;previewClear();}
+  function select(value:Tool){
+    cancel();tool=value;
+    area.style.cursor=value==="v"?"default":value==="t"?"text":"crosshair";
+    flash(tools[value][config?.english?1:0]);
+  }
+  function configure(data:Extract<PinResponse,{kind:"config"}>){
+    config=data;
+    const {pin,title,english,dark}=data;
+    document.documentElement.lang=english?"en":"zh-CN";
+    document.documentElement.classList.toggle("dark",dark);
+    for(const [el,zh] of words)el.textContent=english?el.dataset.en!:zh;
+    document.title=title;img.alt=title;
+    tab.querySelector("span")!.textContent=title;
+    tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
+    area.classList.toggle("clear",pin.transparent);
+    mode.value=pin.mode;mode.setAttribute("aria-label",label("固定方式","Pin mode"));
+    field.setAttribute("aria-label",label("编辑文字","Edit text"));
+    $("fold").hidden=pin.mode!=="edge";
+    if(pin.collapsed){menu.close();keys.close();cancel();img.removeAttribute("src");URL.revokeObjectURL(url);url="";frame=0;}
+    else layout();
+  }
+  channel.onmessage=({data}:{data:PinResponse})=>{
+    switch(data.kind){
+      case "config":configure(data);break;
+      case "outline":{
+        if(gesture?.request!==data.request)break;
+        const {x,y,width,height}=data.rect;
+        outline.hidden=false;
+        Object.assign(outline.style,{left:100*x+"%",top:100*y+"%",width:100*width+"%",height:100*height+"%"});
+        break;
+      }
+      case "frame":{
+        if(config?.pin.collapsed||data.frame<frame)break;
+        const next=URL.createObjectURL(data.image),old=url;
+        url=next;img.src=next;frame=data.frame;
+        URL.revokeObjectURL(old);
+        if(!gesture)previewClear();
+        break;
+      }
+      case "edit":
+        field.value=data.text;alert.textContent="";save.disabled=false;
+        if(!edit.open)edit.showModal();field.focus();field.setSelectionRange(field.value.length,field.value.length);break;
+      case "saved":edit.close();break;
+      case "error":if(edit.open){alert.textContent=data.message;save.disabled=false;}else{cancel();flash(data.message);}break;
+    }
+  };
+  const command=(action:"focus"|"fold"|"remove")=>{menu.close();send({action});};
+  $("unpin").onclick=()=>command("remove");
+  $("back").onclick=()=>command("focus");
+  $("fold").onclick=tab.onclick=()=>command("fold");
+  mode.onchange=()=>{menu.close();send({action:"mode",mode:mode.value as PinMode});};
+  $("help").onclick=()=>{menu.close();keys.showModal();};
+  $("dismiss").onclick=()=>keys.close();
+  menu.onclick=e=>{if(e.target===menu)menu.close();};
+  $("cancel").onclick=()=>{edit.close();send({action:"cancel"});};
+  edit.oncancel=()=>send({action:"cancel"});
+  save.onclick=()=>{save.disabled=true;send({action:"save",text:field.value});};
+  window.addEventListener("pin-close",()=>{if(!edit.open)command("remove");else field.focus();});
+  window.addEventListener("pin-geometry",()=>{
+    clearTimeout(geometry);
+    geometry=window.setTimeout(()=>send({action:"geometry"}),400);
+  });
+  window.onresize=()=>{
+    cancel();layout();clearTimeout(resize);
+    resize=window.setTimeout(()=>size("resize"),90);
+  };
+  window.oncontextmenu=e=>{
+    if(edit.open)return;
+    e.preventDefault();
+    if(!tab.hidden){command("fold");return;}
+    if(!menu.open&&!keys.open){cancel();menu.showModal();}
+  };
+  window.onkeydown=e=>{
+    if(e.isComposing||e.keyCode===229)return;
+    if(edit.open){
+      if(e.ctrlKey&&e.key==="Enter"){e.preventDefault();save.click();}
+      return;
+    }
+    if(menu.open||keys.open)return;
+    const key=e.key.toLowerCase();
+    if(key==="f4"&&!e.altKey){e.preventDefault();command("focus");return;}
+    if(!tab.hidden)return;
+    if(e.ctrlKey&&(key==="z"||key==="y")){e.preventDefault();cancel();send({action:key==="y"||e.shiftKey?"redo":"undo"});return;}
+    if(e.altKey||e.metaKey||e.ctrlKey)return;
+    if(key==="escape"){
+      if(tool==="v"&&!gesture&&config?.pin.mode==="edge")command("fold");else select("v");
+    }else if(key==="?"||key==="f1"){e.preventDefault();keys.showModal();}
+    else if(Object.hasOwn(tools,key)){e.preventDefault();select(key as Tool);}
+  };
+  function sample(e:MouseEvent,box:DOMRect):PinSample{
+    const unit=(n:number)=>Math.min(1,Math.max(0,n));
+    return {x:unit((e.clientX-box.left)/box.width),y:unit((e.clientY-box.top)/box.height),
+      pressure:e instanceof PointerEvent?e.pressure:.5,time:e.timeStamp};
+  }
+  function begin(e:PointerEvent){
+    if(gesture||!config)return;
+    if(e.button===1||e.altKey&&e.button===0){
+      e.preventDefault();if(config.pin.mode!=="edge")send({action:"drag"});return;
+    }
+    if(!frame||e.button!==0||e.target!==sheet)return;
+    sheet.focus({preventScroll:true});
+    const box=sheet.getBoundingClientRect(),device=e.pointerType==="pen"?"pen":e.pointerType==="touch"?"touch":"mouse";
+    if(tool==="t"){send({action:"note",point:sample(e,box),frame});select("v");return;}
+    gesture={id:e.pointerId,tool,frame,box,device,samples:[]};
+    sheet.setPointerCapture(e.pointerId);
+    if(tool!=="v"){
+      const ratio=Math.min(2,devicePixelRatio,1500/Math.max(box.width,box.height));
+      canvas.width=Math.max(1,Math.ceil(box.width*ratio));canvas.height=Math.max(1,Math.ceil(box.height*ratio));
+    }
+    record(e,gesture);
+  }
+  function record(e:PointerEvent,g:Gesture){
+    const p=sample(e,g.box),samples=g.samples,prev=samples.at(-1)??p;
+    if(samples.length>=16384){cancel();flash(label("这笔太长，请分几笔写。","Stroke too long."));return;}
+    if(g.tool==="v"||g.tool==="l"||g.tool==="r")samples.splice(1);
+    samples.push(p);
+    if(g.tool==="v"){
+      const point=samples[0],dx=(p.x-point.x)*g.box.width,dy=(p.y-point.y)*g.box.height;
+      if(!g.request&&Math.hypot(dx,dy)>3){
+        g.request=++serial;
+        send({action:"locate",point,frame:g.frame,request:g.request});
+      }
+      if(g.request)outline.style.transform="translate("+dx+"px,"+dy+"px)";
+      return;
+    }
+    const w=canvas.width,h=canvas.height,first=samples[0],pen=g.tool==="p",eraser=g.tool==="e";
+    context.lineCap="round";
+    context.strokeStyle=eraser?"#ff713d88":pen?config!.color:"#6a889f";
+    context.lineWidth=eraser?14*w/g.box.width:pen?Math.max(.7,config!.baseWidth*w/config!.pin.region.width*(.2+1.6*(p.pressure||.5))):1.5;
+    context.beginPath();
+    if(pen||eraser){context.moveTo(prev.x*w,prev.y*h);context.lineTo(p.x*w+.001,p.y*h);}
+    else{
+      previewClear();
+      if(g.tool==="r")context.rect(first.x*w,first.y*h,(p.x-first.x)*w,(p.y-first.y)*h);
+      else{context.moveTo(first.x*w,first.y*h);context.lineTo(p.x*w,p.y*h);}
+    }
+    context.stroke();
+  }
+  area.onpointerdown=begin;
+  area.onpointermove=e=>{
+    if(!gesture||gesture.id!==e.pointerId)return;
+    const batch=e.getCoalescedEvents?.();
+    for(const event of batch?.length?batch:[e])if(gesture)record(event,gesture);
+  };
+  area.onpointerup=e=>{
+    const g=gesture;if(!g||g.id!==e.pointerId)return;
+    if(g.tool!=="p"||g.samples.length===1)record(e,g);
+    if(!gesture)return;
+    gesture=undefined;outline.hidden=true;
+    const {samples,box,device}=g,point=samples[0],to=samples.at(-1)!;
+    if(g.tool==="v"){
+      if(Math.hypot((point.x-to.x)*box.width,(point.y-to.y)*box.height)>3)send({action:"move",point,to,frame:g.frame});
+      else send({action:"tap",point,frame:g.frame});
+    }else{
+      send({action:"draw",tool:g.tool==="p"?"ink":g.tool==="e"?"erase":g.tool==="r"?"rect":"line",samples,device});
+    }
+  };
+  area.ondblclick=e=>{if(frame&&tool==="v"&&e.target===sheet)send({action:"edit",point:sample(e,sheet.getBoundingClientRect()),frame});};
+  area.onpointercancel=area.onlostpointercapture=e=>{if(gesture?.id===e.pointerId)cancel();};
+  window.onblur=()=>{if(gesture)cancel();};
+  window.addEventListener("pagehide",()=>{channel.close();URL.revokeObjectURL(url);},{once:true});
+  size("ready");
+}

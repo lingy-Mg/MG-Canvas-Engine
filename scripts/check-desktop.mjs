@@ -40,7 +40,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
 });
 assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_share", "desktop_open_link", "open_sticky_link", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_cancel_quit", "desktop_project_settings", "desktop_placement", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_versions", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_unlock_project", "desktop_unlock_copy", "desktop_project_upload", "desktop_copy_image", "desktop_fonts", "desktop_writing", "macos_clipboard", "macos_export"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_pins", "desktop_share", "desktop_open_link", "open_sticky_link", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_cancel_quit", "desktop_project_settings", "desktop_placement", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_versions", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_unlock_project", "desktop_unlock_copy", "desktop_project_upload", "desktop_copy_image", "desktop_fonts", "desktop_writing", "macos_clipboard", "macos_export"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),
@@ -138,7 +138,9 @@ assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
 const fileIcons = ["board-branch.ico","board-face.ico","board-tag.ico"];
-assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html"]);
+assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html", "pin.html"]);
+const pinEntry=await read(resolve(staged,"app/pin.js"));
+assert(pinEntry.length<24000 && pinEntry.includes("BroadcastChannel") && !pinEntry.includes("__TAURI_INTERNALS__"));
 const cli = resolve(root, "dist/desktop-cli");
 assert.deepEqual((await readdir(cli)).sort(), ["desktop-png.js.br", "png-render.html.br"]);
 const page = brotliDecompressSync(await readFile(resolve(cli, "png-render.html.br")));
@@ -159,16 +161,17 @@ assert.equal((await json(resolve(host,"tauri.windows.conf.json"))).build.beforeB
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
   ["announcements.js", "atomic-markdown.js", "avoidance.js", "board-html.js", "design-preview.js", "interactions.js", "layout-editor.css", "layout-editor.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css",
-    ...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
+    "pin.css","pin.js",...(cachedFonts?[]:packs.map(pack=>pack+".js"))].sort());
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
+  ["pin.html", ["./app/pin.css", "./app/pin.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = path === "png-render.html" ? page.toString("utf8") : await read(resolve(staged, path));
   if (path === "index.html") assert(html.includes(`<title>${app.windows[0].title}</title>`));
   assert.doesNotMatch(html, /<script\b[^>]*>\s*[^<\s]/i);
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
-    .map((match) => match[1]).filter(ref=>!(/^#glyph-[a-z0-9-]+$/.test(ref)&&html.includes('id="'+ref.slice(1)+'"'))), references);
+    .map((match) => match[1]).filter(ref=>!(/^#(?:glyph-[a-z0-9-]+|mind-branches|section-frame)$/.test(ref)&&html.includes('id="'+ref.slice(1)+'"'))), references);
 }
 assert.equal(await read(resolve(staged, "app/style.css")),
   await read(resolve(root,"dist/app/style.css")));

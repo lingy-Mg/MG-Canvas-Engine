@@ -71,6 +71,8 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
   ${If} $UpdateMode <> 1
     ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MapItOut"
     ${If} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --prewarm'
+    ${OrIf} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --desktop-pins'
+    ${OrIf} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --prewarm --desktop-pins'
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MapItOut"
     ${EndIf}
     ClearErrors

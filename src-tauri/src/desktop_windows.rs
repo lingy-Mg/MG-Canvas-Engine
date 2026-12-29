@@ -46,12 +46,14 @@ pub struct ProjectWindow {
     pub reset_binding: AtomicBool,
     pub markdown_bridge: AtomicBool,
     pub minimized: AtomicBool,
+    pub hidden_for_pins: AtomicBool,
     pub blank_start: AtomicBool,
     pub placement_ready: Notify,
 }
 
 pub enum OpenOrigin {
     Startup { restore_last: bool },
+    Pins { main: bool },
     Picker(String),
     External,
 }
@@ -61,6 +63,7 @@ pub struct OpeningProject {
     pub label: String,
     pub new_window: bool,
     pub restore_last: bool,
+    pub pins: bool,
     result: watch::Sender<Option<Value>>,
 }
 
@@ -173,11 +176,13 @@ impl Workbenches {
     }
 
     pub fn active_label(&self) -> Option<String> {
-        self.windows
-            .lock()
-            .unwrap()
+        let windows = self.windows.lock().unwrap();
+        windows
             .workbenches
-            .last()
+            .iter()
+            .rev()
+            .find(|w| !w.state.hidden_for_pins.load(Ordering::Acquire))
+            .or_else(|| windows.workbenches.last())
             .map(|window| window.label.clone())
     }
 
@@ -189,6 +194,7 @@ impl Workbenches {
             .position(|window| window.label == label)
         {
             let window = windows.workbenches.remove(index);
+            window.state.hidden_for_pins.store(false, Ordering::Release);
             if let Some(project) = &window.project {
                 if windows.settings.remember(&project.path) {
                     self.settings_changed.notify_one();
@@ -257,13 +263,25 @@ impl Workbenches {
         }
 
         let restore_last = matches!(origin, OpenOrigin::Startup { restore_last: true });
+        let pins = matches!(origin, OpenOrigin::Pins { .. });
         let reuse = windows.settings.preferences().open_mode == OpenMode::ReuseWindow;
         let target = match origin {
             OpenOrigin::Startup { .. } => Some("main".to_owned()),
+            OpenOrigin::Pins { main: true }
+                if windows.workbenches.iter().any(|w| {
+                    w.label == "main"
+                        && w.state.hidden_for_pins.load(Ordering::Acquire)
+                        && w.project.is_none()
+                }) =>
+            {
+                Some("main".to_owned())
+            }
             OpenOrigin::Picker(label) if reuse => Some(label),
             OpenOrigin::External if reuse => windows
                 .workbenches
-                .last()
+                .iter()
+                .rev()
+                .find(|w| !w.state.hidden_for_pins.load(Ordering::Acquire))
                 .map(|window| window.label.clone()),
             _ => None,
         };
@@ -282,6 +300,7 @@ impl Workbenches {
             label,
             new_window,
             restore_last,
+            pins,
             result: watch::channel(None).0,
         });
         windows.openings.push(opening.clone());
@@ -358,7 +377,8 @@ impl Workbenches {
                 "这个工程已在另一窗口中打开或正在打开。",
             ));
         }
-        let active = index + 1 == windows.workbenches.len();
+        let active = index + 1 == windows.workbenches.len()
+            && !state.hidden_for_pins.load(Ordering::Acquire);
         let window = &mut windows.workbenches[index];
         // Saving can rename the same file ID. Dropping the registration also
         // interrupts the old directory wait on reload, unbind and window removal.
@@ -610,6 +630,98 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(startup.label, "main");
+    }
+
+    #[test]
+    fn pin_restore_does_not_replace_the_active_board_or_duplicate_an_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let a = file(root.path(), "a.mgcanvas");
+        let b = file(root.path(), "b.mgcanvas");
+        let c = file(root.path(), "c.mgcanvas");
+        let windows = Workbenches::default();
+        windows.init_settings(ProjectSettings::load(Some(
+            root.path().join("settings.json"),
+        )));
+        windows.register("main".into());
+        windows
+            .preferences(Some(PreferenceChange::OpenMode(OpenMode::ReuseWindow)))
+            .unwrap();
+        windows
+            .preferences(Some(PreferenceChange::Startup(Startup::LastProject)))
+            .unwrap();
+        windows.bind("main", Some(a.clone())).unwrap();
+        let restore = loading(
+            windows
+                .route(b.clone(), OpenOrigin::Pins { main: false })
+                .unwrap(),
+        );
+        assert!(restore.pins && restore.new_window);
+        assert!(matches!(
+            windows.route(b.clone(), OpenOrigin::External).unwrap(),
+            OpenRoute::Join(_)
+        ));
+        windows.register(restore.label.clone());
+        windows
+            .get(&restore.label)
+            .unwrap()
+            .hidden_for_pins
+            .store(true, Ordering::Release);
+        windows.bind(&restore.label, Some(b.clone())).unwrap();
+        windows.finish_open(&restore, json!({"ok":true}));
+        assert_eq!(windows.startup_project(), Some(a.path));
+        windows.focus(&restore.label);
+        windows
+            .get(&restore.label)
+            .unwrap()
+            .hidden_for_pins
+            .store(true, Ordering::Release);
+        assert_eq!(windows.active_label().as_deref(), Some("main"));
+        assert!(
+            matches!(windows.route(b, OpenOrigin::External).unwrap(), OpenRoute::Focus(label) if label == restore.label)
+        );
+        windows.remove("main");
+        assert_eq!(
+            windows.active_label().as_deref(),
+            Some(restore.label.as_str())
+        );
+        let fresh = loading(windows.route(c, OpenOrigin::External).unwrap());
+        assert!(fresh.new_window);
+        windows.focus(&restore.label);
+        assert!(!windows
+            .get(&restore.label)
+            .unwrap()
+            .hidden_for_pins
+            .load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn pin_login_can_claim_only_a_hidden_unbound_main() {
+        let root = tempfile::tempdir().unwrap();
+        let windows = Workbenches::default();
+        windows.register("main".into());
+        windows
+            .get("main")
+            .unwrap()
+            .hidden_for_pins
+            .store(true, Ordering::Release);
+        let board = file(root.path(), "owner.mgcanvas");
+        let first = loading(
+            windows
+                .route(board.clone(), OpenOrigin::Pins { main: true })
+                .unwrap(),
+        );
+        assert!(first.pins && !first.new_window);
+        assert_eq!(first.label, "main");
+        windows.bind("main", Some(board)).unwrap();
+        windows.finish_open(&first, json!({"ok":true}));
+        assert!(windows.project_settings().recent_projects().is_empty());
+        let other = file(root.path(), "other.mgcanvas");
+        let second = loading(
+            windows
+                .route(other, OpenOrigin::Pins { main: true })
+                .unwrap(),
+        );
+        assert!(second.new_window && second.label != "main");
     }
 
     #[test]

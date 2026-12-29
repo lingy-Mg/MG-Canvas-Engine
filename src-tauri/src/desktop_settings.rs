@@ -74,6 +74,8 @@ pub enum PreferenceChange {
     Startup(Startup),
     Prewarm(bool),
     StartAtLogin(bool),
+    #[cfg(windows)]
+    PinStartAtLogin(bool),
     WatchExternalChanges(bool),
     VersionHistory(bool),
 }
@@ -193,6 +195,11 @@ impl ProjectSettings {
         self.login()?.registered()
     }
 
+    #[cfg(windows)]
+    pub fn pin_start_at_login(&self) -> Result<bool, String> {
+        self.login()?.pins_registered()
+    }
+
     fn default_recovery(&self) -> Option<PathBuf> {
         Some(self.file.as_ref()?.parent()?.join("recovery"))
     }
@@ -272,6 +279,8 @@ impl ProjectSettings {
                 }
                 return self.login()?.set(value);
             }
+            #[cfg(windows)]
+            PreferenceChange::PinStartAtLogin(value) => return self.login()?.set_pins(value),
             PreferenceChange::WatchExternalChanges(value) => {
                 candidate.preferences.watch_external_changes = value
             }

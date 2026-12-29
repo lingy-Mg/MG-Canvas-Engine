@@ -4076,7 +4076,7 @@ def install_windows_bridge(context):
       Object.defineProperty(navigator, 'platform', {value: 'Win32'});
       Object.defineProperty(navigator, 'userAgentData', {value: {platform: 'Windows'}});
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
-        preferences: {openMode: "newWindow", startup: "blank", prewarm: false, fileIcon:"branch", thumbnails:false,
+        preferences: {openMode: "newWindow", startup: "blank", prewarm: false, pinStartAtLogin:false, fileIcon:"branch", thumbnails:false,
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
@@ -4147,6 +4147,7 @@ def install_windows_bridge(context):
           files.themes.push(args.value);
           return Promise.resolve();
         }
+        if (command === "desktop_pins") return window.desktopPinTest?.(args) ?? Promise.resolve([]);
         if (command === "desktop_share") return window.shareTest?.(args.action) ?? Promise.resolve(null);
         if (command === "open_sticky_link") {
           (files.stickyLinks ??= []).push(args);
@@ -6589,6 +6590,7 @@ def desktop_route():
         **{f"/app/latex/{module.name}": "text/javascript" for module in (assets / "app/latex").glob("*.js")},
         **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
+        "/pin.html": "text/html", "/app/pin.css": "text/css", "/app/pin.js": "text/javascript",
         "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
         "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",

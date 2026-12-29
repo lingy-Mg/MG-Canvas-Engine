@@ -32,11 +32,11 @@ type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"deleted"}|{kind
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
   recoveryDirectory?:string;customRecovery?:boolean;
-  trayActive:boolean;startAtLogin:boolean|null;loginApproval?:boolean;loginMoved?:boolean;loginError?:string|null;
+  trayActive:boolean;startAtLogin:boolean|null;pinStartAtLogin?:boolean|null;loginApproval?:boolean;loginMoved?:boolean;loginError?:string|null;
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean;versionHistory:boolean}>;
 export type DesktopPreferenceChange=
   {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|
-  {key:"thumbnails"|"prewarm"|"startAtLogin"|"watchExternalChanges"|"versionHistory";value:boolean}|
+  {key:"thumbnails"|"prewarm"|"startAtLogin"|"pinStartAtLogin"|"watchExternalChanges"|"versionHistory";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={

@@ -9,16 +9,54 @@ use winreg::{
 };
 
 pub const ARG: &str = "--prewarm";
+pub const PIN_ARG: &str = "--desktop-pins";
 const NAME: &str = "MapItOut";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 pub struct Login {
     key: String,
-    command: String,
+    exe: std::path::PathBuf,
 }
 
-fn command(exe: &Path) -> String {
-    format!(r#""{}" {ARG}"#, exe.display())
+// A single Run value owns both switches. A separate command per switch could
+// race at login, with the second launch suppressed by the single-instance pipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Flags {
+    prewarm: bool,
+    pins: bool,
+}
+
+impl Flags {
+    fn command(self, exe: &Path) -> Option<String> {
+        let args = match (self.prewarm, self.pins) {
+            (true, true) => format!("{ARG} {PIN_ARG}"),
+            (true, false) => ARG.to_owned(),
+            (false, true) => PIN_ARG.to_owned(),
+            (false, false) => return None,
+        };
+        Some(format!(r#""{}" {args}"#, exe.display()))
+    }
+
+    fn owned(exe: &Path, entry: &str) -> Option<Self> {
+        [(true, false), (false, true), (true, true)]
+            .into_iter()
+            .map(|(prewarm, pins)| Self { prewarm, pins })
+            .find(|flags| {
+                flags
+                    .command(exe)
+                    .is_some_and(|cmd| cmd.eq_ignore_ascii_case(entry))
+            })
+    }
+}
+
+pub fn background_launch() -> (bool, bool) {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [arg] if arg == ARG => (true, false),
+        [arg] if arg == PIN_ARG => (true, true),
+        [first, second] if first == ARG && second == PIN_ARG => (true, true),
+        _ => (false, false),
+    }
 }
 
 fn key(instance: &str) -> String {
@@ -36,7 +74,7 @@ impl Login {
     pub fn current() -> io::Result<Self> {
         Ok(Self {
             key: key(&std::env::var("MGCANVAS_INSTANCE").unwrap_or_default()),
-            command: command(&std::env::current_exe()?),
+            exe: std::env::current_exe()?,
         })
     }
 
@@ -51,30 +89,50 @@ impl Login {
         }
     }
 
-    pub fn registered(&self) -> Result<bool, String> {
+    fn flags(&self) -> Result<Flags, String> {
         Ok(self
             .entry()?
-            .is_some_and(|value| value.eq_ignore_ascii_case(&self.command)))
+            .and_then(|entry| Flags::owned(&self.exe, &entry))
+            .unwrap_or_default())
+    }
+
+    pub fn registered(&self) -> Result<bool, String> {
+        Ok(self.flags()?.prewarm)
+    }
+
+    pub fn pins_registered(&self) -> Result<bool, String> {
+        Ok(self.flags()?.pins)
     }
 
     pub fn set(&self, enabled: bool) -> Result<bool, String> {
+        self.update(|flags| flags.prewarm = enabled)
+    }
+
+    pub fn set_pins(&self, enabled: bool) -> Result<bool, String> {
+        self.update(|flags| flags.pins = enabled)
+    }
+
+    fn update(&self, edit: impl FnOnce(&mut Flags)) -> Result<bool, String> {
         let entry = self.entry()?;
-        let owned = entry
-            .as_ref()
-            .is_some_and(|s| s.eq_ignore_ascii_case(&self.command));
-        if enabled == owned {
+        let before = entry
+            .as_deref()
+            .and_then(|s| Flags::owned(&self.exe, s))
+            .unwrap_or_default();
+        let mut after = before;
+        edit(&mut after);
+        if before == after {
             return Ok(false);
         }
+        if entry.is_some() && before == Flags::default() {
+            return Err("已有其他位置的程序使用此启动项，请先在原程序中关闭开机自启动。".into());
+        }
         let root = RegKey::predef(HKEY_CURRENT_USER);
-        if enabled {
-            if entry.is_some() {
-                return Err("已有其他位置的程序使用此启动项，请先在原程序中关闭开机预热。".into());
-            }
-            if self.command.encode_utf16().count() > 260 {
+        if let Some(command) = after.command(&self.exe) {
+            if command.encode_utf16().count() > 260 {
                 return Err("程序路径过长，无法登记 Windows 启动项。".into());
             }
             root.create_subkey_with_flags(&self.key, KEY_SET_VALUE)
-                .and_then(|(key, _)| key.set_value(NAME, &self.command))
+                .and_then(|(key, _)| key.set_value(NAME, &command))
         } else {
             root.open_subkey_with_flags(&self.key, KEY_SET_VALUE)
                 .and_then(|key| key.delete_value(NAME))
@@ -91,11 +149,29 @@ mod tests {
     #[test]
     fn login_is_quoted_and_isolated_instances_never_use_windows_run() {
         assert_eq!(
-            command(Path::new(r"C:\My Apps\图个明白.exe")),
+            Flags {
+                prewarm: true,
+                pins: false
+            }
+            .command(Path::new(r"C:\My Apps\图个明白.exe"))
+            .unwrap(),
             r#""C:\My Apps\图个明白.exe" --prewarm"#
         );
         assert_eq!(key(""), RUN);
         assert!(!key("qa").contains("CurrentVersion"));
         assert_ne!(key("qa"), key("another instance"));
+    }
+
+    #[test]
+    fn pin_login_and_prewarm_share_one_entry_without_claiming_other_apps() {
+        let app = Path::new(r"C:\My Apps\图个明白.exe");
+        assert!(Flags::default().command(app).is_none());
+        for (prewarm, pins) in [(true, false), (false, true), (true, true)] {
+            let flags = Flags { prewarm, pins };
+            let command = flags.command(app).unwrap();
+            assert_eq!(Flags::owned(app, &command), Some(flags));
+            assert!(Flags::owned(Path::new(r"C:\Other.exe"), &command).is_none());
+            assert!(Flags::owned(app, &(command + " extra")).is_none());
+        }
     }
 }

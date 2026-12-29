@@ -121,6 +121,55 @@ def visible_workbenches(pid):
     return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
+def verify_desktop_pin_host(pid, page):
+    """Inspect only the test HWND and its possible Explorer host. Use WebView input for mode changes."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetShellWindow.restype = user.FindWindowExW.restype = user.GetParent.restype = wintypes.HWND
+    user.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowDpiAwarenessContext.argtypes = user.GetParent.argtypes = [wintypes.HWND]
+    user.GetWindowDpiAwarenessContext.restype = wintypes.HANDLE
+    user.AreDpiAwarenessContextsEqual.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+
+    def process(hwnd):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        return owner.value
+
+    def children(parent, name):
+        handle = None
+        while handle := user.FindWindowExW(parent, handle, name, None):
+            yield handle
+
+    shell = user.GetShellWindow()
+    editor = next(iter(workbench_windows(pid)))
+    for host in (shell, *children(None, "WorkerW")):
+        if not shell:
+            break
+        view = user.FindWindowExW(host, None, "SHELLDLL_DefView", None)
+        if not view or process(view) != process(shell) or not user.AreDpiAwarenessContextsEqual(
+                user.GetWindowDpiAwarenessContext(view), user.GetWindowDpiAwarenessContext(editor)):
+            continue
+        child, = [h for h in children(view, None) if process(h) == pid]
+
+        def attached():
+            return (user.GetParent(child) == view and user.GetWindowLongW(child, -16) & 0x40000000
+                    and user.GetWindowLongW(child, -20) & 4)  # WS_CHILD, WS_EX_NOPARENTNOTIFY
+
+        assert attached(), "Compatible desktop must use the real shell view, not bottom placement"
+        for mode in ("top", "desk"):
+            page.locator("#sheet").click(button="right")
+            page.locator("#mode").select_option(mode)
+            if mode == "top":
+                wait_for(lambda: user.GetParent(child) != view and user.GetWindowLongW(child, -20) & 8)
+            else:
+                wait_for(attached)
+        print("Verified the test pin is a SHELLDLL_DefView child, detaches to topmost, then reattaches.")
+        return
+    print("No DPI-compatible Explorer desktop view. Tested desk fallback only.")
+
+
 def verify_display_restore(pid, page, geometry):
     # Send the notification only to our isolated test HWND. Do not change
     # the user's monitor configuration, focus or minimize any other program.
@@ -529,7 +578,7 @@ def verify_deleted_close(page, project, pid, env):
     print("Verified dirty recovery, failed close, deletion, shutdown notification, cancellation and discard.")
 
 
-def verify(cli, gui, work, persistence_only=False, placement_only=False):
+def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_login_only=False):
     fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
     def project(folder, title, key):
@@ -649,6 +698,136 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False):
 
     try:
         with sync_playwright() as pw:
+            if pin_login_only:
+                # All registry operations go to the instance's Tests key, never
+                # to the Windows Run key. Every WebView2 profile is disposable.
+                def change(page, key, value):
+                    result = page.evaluate("""change => window.__TAURI_INTERNALS__
+                        .invoke('desktop_project_settings', {change})""", {"key": key, "value": value})
+                    assert result[key] == value, result
+
+                def cold(*args):
+                    nonlocal webview_data
+                    webview_data = work / f"view-{uuid.uuid4()}"
+                    return start(pw, *args)
+
+                def pin(mode, x):
+                    return dict(id=str(uuid.uuid4()), mode=mode, x=x, y=90, width=300, height=230,
+                                collapsed=mode == "edge", transparent=False, passThrough=False,
+                                region=dict(x=-100, y=-100, width=400, height=300))
+
+                def records(path, other=None):
+                    canonical = "\\\\?\\" + str(path.resolve())
+                    entries = {canonical: [pin("top", 45), pin("edge", 410)]}
+                    if other:
+                        entries["\\\\?\\" + str(other.resolve())] = [pin("desk", 450)]
+                    settings_file.with_name("desktop-pins.json").write_text(
+                        json.dumps(entries), encoding="utf-8")
+
+                def pins(boards=1):
+                    def loaded():
+                        main.wait_for_timeout(80)
+                        return [p for p in context.pages if p.url.endswith("/pin.html")]
+
+                    wait_for(lambda: len(loaded()) == boards + 1)
+                    assert len(context.pages) == 2 * boards + 1, [p.url for p in context.pages]
+                    wait_for(lambda: sum(p.evaluate("!!document.querySelector('img')?.naturalWidth")
+                                         for p in loaded()) == boards)
+                    return {p.locator("#mode").input_value(): p for p in loaded()}
+
+                def ink_count(page):
+                    return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+                        {detail:"full"})).structuredContent.objects.filter(obj=>obj.kind==="ink").length""")
+
+                def draw_from_pin(child, owner):
+                    # Send input only to this test WebView. No global input,
+                    # desktop rearrangement or Show Desktop shortcut.
+                    before = ink_count(owner)
+                    image = child.locator("img")
+                    old = image.get_attribute("src")
+                    sheet = child.locator("#sheet").bounding_box()
+                    x, y = sheet["x"] + sheet["width"] * .25, sheet["y"] + sheet["height"] * .25
+                    child.keyboard.press("p")
+                    child.mouse.move(x, y)
+                    child.mouse.down()
+                    child.mouse.move(x + sheet["width"] * .5, y + sheet["height"] * .4, steps=6)
+                    child.mouse.up()
+                    wait_for(lambda: ink_count(owner) == before + 1)
+                    wait_for(lambda: image.get_attribute("src") != old)
+                    child.keyboard.press("F4")
+                    wait_for(lambda: visible_workbenches(running.pid))
+                    drawn = image.get_attribute("src")
+                    owner.locator("#canvas").press("Control+z")
+                    wait_for(lambda: ink_count(owner) == before)
+                    wait_for(lambda: image.get_attribute("src") != drawn)
+                    owner.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+                    wait_for(lambda: not visible_workbenches(running.pid))
+                    assert not child.is_closed() and not owner.is_closed()
+
+                assert not login_entry()
+                assert launch("--desktop-pins").wait(timeout=15) == 0
+                running, context, main = cold()
+                change(main, "pinStartAtLogin", True)
+                assert login_entry() == f'"{gui}" --desktop-pins'
+                change(main, "prewarm", True)
+                change(main, "startAtLogin", True)
+                assert login_entry() == f'"{gui}" --prewarm --desktop-pins'
+                change(main, "pinStartAtLogin", False)
+                assert login_entry() == f'"{gui}" --prewarm'
+                change(main, "pinStartAtLogin", True)
+                change(main, "prewarm", False)
+                assert login_entry() == f'"{gui}" --desktop-pins'
+                close(main)
+                assert running.wait(timeout=15) == 0
+
+                records(work / "missing.mgcanvas")
+                assert launch("--desktop-pins").wait(timeout=15) == 0
+                records(first)
+                running, context, main = cold("--desktop-pins")
+                title(main, "工程甲")
+                children = pins()
+                assert not visible_workbenches(running.pid)
+                edge = children["edge"]
+                edge.locator("#tab").click()
+                wait_for(lambda: edge.evaluate("document.querySelector('img')?.naturalWidth > 0"))
+                edge.keyboard.press("Escape")
+                expect(edge.locator("#tab")).to_be_visible()
+                assert not edge.locator("img").get_attribute("src")
+                draw_from_pin(children["top"], main)
+                assert launch("--desktop-pins").wait(timeout=15) == 0
+                assert not visible_workbenches(running.pid)
+                assert launch().wait(timeout=15) == 0
+                wait_for(lambda: len(visible_workbenches(running.pid)) == 1)
+                pins()
+                change(main, "prewarm", True)
+                change(main, "startAtLogin", True)
+                tray_action(running.pid, "退出图个明白", "工作台使用中")
+                assert running.wait(timeout=15) == 0
+
+                records(first, second)
+                running, context, main = cold("--prewarm", "--desktop-pins")
+                title(main, "工程甲")
+                children = pins(2)
+                other, = [p for p in context.pages if p != main and p not in children.values()]
+                title(other, "工程乙")
+                assert not visible_workbenches(running.pid)
+                verify_desktop_pin_host(running.pid, children["desk"])
+                draw_from_pin(children["desk"], other)
+                assert not ink_count(main)
+                pins(2)
+                change(main, "pinStartAtLogin", False)
+                tray_action(running.pid, "退出图个明白", "工作台使用中")
+                assert running.wait(timeout=15) == 0
+
+                running, context, main = cold("--prewarm")
+                title(main, "未命名")
+                assert not visible_workbenches(running.pid) and len(context.pages) == 1
+                tray_action(running.pid, "退出图个明白", "后台就绪")
+                assert running.wait(timeout=15) == 0
+                assert launch("--desktop-pins").wait(timeout=15) == 0
+                print("Verified isolated login, missing files, duplicate launches, two hidden boards, three pins,"
+                      " pen input, undo, close-to-hide and tray quit.")
+                return
             if placement_only:
                 def geometry(page, restore=None):
                     return page.evaluate("""restore => window.__TAURI_INTERNALS__.invoke(
@@ -1351,8 +1530,10 @@ if __name__ == "__main__":
     parser.add_argument("--gui", required=True, type=Path)
     parser.add_argument("--persistence-only", action="store_true")
     parser.add_argument("--placement-only", action="store_true")
+    parser.add_argument("--pin-login-only", action="store_true")
     args = parser.parse_args()
-    if not args.placement_only and not args.cli:
-        parser.error("--cli is required unless running --placement-only")
+    if not (args.placement_only or args.pin_login_only) and not args.cli:
+        parser.error("--cli is required unless running --placement-only or --pin-login-only")
     with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
-        verify(args.cli and args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory), args.persistence_only, args.placement_only)
+        verify(args.cli and args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory),
+               args.persistence_only, args.placement_only, args.pin_login_only)

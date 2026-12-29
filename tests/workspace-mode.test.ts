@@ -70,6 +70,12 @@ test("nested menus omit advanced creation and never cut an object that cannot be
     assert.equal(professionalObject({kind} as BoardObject),false);
 });
 
+test("Lite keeps Windows pin commands on the board and inside the selection output menu",()=>{
+  const output={key:"export-selection",children:[{key:"copy-selection-png"},{key:"export-selection-svg"},{key:"pin-selection"}]};
+  assert.deepEqual(liteMenu([{key:"desktop-pins"}]),[{key:"desktop-pins"}]);
+  assert.deepEqual(liteMenu([output],true)[0].children?.map(item=>item.key),["copy-selection-png","pin-selection"]);
+});
+
 test("Pro opens the complete catalog by category while Lite file recovery exposes only drafts",()=>{
   const base=["appearance","canvas","interaction","selection","creation"];
   for(const surface of ["windows","offline","native","web","android"] as const){

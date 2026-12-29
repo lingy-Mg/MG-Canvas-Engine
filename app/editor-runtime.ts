@@ -44,6 +44,8 @@ import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
 import {readComponentDock} from "./component-dock.ts";
 import {desktopPanelSession} from "./desktop-panels.ts";
+import {desktopPinPicker} from "./desktop-pin-picker.ts";
+import {desktopPins} from "./desktop-pins.ts";
 import {readLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindDockStyle,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
@@ -464,6 +466,7 @@ const editor:EditorSession = new EditorSession(startingBoard,{ offset:{ x:0,y:0 
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
+let pins:ReturnType<typeof desktopPins>|undefined,pinPicker:ReturnType<typeof desktopPinPicker>|undefined;
 let desktopEncrypted=false,securityBusy=false;
 let archiveBase:Blob|undefined;
 let lastArchiveExport:{doc:BoardDocument;vault:AssetVault;assetRevision:number;key:string;downloadKey:string}|undefined;
@@ -694,6 +697,7 @@ function syncProjectWatch(){
 }
 function setDesktopFileId(fileId:string|undefined){
   desktopFileId=fileId;
+  pins?.bind(fileId,desktopEncrypted);
   syncProjectWatch();
 }
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
@@ -2979,6 +2983,7 @@ cleanups.push(editor.listen((change,origin)=>{
   syncGestureState();
   publishDocumentChange();
   projector.setHidden(interactionMask??editor.hiddenIds);
+  if(previousDoc!==editor.doc||previousVisibility!==editor.visibilityRevision)pins?.changed();
   syncSelectionAndChrome();
   previousTopics=editor.selectedTopics;
   previousVisibility=editor.visibilityRevision;
@@ -4394,6 +4399,7 @@ function syncCanvasSurface(){
   if(changed)inspectorDraft?.syncTheme?.(activeTheme);
   placement.setTheme(activeTheme);
   view.setTheme(activeTheme);
+  pins?.refresh();
   priorPaint=undefined;
   if(mounted)invalidate();
 }
@@ -6376,6 +6382,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
         item("write",tr("写字"),()=>{activateSelectionTool();placeCard("sticky",point,"transparent");},"add-text"),
         item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),
         item("insert-image",tr("插入图片"),()=>{activateSelectionTool();openPicturePicker();},"tool-image"),
+        pinPicker?item("desktop-pins",tr("钉到桌面…"),()=>pinPicker?.open()):undefined,
       ],[item("all",tr("全选可见对象"),selectBoardObjects,"select-all"),item("fit",tr("查看整板"),fit)]),tr("画布操作"),client);
       return true;
     }
@@ -6404,6 +6411,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     const separate=visible&&avoidance?.hasOverlap()?item("separate",tr("分开已有重叠…"),separateObjects):undefined;
     showArrange(source,menuGroups([
       item("paste",tr("粘贴到此处"),()=>void desktopClipboard("paste",point)),insert,gantt,
+      pinPicker?item("desktop-pins",tr("钉到桌面…"),()=>pinPicker?.open()):undefined,
       visible?item("all",tr("全选可见对象"),selectBoardObjects,"select-all"):undefined,
     ],separate&&editor.lockCount&&board.length>1?[menuBranch("board",tr("画板操作"),board)]:board,[
       separate,
@@ -6461,7 +6469,10 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
   ],[
     {key:"export-selection-png",label:tr("导出为 PNG…"),run:run("export","png")},
     {key:"export-selection-svg",label:tr("导出为 SVG…"),run:run("export","svg")},
-  ],[save]);
+  ],[save,pinPicker?{key:"pin-selection",label:tr("将选区钉到桌面…"),run:()=>{
+    dismissArrange(true);
+    if(generation===editor.generation&&selectedIds===editor.selectedIds)pinPicker?.open(true);
+  }}:undefined]);
 }
 function objectDeleteLabel(item:BoardObject):string{
   if(isGantt(item))return tr("删除甘特图");
@@ -8057,6 +8068,7 @@ function releaseComponents(){
 function setProtectedBoard(value:boolean){
   if(value===desktopEncrypted)return;
   desktopEncrypted=value;
+  if(value){pinPicker?.close();pins?.bind(undefined,true);}
   selectionClipboard.dispose();
   releaseComponents();
   dockSession=checkedBoard=undefined;
@@ -10500,7 +10512,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   if(!refreshAssets){
     setDesktopFileId(fileId);
     desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;
-  }
+  }else pins?.bind(desktopFileId,desktopEncrypted,true);
   resetDesktopDiskState();
   archiveBase=undefined;lastArchiveExport=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;
@@ -12130,6 +12142,7 @@ async function requestDesktopClose(quitting=false,locking=false){
     }
     // Forced close must not wait for another IPC behind the stalled save.
     if(desktopFiles&&!keepDraft)await rememberDesktop(currentView());
+    if(!quitting&&!locking&&result==="ready"&&await pins?.hide())return true;
     await closeDesktopProject(keepDraft);
     desktopAutosave!.reset();
     return true;
@@ -13288,8 +13301,35 @@ function bindPhoneCommands(){
 
 bindWorkbenchCommands();
 function bindWorkbenchCommands(){
+    if(__DESKTOP_LAYOUT__&&windows){
+      pins=desktopPins({
+        editor,signal:lifetime.signal,external:externalFiles,vault:()=>vault,query:bounds=>projector.query(bounds),
+        configure:layer=>{
+          layer.setDrawingTheme(editor.doc.theme);layer.setTheme(activeTheme);
+          layer.setBackground(ui.canvasBackground.read(),ui.canvasSurface.read()?.surface);
+        },
+        dark:()=>interfaceTheme==="dark",title:currentBoardTitle,brush:()=>inkTools.brush(),
+        ready:()=>!lockControlsBusy()&&!textOverlay.active&&!outlineEditor.active&&!closingDesktop&&!securityBusy&&
+          !desktopEncrypted&&!desktopDiskState&&!root.querySelector("dialog[open]"),
+        focus:bounds=>{if(!lockControlsBusy()){zoomMotion.cancel();editor.setCamera(fitCanvas([],canvasViewport(true),bounds));}},
+        notice:showCanvasNotice,refresh:()=>pinPicker?.refresh(),
+      });
+      pinPicker=desktopPinPicker({...pins,root,canvas,signal:lifetime.signal,
+        needsSave:()=>!desktopFileId&&!desktopEncrypted,
+        async create(region,mode){
+          const generation=editor.generation;
+          if(!desktopEncrypted&&!desktopFileId&&!await saveToProjectFile("choose"))
+            throw new Error(desktopSaveError||tr("请先保存画板，再固定到桌面。"));
+          if(lifetime.signal.aborted||editor.generation!==generation)throw new Error(tr("画板已切换。"));
+          await pins!.create(region,mode);
+        },
+        camera:()=>{zoomMotion.cancel();return editor.camera;},generation:()=>editor.generation,
+        selection:()=>projector.selectedBounds(editor.selectedIds,displayPatch()),
+      });
+      ui.on("desktop-pins","click",()=>pinPicker?.open());
+    }
     const fileActions=new Set(["open-project","android-pick","save","desktop-save-as","board-security","board-versions","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
-      "project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
+      "desktop-pins","project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
     const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","desktop-share","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
     function runWorkbenchCommand(action:string,event?:Event){
       if(securityBusy||document.querySelector("dialog.board-security[open]"))return;

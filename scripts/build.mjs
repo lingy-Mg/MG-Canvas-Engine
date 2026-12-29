@@ -320,11 +320,18 @@ if(!process.argv.includes("--desktop")){
     .replace('href="./style.css"','href="./app/style.css"')
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);
+  await mkdir(target+"/app",{recursive:true});
+  // A pinned region needs no React tree, editor assets or native capabilities.
+  await Promise.all([
+    copyFile("app/desktop-pin.html",target+"/pin.html"),
+    copyFile("app/desktop-pin.css",target+"/app/pin.css"),
+    build({entryPoints:["app/desktop-pin-window.ts"],outfile:target+"/app/pin.js",
+      bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,charset:"utf8"}),
+  ]);
   await writeFile(target+"/brand-icon.png",brandMark);
   for(const style of ["face","branch","tag"]){
     await copyFile("src-tauri/icons/board-"+style+".ico",target+"/board-"+style+".ico");
   }
-  await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
   await writeFile(target+"/app/atomic-markdown.js",atomicSource);
   await writeFile(target+"/app/interactions.js",interactions);

@@ -17,6 +17,8 @@ mod font_download;
 #[cfg(windows)]
 mod desktop_login;
 #[cfg(windows)]
+mod desktop_pin_store;
+#[cfg(windows)]
 mod desktop_clipboard;
 #[cfg(windows)]
 mod desktop_documents;
@@ -44,6 +46,10 @@ mod file_display;
 mod desktop_shutdown;
 #[cfg(windows)]
 mod desktop_windows;
+#[cfg(windows)]
+mod desktop_pin_shell;
+#[cfg(windows)]
+mod desktop_pins;
 #[cfg(not(target_os = "android"))]
 mod workbench_menu;
 #[cfg(target_os = "macos")]
@@ -99,6 +105,7 @@ mod workbench {
     use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
     use super::desktop_encryption::Password;
+    use super::desktop_pin_store::PinStore;
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft_with_password, read_import,
         save_draft, unused_desktop_project, versions, ProjectDialog, ProjectFile, ProjectLocation,
@@ -252,6 +259,11 @@ mod workbench {
         let state = authorize(&webview)?;
         if state.files.lock().await.pending.is_none() {
             return Err("没有正在打开的工程。".into());
+        }
+        // Startup previews normally reveal the first frame. A restored pin
+        // owns a hidden editor, never a password or recovery prompt.
+        if state.hidden_for_pins.load(Ordering::Acquire) {
+            return Ok(());
         }
         let window = webview
             .get_webview_window(webview.label())
@@ -440,7 +452,10 @@ mod workbench {
         Ok(window)
     }
 
-    fn activate(window: &WebviewWindow) {
+    pub(crate) fn activate(window: &WebviewWindow) {
+        if !window.is_visible().unwrap_or(true) && window.show().is_err() {
+            return;
+        }
         let _ = window.unminimize();
         let _ = window.set_focus();
         window.state::<Workbenches>().focus(window.label());
@@ -558,6 +573,7 @@ mod workbench {
             "prewarm": preferences.prewarm,
             "trayActive": webview.state::<standby::Standby>().installed(),
             "startAtLogin": login.as_ref().ok(),
+            "pinStartAtLogin": settings.pin_start_at_login().ok(),
             "loginError": login.err(),
             "watchExternalChanges": preferences.watch_external_changes,
             "versionHistory": preferences.version_history,
@@ -1055,6 +1071,7 @@ mod workbench {
             if matches!(written, Ok(true)) && empty_board == Some(false) {
                 file.resume_rotation();
             }
+            let before_rename = file.path.clone();
             let result = written.map(|_| {
                 rename_plan
                     .and_then(|path| match path {
@@ -1073,7 +1090,7 @@ mod workbench {
                 workbenches.bind_window(&window, Some(saved))?;
             }
             let result = result.map(|rename_error| {
-                let warning = if workbenches.project_settings().preferences().version_history {
+                let mut warning = if workbenches.project_settings().preferences().version_history {
                     versions_directory(owner.app_handle())
                         .and_then(|dir| file.archive_version(&dir).map_err(|e| e.message))
                         .err()
@@ -1081,6 +1098,17 @@ mod workbench {
                 } else {
                     None
                 };
+                // Only follow a successful in-place rename. Save As keeps the
+                // previous board and its pins independent of the new file.
+                if before_rename != file.path {
+                    if let Err(error) = owner.state::<PinStore>().rename(&before_rename, &file.path) {
+                        let message = format!("画板已改名，但未能更新桌面固定设置。{error}");
+                        warning = Some(match warning {
+                            Some(old) => format!("{old} {message}"),
+                            None => message,
+                        });
+                    }
+                }
                 (rename_error, warning)
             });
             Ok::<_, Failure>((file, Some(result)))
@@ -1917,6 +1945,51 @@ mod workbench {
         }
     }
 
+    // At most one editor per file. Use the same reservations as foreground
+    // opens, but never steal focus from the first window or a concurrent open.
+    // Loading serially bounds peak memory when several large boards are pinned.
+    async fn restore_pin_owners(app: AppHandle, pin_login: bool) {
+        let windows = app.state::<Workbenches>();
+        let mut use_main = pin_login;
+        let pins = app.state::<PinStore>();
+        for path in pins.paths() {
+            if matches!(
+                app.state::<standby::Standby>().phase(),
+                standby::Phase::Closing | standby::Phase::Exiting
+            ) {
+                return;
+            }
+            let check = path.clone();
+            let ready = tokio::task::spawn_blocking(move || {
+                super::desktop_pin_store::restorable(&check)
+            })
+            .await
+            .unwrap_or(false);
+            if !ready || pins.list(&path).is_empty() {
+                continue;
+            }
+            let origin = OpenOrigin::Pins { main: use_main };
+            if let Ok(OpenRoute::Load(opening)) = prepare_open(&app, path, origin).await {
+                let main = opening.label == "main";
+                let result = run_open(&app, opening, None).await;
+                if main && result["ok"] == true {
+                    use_main = false;
+                }
+            }
+        }
+        // A login with only removed or locked files has no usable pin. Avoid
+        // stranding an invisible process. Normal standby still applies if enabled.
+        if use_main
+            && windows.get("main").is_some_and(|state| {
+                state.hidden_for_pins.load(Ordering::Acquire) && windows.bound_path(&state).is_none()
+            })
+        {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.destroy();
+            }
+        }
+    }
+
     fn begin_read(app: &AppHandle, opening: &OpeningProject) -> ProjectRead {
         let id = app.state::<Workbenches>().id();
         let path = opening.location.path.clone();
@@ -1957,6 +2030,9 @@ mod workbench {
         let Some(state) = workbenches.get(&opening.label) else {
             return closed_workbench().result();
         };
+        if opening.pins && opening.new_window {
+            state.hidden_for_pins.store(true, Ordering::Release);
+        }
         let _opening = state.opening.lock().await;
         let Some(file_name) = opening
             .location
@@ -1990,6 +2066,14 @@ mod workbench {
             Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
         };
         let encrypted = file.encrypted();
+        if opening.pins
+            && (encrypted
+                || recovery.is_some()
+                || bytes.is_none()
+                || app.state::<PinStore>().list(&file.path).is_empty())
+        {
+            return Failure::new("CANCELLED", "请手动打开画板后恢复桌面固定区域。").result();
+        }
         let first_frame = match window.is_visible() {
             Ok(visible) => !visible,
             Err(error) => return Failure::new("IO", error.to_string()).result(),
@@ -2031,7 +2115,10 @@ mod workbench {
             )
             .await;
         state.files.lock().await.pending = None;
-        if first_frame && result["ok"] == true {
+        if opening.pins && result["ok"] == true && workbenches.bound_path(&state).is_none() {
+            return Failure::new("CANCELLED", "恢复副本不能替代原画板的固定区域。").result();
+        }
+        if first_frame && !opening.pins && result["ok"] == true {
             if let Err(error) = reveal(&window) {
                 return Failure::new("IO", error.to_string()).result();
             }
@@ -2045,6 +2132,22 @@ mod workbench {
         }
         let request = match request {
             Request::NewWindow | Request::Join { .. } => {
+                // A desktop shortcut remains an escape hatch if every pin is
+                // click-through and the optional tray is disabled.
+                if matches!(request, Request::NewWindow) {
+                    let workbenches = app.state::<Workbenches>();
+                    if let Some(window) = workbenches
+                        .active_label()
+                        .filter(|label| {
+                            workbenches.get(label)
+                                .is_some_and(|s| s.hidden_for_pins.load(Ordering::Acquire))
+                        })
+                        .and_then(|label| app.get_webview_window(&label))
+                    {
+                        activate(&window);
+                        return json!({"ok":true});
+                    }
+                }
                 let invitation = match request {
                     Request::Join { link } => match Invite::parse(&link) {
                         Ok(invite) => Some(invite),
@@ -2069,6 +2172,9 @@ mod workbench {
         };
         let queue = &state.queue;
         if !matches!(request, Request::Focus) {
+            if state.hidden_for_pins.load(Ordering::Acquire) {
+                return closed_workbench().result();
+            }
             let files = state.files.lock().await;
             if files.current.as_ref().is_some_and(ProjectFile::encrypted)
                 || files.pending.as_ref().is_some_and(|p| p.file.encrypted())
@@ -2230,6 +2336,7 @@ mod workbench {
         background: bool,
     ) -> Option<(PathBuf, bool)> {
         let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+        app.manage(PinStore::for_app(app.path().app_local_data_dir().ok()));
         if let Some(dir) = settings.recovery_directory() {
             super::desktop_storage::install(dir);
         }
@@ -2254,9 +2361,7 @@ mod workbench {
     }
 
     pub fn run() -> Result<i32, Box<dyn std::error::Error>> {
-        let background = std::env::args_os()
-            .skip(1)
-            .eq([std::ffi::OsString::from(super::desktop_login::ARG)]);
+        let (background, pin_login) = super::desktop_login::background_launch();
         let request = if background {
             Request::NewWindow
         } else {
@@ -2296,6 +2401,13 @@ mod workbench {
 
         let workbenches = Workbenches::default();
         workbenches.register("main".into());
+        if pin_login {
+            workbenches
+                .get("main")
+                .unwrap()
+                .hidden_for_pins
+                .store(true, Ordering::Release);
+        }
         if let Request::Join { link } = &request {
             workbenches
                 .get("main")
@@ -2314,7 +2426,13 @@ mod workbench {
                 // before any operation that could itself need the window or UI thread.
                 let initial = initialize_settings(&app, request, background);
                 let settings = app.state::<Workbenches>().project_settings();
-                let allowed = !background || settings.start_at_login().unwrap_or(false);
+                let allowed = if !background {
+                    true
+                } else if pin_login {
+                    settings.pin_start_at_login().unwrap_or(false)
+                } else {
+                    settings.start_at_login().unwrap_or(false)
+                };
                 let _ = settings_ready.send(allowed);
                 if !allowed {
                     return;
@@ -2347,6 +2465,9 @@ mod workbench {
                                 reveal_blank_when_placed(main);
                             }
                         }
+                    }
+                    if !background || pin_login {
+                        tokio::spawn(restore_pin_owners(app.clone(), pin_login));
                     }
                     let settings_worker = tokio::spawn(save_recent_projects(app.clone()));
                     tokio::spawn(async move {
@@ -2382,10 +2503,13 @@ mod workbench {
                 }, {once:true});"#,
             )
             .manage(workbenches)
-            .manage(standby::Standby::new(background))
+            .manage(standby::Standby::new(background && !pin_login))
             .manage(super::desktop_clipboard::ImageClipboard::default())
             .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    if webview.state::<Workbenches>().get(webview.label()).is_some() {
+                        crate::desktop_pins::clear(webview.app_handle(), webview.label());
+                    }
                     // A reloaded page no longer owns the outstanding close prompt.
                     standby::closed(webview.app_handle(), webview.label(), true);
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
@@ -2436,6 +2560,9 @@ mod workbench {
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
                     WindowEvent::Destroyed => {
+                        if workbenches.get(label).is_some() {
+                            crate::desktop_pins::clear(window.app_handle(), label);
+                        }
                         workbenches.remove(label);
                         crate::attachment_files::clear(label);
                         standby::closed(window.app_handle(), label, false);
@@ -2461,6 +2588,7 @@ mod workbench {
             })
             .invoke_handler(tauri::generate_handler![
                 desktop_fonts,
+                crate::desktop_pins::desktop_pins,
                 desktop_writing,
                 desktop_share,
                 desktop_open_link,
@@ -2498,7 +2626,7 @@ mod workbench {
                     app.handle().exit(0);
                     return Ok(());
                 }
-                standby::startup(app.handle(), background);
+                standby::startup(app.handle(), background && !pin_login);
                 let _ = window_created.send(());
                 Ok(())
             })

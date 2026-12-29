@@ -46,6 +46,7 @@ const basicItems=new Set([
   "edit","edit-topic","child-topic","sibling-topic","select-map","completion","convert-text","image-ratio",
   "topic-parent","topic-indent","topic-outdent",
   "image-restore","download-attachment","copy-selection-png","select-all","all","fit","write","insert-image",
+  "desktop-pins","pin-selection",
   "group-group","group-ungroup","group-enter","group-leave","switch-mode","clear-cells",
 ]);
 export function liteMenu(entries:readonly MenuEntry[],advanced=false):MenuEntry[]{

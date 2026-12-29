@@ -48,6 +48,16 @@ $mg = Join-Path $install.InstallLocation.Trim('"') 'mgcanvas.exe'
 
 ## 桌面前端与安装包
 
+验证 Windows 固定区域时，先执行 `npm run desktop:assets`。以下命令依次覆盖编辑事务、Chrome 中的跨窗口交互与重绘、Win32 窗口和存储、独立实例 WebView2 登录恢复。最后一步使用测试注册表项和临时画板。实际注销登录、实体笔、不同缩放的多屏热插拔需另行验收。
+
+```powershell
+node --test tests/desktop-pin-edit.test.ts tests/workspace-mode.test.ts
+python -X utf8 scripts/check-desktop-pins.py
+cargo test --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop desktop_pin
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin mg-canvas-desktop
+python -X utf8 scripts/check-desktop-windows.py --pin-login-only --gui src-tauri/target/debug/mg-canvas-desktop.exe
+```
+
 在项目根目录执行 `npm run desktop:assets` 和 `npm run check:desktop`。检查会核对工作台与独立 PNG 渲染页的本地资源、工作台的 IPC 权限，以及 Chrome 中的工程导出结果。[Tauri 配置](../src-tauri/tauri.conf.json)
 
 在已安装 Node.js、Rust x64 MSVC 工具链、Windows SDK 和 C++ Build Tools 的构建机上，从 x64 Native Tools 终端运行以下命令。npm 和 Cargo 使用仓库里的锁文件。首次构建需要取得依赖及 Tauri 的 NSIS 工具。安装包使用 Tauri 的 `downloadBootstrapper` 模式。

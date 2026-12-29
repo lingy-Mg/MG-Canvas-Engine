@@ -1,0 +1,255 @@
+import {clientToScreen,screenToWorld,worldToScreen,type Camera,type Point,type Rect} from "../core/geometry.ts";
+import {adjustCrop,cropHandles,span,type CropAction} from "../features/print-crop.ts";
+import type {PinMode,PinRegion,PinSpec} from "./desktop-pin-types.ts";
+import {tr} from "./i18n.ts";
+
+type Options={
+  root:HTMLElement;canvas:HTMLCanvasElement;signal:AbortSignal;
+  camera:()=>Camera;generation:()=>symbol;selection:()=>Rect|undefined;
+  needsSave?:()=>boolean;
+  list:()=>readonly PinSpec[];
+  create:(region:PinRegion,mode:PinMode)=>Promise<void>;
+  update:(pin:PinSpec)=>Promise<void>;
+  remove:(id:string)=>Promise<void>;
+  login:(enable?:boolean)=>Promise<boolean>;
+};
+
+export function pinModes():readonly {mode:PinMode;label:string;description:string}[]{
+  return [
+    {mode:"top",label:tr("悬浮置顶"),description:tr("显示在其他窗口上方")},
+    {mode:"desk",label:tr("桌面常驻"),description:tr("回到桌面就能看到")},
+    {mode:"edge",label:tr("贴边收起"),description:tr("点屏幕边缘的标签展开")},
+  ];
+}
+
+export function pinRegion(box:Rect,padding=0):PinRegion{
+  return {x:box.min.x-padding,y:box.min.y-padding,width:span(box,"x")+padding*2,height:span(box,"y")+padding*2};
+}
+
+// Crop over the original canvas. No second scene, bitmap or image decoder is
+// needed, even if the board is much larger than its visible portion.
+function selectRegion(options:Options,accept:(region:PinRegion)=>void,back:()=>void){
+  const {root,canvas}=options;
+  const dialog=document.createElement("dialog"),life=new AbortController();
+  dialog.id="desktop-pin-crop";
+  dialog.setAttribute("aria-label",tr("拖框选择要固定的区域"));
+  dialog.innerHTML=`<div class="pin-frame" hidden>${cropHandles.map(edge=>`<span data-edge="${edge}"></span>`).join("")}</div>
+    <div class="pin-tools"><span role="status"></span>
+      <button type="button" class="button">${tr("取消")}</button>
+      <button type="button" class="button primary" disabled>${tr("钉到桌面")}</button>
+    </div>`;
+  const frame=dialog.querySelector<HTMLElement>(".pin-frame")!,tools=dialog.querySelector<HTMLElement>(".pin-tools")!;
+  const hint=tools.querySelector("span")!,[cancel,apply]=tools.querySelectorAll("button");
+  let camera:Camera,bounds:Rect,origin:Point,box:Rect|undefined;
+  let drag:{id:number;from:Point;initial?:Rect;action:CropAction}|undefined;
+  const point=(e:PointerEvent)=>clientToScreen({x:e.clientX,y:e.clientY},origin);
+  function outline(){
+    frame.hidden=!box;
+    if(box)Object.assign(frame.style,{left:box.min.x+"px",top:box.min.y+"px",width:span(box,"x")+"px",height:span(box,"y")+"px"});
+    tools.hidden=!!drag;
+    if(drag)return;
+    tools.classList.toggle("pin-above",!!box&&box.min.y+box.max.y>bounds.max.y);
+    apply.disabled=!box||span(box,"x")<1||span(box,"y")<1;
+    hint.textContent=apply.disabled?tr("拖框选择要固定的区域"):tr("拖动选框或边角调整区域");
+  }
+  function cancelDrag(){
+    if(!drag)return;
+    const {id,initial}=drag;
+    box=initial;drag=undefined;
+    if(dialog.hasPointerCapture(id))dialog.releasePointerCapture(id);
+    outline();
+  }
+  function layout(){
+    cancelDrag();
+    // Window resizing can change the camera, so preserve the world rectangle.
+    const next=options.camera(),r=canvas.getBoundingClientRect();
+    if(box){
+      const reproject=(p:Point)=>worldToScreen(screenToWorld(p,camera),next);
+      box={min:reproject(box.min),max:reproject(box.max)};
+      if(box.min.x<0||box.min.y<0||box.max.x>r.width||box.max.y>r.height)box=undefined;
+    }
+    camera=next;
+    origin={x:r.left,y:r.top};
+    bounds={min:{x:0,y:0},max:{x:r.width,y:r.height}};
+    Object.assign(dialog.style,{left:r.left+"px",top:r.top+"px",width:r.width+"px",height:r.height+"px"});
+    outline();
+  }
+  function close(){
+    life.abort();dialog.close();dialog.remove();
+  }
+  function returnToPicker(){close();back();}
+  function confirm(){
+    if(!box||apply.disabled||drag)return;
+    const region=pinRegion({min:screenToWorld(box.min,camera),max:screenToWorld(box.max,camera)});
+    close();accept(region);
+  }
+  function move(event:PointerEvent){
+    if(event.pointerId!==drag?.id)return;
+    box=adjustCrop(bounds,drag.initial??bounds,drag.action,drag.from,point(event));
+    outline();
+  }
+  dialog.onpointerdown=e=>{
+    if(e.button!==0||drag||!(e.target instanceof HTMLElement)||tools.contains(e.target))return;
+    e.preventDefault();
+    const edge=cropHandles.find(side=>side===(e.target as HTMLElement).dataset.edge);
+    drag={id:e.pointerId,from:point(e),initial:box,action:edge??(e.target===frame&&!e.shiftKey?"move":"draw")};
+    dialog.setPointerCapture(e.pointerId);outline();
+  };
+  dialog.onpointermove=move;
+  dialog.onpointerup=e=>{
+    if(e.pointerId!==drag?.id)return;
+    move(e);
+    if(box&&(span(box,"x")<1||span(box,"y")<1))box=drag.initial;
+    drag=undefined;outline();
+  };
+  dialog.onlostpointercapture=dialog.onpointercancel=e=>{if(e.pointerId===drag?.id)cancelDrag();};
+  dialog.oncontextmenu=e=>e.preventDefault();
+  dialog.oncancel=e=>{e.preventDefault();if(drag)cancelDrag();else returnToPicker();};
+  dialog.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing&&document.activeElement!==cancel){e.preventDefault();confirm();}
+  };
+  cancel.onclick=returnToPicker;
+  apply.onclick=confirm;
+  window.addEventListener("blur",cancelDrag,{signal:life.signal});
+  window.addEventListener("resize",layout,{signal:life.signal});
+  root.append(dialog);layout();dialog.showModal();dialog.focus({preventScroll:true});
+  return close;
+}
+
+export function desktopPinPicker(options:Options){
+  const {canvas,root,signal}=options;
+  let mode:PinMode="top",panel:HTMLDialogElement|undefined;
+  let closeCrop:(()=>void)|undefined,refresh=()=>{};
+  function close(){
+    closeCrop?.();closeCrop=undefined;
+    panel?.close();panel?.remove();panel=undefined;
+    refresh=()=>{};
+  }
+  signal.addEventListener("abort",close,{once:true});
+  function open(useSelection=false){
+    if(signal.aborted||panel)return;
+    const generation=options.generation(),dialog=panel=document.createElement("dialog");
+    const current=()=>panel===dialog&&options.generation()===generation;
+    dialog.id="desktop-pins";
+    dialog.className="workspace-dialog";
+    dialog.setAttribute("aria-labelledby","desktop-pins-heading");
+    dialog.innerHTML=`<div class="workspace-dialog-heading">
+        <h2 id="desktop-pins-heading">${tr("钉到桌面")}</h2>
+        <button type="button" class="button pin-close" aria-label="${tr("关闭")}">×</button>
+      </div>
+      <p>${tr("框选画板的一部分，固定窗口与原画板同步更新。")}
+        ${options.needsSave?.()?tr("未保存的画板会先提示选择保存位置。"):""}<br>
+        <small>${tr("在固定窗口中右键打开菜单，按 ? 查看快捷键。")}</small></p>
+      <fieldset>
+        <div class="pin-modes" role="group" aria-label="${tr("固定方式")}">
+          ${pinModes().map(({mode,label,description})=>`<button type="button" data-mode="${mode}" aria-pressed="false">
+            <span class="pin-icon" aria-hidden="true"></span>
+            <strong>${label}</strong><small>${description}</small></button>`).join("")}
+        </div>
+        <div class="workspace-dialog-actions">
+          <button type="button" class="button" id="desktop-pin-selection">${tr("使用当前选区")}</button>
+          <button type="button" class="button" id="desktop-pin-draw"><svg class="ui-icon" aria-hidden="true"><use href="#glyph-select"/></svg>${tr("框选区域")}</button>
+        </div>
+        <section hidden><h3>${tr("本画板的固定区域")}</h3><div class="pin-list"></div>
+          <small>${tr("开启穿透后，在原画板的「钉到桌面」里取消穿透。")}</small>
+        </section>
+        <label class="pin-login"><input type="checkbox" disabled>${tr("登录 Windows 时自动启动并恢复固定区域")}</label>
+      </fieldset>
+      <div role="alert"></div>`;
+    const fields=dialog.querySelector("fieldset")!,status=dialog.querySelector<HTMLElement>('[role="alert"]')!;
+    const selected=dialog.querySelector<HTMLButtonElement>("#desktop-pin-selection")!,draw=dialog.querySelector<HTMLButtonElement>("#desktop-pin-draw")!;
+    const choices=dialog.querySelectorAll<HTMLButtonElement>(".pin-modes button"),login=dialog.querySelector("input")!;
+    const section=dialog.querySelector("section")!,list=dialog.querySelector<HTMLElement>(".pin-list")!;
+    const selection=options.selection();
+    selected.hidden=!selection;
+    selected.classList.toggle("primary",!!selection&&useSelection);
+    draw.classList.toggle("primary",!selection||!useSelection);
+    function choose(value:PinMode){
+      mode=value;
+      for(const b of choices)b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
+    }
+    choose(mode);
+    for(const button of choices)button.onclick=()=>choose(button.dataset.mode as PinMode);
+    function finish(){
+      if(panel!==dialog)return;
+      close();
+      if(!signal.aborted)canvas.focus({preventScroll:true});
+    }
+    function fail(error:unknown){
+      if(current())status.textContent=error instanceof Error?error.message:String(error||tr("无法更新桌面固定设置。"));
+    }
+    let rendered="";
+    function render(){
+      if(!current()){if(panel===dialog)close();return;}
+      if(!dialog.open||fields.disabled)return;
+      const pins=options.list();
+      // A native drag can send many geometry changes. Keep focused controls
+      // intact and only rebuild when their displayed state changed.
+      const key=JSON.stringify(pins.map(({id,mode,region,transparent,passThrough})=>[id,mode,region,transparent,passThrough]));
+      if(rendered===key)return;
+      rendered=key;section.hidden=!pins.length;
+      const active=document.activeElement,previous=active instanceof HTMLElement?active.closest<HTMLElement>(".pin-row"):undefined;
+      const control=previous&&active instanceof HTMLElement?active.dataset.action:undefined;
+      list.replaceChildren(...pins.map((pin,i)=>{
+        const row=document.createElement("div"),{region}=pin;
+        row.className="pin-row";row.setAttribute("role","group");row.dataset.pinId=pin.id;
+        const label=tr("固定区域")+" "+(i+1);
+        row.setAttribute("aria-label",label);
+        row.innerHTML=`<div class="pin-summary"><strong>${label}</strong><small></small></div>
+          <select data-action="mode" aria-label="${tr("固定方式")}">${pinModes().map(({mode,label})=>`<option value="${mode}">${label}</option>`).join("")}</select>
+          <div class="pin-options">
+            <label><input type="checkbox" data-action="transparent">${tr("透明背景")}</label>
+            <label><input type="checkbox" data-action="pass">${tr("鼠标穿透")}</label>
+            <button class="button" type="button" data-action="remove">${tr("取消固定")}</button>
+          </div>`;
+        row.querySelector("small")!.textContent=Math.round(region.width)+" × "+Math.round(region.height)+"  ·  ("+Math.round(region.x)+", "+Math.round(region.y)+")";
+        const select=row.querySelector("select")!,[transparent,pass]=row.querySelectorAll("input");
+        select.value=pin.mode;transparent.checked=pin.transparent;pass.checked=pin.passThrough;
+        const update=(change:Partial<PinSpec>)=>run(async()=>{
+          const latest=options.list().find(p=>p.id===pin.id);
+          if(latest)await options.update({...latest,...change});
+        });
+        select.onchange=()=>void update({mode:select.value as PinMode,collapsed:select.value==="edge",passThrough:false});
+        transparent.onchange=()=>void update({transparent:transparent.checked});
+        pass.onchange=()=>void update({passThrough:pass.checked});
+        row.querySelector("button")!.onclick=()=>void run(()=>options.remove(pin.id));
+        return row;
+      }));
+      if(control)for(const row of list.querySelectorAll<HTMLElement>(".pin-row")){
+        if(row.dataset.pinId===previous?.dataset.pinId)row.querySelector<HTMLElement>(`[data-action="${control}"]`)?.focus({preventScroll:true});
+      }
+    }
+    async function run(action:()=>Promise<void>,done=false){
+      if(!current()){finish();return;}
+      if(fields.disabled)return;
+      status.textContent="";fields.disabled=true;
+      try{await action();if(done)finish();}
+      catch(error){rendered="";fail(error);}
+      finally{fields.disabled=false;render();}
+    }
+    async function changeLogin(value?:boolean){
+      login.disabled=true;
+      try{login.checked=await options.login(value);}
+      catch(error){if(value!==undefined)login.checked=!value;fail(error);}
+      finally{login.disabled=false;}
+    }
+    function show(){
+      closeCrop=undefined;
+      if(!current()){finish();return;}
+      dialog.showModal();render();
+      (useSelection&&selection?selected:draw).focus({preventScroll:true});
+    }
+    login.onchange=()=>void changeLogin(login.checked);
+    selected.onclick=()=>{if(selection)void run(()=>options.create(pinRegion(selection,8),mode),true);};
+    draw.onclick=()=>{
+      if(!current()){finish();return;}
+      dialog.close();
+      closeCrop=selectRegion(options,region=>{show();void run(()=>options.create(region,mode),true);},show);
+    };
+    dialog.querySelector<HTMLButtonElement>(".pin-close")!.onclick=finish;
+    dialog.onclose=()=>{if(!dialog.open&&!closeCrop)finish();};
+    refresh=render;
+    root.append(dialog);show();void changeLogin();
+  }
+  return {open,refresh:()=>refresh(),close};
+}

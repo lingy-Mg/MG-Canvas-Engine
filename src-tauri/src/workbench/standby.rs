@@ -247,14 +247,12 @@ fn close_next(app: &AppHandle) {
         // The last window's ExitRequested will pass through in Closing.
         return;
     };
-    if let Some(window) = app
-        .get_webview_window(&label)
-        .filter(|w| w.is_visible().unwrap_or(false))
-    {
-        if windows
-            .get(&label)
-            .is_some_and(|s| s.close_ready.load(Ordering::Acquire))
-        {
+    if let Some(window) = app.get_webview_window(&label) {
+        if windows.get(&label).is_some_and(|s| {
+            s.close_ready.load(Ordering::Acquire)
+                && (s.hidden_for_pins.load(Ordering::Acquire)
+                    || window.is_visible().unwrap_or(false))
+        }) {
             activate(&window);
             *app.state::<Standby>().closing.lock().unwrap() = Some(label);
             if window
@@ -321,6 +319,9 @@ async fn resume(app: &AppHandle, request: &Request) -> Value {
         .transition(Phase::Restoring, Phase::Active)
     {
         tray::refresh(app);
+        // Prewarm-only login must not read pinned projects until the first
+        // deliberate activation. Duplicate owners join their existing open.
+        tauri::async_runtime::spawn(restore_pin_owners(app.clone(), false));
     }
     result
 }

@@ -214,6 +214,7 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
           <span className="desktop-file-label">{tr("当前画板")}</span>
           <DesktopAction command="save" label={ui.android?tr("保存到应用内"):tr("保存")} glyph="save"/>
           {(ui.projectFiles||ui.offline||ui.android)&&<DesktopAction command="desktop-save-as" label={tr("另存为…")} glyph="file"/>}
+          {ui.windows&&<DesktopAction command="desktop-pins" label={tr("钉到桌面…")} glyph="sticker-pin"/>}
           {ui.projectFiles&&<DesktopAction command="board-security" label={tr("画板安全")} glyph="lock"/>}
           {lite?<><DesktopAction command="tool-image" label={tr("插入图片")} glyph="image"/>
             <DesktopAction command="project-export-png" label={tr("导出图片")} glyph="upload"/></>:<>

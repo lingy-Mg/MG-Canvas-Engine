@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>图个明白 · 固定区域</title>
+  <link rel="stylesheet" href="./app/pin.css">
+  <script type="module" src="./app/pin.js"></script>
+</head>
+<body>
+  <main id="area">
+    <div id="sheet" tabindex="0"><img draggable="false" alt=""><canvas></canvas><div id="outline" hidden></div></div>
+  </main>
+  <button id="tab" hidden><b>◈</b><span></span></button>
+  <dialog id="menu">
+    <button id="back" data-en="Back to board">回到画板</button>
+    <select id="mode" aria-label="固定方式">
+      <option value="top" data-en="Always on top">悬浮置顶</option>
+      <option value="desk" data-en="On desktop">桌面常驻</option>
+      <option value="edge" data-en="Edge tab">贴边收起</option>
+    </select>
+    <button id="fold" data-en="Collapse">收起</button>
+    <button id="help" data-en="Shortcuts  ?">快捷键　?</button>
+    <button id="unpin" data-en="Unpin">取消固定</button>
+  </dialog>
+  <dialog id="keys">
+    <button id="dismiss" aria-label="关闭">×</button>
+    <strong data-en="Shortcuts">快捷键</strong>
+    <p data-en="P Pen · E Erase ink · V Select">P 手写　E 擦笔迹　V 选择</p>
+    <p data-en="T Note · R Rectangle · L Line">T 便签　R 矩形　L 直线</p>
+    <p data-en="Double-click to edit · Drag to move">双击编辑，拖动对象</p>
+    <p data-en="Ctrl+Z Undo · Ctrl+Y Redo">Ctrl+Z 撤销　Ctrl+Y 重做</p>
+    <p data-en="Alt+drag to move window">Alt + 拖动可移动窗口</p>
+    <p data-en="F4 Back to board · Esc Select / collapse">F4 回到画板　Esc 选择或收起</p>
+  </dialog>
+  <dialog id="edit">
+    <textarea aria-label="编辑文字" spellcheck="false"></textarea>
+    <footer><button id="cancel" data-en="Cancel">取消</button><button id="save" data-en="Apply">应用</button></footer>
+    <output role="alert"></output>
+  </dialog>
+  <output id="status" role="status" hidden></output>
+</body>
+</html>
