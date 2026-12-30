@@ -1,4 +1,5 @@
-import {FuzzySuggestModal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
+import {FuzzySuggestModal, Notice, Platform, Plugin, PluginSettingTab, requestUrl, requireApiVersion, Setting, TFile, TFolder} from "obsidian";
+import {createPluginUpdateCheck} from "./plugin-update.ts";
 import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
 import {IndexNotes} from "./index-notes.ts";
@@ -160,6 +161,7 @@ export default class MapItOut extends Plugin {
 
 class BoardSettings extends PluginSettingTab {
   private readonly owner: MapItOut;
+  private readonly checkUpdate = createPluginUpdateCheck(requestUrl, requireApiVersion);
   constructor(plugin: MapItOut) {
     super(plugin.app, plugin);
     this.owner = plugin;
@@ -195,5 +197,21 @@ class BoardSettings extends PluginSettingTab {
       .addToggle(control=>control.setValue(owner.versions.enabled()).onChange(value=>{
         control.setValue(owner.versions.setEnabled(value));
       }));
+    if (!Platform.isDesktopApp || !owner.manifest.isDesktopOnly) return;
+    const update = new Setting(containerEl).setName("插件更新 · "+owner.manifest.version)
+      .setDesc("仅在点击检查时连接 GitHub，更新需手动安装。");
+    update.descEl.setAttribute("aria-live","polite");
+    update.addButton(button=>button.setButtonText("检查更新").onClick(async()=>{
+      button.setDisabled(true).setButtonText("检查中…");
+      update.setDesc("正在检查 GitHub 上的插件版本…");
+      const result = await this.checkUpdate(owner.manifest.version);
+      if (!containerEl.contains(update.settingEl)) return;
+      update.setDesc(result.message);
+      if (result.release) update.descEl.createEl("a", {
+        text:"查看 GitHub 发布页", cls:"external-link",
+        attr:{href:result.release, target:"_blank", rel:"noopener noreferrer"},
+      });
+      button.setDisabled(false).setButtonText("重新检查");
+    }));
   }
 }

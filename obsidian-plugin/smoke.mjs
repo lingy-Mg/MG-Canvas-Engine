@@ -113,6 +113,37 @@ try {
   await rm(base,{recursive:true,force:true,maxRetries:5,retryDelay:200});
 }
 
+// Explicit opt-in for a live, read-only request. The normal vault smoke stays offline.
+async function checkPluginUpdates(page) {
+  const installed = await page.evaluate(async id => {
+    const {setting,plugins} = window.app;
+    await setting.open();
+    await setting.openTabById(id);
+    return plugins.plugins[id].manifest.version;
+  }, plugin);
+  const label = "插件更新 · " + installed;
+  await page.waitForFunction(label => Array.from(activeDocument.querySelectorAll(".setting-item"))
+    .some(row => row.textContent.includes(label)), label);
+  const click = await page.evaluate(label => {
+    const row = Array.from(activeDocument.querySelectorAll(".setting-item")).find(el=>el.textContent.includes(label));
+    const button = row.querySelector("button");
+    const initial = button.textContent;
+    button.click();
+    return {initial, disabled:button.disabled};
+  }, label);
+  assert.deepEqual(click, {initial:"检查更新", disabled:true});
+  await page.waitForFunction(label => Array.from(activeDocument.querySelectorAll(".setting-item"))
+    .some(row => row.textContent.includes(label) && row.textContent.includes("重新检查") && !row.querySelector("button").disabled),
+    label, {timeout:45000});
+  const result = await page.evaluate(label => {
+    const row = Array.from(activeDocument.querySelectorAll(".setting-item")).find(el=>el.textContent.includes(label));
+    return {description:row.querySelector(".setting-item-description").textContent, link:row.querySelector("a")?.href};
+  }, label);
+  if (result.link) assert.match(result.link, /^https:\/\/github\.com\/lingy-Mg\/MG-Canvas-Engine\/releases\/tag\/v\d+\.\d+\.\d+$/);
+  assert.match(result.description,/插件|当前|GitHub/);
+  console.log("Desktop plugin",installed,result.description);
+}
+
 async function checkBoards(page) {
   const command = id => page.evaluate(id => window.app.commands.executeCommandById("map-it-out:" + id),id);
   const open = file => page.evaluate(async path => {
@@ -207,6 +238,7 @@ async function checkBoards(page) {
   }
   await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
+  if (process.argv.includes("--updates")) return checkPluginUpdates(page);
   if (performanceTest) return performanceTest.measure({page,open,frame,example,community});
   if (process.argv.includes("--switches")) return (await import("./switch-smoke.mjs")).checkSwitches({page,open,frame,example,shape,count,waitFor});
   if (process.argv.includes("--embeds")) return checkEmbeds(page);

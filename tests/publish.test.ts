@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseRemoteRefs, validatePackageVersion } from "../scripts/publish.mjs";
 import { androidBuildArgs } from "../scripts/build-android.mjs";
 import { editAnnouncements, validateAnnouncements } from "../scripts/announcements.mjs";
+import { pluginUpdateInfo } from "../obsidian-plugin/src/plugin-update.ts";
 import announcements from "../app/announcements.json" with {type:"json"};
 
 test("release versions fit Android version codes without overlapping the next minor or major", () => {
@@ -229,13 +230,32 @@ test("the updater signs exactly one current archive entry with bounded plain tex
   }
 });
 
-test("release requires all four checksums and five independent signatures bound to filename and version",
+test("Obsidian desktop builds are checked independently and never enter the native signing job", () => {
+  const [before, jobs] = workflow.split("\n  sign-updates:\n");
+  const [sign, publish] = jobs.split("\n  publish:\n");
+  const plugin = before.split("\n  obsidian:\n")[1];
+  assert.match(before, /node scripts\/obsidian-release\.mjs --info/);
+  assert.match(plugin, /needs: release-info/);
+  assert.ok(plugin.includes("ref: ${{ needs.release-info.outputs.commit }}"));
+  assert.match(plugin, /npm ci\s+npm run obsidian:build\s+node --test tests\/obsidian-\*\.test\.ts/);
+  assert.match(plugin, /node scripts\/obsidian-release\.mjs --stage dist\/obsidian-release/);
+  assert.match(plugin, /path: dist\/obsidian-release\//);
+  assert.doesNotMatch(plugin, /secrets\.|--mobile|mobile-preview|contents: write|TAURI_SIGNING/);
+  assert.doesNotMatch(sign, /obsidian/i);
+  assert.match(publish, /artifact-ids: \$\{\{ needs\.obsidian\.outputs\.artifact \}\}\s+path: release\/obsidian/);
+  for (const field of ["version","min-app"])
+    assert.ok(publish.includes("needs.release-info.outputs.obsidian-" + field));
+  for (const kind of ["standard","community"])
+    assert.ok(publish.includes("needs.obsidian.outputs." + kind));
+});
+
+test("release requires four signed native packages, signed notes and both independently versioned plugin ZIPs",
   {skip: !existsSync(bash)}, t => {
     const signing = workflow.split("\n  sign-updates:\n")[1].split("\n  publish:\n")[0];
     const publish = workflow.split("\n  publish:\n")[1];
     assert.doesNotMatch(workflow, /^\s*sdkmanager\s/m, "Ubuntu runners do not put sdkmanager on PATH");
     assert.match(workflow, /ANDROID_NDK_HOME/);
-    assert.match(publish, /needs: \[release-info, verify, sign-updates, sign-android, macos\]/);
+    assert.match(publish, /needs: \[release-info, verify, sign-updates, sign-android, macos, obsidian\]/);
     const script = publish.split("        run: |\n")[1].replace(/^          /gm, "");
     const root = mkdtempSync(join(tmpdir(), "mg-release-"));
     t.after(() => rmSync(root, {recursive:true, force:true}));
@@ -272,8 +292,12 @@ test("release requires all four checksums and five independent signatures bound 
     };
     signer("generate", "--ci", "-p", "ci-test-only", "-w", "test.key");
     const publicKey = readFileSync(join(cwd, "test.key.pub"), "utf8").trim();
-    const run = (key = publicKey, tag = "v1.2.3") => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
+    const plugin = ["map-it-out-0.8.10.zip","map-it-out-0.8.10-community.zip"];
+    const hash = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+    const run = (key = publicKey, tag = "v1.2.3", pluginVersion = "0.8.10") => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
       cwd, encoding:"utf8", env: {...process.env, GH_REPO:"lingy-Mg/MG-Canvas-Engine",
+        OBSIDIAN_VERSION:pluginVersion, OBSIDIAN_MIN_APP:"1.8.0",
+        OBSIDIAN_STANDARD:hash(plugin[0]), OBSIDIAN_COMMUNITY:hash(plugin[1]),
         MGCANVAS_UPDATE_PUBKEY:key, GITHUB_REF:"refs/tags/" + tag},
       input: `VERSION=1.2.3
 COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -309,6 +333,13 @@ ${script}`
       writeFileSync(join(cwd, file + ".sha256"), digest + "  " + file + (file.endsWith(".exe") ? "\r\n" : "\n"));
     };
     for (const file of files) writePackage(file);
+    const pluginDir = join(cwd, "obsidian");
+    mkdirSync(pluginDir);
+    const writePlugin = (file:string, contents=file) => {
+      writeFileSync(join(pluginDir,file),contents);
+      writeFileSync(join(pluginDir,file+".sha256"),hash(contents)+"  "+file+"\n");
+    };
+    for (const file of plugin) writePlugin(file);
     // Execute the actual staging and signing loops, with the matching local CLI and no network access.
     const staged = join(root, "packages"), verified = join(root, "verified");
     mkdirSync(verified);
@@ -376,8 +407,28 @@ ${script}`
     assert.equal(success.status, 0, success.stderr + success.stdout);
     assert.doesNotMatch(success.stdout+success.stderr,/不可执行|画板与更新/);
     assert.equal(existsSync(join(cwd,"injected")),false);
-    assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 5 + files.length * 2),
-      ["release", "create", "v1.2.3", ...files.flatMap(file => [file, file + ".sha256"]), "latest.json", "--verify-tag"]);
+    const args = success.stdout.split(/\r?\n/);
+    assert.deepEqual(args.slice(0, args.indexOf("--verify-tag")), [
+      "release", "create", "v1.2.3",
+      ...plugin.flatMap(file=>["obsidian/"+file,"obsidian/"+file+".sha256"]), "obsidian-latest.json",
+      ...files.flatMap(file => [file, file + ".sha256"]), "latest.json"
+    ]);
+    assert.match(success.stdout,/Obsidian 桌面插件 0\.8\.10/);
+    for (const file of plugin) {
+      const url = "https://github.com/lingy-Mg/MG-Canvas-Engine/releases/download/v1.2.3/" + file;
+      assert.ok(success.stdout.includes("(" + url + ")"));
+      assert.ok(success.stdout.includes("(" + url + ".sha256)"));
+    }
+    const index = JSON.parse(readFileSync(join(cwd,"obsidian-latest.json"),"utf8"));
+    const releases = "https://github.com/lingy-Mg/MG-Canvas-Engine/releases";
+    assert.deepEqual(index, {id:"map-it-out", version:"0.8.10", minAppVersion:"1.8.0", tag:"v1.2.3",
+      packages:Object.fromEntries(plugin.map((file,i) => [i?"community":"standard",{
+        url:releases+"/download/v1.2.3/"+file, sha256:hash(file), size:Buffer.byteLength(file)
+      }]))
+    });
+    assert.equal(pluginUpdateInfo(index,"0.8.9",()=>true).release,releases+"/tag/v1.2.3");
+    assert.equal(pluginUpdateInfo(index,"0.8.10",()=>true).release,undefined);
+    assert.equal(pluginUpdateInfo(index,"0.9.0",()=>true).release,undefined);
     const platforms = ["windows-x86_64", "android-aarch64", "android-x86_64", "darwin-universal"];
     assert.deepEqual(JSON.parse(readFileSync(join(cwd, "latest.json"), "utf8")), {
       version:"1.2.3", releaseNotes:{body,signature:notesSignature},
@@ -386,6 +437,26 @@ ${script}`
         size:Buffer.byteLength(file), signature:readFileSync(join(staged,file+".sig"),"utf8").trim()
       }]))
     });
+    const blocked = (version="0.8.10") => {
+      const output = run(publicKey,"v1.2.3",version);
+      assert.notEqual(output.status,0);
+      assert.doesNotMatch(output.stdout,/^release$/m);
+    };
+    blocked("1.2.3");
+    blocked("0.8.10-preview");
+    writePlugin("map-it-out-0.8.10-mobile-preview.zip");
+    blocked();
+    for (const suffix of ["",".sha256"]) rmSync(join(pluginDir,"map-it-out-0.8.10-mobile-preview.zip"+suffix));
+    for (const file of plugin) {
+      rmSync(join(pluginDir,file));
+      blocked();
+      writePlugin(file,"modified after build");
+      blocked();
+      writePlugin(file);
+      writeFileSync(join(pluginDir,file+".sha256"),hash(file)+"  other.zip\n");
+      blocked();
+      writePlugin(file);
+    }
     for (const file of files) {
       writeFileSync(join(cwd, file), "corrupt");
       assert.notEqual(run().status, 0);

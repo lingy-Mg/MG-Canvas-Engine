@@ -4,12 +4,20 @@
 
 ## 安装和试用
 
+在 [GitHub 最新正式版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) 的附件中选择一种插件 ZIP。文件名里的版本号是插件版本，可能与发布页标题中的主程序版本不同。需要 Obsidian 的最低版本见发布说明。
+
 1. 推荐将 `map-it-out-版本号.zip` **完整解压**到目标库的 `.obsidian/plugins/`。确认 `map-it-out/` 中有 `manifest.json`、`main.js`、`styles.css` 和整个 `runtime/` 目录。自定义配置目录的库请替换 `.obsidian`。如果安装工具只能复制三个标准文件，选用同版本的 `-community.zip`，它把资源打进了较大的 `main.js`，无需额外目录。两种包均支持离线使用。
 2. 重新加载 Obsidian，在「设置 → 第三方插件」启用「图个明白 · Map It Out」。更新时先保存并关闭画板，停用插件，替换发行文件后再启用。保留保存偏好的 `data.json`。
 3. 从左侧功能区或命令面板选择「新建画板」，也可以右键库内文件夹，选择「新建图个明白画板」。在文件列表重命名即可。试用现有画板时，把 [社区换书日](../docs/fixtures/Book-Swap.mgcanvas) 复制到库中打开。
 4. 用底栏放置便签、流程图或脑图。画布右上角悬浮显示缩放和设置，点左下角的小喇叭查看公告和更新日志。需要表格、日历等工具时，点齿轮切换到专业模式。点右上角的 × 或按 Esc 关闭设置。插件设置页可调整新开画板的工作台模式、明暗主题和自动保存间隔。
 
 画布的语言、网格、吸附、快捷键等偏好与模式、主题一起保存在当前库的插件目录 `map-it-out/data.json`。同库画板共用这些设置，不会写入画板文件，也不与独立桌面版或其他库共用。选择「跟随 Obsidian」时，明暗外观随当前窗口变化。
+
+## 检查插件更新
+
+在 Obsidian 桌面端打开「设置 → 图个明白 · Map It Out → 插件更新」，点击「检查更新」。只有点击时才会从 GitHub 读取插件更新清单。新版可用时，点「查看 GitHub 发布页」下载所用类型的 ZIP 和对应的 `.sha256`。如果提示宿主版本太低，先更新 Obsidian。首次同步发布前会提示暂未提供清单。
+
+核对下载文件的 SHA-256，保存所有画板并退出 Obsidian。解压后覆盖原插件目录的发行文件，标准包要一起更新整个 `runtime/`。**保留原来的 `data.json`**，再启动 Obsidian 并在插件设置中确认版本。插件不会自行下载或安装，也不会跟随独立桌面应用升级。
 
 ## 从笔记打开画板
 
@@ -144,7 +152,7 @@
 
 ## 开发与升级
 
-在仓库根目录使用 Node.js 24.3 或更新版本。首次运行 `npm ci`，之后执行 `npm run obsidian:build`。产物位于 `dist/obsidian/map-it-out/`，同级生成带版本号的 ZIP。插件版本独立维护于 [manifest.json](manifest.json)，遵循[项目许可](../LICENSE)。
+在仓库根目录使用 Node.js 24.3 或更新版本。首次运行 `npm ci`，之后执行 `npm run obsidian:build`。产物位于 `dist/obsidian/map-it-out/`，同级生成带版本号的 ZIP。插件版本独立维护于 [manifest.json](manifest.json)，遵循[项目许可](../LICENSE)。按[发版手册](../docs/Releasing.md#obsidian-桌面插件同步发布)验证两种 ZIP。构建后运行 `node obsidian-plugin/smoke.mjs --updates` 可在独立测试库中点击「检查更新」，实际请求 GitHub 并查看返回提示。
 
 主线的绘图、布局、渲染、撤销和常规编辑功能更新后，通常只需重新构建。运行 `npm run obsidian:verify` 会重新构建主线工作台、检查插件类型、打包，再运行插件测试与独立测试库验收。该命令不会更新已安装的插件。只改宿主代码且已有最新工作台时，可运行 `npm run obsidian:bundle`。该快速命令会复用磁盘上的工作台，主线变动后请用完整构建。
 

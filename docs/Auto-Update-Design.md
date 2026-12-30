@@ -64,7 +64,9 @@
 
 沿用[发版流程](Releasing.md)。在 [GitHub Actions](../.github/workflows/windows.yml) 中，仅正式仓库通过主分支归属和 `vX.Y.Z` 版本校验的标签可进入独立签名作业。按产物 ID 取回三个平台验收后的四个最终安装包和对应公告，复核摘要后用固定版本的工具签名。该作业不检出仓库、不运行项目脚本。专用私钥和密码只提供给受保护的签名步骤，客户端内置公钥。分支构建跳过正式签名，发布测试使用临时密钥。换钥先用旧钥发布兼容新公钥的过渡版。
 
-按 [Tauri v2 静态清单格式](https://v2.tauri.app/plugin/updater/) 生成一个 `latest.json`，`version` 为 `X.Y.Z`，`platforms` 下的 `windows-x86_64`、`darwin-universal`、`android-aarch64`、`android-x86_64` 分别包含 `url`、字节数 `size` 和安装包 `.sig` 文件的完整签名文本 `signature`。发布作业等待三平台验收及签名成功，复核标签、四个安装包和摘要，再用内置公钥验证清单对应的实物。把清单与原八个附件一同发布，缺件或不匹配就停止。保留 `.sha256` 供手动核对。
+按 [Tauri v2 静态清单格式](https://v2.tauri.app/plugin/updater/) 生成一个 `latest.json`，`version` 为 `X.Y.Z`，`platforms` 下的 `windows-x86_64`、`darwin-universal`、`android-aarch64`、`android-x86_64` 分别包含 `url`、字节数 `size` 和安装包 `.sig` 文件的完整签名文本 `signature`。发布作业等待三平台验收及签名成功，复核标签、四个安装包和摘要，再用内置公钥验证清单对应的实物。保留 `.sha256` 供手动核对。
+
+[Obsidian 桌面插件](Releasing.md#obsidian-桌面插件同步发布)随同一条 Release 发布，使用独立的 `obsidian-latest.json`，仅在用户点击检查时比较插件版本并提示手动安装。两种插件 ZIP 都不进入 `latest.json`。主程序或插件缺件、校验失败时停止整次发布。
 
 Rust 只从 [GitHub 最新正式发行附件入口](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 读取清单。固定仓库为 `https://github.com/lingy-Mg/MG-Canvas-Engine`，路径为 `/releases/latest/download/latest.json`。按[版本规则](../scripts/publish.mjs)逐段比较整数，只接受高于本机的稳定版。根据系统、架构和版本推导[同仓库对应安装包的完整路径](Releasing.md)，要求清单地址完全一致。排除字体资源版、预发布和降级，缺少清单时提示手动查看发行页。不额外请求 Release 正文或远端网页。
 

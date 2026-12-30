@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { validateAnnouncements } from "./announcements.mjs";
+import { readObsidianManifest } from "./obsidian-release.mjs";
 
 const repository = "lingy-Mg/MG-Canvas-Engine";
 const workflow = "windows.yml";
@@ -49,6 +50,7 @@ function checkVersion() {
     throw new Error(`版本须与 Cargo.toml、Cargo.lock 和各平台 Tauri 配置一致（期望 ${version}，实际 ${[cargoVersion, lockedVersion, ...versions].join(" / ")}）。`);
   }
   validateAnnouncements(JSON.parse(read("../app/announcements.json")), version);
+  readObsidianManifest();
 }
 
 function publish() {
@@ -85,7 +87,7 @@ function publish() {
   if (!target) {
     if (!refs.has(branch)) throw new Error("请先完成公开 main 分支的首次推送。");
     git("push", "--atomic", "--no-follow-tags", "origin", `HEAD:${branch}`, `HEAD:${ref}`);
-    console.log(`已推送 ${tag}，标签推送将触发 Windows、Android 和 macOS 打包。`);
+    console.log(`已推送 ${tag}，将同步打包 Windows、Android、macOS 和 Obsidian 桌面插件 ${readObsidianManifest().version}。`);
   } else {
     const runs = JSON.parse(gh("run", "list", "--workflow", workflow, "--commit", commit,
       "--limit", "50", "--json", "headBranch,event,status,url"));
