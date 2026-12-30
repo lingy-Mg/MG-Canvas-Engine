@@ -11,15 +11,16 @@ export function calloutTitle(type:string):string {
   return Object.hasOwn(calloutNames,key)?calloutNames[key]:type;
 }
 
-// Represent an excerpt with ordinary card Markdown. Code blocks and
-// private metadata are excluded by the excerpt reader.
+// Keep the markers used by the card renderer. Omit custom callout metadata
+// and normalize shorthand lines to real quotes and task list items.
 export function displayNoteLine(line:string):string {
-  // Older excerpts stripped the blockquote marker but left [!type] behind.
-  const callout=/^[ \t]*(?:>[ \t]*)*\[!([\p{L}\p{N}_-]+)(?:\|[^\[\]]*)?\](?![(\[:])[+-]?[ \t]*(.*)$/u.exec(line);
-  if(callout)return "> "+(callout[2].trim()||calloutTitle(callout[1]));
+  const callout=/^([ \t]*(?:>[ \t]*)*)\[!([\p{L}\p{N}_-]+)(?:\|[^\[\]]*)?\](?![(\[:])([+-]?)[ \t]*(.*)$/u.exec(line);
+  if(callout){
+    const [,indent,type,fold,title]=callout;
+    return (indent.includes(">")?indent:"> ")+"[!"+type+"]"+fold+(title?" "+title:"");
+  }
   const task=/^([ \t]*(?:>[ \t]*)*)(?:([-+*]|\d+[.)])[ \t]+)?\[([ xX])\](?![(\[:])[ \t]*(.*)$/.exec(line);
   if(!task)return line;
   const [,indent,marker,state,body]=task;
-  const number=marker&&/^\d/.test(marker)?marker+" ":"";
-  return indent+number+(state===" "?"☐":"☑")+(body?" "+body:"");
+  return indent+(marker??"-")+" ["+state+"] "+body;
 }

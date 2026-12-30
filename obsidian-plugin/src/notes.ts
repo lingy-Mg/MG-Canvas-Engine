@@ -48,8 +48,12 @@ export async function exportNote(plugin:Plugin, board:TFile, title:string, text:
   throw new Error("请清理同名笔记后再试");
 }
 
-function reportFailure(message:string|undefined) {
-  if(message)new Notice(message);
+const explained=new WeakSet<BoardFrame>();
+function reportInsertion(frame:BoardFrame,message:string|undefined,excerpt:boolean) {
+  if(message){new Notice(message);return;}
+  if(!excerpt||!frame.iframe.isConnected||explained.has(frame))return;
+  explained.add(frame);
+  new Notice("普通插入为静态卡片，摘录最多 140 字。要显示正文和嵌入段落，选中卡片后点「笔记库 → 未跟随」。");
 }
 
 function mediaReader(plugin:MapItOut) {
@@ -73,7 +77,8 @@ export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile,s
       const point=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
       if(!point)throw new Error("请先切回画板");
       return point;
-    },mediaReader(plugin),sectionReader(plugin)).then(reportFailure);
+    },mediaReader(plugin),sectionReader(plugin))
+      .then(message=>reportInsertion(frame,message,file.extension==="md"&&(!!subpath||!plugin.settings.includeNoteMedia)));
   }
   const picker=new class extends FuzzySuggestModal<TFile> {
     getItems(){return files;}
@@ -166,7 +171,8 @@ export function bindNoteDrop(plugin:MapItOut, frame:BoardFrame, board:TFile) {
     const targets=captured&&links.length<=1?[captured]:
       links.map(link=>resolveNote(plugin,board,link)).filter((item):item is DropItem=>!!item);
     if(!targets.length){new Notice("未找到对应文件，请拖入当前库中的文件或内部链接");return;}
-    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y},mediaReader(plugin),sectionReader(plugin)).then(reportFailure);
+    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y},mediaReader(plugin),sectionReader(plugin))
+      .then(message=>reportInsertion(frame,message,targets.some(t=>t.file.extension==="md"&&(!!t.subpath||!plugin.settings.includeNoteMedia))));
   }
   const controller=new AbortController();
   const {signal}=controller;

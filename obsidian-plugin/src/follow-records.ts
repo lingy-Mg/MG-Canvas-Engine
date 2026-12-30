@@ -2,9 +2,11 @@ import type {App} from "obsidian";
 import {isId} from "../../core/id.ts";
 import type {BoardAnswer,ExcerptCard} from "../../platform/obsidian/protocol.ts";
 import {noteTarget} from "./notes-model.ts";
+import {bodyTargetLimit} from "./note-body.ts";
 
-export type FollowMode="excerpt"|"full";
-export type Permission={id:string;documentId:string;path:string;subpath:string;mode:FollowMode;digest:string};
+export type FollowMode="excerpt"|"body"|"full";
+type Source={path:string;subpath:string};
+export type Permission=Source&{id:string;documentId:string;mode:FollowMode;digest:string;targets?:Source[]};
 type Local=Pick<App,"loadLocalStorage"|"saveLocalStorage">;
 const key=(path:string)=>"map-it-out:follow:"+path;
 
@@ -14,12 +16,18 @@ export async function fingerprint(card:ExcerptCard){
   const bytes=new TextEncoder().encode(card.label);
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
 }
+function validSource(row:Source){
+  return row&&typeof row.path==="string"&&
+    row.path.endsWith(".md")&&!row.path.includes("#")&&typeof row.subpath==="string"&&
+    (!row.subpath||row.subpath.startsWith("#")&&row.subpath.length>1)&&noteTarget(row.path+row.subpath)===row.path+row.subpath;
+}
 export function checkedPermissions(data:unknown):Permission[]{
   if(!Array.isArray(data))return [];
-  return data.filter(row=>row&&isId(row.id)&&isId(row.documentId)&&typeof row.path==="string"&&
-    row.path.endsWith(".md")&&!row.path.includes("#")&&typeof row.subpath==="string"&&
-    (!row.subpath||row.subpath.startsWith("#"))&&noteTarget(row.path+row.subpath)===row.path+row.subpath&&
-    (row.mode==="full"||row.mode==="excerpt")&&typeof row.digest==="string"&&/^[0-9a-f]{64}$/.test(row.digest));
+  return data.filter(row=>validSource(row)&&isId(row.id)&&isId(row.documentId)&&
+    (row.mode==="body"?Array.isArray(row.targets)&&row.targets.length<=bodyTargetLimit&&
+      row.targets.every((t:Source)=>validSource(t)&&t.path!==row.path):
+      (row.mode==="full"||row.mode==="excerpt")&&row.targets===undefined)&&
+    typeof row.digest==="string"&&/^[0-9a-f]{64}$/.test(row.digest));
 }
 export async function matchesPermission(entry:Permission,documentId:string|undefined,card:ExcerptCard){
   return documentId===entry.documentId&&card.id===entry.id&&card.link===entry.path+entry.subpath&&

@@ -6,9 +6,12 @@ import {resolveNote} from "./notes.ts";
 import type {BoardFrame} from "./frame.ts";
 import {FollowRecords,fingerprint,restorePermissions,type FollowMode} from "./follow-records.ts";
 import {FollowSources,type SourceBatch} from "./follow-sources.ts";
+import {bodyTargets,readNoteBody,type BodyTarget} from "./note-body.ts";
 
+const modeName={full:"全文",body:"正文",excerpt:"摘录"};
 type Binding={
   card:ExcerptCard;file:TFile;subpath:string;documentId:string;mode:FollowMode;remember:boolean;
+  targets:readonly BodyTarget[];
   timer?:ReturnType<typeof setTimeout>;running?:boolean;again?:SourceBatch;confirmed?:boolean;
 };
 
@@ -18,6 +21,7 @@ const owners=new WeakMap<TFile,LiveNotes>();
 
 export class LiveNotes {
   private readonly watches=new Map<string,Binding>();
+  private readonly dependents=new Map<TFile,Set<Binding>>();
   private readonly sources=new FollowSources<Binding>((binding,batch)=>{
     clearTimeout(binding.timer);
     void this.refresh(binding,false,batch);
@@ -38,6 +42,9 @@ export class LiveNotes {
     const {vault,metadataCache}=plugin.app;
     const update=(file:TFile,source:string,cache:CachedMetadata)=>{
       if(this.sources.rows(file))this.sources.schedule(file,file.stat.size<=excerptByteLimit?{source,cache}:undefined);
+      // A child only invalidates its parents. Its Markdown and offsets must
+      // never be used as the parent's index, even for mutual embeds.
+      for(const binding of this.dependents.get(file)??[])this.sources.schedule(binding.file);
     };
     const changed=metadataCache.on("changed",update);
     const renamed=vault.on("rename",file=>{
@@ -45,9 +52,13 @@ export class LiveNotes {
         try{this.records.rename(board.path);}
         catch{new Notice("画板已改名，无法转移本机跟随设置。");}
       }
-      if(file instanceof TFile)this.sources.schedule(file);
+      if(file instanceof TFile){
+        this.stopDependents(file);
+        this.sources.schedule(file);
+      }
     });
     const deleted=vault.on("delete",file=>{
+      if(file instanceof TFile)this.stopDependents(file);
       const rows=file===board?this.watches.values():file instanceof TFile?this.sources.rows(file):undefined;
       if(rows){
         const ids=new Set<string>();
@@ -73,7 +84,8 @@ export class LiveNotes {
       if(!entries.length)return;
       owners.set(this.board,this);
       const {vault}=this.plugin.app,stale=new Set<string>();
-      const files=new Map([...new Set(entries.map(entry=>entry.path))].map(path=>[path,vault.getFileByPath(path)]));
+      const paths=new Set(entries.flatMap(entry=>[entry.path,...(entry.targets??[]).map(t=>t.path)]));
+      const files=new Map([...paths].map(path=>[path,vault.getFileByPath(path)]));
       const active=()=>!this.stopped&&owners.get(this.board)===this&&vault.getFileByPath(this.board.path)===this.board;
       await restorePermissions(entries,ids=>this.frame.query({action:"excerpts",ids}),active,(entry,card)=>{
         if(this.watches.has(entry.id))return;
@@ -82,7 +94,16 @@ export class LiveNotes {
           stale.add(entry.id);
           return;
         }
-        this.watch({card,file,subpath:entry.subpath,mode:entry.mode,documentId:entry.documentId,remember:true,confirmed:true});
+        const targets:BodyTarget[]=[];
+        for(const target of entry.targets??[]){
+          const child=files.get(target.path);
+          if(!child||child.path!==target.path||vault.getFileByPath(target.path)!==child){
+            stale.add(entry.id);
+            return;
+          }
+          targets.push({file:child,subpath:target.subpath});
+        }
+        this.watch({card,file,targets,subpath:entry.subpath,mode:entry.mode,documentId:entry.documentId,remember:true,confirmed:true});
         this.sources.schedule(file);
       });
       if(active()){
@@ -95,12 +116,34 @@ export class LiveNotes {
 
   private watch(binding:Binding){
     const previous=this.watches.get(binding.card.id);
-    if(previous){
-      clearTimeout(previous.timer);
-      this.sources.remove(previous);
-    }
+    if(previous)this.unsubscribe(previous);
     this.watches.set(binding.card.id,binding);
     this.sources.add(binding);
+    for(const {file} of binding.targets){
+      let rows=this.dependents.get(file);
+      if(!rows)this.dependents.set(file,rows=new Set());
+      rows.add(binding);
+    }
+  }
+
+  private unsubscribe(binding:Binding){
+    clearTimeout(binding.timer);
+    this.sources.remove(binding);
+    for(const {file} of binding.targets){
+      const rows=this.dependents.get(file);
+      rows?.delete(binding);
+      if(!rows?.size)this.dependents.delete(file);
+    }
+  }
+
+  private stopDependents(file:TFile){
+    const rows=this.dependents.get(file);
+    if(!rows)return;
+    const ids=new Set<string>();
+    for(const row of rows)this.remove(row,ids);
+    try{this.records.discard(ids);}
+    catch{new Notice("本机跟随设置未能清除，请检查存储权限。");}
+    new Notice("嵌入的笔记已移动或删除，相关卡片已停止跟随。请重新确认嵌入范围。");
   }
 
   private available(){
@@ -113,7 +156,7 @@ export class LiveNotes {
   followLabel(id:string){
     const binding=this.watches.get(id);
     if(!binding)return "未跟随 · 刷新或跟随选中笔记…";
-    const mode=binding.mode==="full"?"全文":"摘录";
+    const mode=modeName[binding.mode];
     return "正在跟随"+mode+(binding.remember?"（本机）":"（仅本标签）")+" · 停止跟随";
   }
 
@@ -138,14 +181,33 @@ export class LiveNotes {
     this.frame.iframe.blur();
     const modal=this.dialog=new Modal(this.plugin.app),path=file.path;
     const embed=previous?.card.label.trim().startsWith("!");
-    let mode:FollowMode=!previous||embed?"full":"excerpt",remember=!previous||!!embed;
-    modal.setTitle(!previous?"插入实时笔记":"跟随笔记摘录或全文");
+    let mode:FollowMode="body",remember=!previous||!!embed;
+    const candidates=bodyTargets(this.plugin.app,file,subpath,resolveSubpath);
+    const paths=new Map(candidates.map(t=>[t,t.file.path]));
+    const selected=new Set(candidates);
+    const targets=()=>mode==="body"?candidates.filter(t=>selected.has(t)):[];
+    const unchanged=()=>file.path===path&&this.plugin.app.vault.getFileByPath(path)===file&&
+      targets().every(t=>t.file.path===paths.get(t)&&this.plugin.app.vault.getFileByPath(t.file.path)===t.file);
+    modal.setTitle(!previous?"插入实时笔记":"刷新或跟随笔记摘录、正文或全文");
     modal.contentEl.createEl("p",{text:path+subpath,cls:"mgc-follow-path"});
-    modal.contentEl.createEl("p",{text:(previous?"当前未跟随。刷新或跟随会替换卡片正文。":"")+"跟随后，原文保存并完成索引时更新。卡片内容随画板保存和分享。全文包含所选范围内的属性和注释，附件只保留引用。"});
-    const refresh=()=>{button.textContent=mode==="full"?"跟随全文":"跟随摘录";};
+    modal.contentEl.createEl("p",{text:(previous?"当前未跟随。刷新或跟随会替换卡片正文。":"")+"卡片内容随画板保存和分享。开启跟随后，笔记保存并完成索引时更新。"});
+    const refresh=()=>{
+      button.textContent="跟随"+modeName[mode];
+      details.setText(mode==="body"?"保留标题、任务和提示框，略去属性与注释。":mode==="full"?
+        "包含所选范围内的属性与注释，嵌入仅保留链接。":"最多 140 字，不展开嵌入。");
+      embeds.hidden=mode!=="body"||!candidates.length;
+    };
     new Setting(modal.contentEl).setName("卡片内容").addDropdown(c=>c
-      .addOptions({full:subpath?"所选范围全文":"全文",excerpt:"摘录（最多 140 字）"})
-      .setValue(mode).onChange(value=>{mode=value==="full"?"full":"excerpt";refresh();}));
+      .addOptions({body:"正文（保留格式）",excerpt:"摘录（最多 140 字）",full:subpath?"所选范围全文":"全文（含属性与注释）"})
+      .setValue(mode).onChange(value=>{mode=value==="full"?"full":value==="body"?"body":"excerpt";refresh();}));
+    const details=modal.contentEl.createEl("p",{cls:"setting-item-description"});
+    const embeds=modal.contentEl.createDiv({cls:"mgc-follow-embeds"});
+    if(candidates.length){
+      embeds.createEl("strong",{text:"一并写入画板的嵌入内容（"+candidates.length+"）"});
+      embeds.createEl("p",{cls:"setting-item-description",text:"仅展开下方开启的范围，跟随正文时一起更新。其他嵌入只保留链接。"});
+      for(const target of candidates)new Setting(embeds).setName(target.file.path+target.subpath)
+        .addToggle(c=>c.setValue(true).onChange(on=>{if(on)selected.add(target);else selected.delete(target);}));
+    }
     new Setting(modal.contentEl).setName("在本机记住跟随").setDesc("重开画板时刷新。关闭此选项仅在当前标签中跟随。")
       .addToggle(c=>c.setValue(remember).onChange(value=>{remember=value;}));
     const buttons=modal.contentEl.createDiv({cls:"modal-button-container"});
@@ -153,8 +215,8 @@ export class LiveNotes {
     if(previous)buttons.createEl("button",{text:"仅刷新一次"}).onclick=()=>{
       modal.close();
       if(this.stopped)return;
-      if(file.path!==path){new Notice("原文已移动，请重新选择。");return;}
-      void this.refreshOnce(file,subpath,mode,previous.card).catch(error=>{
+      if(!unchanged()){new Notice("原文或嵌入已移动，请重新选择。");return;}
+      void this.refreshOnce(file,subpath,mode,targets(),previous.card).catch(error=>{
         if(!this.stopped)new Notice("未能刷新卡片 · "+String(error));
       });
     };
@@ -163,8 +225,8 @@ export class LiveNotes {
     button.onclick=()=>{
       modal.close();
       if(this.stopped)return;
-      if(file.path!==path){new Notice("原文已移动，请重新选择。");return;}
-      void this.start(file,subpath,mode,remember,previous).catch(error=>{
+      if(!unchanged()){new Notice("原文或嵌入已移动，请重新选择。");return;}
+      void this.start(file,subpath,mode,targets(),remember,previous).catch(error=>{
         if(!this.stopped)new Notice("无法跟随笔记 · "+String(error));
       });
     };
@@ -172,8 +234,8 @@ export class LiveNotes {
     modal.open();
   }
 
-  private async refreshOnce(file:TFile,subpath:string,mode:FollowMode,card:ExcerptCard){
-    const {body,link}=await this.read(file,subpath,mode);
+  private async refreshOnce(file:TFile,subpath:string,mode:FollowMode,targets:BodyTarget[],card:ExcerptCard){
+    const {body,link}=await this.read(file,subpath,mode,targets);
     this.available();
     if(this.watches.has(card.id))throw new Error("卡片已开始跟随。");
     const {refreshed,retry}=await this.frame.query({action:"refresh",card,link,excerpt:body});
@@ -183,10 +245,10 @@ export class LiveNotes {
     new Notice((refreshed.label===card.label?"卡片已是最新内容。":"已刷新卡片。")+"未开启自动跟随。");
   }
 
-  private async start(file:TFile,subpath:string,mode:FollowMode,remember:boolean,previous?:{card:ExcerptCard;documentId:string}){
+  private async start(file:TFile,subpath:string,mode:FollowMode,targets:BodyTarget[],remember:boolean,previous?:{card:ExcerptCard;documentId:string}){
     this.available();
     if(!previous){
-      const {body,link}=await this.read(file,subpath,mode);
+      const {body,link}=await this.read(file,subpath,mode,targets);
       this.available();
       const {iframe}=this.frame;
       const at=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
@@ -197,18 +259,19 @@ export class LiveNotes {
     }
     this.available();
     owners.set(this.board,this);
-    const binding={...previous,file,subpath,mode,remember};
+    const binding={...previous,file,subpath,mode,targets,remember};
     this.watch(binding);
     await this.refresh(binding,true);
   }
 
-  private async read(file:TFile,subpath:string,mode:FollowMode,batch?:SourceBatch){
+  private async read(file:TFile,subpath:string,mode:FollowMode,targets:readonly BodyTarget[],batch?:SourceBatch){
     const {vault,metadataCache}=this.plugin.app;
     const path=file.path,link=path+subpath;
     if(file.extension!=="md"||file.stat.size>excerptByteLimit||noteTarget(link)!==link||
       path.includes("#")||vault.getFileByPath(path)!==file)
       throw new Error("原文超过 512 KiB、路径不可用或文件已更换。");
     const indexed=batch?.indexed;
+    if(mode==="body")return {link,body:await readNoteBody(this.plugin.app,file,subpath,targets,resolveSubpath,indexed)};
     const source=indexed?.source??await (batch?(batch.read??=vault.cachedRead(file)):vault.cachedRead(file));
     if(file.path!==path||vault.getFileByPath(path)!==file)throw new Error("原文正在移动或删除。");
     const cache=indexed?.cache??metadataCache.getFileCache(file);
@@ -234,7 +297,7 @@ export class LiveNotes {
     if(binding.running){binding.again=batch;return;}
     binding.running=true;
     try{
-      const {body,link}=await this.read(file,subpath,mode,batch);
+      const {body,link}=await this.read(file,subpath,mode,binding.targets,batch);
       if(!fresh()||file.path+subpath!==link)return;
       this.available();
       // A save outside the followed heading or excerpt normally changes
@@ -256,10 +319,11 @@ export class LiveNotes {
         const digest=await fingerprint(refreshed);
         if(!current())return;
         this.records.change(card.id,{id:card.id,documentId:binding.documentId,
-          path:link.slice(0,link.length-subpath.length),subpath,mode,digest});
+          path:link.slice(0,link.length-subpath.length),subpath,mode,digest,
+          ...(mode==="body"?{targets:binding.targets.map(({file,subpath})=>({path:file.path,subpath}))}:{})});
       }
       binding.confirmed=true;
-      if(first)new Notice((binding.remember?"本机":"此标签内")+"已开始跟随笔记"+(mode==="full"?"全文。":"摘录。"));
+      if(first)new Notice((binding.remember?"本机":"此标签内")+"已开始跟随笔记"+modeName[mode]+"。");
     }catch(error){
       if(!current())return;
       // Keep the last good text on empty notes, temporarily missing headings
@@ -277,8 +341,7 @@ export class LiveNotes {
   }
 
   private remove(binding:Binding,discard?:Set<string>){
-    clearTimeout(binding.timer);
-    this.sources.remove(binding);
+    this.unsubscribe(binding);
     this.watches.delete(binding.card.id);
     if(!this.watches.size&&owners.get(this.board)===this)owners.delete(this.board);
     if(binding.remember){
@@ -296,7 +359,7 @@ export class LiveNotes {
     modal.setTitle("管理实时笔记");
     for(const binding of this.watches.values()){
       const row=new Setting(modal.contentEl).setName(binding.file.path+binding.subpath)
-        .setDesc((binding.mode==="full"?"全文":"摘录")+(binding.remember?" · 本机重开后继续":" · 仅当前标签"))
+        .setDesc(modeName[binding.mode]+(binding.remember?" · 本机重开后继续":" · 仅当前标签"))
         .addButton(c=>c.setButtonText("定位").onClick(()=>{modal.close();this.frame.focusObject(binding.card.id);}))
         .addButton(c=>c.setButtonText("停止跟随").onClick(()=>{
           this.remove(binding);row.settingEl.remove();if(!this.watches.size)modal.close();
@@ -312,6 +375,7 @@ export class LiveNotes {
     if(owners.get(this.board)===this)owners.delete(this.board);
     for(const binding of this.watches.values())clearTimeout(binding.timer);
     this.sources.clear();
+    this.dependents.clear();
     this.watches.clear();
     this.dialog?.close();
     this.dispose();

@@ -73,7 +73,7 @@ test("picker and drops share Markdown excerpts, exact source paths, image and at
   assert.equal(await insertVaultFiles(vault,frame,[{file:note,subpath:""}],center),undefined);
   assert.equal(await insertVaultFiles(vault,frame,[{file:image,subpath:""},{file:doc,subpath:""}],center),undefined);
   assert.deepEqual(events,[
-    ["note",note.path,240,190,"摘要"],
+    ["note",note.path,240,190,"# 说明\n**摘要**"],
     ["file",image.path,bytes,240,190],
     ["file",doc.path,bytes,286,224],
   ]);
@@ -109,8 +109,8 @@ test("only an opted-in whole note can carry media, and only into the original fr
   assert.equal(reads,1);
   await insertVaultFiles(vault,frame,[item],dest,async()=>{active=false;return media;});
   assert.deepEqual(events,[
-    ["note",file.path,30,40,"摘要"],
-    ["note",file.path+"#计划",30,40,"摘要"],
+    ["note",file.path,30,40,"# 说明\n**摘要**"],
+    ["note",file.path+"#计划",30,40,"# 说明\n**摘要**"],
     ["note",file.path,30,40,undefined,media],
   ]);
 });
@@ -170,8 +170,8 @@ test("only internally rendered vault formats can be opened by a card",()=>{
 test("note cards summarize visible prose without YAML, code, media or link markup",()=>{
   const note=["---","private: metadata","---","# 舞台安排","![[照片.png]]","~~~js","secret();","~~~",
     "先读 [[资料/清单|工作清单]]，再看 [排期](Plan.md)。","- [ ] **准备** ![图片](banner.png) 场地"].join("\r\n");
-  assert.equal(noteExcerpt(note),"先读 工作清单，再看 排期。\n☐ 准备 场地");
-  assert.equal(noteExcerpt("🎨".repeat(200)),"🎨".repeat(140));
+  assert.equal(noteExcerpt(note),"# 舞台安排\n先读 工作清单，再看 排期。\n- [ ] **准备** 场地");
+  assert.equal(noteExcerpt("🎨".repeat(200)),"🎨".repeat(139)+"…");
   assert.equal(noteExcerpt("![[照片.png]]\n```\ncode\n```"),undefined);
   assert.equal(noteExcerpt("---\nprivate: 1"),undefined);
   assert.equal(noteExcerpt("---\nexcalidraw-plugin: parsed\n---\nDrawing data"),undefined);
@@ -183,37 +183,60 @@ test("Obsidian excerpts preserve callout titles, task state and numbered steps i
   const note=["# 换书规则","> [!example]- **换书示例**","> 1. 带上 [[书单|图书]]。","> 2) 领取号码牌。",
     "> - [x] 核对书名","> * [ ] 归还号码牌","","换书结束。","","","下次再见。"].join("\r\n");
   const excerpt=noteExcerpt(note);
-  assert.equal(excerpt,"> 换书示例\n1. 带上 图书。\n2) 领取号码牌。\n> ☑ 核对书名\n> ☐ 归还号码牌\n\n换书结束。\n\n下次再见。");
+  assert.equal(excerpt,["# 换书规则","> [!example]- **换书示例**","> 1. 带上 图书。","> 2) 领取号码牌。",
+    "> - [x] 核对书名","> * [ ] 归还号码牌","","换书结束。","","下次再见。"].join("\n"));
   const blocks=cardBlocks(excerptLabel("[[规则.md]]",excerpt));
-  assert.deepEqual(blocks.map(b=>b.kind),["heading","space","quote","list","list","quote","quote",
+  assert.deepEqual(blocks.map(b=>b.kind),["heading","space","heading","quote","quote","quote","quote","quote",
     "space","paragraph","space","paragraph","space","quote"]);
-  assert.deepEqual(blocks.filter(b=>b.kind==="list").map(b=>b.marker),["1.","2)"]);
-  assert.deepEqual(blocks.filter(b=>b.kind==="quote").map(b=>b.runs.map(r=>r.text).join("")),
-    ["换书示例","☑ 核对书名","☐ 归还号码牌","[[规则.md]]"]);
+  assert(blocks[3].runs.some(r=>r.bold&&r.text==="换书示例"));
+  assert.equal(blocks.at(-1)?.runs[0].text,"[[规则.md]]");
 });
 
 test("excerpt lines support folded and custom callouts without consuming ordinary links or list nesting",()=>{
   assert.equal(calloutTitle("EXAMPLE"),"示例");
   assert.equal(calloutTitle("project-news"),"project-news");
-  assert.equal(displayNoteLine("> [!Example]+"),"> 示例");
-  assert.equal(displayNoteLine("> [!custom|wide]-换书要求"),"> 换书要求");
-  assert.equal(displayNoteLine("[!note] 旧摘录"),"> 旧摘录");
-  assert.equal(displayNoteLine("- [x]验收"),"☑ 验收");
+  assert.equal(displayNoteLine("> [!Example]+"),"> [!Example]+");
+  assert.equal(displayNoteLine("> [!custom|wide]-换书要求"),"> [!custom]- 换书要求");
+  assert.equal(displayNoteLine("[!note] 旧摘录"),"> [!note] 旧摘录");
+  assert.equal(displayNoteLine("- [x]验收"),"- [x] 验收");
   for(const line of ["[!note](Note.md)","[!name]: doc.md","[x](done.md)","[[规则]]","普通 [!example] 文本"])
     assert.equal(displayNoteLine(line),line);
   const list=["- 新书","  * 小说","+ 二手书","1. [X] 验收","- [ ] 上架","[x] 整理 ^done"].join("\n");
-  assert.equal(noteExcerpt(list),"- 新书\n  * 小说\n+ 二手书\n1. ☑ 验收\n☐ 上架\n☑ 整理");
-  assert.equal(noteExcerpt("> [!tip]\n> - 开始\n>   - 后续"),"> 提示\n- 开始\n  - 后续");
+  assert.equal(noteExcerpt(list),"- 新书\n  * 小说\n+ 二手书\n1. [X] 验收\n- [ ] 上架\n- [x] 整理");
+  const quoted="> [!tip]\n> - 开始\n>   - 后续\n>\n> 补充。";
+  assert.equal(noteExcerpt(quoted),quoted);
 });
 
 test("quotes and lists cannot expose skipped code, private comments or media through an excerpt",()=>{
   const note=["> [!warning]","> ~~~ts","> private();","> ~~~","> %%","> 秘密","> %%",
     "> <!--","> 注释","> -->",">     code","> ![[图.png]]","- [ ] ![图](hidden.png)",
     "```md","> ```","- [ ] private task","```","- [ ] 公开"].join("\n");
-  assert.equal(noteExcerpt(note),"> 警告\n☐ 公开");
+  assert.equal(noteExcerpt(note),"> [!warning]\n- [ ] 公开");
   assert.equal(noteExcerpt("正文\0秘密"),undefined);
-  assert.equal(noteExcerpt("🎨".repeat(137)+"\n- [ ] 清单"),"🎨".repeat(137));
-  assert.equal(noteExcerpt("🎨".repeat(136)+"\n- [ ] 🎨🎨"),"🎨".repeat(136)+"\n☐ 🎨");
+});
+
+test("excerpt privacy filters multiline annotations, code and link destinations before applying the limit",()=>{
+  const note=["\uFEFF---","private: secret","---","## **交接** %%隐私",
+    "> [!secret]","隐私%% 开始","见 [[私密位置/计划.md#地址|**日程**]] 和 [清单](https://secret/a(b(c)))。",
+    "参考 [[私密位置/书目.md#^shelf]]、[手册][private]。","[private]: secret.md",
+    "> [!note|secret]+ 提示","> 注意 <!-- secret","secret --> 安全","缺页 \x60\x60secret \x60 info\x60\x60 请补。"].join("\n");
+  assert.equal(noteExcerpt(note),"## **交接**\n开始\n见 **日程** 和 清单。\n参考 书目、手册。\n> [!note]+ 提示\n> 注意\n安全\n缺页 请补。");
+  assert.equal(noteExcerpt("%%\n> [!secret] secret\n%%\n![[private|width]]\n![alt](folder/img(1).png)"),undefined);
+  assert.equal(noteExcerpt(["见 [清单](","  private/file.md",")","说明 [资料][key]","[key]:",
+    "  secret/path.md","  'private title'","obsidian://open?file=secret","结束"].join("\n")),"见 清单\n说明 资料\n结束");
+});
+
+test("excerpt limits include the ellipsis and never cut a task, callout or bold marker",()=>{
+  const exact="🎨".repeat(140);
+  assert.equal(noteExcerpt(exact+"\n%%secret%%\n![[secret]]"),exact);
+  assert.equal(noteExcerpt(exact+"\n多一行"),"🎨".repeat(139)+"…");
+  assert.equal(noteExcerpt("🎨".repeat(137)+"\n- [ ] 清单"),"🎨".repeat(137)+"…");
+  assert.equal(noteExcerpt("🎨".repeat(133)+"\n> [!example] 示例"),"🎨".repeat(133)+"…");
+  const prefix="## 今日\n> [!example] 推荐\n> - [x] ";
+  const clipped=noteExcerpt(prefix+"**"+"🎨".repeat(200)+"**");
+  assert.equal(clipped,prefix+"**"+"🎨".repeat(140-prefix.length-5)+"**…");
+  assert.equal(Array.from(clipped!).length,140);
+  assert.equal(noteExcerpt("字".repeat(137)+"**会超出**"),"字".repeat(137)+"…");
 });
 
 test("branch titles cannot create a Markdown export outside the board folder",()=>{

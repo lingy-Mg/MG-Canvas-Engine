@@ -171,3 +171,5 @@
   background: var(--background-secondary);
   border-radius: var(--radius-s);
 }
+.mgc-follow-embeds .setting-item-name { overflow-wrap: anywhere; }
+.mgc-follow-embeds .setting-item-info { min-width: 0; }

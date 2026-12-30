@@ -39,6 +39,7 @@ export async function checkLiveNotes({page,command,waitFor,read}){
   assert.equal(await record(),null);
   const modal=await insert();
   assert((await modal.innerText()).includes(note+"#安排"));
+  await modal.getByRole("combobox").selectOption("full");
   await modal.getByRole("button",{name:"跟随全文",exact:true}).click();
   const row=await waitFor(async()=>(await query()).cards?.[0]);
   const id=row.id;
@@ -107,8 +108,9 @@ export async function checkLiveNotes({page,command,waitFor,read}){
   await page.evaluate(id=>window.app.workspace.activeLeaf.view.session.frame.focusObject(id),handWritten.id);
   await waitFor(async()=>(await query()).cards[0]?.id===handWritten.id);
   assert(await command("toggle-note-excerpt"));
-  const follow=page.locator(".modal:visible").filter({hasText:"跟随笔记摘录或全文"});
+  const follow=page.locator(".modal:visible").filter({hasText:"刷新或跟随笔记"});
   assert((await follow.innerText()).includes(moved));
+  await follow.getByRole("combobox").selectOption("full");
   await follow.getByRole("button",{name:"跟随全文",exact:true}).click();
   await waitFor(async()=>(await record())?.[0]?.path===moved);
   await update("整篇都更新",moved);
@@ -126,4 +128,75 @@ export async function checkLiveNotes({page,command,waitFor,read}){
   await page.waitForTimeout(500);
   assert.equal((await query(handWritten.id)).cards[0].label,full.label);
   console.log("Standalone Wiki embed only followed the confirmed note and ignored a replacement at the same path");
+
+  // A board may store only the confirmed child block. Test the real index,
+  // a sibling in the same file, and a child edit with the board closed.
+  const child="余书去向.md",parent="换书规则.md";
+  const rule=["---","负责人: 示例","---","# 一枚书签，换一本书","**10:30** 开门","%%不要分享%%",
+    "","- [x] 备好书签","","> [!example] 今日推荐","> 车票当书签","","## 闭市后",
+    "![[余书去向#^shelf]]","","![[余书去向#清单]]"].join("\n");
+  const childText=color=>"**16:30** "+color+"周转箱。 ^shelf\n\n## 清单\n内部清点表";
+  const edit=async(path,text)=>page.evaluate(async({path,text})=>{
+    const {vault}=window.app;
+    await vault.modify(vault.getFileByPath(path),text);
+  },{path,text});
+  await page.evaluate(async({child,parent,rule,text})=>{
+    const {vault}=window.app;
+    await vault.create(child,text);
+    await vault.create(parent,rule);
+  },{child,parent,rule,text:childText("蓝色")});
+  await page.waitForFunction(({child,parent})=>{
+    const {vault,metadataCache}=window.app;
+    return metadataCache.getFileCache(vault.getFileByPath(child))?.blocks?.shelf&&
+      metadataCache.getFileCache(vault.getFileByPath(parent))?.embeds?.length===2;
+  },{child,parent});
+  assert(await command("insert-live-note"));
+  await page.locator('.prompt-input[placeholder*="要实时嵌入"]').fill(parent);
+  await page.locator(".suggestion-item:visible").filter({hasText:parent}).click();
+  await page.locator(".suggestion-item:visible").filter({hasText:"整篇笔记"}).click();
+  assert.equal(await modal.getByRole("combobox").inputValue(),"body");
+  const embeds=modal.locator(".mgc-follow-embeds");
+  assert((await embeds.innerText()).includes(child+"#^shelf"));
+  await embeds.locator(".setting-item").filter({hasText:"#清单"}).locator(".checkbox-container").click();
+  await modal.getByRole("button",{name:"跟随正文",exact:true}).click();
+  const body=await waitFor(async()=>(await record())?.find(row=>row.mode==="body"));
+  assert.deepEqual(body.targets,[{path:child,subpath:"#^shelf"}]);
+  const verify=async(color,extra="")=>{
+    const value=await waitFor(async()=>{
+      const label=(await query(body.id)).cards[0]?.label;
+      return label?.includes("> **16:30** "+color)&&label.includes(extra)&&label;
+    });
+    for(const part of ["# 一枚书签，换一本书","**10:30**","- [x] 备好书签","> [!example] 今日推荐","![[余书去向#清单]]"])
+      assert(value.includes(part),part);
+    assert(!/负责人|不要分享|内部清点表|\^shelf|同名替代笔记/.test(value));
+    await waitFor(async()=>(await read(board).catch(()=>undefined))?.document.objects[body.id]?.label===value);
+    return value;
+  };
+  await verify("蓝色");
+  await edit(child,childText("橙色"));
+  await verify("橙色");
+  await page.evaluate(async()=>{
+    const leaf=window.app.workspace.activeLeaf;
+    await leaf.view.save();
+    await leaf.detach();
+  });
+  await edit(child,childText("红色"));
+  await page.evaluate(async board=>{
+    const {workspace,vault}=window.app;
+    await workspace.getLeaf("tab").openFile(vault.getFileByPath(board));
+  },board);
+  await page.waitForFunction(board=>window.app.workspace.getActiveFile()?.path===board&&
+    window.app.workspace.activeLeaf.view.session?.frame.loaded,board);
+  await verify("红色");
+  await edit(parent,rule+"\n\n新增链接 ![[实时值班调整]]");
+  const after=await verify("红色","新增链接");
+  await page.evaluate(async child=>{
+    const {vault}=window.app;
+    await vault.delete(vault.getFileByPath(child));
+    await vault.create(child,"同名替代笔记 ^shelf");
+  },child);
+  await waitFor(async()=>!(await record()));
+  await page.waitForTimeout(500);
+  assert.equal((await query(body.id)).cards[0].label,after);
+  console.log("Note body followed only the selected block across edits and reopen, ignored new links and stopped on replacement");
 }

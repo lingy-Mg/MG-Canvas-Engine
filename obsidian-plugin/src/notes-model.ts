@@ -1,3 +1,4 @@
+import {Lexer,type Token} from "marked";
 import {displayNoteLine} from "../../platform/obsidian/note-display.ts";
 
 // Only vault references may cross the frame boundary. In particular, a board
@@ -67,12 +68,102 @@ export function visibleCenter(rect:Pick<DOMRect,"left"|"top"|"right"|"bottom">,
 }
 
 const quotePrefix=/^(?: {0,3}>[ \t]?)+/;
+const excerptLimit=140;
 
-export function noteExcerpt(text:string):string|undefined {
-  if(!text||text.length>excerptByteLimit||text.includes("\0"))return;
-  const lines=text.replace(/^\uFEFF/,"").split(/\r\n?|\n/);
-  let yaml=lines[0].trim()==="---", fence="", comment="", result="";
-  let quotedFence=false,paragraph=false,remaining=140;
+// The same lexer used by note attachments handles nested parentheses,
+// escapes and formatting inside Markdown link labels. Never copy a target.
+function visibleInline(tokens:Token[]=[],bold=false):string {
+  let result="";
+  for(const token of tokens){
+    if(token.type==="text"||token.type==="escape"){
+      result+=token.text.replace(/\b(?:file|obsidian):\/\/\S+/gi," ").replace(/[*~\x60]/g,"");
+    }else if(token.type==="strong"){
+      const value=visibleInline(token.tokens,true).trim();
+      if(value)result+=bold?value:"**"+value+"**";
+    }else if(token.type==="em"||token.type==="del"||token.type==="link"&&!token.autolink){
+      result+=visibleInline(token.tokens,bold);
+    }else result+=" ";
+  }
+  return result;
+}
+
+function excerptBody(line:string) {
+  const text=line.replace(/!?\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/g,(raw,path:string,alias?:string)=>{
+    if(raw.startsWith("!"))return " ";
+    return alias??path.split("#",1)[0].split("/").pop()!.replace(/\.md$/i,"");
+  }).replace(/(!?)\[([^\[\]]*)\]\[[^\[\]]*\]/g,(_,embed,label)=>embed?" ":label)
+    .replace(/\^\S+$/,"").trim();
+  if(!text||text.includes("[[")||text.includes("]]"))return "";
+  const visible=visibleInline(Lexer.lexInline(text)).replace(/\s+/g," ").trim();
+  // Malformed or split links are not safe to copy as ordinary prose.
+  return visible.includes("](")?"":visible;
+}
+
+// Truncate only the body of a row. Reserve both sides of a bold span before
+// copying its first character, so a clipped marker can never spill into a link.
+function fitBody(text:string,room:number) {
+  if(room<1)return "";
+  let result="";
+  for(const [raw,strong] of text.matchAll(/\*\*([^*]+)\*\*|[^*]+/g)){
+    const chars=Array.from(raw);
+    if(chars.length<=room){
+      result+=raw;
+      room-=chars.length;
+      continue;
+    }
+    if(strong){
+      if(room>4)result+="**"+Array.from(strong).slice(0,room-4).join("").trimEnd()+"**";
+    }else result+=chars.slice(0,room).join("");
+    break;
+  }
+  return result.trimEnd();
+}
+
+function* excerptRows(lines:string[]) {
+  let yaml=lines[0].trim()==="---",fence="",hidden="",gap="",quotedFence=false;
+  let destination:"inline"|"definition"|"title"|undefined;
+  function prose(raw:string){
+    let visible="",start=0;
+    for(const match of raw.matchAll(/%%|<!--|-->|\x60+/g)){
+      const token=match[0];
+      if(hidden){
+        if(token!==hidden)continue;
+        hidden="";
+        start=match.index+token.length;
+      }else if(token!=="-->"){
+        visible+=raw.slice(start,match.index)+" ";
+        hidden=token==="<!--"?"-->":token;
+      }
+    }
+    return hidden?visible:visible+raw.slice(start);
+  }
+  function parseRow(visible:string){
+    const display=displayNoteLine(visible);
+    const block=display.replace(quotePrefix,"");
+    const quote=block===display?"":"> ";
+    const content=block.trim();
+    const marker=/^(?:#{1,6}|[-+*]|\d+[.)])\s+/.exec(content)?.[0]??"";
+    const item=content.slice(marker.length);
+    const callout=/^\[![\p{L}\p{N}_-]+\][+-]?(?:\s+|$)/u.exec(item)?.[0];
+    const status=callout??/^\[[ xX]\](?:\s+|$)/.exec(item)?.[0]??"";
+    let line=item.slice(status.length);
+    const definition=/^\[[^\[\]]+\]:(.*)$/.exec(line);
+    if(definition){
+      destination=definition[1].trim()?"title":"definition";
+      return;
+    }
+    if(/^(?:<|---|\|)/.test(line))return;
+    const split=/(!?)\[([^\[\]]*)\]\([^)]*$/.exec(line);
+    if(split){
+      destination="inline";
+      line=line.slice(0,split.index)+(split[1]?"":split[2]);
+    }
+    const body=excerptBody(line);
+    if(!body&&!callout)return;
+    const indent=marker?block.slice(0,block.length-block.trimStart().length):"";
+    const prefix=(quote+indent+marker+status).trimEnd();
+    return {gap,prefix:prefix+(prefix&&body?" ":""),body};
+  }
   for(let i=yaml?1:0;i<lines.length;i++){
     const raw=lines[i];
     if(yaml){
@@ -81,46 +172,63 @@ export function noteExcerpt(text:string):string|undefined {
       if(line==="---"||line==="...")yaml=false;
       continue;
     }
-    if(comment){if(raw.includes(comment))comment="";continue;}
     if(fence){
       const end=(quotedFence?raw.replace(quotePrefix,""):raw).trim();
-      if(end.startsWith(fence)&&/^(`+|~+)$/.test(end))fence="";
+      if(end.startsWith(fence)&&/^(\x60+|~+)$/.test(end))fence="";
       continue;
     }
-    const display=displayNoteLine(raw);
-    const block=display.replace(quotePrefix,"");
-    const content=block.trim();
-    // Quotes may contain their own lists, tasks, fenced code and comments.
-    // Keep the list marker outside inline cleanup so '*' can still be a bullet.
-    const list=/^([-+*]|\d+[.)])\s+/.exec(content);
-    const item=content.slice(list?.[0].length??0);
-    const task=/^[☐☑](?:\s+|$)/.exec(item);
-    const line=item.slice(task?.[0].length??0);
-    const marker=line.match(/^(`{3,}|~{3,})/);
-    if(marker){fence=marker[1];quotedFence=block!==display;continue;}
-    if(!content){paragraph=!!result;continue;}
-    if(line.startsWith("<!--")&&!line.includes("-->"))comment="-->";
-    if(line.startsWith("%%")&&!line.slice(2).includes("%%"))comment="%%";
-    if(!line||raw.trim().length>4096||/^(?:%%|<|\[.+?\]:|#{1,6}\s|---|\|)/.test(line)||
-      /^(?:    |\t)/.test(raw.replace(quotePrefix,"")))continue;
-    const cleaned=line.replace(/!\[\[[^\[\]]*\]\]|!\[[^\[\]]*\]\([^)]*\)/g," ")
-      .replace(/\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]/g,(_,path,alias)=>alias||path)
-      .replace(/\[([^\[\]]+)\]\([^)]*\)/g,"$1")
-      .replace(/<[^>]+>|%%.*?%%|`[^`]*`/g," ")
-      .replace(/[*~`]|\^\S+$/g,"").replace(/\s+/g," ").trim();
-    if(!cleaned)continue;
-    const indent=block.slice(0,block.length-block.trimStart().length);
-    const prefix=list?indent+list[1]+" ":block!==display?"> ":task?indent:"";
-    const start=(result?(paragraph?"\n\n":"\n"):"")+prefix+(task?task[0][0]+" ":"");
-    // Never end with a lone list marker or split a surrogate pair at the cap.
-    if(start.length>=remaining)break;
-    const body=Array.from(cleaned).slice(0,remaining-start.length);
-    result+=start+body.join("");
-    remaining-=start.length+body.length;
-    if(!remaining)break;
-    paragraph=false;
+    const unquoted=raw.replace(quotePrefix,"");
+    const opening=!hidden&&/^(?:(?:[-+*]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?(\x60{3,}|~{3,})/.exec(unquoted.trim());
+    if(opening){fence=opening[1];quotedFence=unquoted!==raw;continue;}
+    if(!unquoted.trim()&&!hidden){
+      gap=unquoted===raw?"\n":"\n>";
+      destination=undefined;
+      continue;
+    }
+    const visible=prose(raw);
+    // The target of [label](...) or [id]: may be on the next source
+    // line, with an optional title following a reference definition.
+    if(destination==="inline"){
+      if(visible.includes(")"))destination=undefined;
+      continue;
+    }
+    if(destination==="definition"){destination="title";continue;}
+    if(destination==="title"){
+      destination=undefined;
+      if(/^["'(]/.test(visible.replace(quotePrefix,"").trim()))continue;
+    }
+    if(!visible||raw.trim().length>4096||/^(?:    |\t)/.test(unquoted))continue;
+    const row=parseRow(visible);
+    if(!row)continue;
+    yield row;
+    gap="";
   }
-  return result.trimEnd()||undefined;
+}
+
+export function noteExcerpt(text:string):string|undefined {
+  if(!text||text.length>excerptByteLimit||text.includes("\0"))return;
+  const lines=text.replace(/^\uFEFF/,"").split(/\r\n?|\n/);
+  let result="",remaining=excerptLimit;
+  let clipped="…";
+  for(const row of excerptRows(lines)){
+    // Look one visible row ahead: exactly 140 code points are allowed if
+    // nothing except filtered content follows.
+    if(!remaining)return clipped;
+    const start=(result?row.gap+"\n":"")+row.prefix;
+    const value=start+row.body,length=Array.from(value).length;
+    if(length<remaining){
+      // A callout without a title must end at a line break.
+      if(row.body)clipped=result+value+"…";
+      else if(length+1<remaining)clipped=result+value+"\n…";
+    }else{
+      const body=fitBody(row.body,remaining-1-Array.from(start).length);
+      if(body)clipped=result+start+body+"…";
+      if(length>remaining)return clipped;
+    }
+    result+=value;
+    remaining-=length;
+  }
+  return result||undefined;
 }
 
 export function exportPath(board:string,title:string,copy=0):string {

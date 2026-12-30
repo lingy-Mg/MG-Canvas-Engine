@@ -43,6 +43,7 @@ import type { DrawGroup, MarqueeRule, Primitive, Scene } from "../../scene/board
 import {compactSection} from "../../scene/section-layout.ts";
 import {type CardHints,type CardLayout,cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
 import {cardWindow,formulaVisible,minimumCardSize} from "./card-window.ts";
+import {drawNoteSymbol,notePalette} from "./note-card.ts";
 declare const __PAINT_ONLY__:boolean;
 import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
@@ -668,11 +669,16 @@ export class CanvasView {
     return !!tiles.get(layout,ink,box.width,box.height,
       ctx=>this.paintCard(ctx,item,layout,ink,-Infinity,Infinity,stack,undefined,true),true,stack);
   }
-  private paintCardBands(c:CanvasRenderingContext2D,layout:CardLayout,ink:string,top:number,bottom:number){
+  private paintCardBands(c:CanvasRenderingContext2D,layout:CardLayout,ink:string,top:number,bottom:number,note?:ReturnType<typeof notePalette>){
     for(const band of layout.bands){
       if(band.y+band.height+1<top||band.y-1>bottom)continue;
       c.save();
-      if(band.kind==="icon"){
+      if(band.kind==="callout"&&note){
+        c.fillStyle=note[band.accent];c.globalAlpha*=note.opacity;
+        c.beginPath();c.roundRect(band.x,band.y,band.width,band.height,band.radius);c.fill();
+      }else if(band.kind==="quote"&&band.accent&&note){
+        c.fillStyle=note[band.accent];c.fillRect(band.x,band.y,band.width,band.height);
+      }else if(band.kind==="icon"){
         c.translate(band.x,band.y);c.strokeStyle=ink;c.lineWidth=1.7;c.lineCap="round";
         c.stroke(new Path2D(band.path));
       }else if(band.kind==="leader"){
@@ -697,11 +703,19 @@ export class CanvasView {
   }
   private paintCard(c:CanvasRenderingContext2D,item:Extract<PaintedItem,{kind:"cardText"}>,layout:CardLayout,ink:string,top:number,bottom:number,stack?:string,colors?:DrawingPalette,warming=false,left=-Infinity,right=Infinity){
     const b=item.box;
-    this.paintCardBands(c,layout,ink,top,bottom);
+    const note=layout.hasNote?notePalette(ink):undefined;
+    this.paintCardBands(c,layout,ink,top,bottom,note);
     c.textAlign="left";c.textBaseline="alphabetic";
     if(item.mark){paintMark(c,item.mark);c.fillStyle=ink;}
     const syntaxInk=layout.hasJson&&!b.content.color&&!colors;
     const darkPaper=syntaxInk&&contrastInk(ink)==="#000";
+    function setRunInk(run:CardLayout["glyphs"][number]){
+      if(note&&run.accent)c.fillStyle=note[run.accent];
+      else if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
+      else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
+      else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
+      else if(note)c.fillStyle=ink;
+    }
     let previousFont:string|undefined;
     const range=cardWindow(layout,top,bottom),end=range?.end??layout.glyphs.length;
     for(let i=range?.start??0;i<end;i++){
@@ -713,12 +727,11 @@ export class CanvasView {
       }
       const baseline=this.overviewDetail?Math.round(run.baseline):run.baseline;
       if(!this.visibleCardRun(run,baseline,b.label,top,bottom,left,right))continue;
+      if(run.symbol&&note){drawNoteSymbol(c,run.symbol,run,baseline,note);continue;}
       if(!warming)this.cardCharacters+=run.text.length;
       const font=letteredFont(run.font,stack);
       if(font!==previousFont){c.font=font;previousFont=font;}
-      if(b.content.kind==="calculator")c.fillStyle=colors?.ink??run.color??ink;
-      else if(syntaxInk)c.fillStyle=run.color?(darkPaper?darkJsonInk[run.color]:run.color):ink;
-      else if(item.bullet)c.fillStyle=run.marker&&run.text==="●"?item.bullet:ink;
+      setRunInk(run);
       if(font!==run.font)c.fillText(run.text,run.x,baseline,run.width);
       else c.fillText(run.text,run.x,baseline);
       const thickness=Math.max(1,run.size/16);

@@ -19,7 +19,7 @@ import {calloutTitle} from "../platform/obsidian/note-display.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
 export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"url"|"escape"|"math";open:string;close:string;url?:string}>;
-export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;math?:boolean;link?:string}>;
+export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;math?:boolean;link?:string;fixedOffset?:true}>;
 export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"math"|"space"|"rule";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
@@ -243,7 +243,8 @@ export const cardPadding=(kind:CardKind,width:number,size:number)=>Math.min(widt
 export const cardLineHeight=1.5;
 export const formulaGap=(display:boolean)=>display?.45:.15;
 export const codeBlockOutset=(padding:number)=>Math.min(18,padding*.8);
-export function blockSize(block:CardBlock,base:number){
+export function blockSize(block:CardBlock&{note?:true},base:number){
+  if(block.note&&block.kind==="heading"&&(block.level===1||block.level===2))return base*(block.level===1?1.6:1.4);
   return base*(block.kind==="heading"?[1,2,1.55,1.28,1.13,1.05,1][block.level??1]:block.kind==="code"?.91:1);
 }
 export function runFont(style:CardStyle,block:CardBlock,run:Inline){
@@ -251,12 +252,15 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{color?:string;result?:string;text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula}>;
+export type NoteAccent="example"|"info"|"tip"|"success"|"question"|"warning"|"danger"|"quote"|"note";
+export type CardGlyphs=Readonly<{color?:string;result?:string;text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;autoLink?:true;strike?:boolean;underline?:boolean;formula?:Formula;
+  accent?:NoteAccent|"link";symbol?:NoteAccent|"checked"|"unchecked";fixedOffset?:true}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
-  Readonly<{kind:"quote"|"rule"|"leader"}>|Readonly<{kind:"icon";path:string}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number;json?:JsonControls}>
+  Readonly<{kind:"quote"|"rule"|"leader";accent?:"link"}>|Readonly<{kind:"callout";accent:NoteAccent;radius:number}>|
+  Readonly<{kind:"icon";path:string}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number;json?:JsonControls}>
 );
 export type MediaBox=BoundRef&{x:number;y:number;width:number;height:number;image:boolean};
-export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;hasJson?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
+export type CardLayout=Readonly<{media?:readonly MediaBox[];glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;hasJson?:true;hasNote?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
   if(ctx)ctx.font=font;
   const measure=ctx?(s:string)=>ctx.measureText(s).width:(s:string)=>estimatedTextWidth(s,size);
@@ -296,8 +300,8 @@ const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRend
 function noteRun(run:Inline):Inline[] {
   if(run.at===undefined||run.code||run.math||run.link||!run.text.includes("["))return [run];
   const parts:Inline[]=[];
-  const append=(start:number,end:number,bold=run.bold)=>{
-    if(end>start)parts.push({...run,at:run.at!+start,text:run.text.slice(start,end),bold});
+  const append=(start:number,end:number,link?:string)=>{
+    if(end>start)parts.push({...run,at:run.at!+start,text:run.text.slice(start,end),...(link&&{link})});
   };
   let from=0;
   for(const match of run.text.matchAll(/(?<!\\)!?\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]/gu)){
@@ -305,7 +309,7 @@ function noteRun(run:Inline):Inline[] {
     append(from,match.index);
     const target=match[1],name=match[2]||target.slice(target.lastIndexOf("/")+1);
     const start=end-2-name.length;
-    append(start,end-2-(!match[2]&&/\.md$/i.test(name)?3:0),true);
+    append(start,end-2-(!match[2]&&/\.md$/i.test(name)?3:0),target);
     from=end;
   }
   if(!from)return [run];
@@ -313,34 +317,88 @@ function noteRun(run:Inline):Inline[] {
   return parts;
 }
 
-function noteBlock(row:CardBlock,label:string):CardBlock{
+type LayoutBlock=CardBlock&{ref?:BoundRef;note?:true;task?:{done:boolean;at:number};
+  callout?:{accent:NoteAccent;title:boolean;last:boolean}};
+
+function calloutAccent(type:string):NoteAccent{
+  switch(type.toLowerCase()){
+    case "example":return "example";
+    case "abstract":case "summary":case "tldr":case "info":case "todo":return "info";
+    case "tip":case "hint":case "important":return "tip";
+    case "success":case "check":case "done":return "success";
+    case "question":case "help":case "faq":return "question";
+    case "warning":case "caution":case "attention":return "warning";
+    case "failure":case "fail":case "missing":case "danger":case "error":case "bug":return "danger";
+    case "quote":case "cite":return "quote";
+    default:return "note";
+  }
+}
+
+function noteBody(row:CardBlock,label:string):LayoutBlock{
   if(row.kind==="code"||row.kind==="math")return row;
-  const raw=label.slice(row.bodyStart,row.bodyEnd);
-  if(!raw.includes("["))return row;
-  const task=row.kind==="list"&&/^\[([xX ])\](?:[ \t]+|$)/.exec(raw);
+  let raw=label.slice(row.bodyStart,row.bodyEnd);
+  // Lists within a quote share its gutter. Keep their original row boundaries.
+  const list=row.kind==="quote"&&/^([ \t]*)([-*+]|\d+[.)])[ \t]+/.exec(raw);
+  if(list){
+    row={...row,bodyStart:row.bodyStart+list[0].length,level:Math.min(8,Math.floor(list[1].replace(/\t/g,"  ").length/2)),
+      marker:/^\d/.test(list[2])?list[2]:"•"};
+    raw=raw.slice(list[0].length);
+  }
+  // Older snapshots already replaced the Markdown prefix with a Unicode box.
+  const task=row.kind!=="heading"&&/^([ \t]*)(?:\[([xX ])\](?![(\[:])|([☑☐]))[ \t]*/.exec(raw);
   if(task){
-    const done=task[1]!==" ",bodyStart=row.bodyStart+task[0].length;
+    const done=task[3]?task[3]==="☑":task[2]!==" ",bodyStart=row.bodyStart+task[0].length;
     const runs=inlineRuns(raw.slice(task[0].length),bodyStart).flatMap(noteRun);
-    return {...row,bodyStart,marker:(row.marker==="•"?"":row.marker+" ")+(done?"☑":"☐"),
+    return {...row,bodyStart,note:true,marker:row.marker==="•"?undefined:row.marker,
+      task:{done,at:row.bodyStart+task[1].length},
       runs:done?runs.map(run=>({...run,strike:true})):runs};
   }
-  const title=row.kind==="quote"&&/^\[!([\p{L}\p{N}_-]+)(?:\|[^\[\]]*)?\][+-]?(?:[ \t]+|$)/u.exec(raw);
-  if(title){
-    const bodyStart=row.bodyStart+title[0].length;
-    const runs=bodyStart===row.bodyEnd?[{text:calloutTitle(title[1]),at:row.bodyStart}]:
-      inlineRuns(raw.slice(title[0].length),bodyStart).flatMap(noteRun);
-    return {...row,bodyStart,runs:runs.map(run=>({...run,bold:true}))};
+  return {...row,note:true,runs:(list?inlineRuns(raw,row.bodyStart):row.runs).flatMap(noteRun)};
+}
+
+function* noteBlocks(rows:CardBlock[],label:string):Generator<LayoutBlock>{
+  const header=(row?:CardBlock)=>row?.kind==="quote"&&
+    /^[ \t]*\[!([\p{L}\p{N}_-]+)(?:\|[^\[\]]*)?\](?![(\[:])[+-]?[ \t]*/u.exec(label.slice(row.bodyStart,row.bodyEnd));
+  let accent:NoteAccent|undefined,title=header(rows[0]);
+  for(const [i,row] of rows.entries()){
+    const next=rows[i+1],following=header(next);
+    let block:LayoutBlock;
+    if(title){
+      accent=calloutAccent(title[1]);
+      const bodyStart=row.bodyStart+title[0].length;
+      const runs=bodyStart===row.bodyEnd?[{text:calloutTitle(title[1]),at:row.bodyStart,fixedOffset:true as const}]:
+        inlineRuns(label.slice(bodyStart,row.bodyEnd),bodyStart).flatMap(noteRun);
+      block={...row,note:true,bodyStart,runs:runs.map(run=>({...run,bold:true}))};
+    }else block=noteBody(row,label);
+    if(!next&&row.kind==="quote"&&block.runs[0]?.link)
+      block={...block,runs:[{text:"来源 · ",at:row.start,fixedOffset:true},...block.runs]};
+    if(accent){
+      const last=next?.kind!=="quote"||!!following;
+      block.callout={accent,title:!!title,last};
+      if(last)accent=undefined;
+    }
+    yield block;
+    title=following;
   }
-  return {...row,runs:row.runs.flatMap(noteRun)};
+}
+
+function firstNoteRow(rows:CardBlock[]){
+  // A full note can begin with its own heading. Keep that authored heading
+  // and its source offsets when the generated title would duplicate it.
+  let i=1;
+  while(rows[i]?.kind==="space")i++;
+  const title=(row:CardBlock)=>row.runs.map(run=>run.text).join("").trim();
+  return rows[i]?.kind==="heading"&&title(rows[i])===title(rows[0])?i:0;
 }
 
 // Split around each media block without changing the authored source offsets.
-function* layoutBlocks(label:string,style:CardStyle):Generator<CardBlock&{ref?:BoundRef}>{
+function* layoutBlocks(label:string,style:CardStyle):Generator<LayoutBlock>{
   const rows=style.kind==="sticky"?stickyBlocks(label):cardBlocks(label);
   const note=style.kind==="markdown"&&!style.media?.length&&label.startsWith("### ")&&
-    label.endsWith("]]")&&label.includes("\n\n> [[");
+    label.endsWith("]]")&&/\n\n> \[\[[^\r\n\[\]]+\]\]$/.test(label);
   if(note){
-    for(const row of rows)yield noteBlock(row,label);
+    const first=firstNoteRow(rows);
+    yield* noteBlocks(first?rows.slice(first):rows,label);
     return;
   }
   const refs=bindMedia(label,rows,style.media);
@@ -360,6 +418,22 @@ function* layoutBlocks(label:string,style:CardStyle):Generator<CardBlock&{ref?:B
     if(tail.trim())yield {...row,kind:"paragraph",start,bodyStart:start,runs:inlineRuns(tail,start)};
   }
 }
+function blockSpacing(block:LayoutBlock,style:CardStyle,size:number,width:number,pad:number){
+  const available=width-2*pad;
+  const inside=block.callout?Math.min(size*1.4,Math.max(0,(available-2*size)/4)):0;
+  const inset=block.callout?inside:block.kind==="quote"&&block.note?size*1.35:
+    block.kind==="code"||block.kind==="quote"?size*.8:0;
+  const symbol=block.task||block.callout?.title;
+  const gap=symbol?Math.min(size*1.45,Math.max(0,available-inside-size)):0;
+  // Reserve the checkbox and gutters before clamping nested list indentation.
+  const marker=block.marker?listSpacing(block,style,available-inside-inset-gap):undefined;
+  const indent=marker?.indent??(block.task?size*(block.level??0):0);
+  const left=pad+Math.min(indent+inset+gap,Math.max(0,available-inside-size));
+  if(marker&&block.note)marker.x=Math.max(-inset,Math.min(marker.x,left-pad-inset-gap-marker.width-size*.25));
+  const room=Math.max(1,width-pad-left-inside-(block.kind==="code"?size*.6:0));
+  return {marker,left,room,inset,gap};
+}
+
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   const revision=style.kind==="markdown"?formulaRevision:0;
@@ -370,18 +444,19 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   }
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
-  let y=pad,hasMath=false,hasJson=false;
+  let y=pad,calloutTop=0,hasMath=false,hasJson=false,hasNote=false;
   const media:MediaBox[]=[];
-  for(const block of layoutBlocks(label,style))layoutBlock(block);
+  for(const block of layoutBlocks(label,style)){
+    if(block.note)hasNote=true;
+    layoutBlock(block);
+  }
   const layout:CardLayout={glyphs,bands,blocks,...(media.length?{media}:{}),height:Math.ceil(y+pad),
-    ...(hasMath?{hasMath:true}:{}),...(hasJson?{hasJson:true}:{})};
+    ...(hasMath?{hasMath:true}:{}),...(hasJson?{hasJson:true}:{}),...(hasNote?{hasNote:true}:{})};
   cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 
-  function layoutBlock(block:CardBlock & {ref?:BoundRef}){
+  function layoutBlock(block:LayoutBlock){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
-    const marker=block.marker?listSpacing(block,style,width-2*pad):undefined;
-    const indent=marker?.indent??(block.kind==="quote"||block.kind==="code"?size*.8:0);
-    const left=pad+Math.min(indent,Math.max(0,width-2*pad-size)),room=Math.max(1,width-pad-left-(block.kind==="code"?size*.6:0));
+    const {marker,left,room,inset,gap}=blockSpacing(block,style,size,width,pad);
     // Reuse the card padding for the control so existing cards keep their wrap width and height.
     const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
@@ -428,13 +503,28 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     function endLine(){
       const shift=block.kind==="math"||style.align==="center"?(room-x)/2:style.align==="right"?room-x:0;
       if(above||shift>0)for(let j=lineStart;j<glyphs.length;j++){
-        const g=glyphs[j];glyphs[j]={...g,x:g.x+(g.marker?0:Math.max(0,shift)),baseline:g.baseline+above};
+        const g=glyphs[j];glyphs[j]={...g,x:g.x+(g.marker&&!block.note?0:Math.max(0,shift)),baseline:g.baseline+above};
       }
       y+=line+above+below;x=above=below=0;lineStart=glyphs.length;
     }
-    if(marker&&block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:pad+marker.x,baseline:y+ascent,width:marker.width,font:marker.font,size});
+    startNoteRow();
     for(const run of block.runs)layoutRun(run);
     endLine();
+
+    function startNoteRow(){
+      const {task,callout}=block;
+      if(callout?.title){calloutTop=y;y+=size*.7;}
+      if(marker&&block.marker){
+        const at=block.note&&block.marker!=="•"?label.indexOf(block.marker,block.start):block.bodyStart;
+        glyphs.push({text:block.marker,at,marker:true,x:pad+inset+marker.x,
+          baseline:y+ascent,width:marker.width,font:marker.font,size});
+      }
+      if(!gap)return;
+      const symbol=task?(task.done?"checked":"unchecked"):callout!.accent;
+      glyphs.push({symbol,text:task?(task.done?"☑":"☐"):"",at:task?.at??block.start,
+        ...(task&&{marker:true}),x:left-gap,baseline:y+ascent,width:Math.min(size*1.1,gap),
+        font:runFont(style,block,{text:""}),size});
+    }
 
     function layoutRun(run:Inline){
       const font=runFont(style,block,run);
@@ -452,10 +542,13 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       }
       const measure=cardMeasure(ctx,font,size);
       const autoLink=run.link&&(style.kind==="sticky"||run.marks?.some(m=>m.kind==="url"));
+      const accent=block.note&&run.link?"link":block.callout?.title?block.callout.accent:undefined;
       const add=(s:string,w:number)=>{
         glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
-          ...(autoLink?{autoLink:true as const}:{}),
-          ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
+          ...(autoLink?{autoLink:true as const}:{}),...(accent&&{accent}),...(run.fixedOffset&&{fixedOffset:true}),
+          ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});
+        x+=w;
+        if(!run.fixedOffset)at+=s.length;
       };
       const paintRow=(row:string)=>{
         for(const word of row.match(/\t|[^\S\t]+|\S+/gu)??[])add(word,measure(word,x));
@@ -477,8 +570,23 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       bands.push({kind:"code",x:pad-codeOutset,y:top+2,width:width-2*(pad-codeOutset),height:y-top-4,
         bodyStart:block.bodyStart,bodyEnd:block.bodyEnd,rightPadding:right-textLeft-room});
     }
-    if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
+    finishQuote();
     blocks.push({start:block.start,top,bottom:y});
+
+    function finishQuote(){
+      const {callout}=block;
+      if(!callout){
+        if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top,
+          ...(block.note&&{accent:"link" as const})});
+        return;
+      }
+      if(callout.title&&!callout.last)y+=size*.7;
+      if(callout.last){
+        y+=size;
+        bands.push({kind:"callout",x:pad,y:calloutTop,width:width-2*pad,height:y-calloutTop,
+          radius:Math.min(10,size*.5),accent:callout.accent});
+      }
+    }
   }
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
@@ -528,7 +636,7 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
 
 function glyphOffset(g:CardGlyphs,point:Point){
   if(g.formula)return g.at+formulaRange(g.text).end;
-  if(g.marker||point.x<=g.x)return g.at;
+  if(g.marker||g.fixedOffset||point.x<=g.x)return g.at;
   if(point.x>=g.x+g.width)return g.at+g.text.length;
   if(g.text==="\t")return g.at+Number(point.x>=g.x+g.width/2);
   const ctx=topicMeasureContext();if(ctx)ctx.font=g.font;

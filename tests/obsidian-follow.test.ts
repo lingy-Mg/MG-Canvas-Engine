@@ -23,6 +23,16 @@ test("remembered follows require the same board, card, label and exact Markdown 
     {digest:"wrong"},{subpath:"|new"},{mode:"untrusted"},{documentId:"constructor"}])
     assert.deepEqual(checkedPermissions([null,{},false,{...entry,...change}]),[]);
 });
+test("body follows persist only explicit Markdown paths and exact ranges, never an implicit wildcard",async()=>{
+  const entry=await permission(),body={...entry,mode:"body"};
+  const target={path:"余书去向.md",subpath:"#^shelf"};
+  const allowed=[{...body,targets:[target]},{...body,targets:[]}];
+  assert.deepEqual(checkedPermissions(allowed),allowed);
+  for(const targets of [null,undefined,{},[null],[{}],Array(17).fill(target),[entry],
+    [{...target,subpath:"#"}],[{...target,subpath:"*"}],[{...target,path:"../别的.md"}],[{...target,path:"附件.pdf"}]])
+    assert.deepEqual(checkedPermissions([{...body,targets}]),[]);
+  assert.deepEqual(checkedPermissions([{...entry,targets:[target]}]),[]);
+});
 test("follow records are local to this vault, path and object, move with the open board, and contain no copied prose",async()=>{
   const app=local(),board=new FollowRecords(app,"组/排班.mgcanvas"),entry=await permission();
   board.change(entry.id,entry);

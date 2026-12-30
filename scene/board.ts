@@ -273,7 +273,11 @@ function drawShape(builder:Builder,object:ShapeObject,doc:BoardDocument,id:Id,lo
     const layout=cardLayout(object);
     // Older documents may not have reserved room for rich previews.
     // Expand only the projected paper, without editing the shared document.
-    const paper=(layout.hasMath||layout.media||layout.hasJson)&&layout.height>object.height?{...object,height:layout.height}:object;
+    // Reuse the old note's bottom padding first. Additional projected space
+    // is needed only if the new callout or source line would be clipped.
+    const needed=layout.hasMath||layout.media||layout.hasJson?layout.height:
+      layout.hasNote?Math.min(layout.height,Math.ceil((layout.blocks.at(-1)?.bottom??0)+object.content.fontSize*.5)):0;
+    const paper=needed>object.height?{...object,height:needed}:object;
     box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
     items.push({kind:"cardText",box:paper,layout});
     for(const m of layout.media??[]){

@@ -14,6 +14,7 @@ import {printLineRuns,printRows} from "../features/print-layout.ts";
 import {graphite,inkRibbons,pigment} from "./ink-material.ts";
 import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
 import {NodeLabelPainter} from "./canvas2d/node-text.ts";
+import {notePalette,noteSymbol} from "./canvas2d/note-card.ts";
 import {dashLengths,outlineDash} from "./canvas2d/connector.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 import {drawingTheme,hatchOpacity,letteredFont,lettering,penVariant,type DrawingPen,type Frame,type PenPath} from "./drawing-theme.ts";
@@ -184,12 +185,17 @@ function svgInk({points,color,highlighter,nib}:Extract<Primitive,{kind:"ink"}>,g
 function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>,context:CanvasRenderingContext2D,pen?:DrawingPen,ink?:string,print=false){
   const parts:string[]=[];
   const baseInk=ink??cardInk(box,"light");
+  const note=layout.hasNote?notePalette(baseInk):undefined;
   const darkPaper=layout.hasJson&&contrastInk(baseInk)==="#000";
   const stack=lettering(pen,box.content.fontFamily);
   if(mark)parts.push(svgMark(mark));
   function bands(){
     for(const b of layout.bands){
-      if(b.kind==="icon"){
+      if(b.kind==="callout"&&note){
+        parts.push(rect(b.x,b.y,b.width,b.height,`fill="${note[b.accent]}" rx="${b.radius}" opacity="${note.opacity}"`));
+      }else if(b.kind==="quote"&&b.accent&&note){
+        parts.push(rect(b.x,b.y,b.width,b.height,`fill="${note[b.accent]}"`));
+      }else if(b.kind==="icon"){
         parts.push(`<path transform="translate(${b.x} ${b.y})" d="${svgText(b.path)}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`);
       }else parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="leader"?'opacity=".14"':b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
     }
@@ -212,7 +218,14 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
   }
   bands();
   let baseline:number|undefined;
-  for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker,color:runColor} of layout.glyphs){
+  function appendSymbol(stamp:ReturnType<typeof noteSymbol>){
+    parts.push(`<g transform="translate(${stamp.x} ${stamp.y}) scale(${stamp.scale})" stroke="${stamp.stroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none">`);
+    if(stamp.box)parts.push(rect(1.5,1.5,17,17,`rx="3.5"`+(stamp.fill?` fill="${stamp.fill}" stroke="none"`:"")));
+    for(const line of stamp.lines)parts.push(`<polyline points="${line.join(" ")}"/>`);
+    parts.push("</g>");
+  }
+  function appendGlyph(run:typeof layout.glyphs[number]){
+    const {formula,font,text,x,baseline:y,width,size,link,underline,strike,marker,color:runColor}=run;
     // A formatted line is one unit. Keep all its glyph advances, emphasis,
     // inline maths and decorations together, including at a sheet seam.
     if(print&&baseline!==y){
@@ -221,20 +234,26 @@ function svgCard({box,layout,mark,bullet}:Extract<PaintedItem,{kind:"cardText"}>
       const align=box.content.align==="center"?.5:box.content.align==="right"?1:0;
       parts.push(`<g data-paper-row="${box.width} ${box.height} ${size} ${align}">`);
     }
+    if(run.symbol&&note){
+      appendSymbol(noteSymbol(run.symbol,run,y,note));
+      return;
+    }
     if(formula){
       appendFormula(formula,x,y,width);
-      continue;
+      return;
     }
     const face=letteredFont(font,stack);
     if(face!==font)context.font=face;
     const fit=face!==font&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
     const tone=runColor&&!ink&&!(layout.hasJson&&box.content.color)?(darkPaper?darkJsonInk[runColor]:runColor):undefined;
-    const color=tone?` fill="${paint(tone)}"`:bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"";
+    const accent=note&&run.accent?` fill="${note[run.accent]}"`:"";
+    const color=accent||(tone?` fill="${paint(tone)}"`:bullet&&marker&&text==="●"?` fill="${paint(bullet)}"`:"");
     parts.push(`<text x="${x}" y="${y}" style="font:${svgText(face)}"${color}${fit}>${svgText(text)}</text>`);
     const thickness=Math.max(1,size/16);
-    if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
-    if(strike)parts.push(rect(x,y-size*.32,width,thickness));
+    if(link||underline)parts.push(rect(x,y+thickness,width,thickness,accent));
+    if(strike)parts.push(rect(x,y-size*.32,width,thickness,accent));
   }
+  for(const run of layout.glyphs)appendGlyph(run);
   if(print&&baseline!==undefined)parts.push("</g>");
   return `<g color="${svgText(baseInk)}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
 }
