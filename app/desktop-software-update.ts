@@ -17,19 +17,46 @@ type View=Readonly<{
   status?:SoftwareUpdateStatus;
   panel?:UpdatePanel;
   pending?:Choice;
+  review?:symbol;
   warning?:string;
   updated?:boolean;
   discovered?:boolean;
   dirty?:number;
 }>;
 
+function installationChoice(view:View){
+  if(view.panel!=="confirm"&&view.panel!=="save")return;
+  const status=view.status;
+  if(status?.phase!=="ready"||!status.version)return;
+  return {version:status.version,windows:status.windows,save:view.panel==="save"};
+}
+
+function needsSaveConfirmation(view:View,host?:UpdateHost){
+  return view.panel==="confirm"&&(!!view.dirty||!!host?.dirty());
+}
+
+function stillReady(status:SoftwareUpdateStatus|undefined,choice:{version:string;windows:number}){
+  return !document.hidden&&status?.phase==="ready"&&status.version===choice.version&&status.windows===choice.windows;
+}
+
+function actionWarning(action:Choice,error:unknown){
+  if(typeof error==="string")return error;
+  if(action==="enable"||action==="disable")return "preferences";
+  return action==="install"?"install":"network";
+}
+
 // Every window observes the same native transfer. Only the active workbench
 // may claim a first-run prompt. Opening a panel never starts a network request.
 export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
   const listeners=new Set<()=>void>();
-  let view:View={},lifetime:AbortSignal|undefined,acknowledged=false;
+  let view:View={},lifetime:AbortSignal|undefined;
+  let onShown:(()=>Promise<void>)|undefined;
   let host:UpdateHost|undefined;
   function publish(next:View){
+    // A review can wait on several editors. Closing or leaving its settings
+    // session must invalidate the reply even if the same package is reopened.
+    if(next.review&&(next.panel!=="settings"||next.pending||next.status?.phase!=="ready"||
+      next.status.version!==view.status?.version))next={...next,review:undefined};
     view=next;
     for(const listener of listeners)listener();
   }
@@ -78,9 +105,8 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     if(signal.aborted)return;
     lifetime=signal;
     host=localHost;
-    acknowledged=false;
     let hidden=true,claiming=false,refreshing=false,again=false,claimed:"intro"|"updated"|undefined;
-    let retriable=false,shown=false;
+    let retriable=false,presented=false,acknowledged=false,reviewed=false;
     let retry:ReturnType<typeof setTimeout>|undefined,notice:ReturnType<typeof setTimeout>|undefined;
     async function read(action:"status"|"prompt"|"tick"){
       try{
@@ -96,9 +122,29 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
       return !hidden&&document.hasFocus()&&!view.panel&&!view.pending&&canPrompt()&&
         !document.querySelector("dialog[open],"+openPopover);
     }
+    function scheduleNotice(){
+      clearTimeout(notice);
+      if(!hidden&&view.updated&&acknowledged)notice=setTimeout(()=>publish({...view,updated:false}),8000);
+    }
+    async function shown(){
+      if(signal.aborted||acknowledged)return;
+      if(view.panel==="recap")reviewed=true;
+      if(!claimed||(claimed==="intro"?view.panel!=="intro":!view.updated&&!reviewed))return;
+      // Only the owner acknowledges a real mount. Strict Mode, focus events
+      // and a fast click from the success notice into Recap cannot repeat it.
+      acknowledged=true;
+      scheduleNotice();
+      try{
+        const status=await request("shown");
+        if(!signal.aborted)apply(status);
+      }catch{
+        if(!signal.aborted)publish({...view,warning:"preferences"});
+      }
+    }
+    onShown=shown;
     async function prompt(){
       clearTimeout(retry);
-      if(signal.aborted||shown||claiming||hidden||!view.status||!document.hasFocus())return;
+      if(signal.aborted||presented||claiming||hidden||!view.status||!document.hasFocus())return;
       if(!claimed&&!view.status.prompt&&!view.status.updated)return;
       if(!ready()){retry=setTimeout(prompt,1000);return;}
       if(!claimed){
@@ -115,15 +161,17 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
           return;
         }
         claimed=result.updated?"updated":result.prompt?"intro":undefined;
+        // The user may already be reading this release while the claim was
+        // in flight. Acknowledge that visit even if the panel stays open.
+        if(claimed==="updated"&&reviewed){presented=true;void shown();return;}
         // Focus or another startup dialog may have changed during the IPC.
         if(!ready()){retry=setTimeout(prompt,1000);return;}
       }
-      shown=true;
+      presented=true;
       if(claimed==="updated"){
-        publish({...view,updated:true});
-        notice=setTimeout(()=>publish({...view,updated:false}),8000);
+        if(reviewed)void shown();
+        else publish({...view,updated:true});
       }else if(!view.status.enabled)publish({...view,panel:"intro"});
-      claimed=undefined;
     }
     async function refresh(){
       if(signal.aborted)return;
@@ -144,34 +192,33 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     window.addEventListener("focus",()=>{if(retriable)void refresh();else void prompt();},{signal});
     observeViewportVisibility(next=>{
       hidden=next;
+      scheduleNotice();
       if(!hidden)void refresh().then(tick);
     },signal);
     const schedule=setInterval(tick,30*60*1000);
     signal.addEventListener("abort",()=>{
       clearInterval(schedule);clearTimeout(retry);clearTimeout(notice);
-      if(lifetime===signal){lifetime=undefined;host=undefined;publish({});}
+      if(lifetime===signal){lifetime=undefined;host=undefined;onShown=undefined;publish({});}
     },{once:true});
   }
   async function choose(action:Choice){
     const signal=lifetime;
     if(!signal||!view.status||view.pending||view.status.phase==="preparing")return;
-    if((action==="install"||action==="later")&&
-      (view.panel!=="confirm"&&view.panel!=="save"||view.status.phase!=="ready"||!view.status.version))return;
-    if(action==="install"&&view.panel==="confirm"&&(view.dirty||host?.dirty())){
+    const needsConfirmation=action==="install"||action==="later";
+    const confirmation=needsConfirmation?installationChoice(view):undefined;
+    if(needsConfirmation&&!confirmation)return;
+    if(action==="install"&&needsSaveConfirmation(view,host)){
       publish({...view,panel:"save"});
       return;
     }
-    const confirmation=action==="install"||action==="later"?
-      {version:view.status.version!,windows:view.status.windows,save:view.panel==="save"}:undefined;
-    const panel=view.panel==="settings"?view.panel:undefined;
+    const offer=view.panel==="intro",panel=view.panel==="settings"?view.panel:undefined;
     publish({...view,panel,pending:action,warning:undefined});
     let release:(()=>void)|undefined;
     try{
       if(action==="install"&&host&&confirmation){
         release=await host.prepare(confirmation.save).catch(()=>undefined);
         if(signal.aborted)return;
-        if(!release||document.hidden||view.status?.phase!=="ready"||view.status.version!==confirmation.version||
-          view.status.windows!==confirmation.windows){
+        if(!release||!stillReady(view.status,confirmation)){
           publish({...view,warning:"busy",panel:"settings"});
           return;
         }
@@ -185,27 +232,18 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
         }
       }
     }catch(error){
-      if(signal.aborted)return;
-      const fallback=action==="enable"||action==="disable"?"preferences":action==="install"?"install":"network";
-      publish({...view,warning:typeof error==="string"?error:fallback,panel:"settings"});
+      if(signal.aborted||action==="later")return;
+      // A delayed failure must not steal focus back from an editor the user
+      // has already returned to. Failed installs and opt-in still need a retry.
+      publish({...view,warning:actionWarning(action,error),
+        panel:action==="install"||offer?"settings":view.panel});
     }finally{
       release?.();
       if(!signal.aborted)publish({...view,pending:undefined});
     }
   }
   return {
-    start,choose,
-    async shown(){
-      const signal=lifetime;
-      if(!signal||acknowledged||view.panel!=="intro")return;
-      acknowledged=true;
-      try{
-        const status=await request("shown");
-        if(!signal.aborted)apply(status);
-      }catch{
-        if(!signal.aborted)publish({...view,warning:"preferences"});
-      }
-    },
+    start,choose,shown:()=>onShown?.(),
     subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
     snapshot:()=>view,supported:()=>!!view.status,
     async notes(version:string,id:string){
@@ -225,18 +263,22 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     },
     async confirm(){
       const signal=lifetime,version=view.status?.version;
-      if(!signal||view.panel!=="settings"||view.status?.phase!=="ready"||view.pending)return;
+      if(!signal||view.panel!=="settings"||view.status?.phase!=="ready"||view.pending||view.review)return;
+      const review=Symbol();
+      publish({...view,review,warning:undefined});
       // Opening another board does not start a new transfer. Fetch the live
       // window count and ensure we still have the package the user reviewed.
       try{
         const state=await request("review");
-        if(signal.aborted)return;
+        if(signal.aborted||view.review!==review)return;
         apply(state);
         if(view.panel==="settings"&&view.status?.phase==="ready"&&version===view.status.version&&!view.pending&&
           state.revision===view.status.revision&&state.windows===view.status.windows)
           publish({...view,panel:"confirm",dirty:host?Number(host.dirty()):state.dirty,warning:undefined});
       }catch{
-        if(!signal.aborted)publish({...view,warning:"busy"});
+        if(!signal.aborted&&view.review===review)publish({...view,warning:"busy"});
+      }finally{
+        if(view.review===review)publish({...view,review:undefined});
       }
     },
     dismiss(){

@@ -147,6 +147,48 @@ test("local packages and official tags must embed the pinned key and branch buil
   assert.equal(check("", "", "tag", "other/fork").status, 0);
 });
 
+test("Android CI checks one native ELF library for the advertised ABI before signing", {skip: !existsSync(bash)}, () => {
+  const snippet = workflow.match(/abi=\$\{arch\/arm64\/arm64-v8a\}[^]*?(?=\s+cp "\$apk" "unsigned-\$arch\.apk")/)?.[0];
+  assert.ok(snippet);
+  const key = readFileSync(new URL("../src-tauri/updater.pub", import.meta.url), "utf8").trim();
+  const check = (arch: string, machine: number, tag = true, extra = "") => {
+    const elf = Buffer.alloc(64);
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+    elf.writeUInt16LE(3, 16);
+    elf.writeUInt16LE(machine, 18);
+    elf.writeUInt32LE(1, 20);
+    elf.writeUInt16LE(64, 52);
+    const embedded = tag ? key : "";
+    return spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
+      encoding:"utf8", env:{...process.env, GITHUB_ACTIONS:"true", GITHUB_REPOSITORY:"lingy-Mg/MG-Canvas-Engine",
+        GITHUB_REF_TYPE:tag ? "tag" : "branch", MGCANVAS_UPDATE_PUBKEY:embedded, arch,
+        TEST_LIB:Buffer.concat([elf,Buffer.from(embedded)]).toString("base64"), EXTRA_ABI:extra},
+      input:`apk=fake.apk
+unzip() {
+  case "$1" in
+    -Z1) echo "$lib"
+         if [[ -n "$EXTRA_ABI" && "$3" == 'lib/*/libmg_canvas_desktop.so' ]]; then
+           echo "lib/$EXTRA_ABI/libmg_canvas_desktop.so"
+         fi ;;
+    -p) printf '%s' "$TEST_LIB" | base64 -d ;;
+    *) exit 1 ;;
+  esac
+}
+${snippet}
+`
+    });
+  };
+  for (const [arch, machine, other] of [["arm64", 183, 62],["x86_64", 62, 183]] as const) {
+    for (const tag of [true,false]) {
+      const valid = check(arch, machine, tag);
+      assert.equal(valid.status, 0, valid.stderr);
+      assert.notEqual(check(arch, other, tag).status, 0);
+    }
+    assert.notEqual(check(arch, machine, true, "arm64-v8a").status, 0);
+    assert.notEqual(check(arch, machine, true, "x86_64").status, 0);
+  }
+});
+
 test("Android release signing checks the sole APK signer against the certificate trusted by clients", {skip: !existsSync(bash)}, () => {
   const pin = readFileSync(new URL("../src-tauri/android-release.sha256", import.meta.url), "utf8").trim();
   assert.match(pin, /^[a-f0-9]{64}$/);

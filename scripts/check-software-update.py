@@ -94,16 +94,24 @@ UPDATE_HOST = """{
       if(action === "status" || action === "tick")return Promise.resolve({...state});
       if(action === "notes")return Promise.resolve({...state,notes:window.releaseNotes});
       if(action === "review" && local)return Promise.resolve({...state});
+      if(action === "review" && mode==="race" && !window.finishReview)
+        return new Promise(resolve=>{window.finishReview=()=>resolve({...state,dirty:1});});
       if(action === "review")return desktopTest(['update-review',{}]).then(reply=>{
         if(!reply.ok)throw Error("Update review failed");
         return {...state,dirty:Number(reply.dirty)};
       });
       if(action === "prompt"){
         const {prompt,updated} = state;
+        window.updateClaim = prompt ? "intro" : updated ? "updated" : undefined;
         return Promise.resolve({...set({prompt:false,updated:false}),prompt,updated});
       }
       if(action === "shown"){
-        window.offerMounted = !!document.querySelector('#software-update[open][data-panel=intro]');
+        if(window.updateClaim==="intro")
+          window.offerMounted=!!document.querySelector('#software-update[open][data-panel=intro]');
+        else if(window.updateClaim==="updated")
+          window.successMounted=!!document.querySelector('#update-notice button, #software-update[open][data-panel=recap]');
+        else throw Error("Unclaimed update acknowledgement");
+        window.updateClaim=undefined;
         return Promise.resolve({...state});
       }
       const change = {
@@ -411,7 +419,8 @@ def recap(page):
     expect(panel.locator(".recap-done")).to_be_in_viewport(ratio=1)
     panel.locator(".recap-done").click()
     expect(panel).to_be_hidden()
-    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt"]
+    assert page.evaluate("successMounted && !updateClaim")
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt", "shown"]
 
 
 def local_handoff(page, platform):
@@ -534,9 +543,32 @@ def local_handoff(page, platform):
     expect(panel.locator(".update-notes")).to_be_visible()
     notes_snapshot(page, platform + "-recap")
     panel.locator(".recap-done").click()
-    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt"]
+    assert page.evaluate("successMounted && !updateClaim")
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt", "shown"]
     if mobile:
         assert canvas_status(page)["board"]["objectCount"] == 1
+
+
+def delayed_review(page):
+    panel = page.locator("#software-update")
+    action = panel.locator(".update-status button").first
+    page.evaluate("publishUpdate({phase:'ready',version:'0.9.3',error:'install'})")
+    page.locator("#update-notice button").click()
+    action.click()
+    expect(action).to_have_attribute("aria-busy", "true")
+    expect(action).to_be_disabled()
+    action.evaluate("button=>button.click()")
+    assert page.evaluate("updateCalls.filter(a=>a==='review').length") == 1
+    page.keyboard.press("Escape")
+    settings(page)
+    page.evaluate("finishReview()")
+    expect(panel).to_have_attribute("data-panel", "settings")
+    action.click()
+    expect(panel).to_have_attribute("data-panel", "confirm")
+    page.keyboard.press("Escape")
+    page.wait_for_function("()=>updateState.later==='0.9.3'")
+    expect(page.locator("#update-notice")).to_be_hidden()
+    assert not page.evaluate("updateCalls.includes('install')")
 
 
 def test_build(page, english):
@@ -600,7 +632,9 @@ def verify(browser, url, route, scenario):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url + "?" + scenario)
         page.wait_for_function("()=>updateCalls.includes('status')")
-        if scenario.startswith("test-build"):
+        if scenario == "race":
+            delayed_review(page)
+        elif scenario.startswith("test-build"):
             test_build(page, compact)
         elif scenario in ("mac", "android"):
             local_handoff(page, scenario)
@@ -641,7 +675,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            for case in ("test-build", "test-build-en", "android", "mac", "notes", "notes-dark", "recap",
+            for case in ("race", "test-build", "test-build-en", "android", "mac", "notes", "notes-dark", "recap",
                          "manual", "accept", "unsupported"):
                 verify(browser, address, route, case)
         finally:

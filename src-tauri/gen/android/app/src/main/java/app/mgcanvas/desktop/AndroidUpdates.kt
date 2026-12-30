@@ -13,7 +13,10 @@ import androidx.core.content.FileProvider
 import app.tauri.annotation.InvokeArg
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
+import java.io.DataInputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
@@ -54,6 +57,21 @@ internal data class UpdateTarget(val version: String, val code: Long, val abi: S
     if (current.signers.isEmpty() || current.signers != update.signers) return "signature"
     return null
   }
+
+  fun hasExpectedLibrary(archive: ZipFile): Boolean {
+    val library = archive.entries().asSequence().singleOrNull {
+      it.name.startsWith("lib/") && it.name.endsWith("/libmg_canvas_desktop.so")
+    } ?: return false
+    if (library.name != "lib/$abi/libmg_canvas_desktop.so" || library.size < 64) return false
+    // Check the actual ELF64 shared object, even when the directory matches.
+    val bytes = ByteArray(64)
+    DataInputStream(archive.getInputStream(library)).use { it.readFully(bytes) }
+    val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val machine = if (abi == "arm64-v8a") 183 else 62
+    return header.getInt(0) == 0x464c457f && bytes[4].toInt() == 2 &&
+      bytes[5].toInt() == 1 && bytes[6].toInt() == 1 && header.getShort(16).toInt() == 3 &&
+      header.getShort(18).toInt() == machine && header.getInt(20) == 1 && header.getShort(52).toInt() == 64
+  }
 }
 
 @Suppress("DEPRECATION") // Use the int flag overloads on all supported versions (API 28+).
@@ -93,10 +111,7 @@ internal object AndroidUpdates {
     if (!compatible(installed, BuildConfig.FLAVOR)) return "signature"
     val archive = pm.getPackageArchiveInfo(apk.path, flags) ?: return "invalid"
     target.validate(installed, archive.identity())?.let { return it }
-    ZipFile(apk).use {
-      val library = it.getEntry("lib/${target.abi}/libmg_canvas_desktop.so")
-      if (library == null || library.size <= 0) return "invalid"
-    }
+    if (!ZipFile(apk).use(target::hasExpectedLibrary)) return "invalid"
     return null
   }
 

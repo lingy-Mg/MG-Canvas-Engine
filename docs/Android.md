@@ -85,7 +85,9 @@ npm run android:build:emulator
 | `ANDROID_KEYSTORE_PASSWORD` | 签名库密码 |
 | `ANDROID_KEY_PASSWORD` | 密钥密码，与签名库密码相同时可省略 |
 
-构建脚本先比对[公开证书指纹](../src-tauri/android-release.sha256)，再构建并检查包名、版本、架构和原生库中内置的更新公钥，签名后再次验签。配置不完整或证书不匹配会停止。使用打印出的已签名 APK 路径执行 `adb install -r <APK 路径>`。该过程无需 GitHub 更新私钥。
+构建脚本先比对[公开证书指纹](../src-tauri/android-release.sha256)，构建结束后对同一份 APK 副本完成包名、版本、架构、更新公钥检查和签名，避免被并行构建替换。签名后再次验签。配置不完整或证书不匹配会停止。使用打印出的已签名 APK 路径执行 `adb install -r <APK 路径>`。该过程无需 GitHub 更新私钥。
+
+本地正式签名、GitHub 打包及应用内安装前都会检查 `libmg_canvas_desktop.so`。每个分架构包只能包含一份该原生库，其 ELF 文件头记录的实际处理器架构必须与 APK 内目录以及目标设备对应的安装包一致。
 
 | 设备 | 相对于 `src-tauri/gen/android/app/build/outputs/apk/` 的文件 |
 | --- | --- |

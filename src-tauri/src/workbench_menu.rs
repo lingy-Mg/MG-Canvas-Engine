@@ -75,8 +75,11 @@ pub fn install(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
                     super::macos_project::focused(&view.window());
                 }
             } else if loaded.remove(view.label()) {
+                drop(loaded);
                 #[cfg(target_os = "macos")]
                 {
+                    view.state::<super::software_update::Updates>()
+                        .release_prompt(view.app_handle(), view.label());
                     view.state::<super::macos_mcp::Bridge>().forget(view.label(), false);
                     view.state::<super::macos_share::Shares>().forget(view.label());
                 }

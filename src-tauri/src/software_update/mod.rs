@@ -134,6 +134,15 @@ enum Work {
 }
 
 impl State {
+    fn complete(&mut self, cancel: &AtomicBool, update: impl FnOnce(&mut Self)) -> bool {
+        if cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        update(self);
+        self.revision += 1;
+        true
+    }
+
     fn reset(&mut self, phase: Phase) {
         if let Some(cancel) = self.task.take() {
             cancel.store(true, Ordering::Release);
@@ -155,6 +164,7 @@ impl State {
 
     fn prompt(&self) -> bool {
         self.claim.is_none()
+            && !self.updated()
             && self.store.as_ref().is_some_and(|s| s.fresh)
             && !self.prefs.prompted
             && !self.prefs.enabled
@@ -162,6 +172,15 @@ impl State {
 
     fn updated(&self) -> bool {
         self.prefs.installing.as_deref() == Some(CURRENT)
+    }
+
+    fn release_claim(&mut self, label: &str) -> bool {
+        if self.claim.as_deref() != Some(label) {
+            return false;
+        }
+        self.claim = None;
+        self.revision += 1;
+        true
     }
 
     fn snapshot(&self, windows: usize) -> Snapshot {
@@ -182,7 +201,7 @@ impl State {
             notes: None,
             received: self.received,
             prompt: self.prompt(),
-            updated: self.updated(),
+            updated: self.claim.is_none() && self.updated(),
         }
     }
 
@@ -201,7 +220,9 @@ impl State {
                     p.prompted = true;
                     p.last_attempt = now;
                 })?;
-                self.claim = None;
+                if !self.updated() {
+                    self.claim = None;
+                }
                 if self.phase == Phase::Available {
                     return self.apply(Action::Download, now);
                 }
@@ -211,7 +232,9 @@ impl State {
             }
             Action::Disable => {
                 self.reset(Phase::Idle);
-                self.claim = None;
+                if !self.updated() {
+                    self.claim = None;
+                }
                 // Stop now even if the preference file has become unwritable.
                 self.prefs.enabled = false;
                 self.persist(|p| {
@@ -230,10 +253,8 @@ impl State {
                 let candidate = self.candidate.take();
                 self.reset(if candidate.is_some() {
                     Phase::Available
-                } else if self.prefs.enabled {
-                    Phase::Cancelled
                 } else {
-                    Phase::Idle
+                    Phase::Cancelled
                 });
                 self.candidate = candidate;
                 return Ok(None);
@@ -256,6 +277,7 @@ impl State {
             }
             Action::Later if self.phase == Phase::Ready => {
                 self.later = self.candidate.as_ref().map(|c| c.version.clone());
+                self.error = None;
                 return Ok(None);
             }
             _ => return Ok(None),
@@ -315,23 +337,25 @@ impl State {
         }
         if action == Action::Prompt {
             let mut result = self.snapshot(windows);
-            if result.prompt {
+            if result.prompt || result.updated {
                 self.claim = Some(label.to_owned());
-                self.revision += 1;
-            } else if result.updated {
-                if self.persist(|p| p.installing = None).is_err() {
-                    result.updated = false;
-                    result.error = Some("preferences".into());
-                }
                 self.revision += 1;
             }
             result.revision = self.revision;
             return (result, None);
         }
         if action == Action::Shown && self.claim.as_deref() == Some(label) {
-            // A window can be destroyed between claiming and mounting the dialog.
-            // Never record consent just because the question was displayed.
-            if self.persist(|p| p.prompted = true).is_ok() {
+            // Only the window that mounted the notice can consume it. Closing
+            // or reloading before that leaves the next window a chance to show it.
+            if self
+                .persist(|p| {
+                    p.prompted = true;
+                    if p.installing.as_deref() == Some(CURRENT) {
+                        p.installing = None;
+                    }
+                })
+                .is_ok()
+            {
                 self.claim = None;
             }
         }
@@ -385,13 +409,9 @@ impl Updates {
         }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
     pub fn release_prompt(&self, app: &AppHandle, label: &str) {
-        let mut state = self.0.lock().unwrap();
-        if state.claim.as_deref() == Some(label) {
-            state.claim = None;
-            state.revision += 1;
-            drop(state);
+        let released = self.0.lock().unwrap().release_claim(label);
+        if released {
             notify(app);
         }
     }
@@ -461,14 +481,10 @@ impl Updates {
     }
 
     fn complete(&self, app: &AppHandle, cancel: &AtomicBool, update: impl FnOnce(&mut State)) {
-        let mut state = self.0.lock().unwrap();
-        if cancel.load(Ordering::Acquire) {
-            return;
+        let changed = self.0.lock().unwrap().complete(cancel, update);
+        if changed {
+            notify(app);
         }
-        update(&mut state);
-        state.revision += 1;
-        drop(state);
-        notify(app);
     }
 
     fn transfer(&self, app: &AppHandle, cancel: &AtomicBool, work: Work) -> Result<(), String> {
@@ -512,6 +528,13 @@ impl Updates {
             },
         )?;
         self.complete(app, cancel, |state| {
+            // A cancelled transfer must never replace or delete a later
+            // download of the same version, even if both passed verification.
+            #[cfg(not(windows))]
+            let path = match transfer::promote(path, &candidate.version) {
+                Ok(path) => path,
+                Err(code) => return state.fail(code),
+            };
             state.task = None;
             state.phase = Phase::Ready;
             state.package = Some(Arc::new(path));

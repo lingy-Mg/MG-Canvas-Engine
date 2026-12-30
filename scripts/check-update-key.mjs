@@ -8,6 +8,10 @@ if (!/^untrusted comment: [^\r\n]+\r?\nRW[A-Za-z0-9+/]{54}\r?\n?$/.test(Buffer.f
   throw new Error("Invalid src-tauri/updater.pub");
 }
 const binary = readFileSync(process.argv[2] === "-" ? 0 : process.argv[2]);
+if (process.argv[3] !== undefined) {
+  const { validateAndroidLibrary } = await import("./build-android.mjs");
+  validateAndroidLibrary(binary, process.argv[3]);
+}
 const local = !GITHUB_ACTIONS && !GITHUB_REPOSITORY && !GITHUB_REF_TYPE;
 const official = GITHUB_REPOSITORY === "lingy-Mg/MG-Canvas-Engine" && GITHUB_REF_TYPE === "tag";
 if (official || local) {

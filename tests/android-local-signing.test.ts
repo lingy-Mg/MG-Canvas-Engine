@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { prepareAndroidSigner, takeAndroidSigning, validateAndroidApk, verifyAndroidUpdateKey } from "../scripts/build-android.mjs";
+import { prepareAndroidSigner, takeAndroidSigning, validateAndroidApk, validateAndroidLibrary, verifyAndroidUpdateKey } from "../scripts/build-android.mjs";
 
 test("Android local signing opts in only with a complete external keystore and clears inherited credentials", () => {
   const empty = { MG_CANVAS_LOCAL_APK: "1" };
@@ -29,6 +29,29 @@ test("signing rejects debug builds, wrong package, version fields and architectu
   for (const bad of [good + "\napplication-debuggable", good.replace("desktop", "other"),
     good.replace("1002003", "1002002"), good.replace("1.2.3", "1.2.2"),
     good.replace("arm64-v8a", "x86_64"), good + " 'x86_64'"]) assert.throws(() => verify(bad));
+});
+
+function elf(machine: number): Buffer {
+  const bytes = Buffer.alloc(64);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  bytes.writeUInt16LE(3, 16);
+  bytes.writeUInt16LE(machine, 18);
+  bytes.writeUInt32LE(1, 20);
+  bytes.writeUInt16LE(64, 52);
+  return bytes;
+}
+
+test("Android native code must be an ELF64 shared object for the selected ABI", () => {
+  validateAndroidLibrary(elf(62), "x86_64");
+  validateAndroidLibrary(elf(183), "arm64");
+  assert.throws(() => validateAndroidLibrary(elf(62), "arm64"), /原生库/);
+  assert.throws(() => validateAndroidLibrary(elf(183), "x86_64"), /原生库/);
+  assert.throws(() => validateAndroidLibrary(elf(62).subarray(0, 32), "x86_64"), /原生库/);
+  for (const offset of [0, 4, 5, 6, 16, 18, 20, 52]) {
+    const invalid = elf(62);
+    invalid[offset] = 0;
+    assert.throws(() => validateAndroidLibrary(invalid, "x86_64"), /原生库/);
+  }
 });
 
 const sdk = process.env.ANDROID_HOME ?? "";
@@ -79,17 +102,31 @@ test("SDK signs an isolated APK with a disposable certificate, while the real re
       '<uses-sdk android:minSdkVersion="28" android:targetSdkVersion="37"/><application/></manifest>');
     execute(aapt, ["link", "-I", platform!, "--manifest", manifest, "-o", apk]);
     mkdirSync(join(root, "lib/x86_64"), { recursive: true });
-    writeFileSync(join(root, "lib/x86_64/libmg_canvas_desktop.so"), "test");
-    execute(jar, ["--update", "--file", apk, "-C", root, "lib"]);
+    const library = (bytes: Buffer) => {
+      writeFileSync(join(root, "lib/x86_64/libmg_canvas_desktop.so"), bytes);
+      execute(jar, ["--update", "--file", apk, "-C", root, "lib"]);
+    };
     const fixture = await import(pathToFileURL(script).href);
     const sign = fixture.prepareAndroidSigner(key);
+    library(elf(62));
     await assert.rejects(sign("x86_64"), /缺少.*公钥/);
     await assert.rejects(verifyAndroidUpdateKey(apk, "arm64"), /原生库/);
-    copyFileSync("src-tauri/updater.pub", join(root, "lib/x86_64/libmg_canvas_desktop.so"));
-    execute(jar, ["--update", "--file", apk, "-C", root, "lib"]);
-    const signed = await sign("x86_64");
+    const publicKey = readFileSync("src-tauri/updater.pub");
+    library(Buffer.concat([elf(183), publicKey]));
+    await assert.rejects(sign("x86_64"), /原生库/);
+    library(Buffer.concat([elf(62), publicKey]));
+
+    // Gradle can replace its output while the signer is inspecting the ZIP.
+    const next = join(root, "next.apk");
+    writeFileSync(manifest, readFileSync(manifest, "utf8").replace("1002003", "1002004").replace("1.2.3", "1.2.4"));
+    execute(aapt, ["link", "-I", platform!, "--manifest", manifest, "-o", next]);
+    execute(jar, ["--update", "--file", next, "-C", root, "lib"]);
+    const signing = sign("x86_64");
+    copyFileSync(next, apk);
+    const signed = await signing;
     assert.ok(existsSync(signed));
     assert.equal(signed, join(out, "app-x86_64-release.apk"));
+    validateAndroidApk(execute(aapt, ["dump", "badging", signed]).toString(), "x86_64", "1.2.3");
   } finally {
     rmSync(base, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });

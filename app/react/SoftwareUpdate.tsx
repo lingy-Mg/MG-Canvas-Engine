@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {openDesktopLink,openNativeStickyLink,type SoftwareUpdateStatus} from "../desktop-bridge.ts";
-import {softwareUpdates as updates,type UpdatePanel} from "../desktop-software-update.ts";
+import {softwareUpdates as updates,type UpdatePanel,type UpdatePlatform} from "../desktop-software-update.ts";
 import {currentBuild,showReadyNotice,transferProgress,updateDisplay,updateError,updateScope} from "../software-update-view.ts";
 import {tr} from "../i18n.ts";
 import links from "../desktop-links.json" with {type:"json"};
@@ -98,7 +98,7 @@ function targetVersion({phase,version}:SoftwareUpdateStatus){
 }
 
 function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
-  const {pending,warning,platform}=updates.snapshot();
+  const {pending,warning,platform,review}=updates.snapshot();
   const [linkError,setLinkError]=useState(false);
   const {title,detail,label,action}=updateDisplay(status,warning,platform);
   const {percent,total,amount}=transferProgress(status);
@@ -129,7 +129,7 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
       </div>:<><div><strong role="status">{title}</strong></div><p>{detail}</p></>}
       {action!=="disable"&&(warning||error&&phase!=="error")&&<p role="alert">{updateError(issue,total,platform)}</p>}
       {action&&<button className={"button"+(action==="cancel"||phase==="latest"?"":" primary")}
-        aria-disabled={!!pending} type="button" onClick={()=>{
+        aria-disabled={!!pending||!!review} aria-busy={review?true:undefined} type="button" onClick={()=>{
           if(action==="confirm")void updates.confirm();
           else void updates.choose(action);
         }}>{label}</button>}
@@ -157,7 +157,7 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePa
     if(!dialog.current!.open)dialog.current!.showModal();
     dialog.current!.scrollTop=0;
     dialog.current!.querySelector<HTMLElement>("#update-title")?.focus({preventScroll:true});
-    if(panel==="intro"&&dialog.current?.open)void updates.shown();
+    if((panel==="intro"||panel==="recap")&&dialog.current?.open)void updates.shown();
   },[panel]);
   return <dialog ref={dialog} className="workspace-dialog" id="software-update" data-panel={panel}
     data-release={panel==="settings"?targetVersion(status):undefined}
@@ -178,6 +178,22 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePa
   </dialog>;
 }
 
+function successMounted(button:HTMLButtonElement|null){
+  if(button)void updates.shown();
+}
+
+function noticeContent(status:SoftwareUpdateStatus,ready:boolean,updated:boolean,discovered:boolean,platform:UpdatePlatform){
+  const {phase,error}=status;
+  const problem=ready&&(error==="busy"||error==="permission"||error==="install")||
+    error==="preferences"||phase==="error"&&error==="install";
+  if(problem)return {title:updateError(error,undefined,platform),link:"",icon:"rotate",recap:false} as const;
+  if(updated)return {title:tr("已更新至 {version}").replace("{version}",status.current),
+    link:tr("回顾新功能"),icon:"check",recap:true} as const;
+  if(!ready&&!discovered&&phase!=="downloading"&&phase!=="verifying")return;
+  return {title:updateDisplay(status).title,link:ready||discovered?tr("查看更新"):"",
+    icon:ready?"check":discovered?"sparkles":"rotate",recap:false} as const;
+}
+
 export function SoftwareUpdate(){
   const {status,panel,updated,discovered,pending,platform}=useSyncExternalStore(updates.subscribe,updates.snapshot);
   if(!status)return null;
@@ -187,16 +203,14 @@ export function SoftwareUpdate(){
     <span className="update-preparing" role="status"><HeaderGlyph name="rotate"/>{tr("正在准备更新…")}</span>
   </div>;
   const ready=showReadyNotice(status)&&pending!=="later"&&pending!=="install";
-  const problem=ready&&(status.error==="busy"||status.error==="permission")||status.error==="preferences"||status.error==="install";
-  if(!ready&&!discovered&&!problem&&!updated&&phase!=="downloading"&&phase!=="verifying")return null;
-  const recap=updated&&!problem;
-  const title=problem?updateError(status.error,undefined,platform):recap?tr("已更新至 {version}").replace("{version}",status.current):updateDisplay(status).title;
-  const link=recap?tr("回顾新功能"):!problem&&(ready||discovered)?tr("查看更新"):"";
+  const notice=noticeContent(status,ready,!!updated,!!discovered,platform??"windows");
+  if(!notice)return null;
+  const {title,link,icon,recap}=notice;
   const {percent,amount}=transferProgress(status);
   return <div id="update-notice">
-    <button type="button" className="flat" onClick={recap?updates.recap:updates.settings} aria-haspopup="dialog"
+    <button ref={recap?successMounted:undefined} type="button" className="flat" onClick={recap?updates.recap:updates.settings} aria-haspopup="dialog"
       aria-label={title+(link?" · "+link:tr("，打开更新设置"))}>
-      <HeaderGlyph name={!problem&&(ready||updated)?"check":discovered?"sparkles":"rotate"}/>
+      <HeaderGlyph name={icon}/>
       <span>{title}{!recap&&phase==="downloading"&&" · "+(percent===undefined?amount:percent+"%")}</span>
       {link&&<span className="update-notice-link">{link}</span>}
       <HeaderGlyph name="chevron"/>

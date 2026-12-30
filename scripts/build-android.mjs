@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,18 +45,31 @@ export function validateAndroidApk(badging, arch, version) {
   }
 }
 
-// Verify the native library itself, even if Gradle reused a cached APK.
+// aapt reports the ZIP directory's ABI. Check the actual ELF64 shared object
+// too: a cached library from another target can have the expected filename.
+export function validateAndroidLibrary(binary, arch) {
+  const machine = arch === "arm64" ? 183 : arch === "x86_64" ? 62 : undefined;
+  if (!machine || binary.length < 64 || binary.readUInt32LE(0) !== 0x464c457f ||
+      binary[4] !== 2 || binary[5] !== 1 || binary[6] !== 1 ||
+      binary.readUInt16LE(16) !== 3 || binary.readUInt16LE(18) !== machine ||
+      binary.readUInt32LE(20) !== 1 || binary.readUInt16LE(52) !== 64) {
+    throw new Error("APK 原生库的 ELF 格式或架构与目标不符。");
+  }
+}
+
 export async function verifyAndroidUpdateKey(apk, arch) {
   const { ZipReader, Uint8ArrayReader, Uint8ArrayWriter } = await import("@zip.js/zip.js");
   const reader = new ZipReader(new Uint8ArrayReader(readFileSync(apk)), { useWebWorkers: false });
   try {
     const abi = arch === "arm64" ? "arm64-v8a" : arch;
     const path = "lib/" + abi + "/libmg_canvas_desktop.so";
-    const libs = (await reader.getEntries()).filter(entry => entry.filename === path);
-    if (libs.length !== 1 || libs[0].directory) throw new Error("未能确认 APK 中的原生库。");
-    const binary = await libs[0].getData(new Uint8ArrayWriter(), { checkSignature: true });
+    const libs = (await reader.getEntries()).filter(entry => /^lib\/[^/]+\/libmg_canvas_desktop\.so$/.test(entry.filename));
+    if (libs.length !== 1 || libs[0].directory || libs[0].filename !== path) throw new Error("未能确认 APK 中的原生库。");
+    const bytes = await libs[0].getData(new Uint8ArrayWriter(), { checkSignature: true });
+    const binary = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    validateAndroidLibrary(binary, arch);
     const key = readFileSync(join(root, "src-tauri/updater.pub"), "utf8").trim();
-    if (!key || !Buffer.from(binary.buffer, binary.byteOffset, binary.byteLength).includes(key)) {
+    if (!key || !binary.includes(key)) {
       throw new Error("Android 原生库缺少 GitHub 正式版更新公钥。");
     }
   } finally {
@@ -91,15 +104,19 @@ export function prepareAndroidSigner({ store, alias, password, keyPassword }) {
   return async (arch) => {
     if (arch !== "arm64" && arch !== "x86_64") throw new Error("不支持的 Android 架构。");
     const dir = join(root, "src-tauri/gen/android/app/build/outputs/apk", arch, "release");
-    const input = join(dir, "app-" + arch + "-release-unsigned.apk");
+    const unsigned = join(dir, "app-" + arch + "-release-unsigned.apk");
     const output = join(dir, "app-" + arch + "-release.apk");
     const version = readFileSync(join(root, "src-tauri/Cargo.toml"), "utf8").match(/^version = "([^"]+)"/m)[1];
-    const badging = tool(join(tools, "aapt2"), ["dump", "badging", input],
-      "无法读取未签名 APK，请检查 Android SDK Build-Tools 37.0.0。");
-    validateAndroidApk(badging.toString(), arch, version);
-    await verifyAndroidUpdateKey(input, arch);
     const staging = mkdtempSync(join(dir, ".sign-"));
     try {
+      // A concurrent Gradle build can replace its APK at any time. Inspect
+      // and sign the same snapshot throughout the asynchronous ZIP check.
+      const input = join(staging, "unsigned.apk");
+      copyFileSync(unsigned, input);
+      const badging = tool(join(tools, "aapt2"), ["dump", "badging", input],
+        "无法读取未签名 APK，请检查 Android SDK Build-Tools 37.0.0。");
+      validateAndroidApk(badging.toString(), arch, version);
+      await verifyAndroidUpdateKey(input, arch);
       const signed = join(staging, "signed.apk");
       tool(java, [...signer, "sign", "--ks", store, "--ks-key-alias", alias, "--ks-pass",
         "env:ANDROID_KEYSTORE_PASSWORD", "--key-pass", "env:ANDROID_KEY_PASSWORD",

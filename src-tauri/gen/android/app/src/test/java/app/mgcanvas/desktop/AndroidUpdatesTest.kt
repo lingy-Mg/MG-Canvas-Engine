@@ -5,6 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 class AndroidUpdatesTest {
   private val name = "Map-It-Out-0.9.4-android-x86_64.apk"
@@ -52,6 +58,35 @@ class AndroidUpdatesTest {
     assertEquals("invalid", target.validate(installed, candidate.copy(code = 9005)))
     assertEquals("invalid", target.validate(candidate, candidate))
     assertEquals("invalid", target.validate(candidate.copy(code = 9005), candidate))
+  }
+
+  @Test fun verifiesTargetAbiInPathAndLibraryHeader() {
+    fun elf(machine: Int) = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+      .putInt(0, 0x464c457f).put(4, 2).put(5, 1).put(6, 1)
+      .putShort(16, 3).putShort(18, machine.toShort()).putInt(20, 1).putShort(52, 64).array()
+    fun valid(update: UpdateTarget, vararg entries: Pair<String, ByteArray>): Boolean {
+      val apk = File.createTempFile("update-abi", ".apk")
+      try {
+        ZipOutputStream(apk.outputStream()).use { zip ->
+          for ((path, header) in entries) {
+            zip.putNextEntry(ZipEntry("lib/$path/libmg_canvas_desktop.so"))
+            zip.write(header)
+            zip.closeEntry()
+          }
+        }
+        return ZipFile(apk).use(update::hasExpectedLibrary)
+      } finally {
+        apk.delete()
+      }
+    }
+    val arm = requireNotNull(UpdateTarget.parse(name.replace("x86_64", "arm64"), "arm64"))
+    assertTrue(valid(arm, "arm64-v8a" to elf(183)))
+    assertTrue(valid(target, "x86_64" to elf(62)))
+    assertFalse(valid(target, "x86_64" to elf(183)))
+    assertFalse(valid(arm, "arm64-v8a" to elf(62)))
+    assertFalse(valid(target, "x86_64" to ByteArray(32)))
+    assertFalse(valid(target, "x86_64" to elf(62).also { it[4] = 1 }))
+    assertFalse(valid(target, "x86_64" to elf(62), "arm64-v8a" to elf(183)))
   }
 
   @Test fun requiresExactlyTheSameNonEmptySetOfCurrentSigners() {

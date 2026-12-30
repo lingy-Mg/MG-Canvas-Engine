@@ -12257,12 +12257,15 @@ function updateReady(){
     !root.querySelector("dialog[open]")&&!required("workspace").inert;
 }
 const updateDirty=()=>desktopChanged||hasUnsavedDesktopContent();
+function confirmUpdateHold(token:string){
+  return updateHold?.token===token&&updateHold.generation===editor.generation&&
+    updateHold.revision===editor.history.revision&&!desktopAutosave?.pending&&!desktopAutosave?.writing&&
+    !desktopDiskState&&!desktopSaveError&&!desktopSaveTask&&!ui.shareButton.read().active&&!reopening&&!activeDraft()&&
+    !pins?.hasDraft()&&(!updateDirty()||localNote());
+}
 async function prepareForUpdate(token:string,confirm:boolean,save:boolean):Promise<boolean>{
   if(!desktopFiles||cancelledUpdate===token||lifetime.signal.aborted)return false;
-  if(confirm)return updateHold?.token===token&&updateHold.generation===editor.generation&&
-    updateHold.revision===editor.history.revision&&!desktopAutosave?.pending&&!desktopAutosave?.writing&&
-    !desktopDiskState&&!desktopSaveTask&&!ui.shareButton.read().active&&!reopening&&!activeDraft()&&
-    !pins?.hasDraft()&&(!updateDirty()||localNote());
+  if(confirm)return confirmUpdateHold(token);
   if(updateHold||!updateReady()||desktopCloseBlocked(true)||!save&&updateDirty())return false;
   const hold=updateHold={token,generation:editor.generation,revision:editor.history.revision,controller:new AbortController()};
   const signal=abortOnEither(hold.controller.signal,lifetime.signal);
@@ -12281,10 +12284,9 @@ async function prepareForUpdate(token:string,confirm:boolean,save:boolean):Promi
       const choose=!desktopFileId&&(chooseFirstPath||closeMode==="choose");
       if(!await saveToProjectFile(choose?"choose":undefined,{closeSignal:signal}))return false;
     }
-    if(signal.aborted||hold.generation!==editor.generation||hold.revision!==editor.history.revision||
-      desktopAutosave!.pending||updateDirty()&&!localNote())return false;
+    if(signal.aborted||!confirmUpdateHold(token))return false;
     await rememberDesktop(currentView());
-    saved=!signal.aborted;
+    saved=!signal.aborted&&confirmUpdateHold(token);
     return saved;
   }finally{if(!saved)releaseUpdate(token);}
 }

@@ -133,10 +133,98 @@ fn only_an_exact_post_install_version_receives_a_single_success_notice() {
     let (_root, mut state) = installed(false);
     state.prefs.installing = Some("different".into());
     assert!(!state.snapshot(2).updated);
-    state.prefs.installing = Some(CURRENT.into());
+    state
+        .persist(|p| p.installing = Some(CURRENT.into()))
+        .unwrap();
     assert!(state.action(Action::Prompt, 0, 2, "main").0.updated);
+    assert_eq!(stored(&state).installing.as_deref(), Some(CURRENT));
+    assert!(!state.snapshot(2).updated);
+    assert!(!state.action(Action::Prompt, 0, 2, "other").0.updated);
+    state.action(Action::Shown, 0, 2, "other");
+    assert_eq!(stored(&state).installing.as_deref(), Some(CURRENT));
+    state.action(Action::Shown, 0, 2, "main");
     assert!(stored(&state).installing.is_none());
     assert!(!state.action(Action::Prompt, 0, 2, "other").0.updated);
+}
+
+#[test]
+fn interrupted_success_notice_can_be_claimed_again_without_losing_consent() {
+    let (_root, mut state) = installed(true);
+    state
+        .persist(|p| p.installing = Some(CURRENT.into()))
+        .unwrap();
+    let claim = state.action(Action::Prompt, 0, 2, "first").0;
+    assert!(claim.updated && !claim.prompt);
+    assert!(!state.release_claim("other"));
+    assert!(!state.snapshot(2).updated);
+    assert!(state.release_claim("first"));
+    let claimed_again = state.action(Action::Prompt, 1, 2, "second").0;
+    assert!(claimed_again.updated && !claimed_again.prompt);
+    state.action(Action::Shown, 1, 2, "first");
+    assert_eq!(stored(&state).installing.as_deref(), Some(CURRENT));
+    state.action(Action::Enable, 2, 2, "first");
+    let shown = state.action(Action::Shown, 2, 2, "second").0;
+    assert!(shown.enabled && !shown.prompt && !shown.updated);
+    assert!(stored(&state).installing.is_none());
+}
+
+#[test]
+fn manual_check_cancellation_is_visible_without_enabling_automatic_checks() {
+    let (_root, mut state) = installed(false);
+    let (_, work) = state.action(Action::Check, 1, 1, "main");
+    let (_, cancel) = work.unwrap();
+    let (status, work) = state.action(Action::Cancel, 2, 1, "main");
+    assert!(cancel.load(Ordering::Acquire));
+    assert_eq!(status.phase, Phase::Cancelled);
+    assert!(!status.enabled && work.is_none());
+    assert!(!state.store.as_ref().unwrap().path.exists());
+    assert!(state.action(Action::Check, 3, 1, "main").1.is_some());
+}
+
+#[test]
+fn stale_download_cannot_replace_the_package_from_a_newer_attempt() {
+    let (root, mut state) = installed(false);
+    let pending = |body: &[u8]| {
+        let file = tempfile::NamedTempFile::new_in(root.path())
+            .unwrap()
+            .into_temp_path();
+        fs::write(&file, body).unwrap();
+        file
+    };
+    let old = pending(b"old");
+    let old_path = old.to_path_buf();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    state.phase = Phase::Verifying;
+    state.task = Some(cancelled.clone());
+    state.action(Action::Cancel, 1, 1, "main");
+    let retry = Arc::new(AtomicBool::new(false));
+    state.task = Some(retry.clone());
+    let accept = |path| {
+        move |state: &mut State| {
+            state.package = Some(Arc::new(transfer::promote(path, "1.2.3").unwrap()));
+            state.phase = Phase::Ready;
+            state.task = None;
+        }
+    };
+    assert!(state.complete(&retry, accept(pending(b"retry"))));
+    let revision = state.revision;
+    assert!(!state.complete(&cancelled, accept(old)));
+    assert_eq!(state.revision, revision);
+    assert!(!old_path.exists());
+    assert_eq!(
+        fs::read(state.package.as_deref().unwrap()).unwrap(),
+        b"retry"
+    );
+}
+
+#[test]
+fn deferring_a_ready_package_dismisses_the_previous_handoff_error() {
+    let (_root, mut state) = installed(false);
+    state.phase = Phase::Ready;
+    state.error = Some("permission".into());
+    let (status, work) = state.action(Action::Later, 0, 1, "main");
+    assert_eq!(status.phase, Phase::Ready);
+    assert!(work.is_none() && status.error.is_none());
 }
 
 #[test]

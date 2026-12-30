@@ -342,15 +342,16 @@ pub(super) fn download(
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
-    #[cfg(not(windows))]
-    {
-        // Only a fully verified package can acquire an OS-installable name.
-        let dest = folder.join(filename(&candidate.version));
-        path.persist(&dest).map_err(|e| disk_error(e.error))?;
-        Ok(TempPath::try_from_path(dest).map_err(disk_error)?)
-    }
-    #[cfg(windows)]
     Ok(path)
+}
+
+// On macOS and Android the system installer needs a fixed, versioned name.
+// Only promote the verified private .part while the task still owns the state.
+#[cfg(any(not(windows), test))]
+pub(super) fn promote(path: TempPath, version: &str) -> Result<TempPath, String> {
+    let dest = path.with_file_name(filename(version));
+    path.persist(&dest).map_err(|e| disk_error(e.error))?;
+    TempPath::try_from_path(dest).map_err(disk_error)
 }
 
 fn verify_signature(mut file: impl Read, candidate: &Candidate, key: &str) -> Result<(), String> {

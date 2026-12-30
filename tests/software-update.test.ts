@@ -181,6 +181,8 @@ test("configured clients schedule checks only while visible and show the complet
   assert.equal(app.snapshot().updated,true);
   assert.equal(app.snapshot().panel,undefined);
   assert.deepEqual(calls,["status","prompt","tick"]);
+  await Promise.all([app.shown(),app.shown()]);
+  assert.equal(calls.filter(c=>c==="shown").length,1);
   const elapsed=30*60*1000;
   t.mock.timers.tick(elapsed);await setImmediate();
   assert.equal(app.snapshot().updated,false);
@@ -190,6 +192,96 @@ test("configured clients schedule checks only while visible and show the complet
   doc.hidden=false;doc.dispatchEvent(new Event("visibilitychange"));await setImmediate();
   assert.equal(calls.filter(c=>c==="tick").length,3);
   assert.equal(calls.filter(c=>c==="prompt").length,1);
+});
+
+test("claiming an upgrade without displaying it does not consume the success message",async t=>{
+  const {app,start,lifetime,calls}=fixture(t,()=>({...base,updated:true}));
+  start();await setImmediate();
+  assert.equal(app.snapshot().updated,true);
+  lifetime.abort();await app.shown();
+  assert.deepEqual(calls,["status","prompt"]);
+});
+
+test("the success notice gets its reading time after mounting and after restoring a minimized window",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  let claimed=false;
+  const {app,start,win,visible,calls}=fixture(t,action=>{
+    const updated=!claimed;
+    if(action==="prompt")claimed=true;
+    return {...base,updated};
+  });
+  start();await setImmediate();
+  t.mock.timers.tick(9000);
+  assert.equal(app.snapshot().updated,true);
+  await app.shown();
+  win.__MGCANVAS_MINIMIZED__=true;visible();
+  t.mock.timers.tick(9000);
+  assert.equal(app.snapshot().updated,true);
+  win.__MGCANVAS_MINIMIZED__=false;visible();await setImmediate();
+  t.mock.timers.tick(7999);
+  assert.equal(app.snapshot().updated,true);
+  t.mock.timers.tick(1);
+  assert.equal(app.snapshot().updated,false);
+  assert.deepEqual(calls,["status","prompt","shown","status"]);
+});
+
+test("reading Recap before a delayed success claim avoids a second invitation",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  const claim=Promise.withResolvers<Status>();
+  const {app,start,calls}=fixture(t,action=>action==="prompt"?claim.promise:{...base,updated:action==="status"});
+  start();await setImmediate();
+  app.settings();app.recap();await app.shown();
+  assert.deepEqual(calls,["status","prompt"]);
+  claim.resolve({...base,updated:true,revision:2});await setImmediate();
+  assert.equal(app.snapshot().panel,"recap");
+  assert.deepEqual(calls,["status","prompt","shown"]);
+  app.dismiss();t.mock.timers.tick(1000);await setImmediate();
+  assert.ok(!app.snapshot().updated);
+  assert.deepEqual(calls,["status","prompt","shown"]);
+});
+
+test("closing and reopening settings invalidates delayed reviews, even for the same package",async t=>{
+  const ready:Status={...base,phase:"ready",version:"0.9.3"};
+  const first=Promise.withResolvers<Status>(),second=Promise.withResolvers<Status>();
+  let next=first;
+  const {app,start,calls}=fixture(t,action=>action==="review"?next.promise:ready);
+  start();await setImmediate();app.settings();
+  const pending=app.confirm();
+  void app.confirm();
+  assert.deepEqual(calls,["status","review"]);
+  app.dismiss();app.settings();
+  next=second;
+  const current=app.confirm();
+  first.resolve({...ready,dirty:1});await pending;
+  assert.equal(app.snapshot().panel,"settings");
+  assert.ok(app.snapshot().review);
+  second.resolve({...ready,dirty:0});await current;
+  assert.equal(app.snapshot().panel,"confirm");
+  assert.equal(app.snapshot().dirty,0);
+  assert.ok(!app.snapshot().review);
+  app.dismiss();await setImmediate();app.settings();
+  next=Promise.withResolvers<Status>();
+  const old=app.confirm();app.recap();app.settings();
+  next.reject(Error("closed window"));await old;
+  assert.equal(app.snapshot().warning,undefined);
+  assert.equal(app.snapshot().panel,"settings");
+});
+
+test("a late IPC error cannot reopen dismissed settings or a deferred installation",async t=>{
+  const check=Promise.withResolvers<Status>();
+  let state=base;
+  const {app,start,notify}=fixture(t,action=>{
+    if(action==="check")return check.promise;
+    if(action==="later")throw Error("already replaced");
+    return state;
+  });
+  start();await setImmediate();app.settings();
+  const pending=app.choose("check");app.dismiss();
+  check.reject(Error("network"));await pending;
+  assert.equal(app.snapshot().panel,undefined);
+  state={...base,phase:"ready",version:"0.9.3",revision:2};notify();await setImmediate();
+  app.settings();await app.confirm();app.dismiss();await setImmediate();
+  assert.equal(app.snapshot().panel,undefined);
 });
 
 test("manual download keeps consent off; installation needs a separate confirmation for the same version",async t=>{
@@ -420,13 +512,14 @@ test("a success notice opens the exact installed archive even if a newer package
   start();await setImmediate();
   assert.ok(app.snapshot().updated);
   app.recap();
+  await app.shown();
   assert.equal(app.snapshot().panel,"recap");
   assert.equal(app.snapshot().updated,false);
   assert.equal(installedNotes(archive,app.snapshot().status!.current),archive[1]);
   assert.equal(installedNotes(archive,"0.9.3"),undefined);
   app.dismiss();app.settings();app.recap();
   assert.equal(app.snapshot().panel,"recap");
-  assert.deepEqual(calls,["status","prompt"]);
+  assert.deepEqual(calls,["status","prompt","shown"]);
 });
 
 test("release highlights span categories, prefer desktop changes and retain every original detail",()=>{

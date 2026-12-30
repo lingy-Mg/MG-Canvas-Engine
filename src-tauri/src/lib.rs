@@ -141,6 +141,8 @@ pub fn run_android() {
         .on_page_load(|webview, payload| {
             use tauri::Manager;
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<software_update::Updates>()
+                    .release_prompt(webview.app_handle(), webview.label());
                 webview.state::<collaboration::Sharing>().reset();
             }
         })
