@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {BacklinkIndex,NoteAliases,type IndexedLink} from "../obsidian-plugin/src/backlinks-index.ts";
 import {BacklinkScanner} from "../obsidian-plugin/src/backlinks-scan.ts";
-import {boardLinks,boardReferences,boardTags,searchBoardText,vaultRelativeTarget,wikiLinks} from "../platform/obsidian/board-links.ts";
+import {BoardSearchScope} from "../obsidian-plugin/src/backlinks-query.ts";
+import {boardLinks,boardReferences,boardTags,refinesBoardSearch,searchBoardText,vaultRelativeTarget,wikiLinks} from "../platform/obsidian/board-links.ts";
 import {decodeProject} from "../platform/project.ts";
 import {demo} from "../app/demo.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -105,8 +106,9 @@ test("Obsidian resolves frontmatter aliases only when unique, after exact paths 
   state.rebuild();
   assert.deepEqual(state.sources(a),[{board,ids:["one"]}]);
   assert.deepEqual(state.sources(b),[]);
+  assert.equal(aliases.update(a),false);
   names.set(a,["ALPHA"]);
-  aliases.update(a);
+  assert.equal(aliases.update(a),true);
   state.rebuild();
   assert.deepEqual(state.sources(b),[{board,ids:["two"]}]);
   const real=add("alpha.md");
@@ -115,6 +117,91 @@ test("Obsidian resolves frontmatter aliases only when unique, after exact paths 
   assert.equal(state.resolve("alpha",board),real);
   aliases.remove(b);
   assert.equal(state.resolve("小组",board),undefined);
+});
+
+test("Obsidian resolves each changed board once across scan batches and preserves other source lists",()=>{
+  const {add,files}=setup();
+  const notes=["A.md","B.md","C.md","D.md"].map(add);
+  const boards=Array.from({length:5000},(_,i)=>add("画板"+i+".mgcanvas"));
+  let calls=0;
+  const index=new BacklinkIndex<FileRef>(path=>{calls++;return files.get(path)??null;},path=>files.get(path)??null,[]);
+  for (const [i,board] of boards.entries()) {
+    index.set(board,notes.map(note=>({id:"card",target:note.path})));
+    if (i%100===99) index.sync(false);
+  }
+  assert.equal(calls,20000);
+  const sources=index.sources(notes[0]);
+  assert.equal(sources.length,5000);
+  assert.strictEqual(index.sources(notes[0]),sources);
+  const extra=add("额外画板.mgcanvas");
+  index.set(extra,["B.md"]);
+  index.sync();
+  assert.strictEqual(index.sources(notes[0]),sources);
+  calls=0;
+  for (let i=0;i<20;i++) {
+    index.set(boards[0],notes.map(note=>({id:"card"+i,target:note.path})));
+    index.sync();
+  }
+  assert.equal(calls,80);
+  assert.deepEqual(index.sources(notes[0]).find(row=>row.board===boards[0])?.ids,["card19"]);
+  index.remove(boards[0]);
+  index.sync();
+  assert.equal(index.sources(notes[0]).length,4999);
+});
+
+test("Obsidian incremental alias counts survive other updates and prune the last removed owner",()=>{
+  const {add,index,move}=setup(),state=index();
+  const a=add("a.mgcanvas"),b=add("b.mgcanvas"),note=add("会议.md");
+  state.set(a,["会议.md","会议"]);
+  state.set(b,["会议"]);
+  move(state,note,"周会.md");
+  const aliases=[["会议.md","周会.md"]];
+  assert.deepEqual(state.rebuild(false),aliases);
+  state.remove(a);
+  assert.deepEqual(state.sync(),aliases);
+  assert.deepEqual(state.boards(note),[b]);
+  state.set(b,["周会.md"]);
+  assert.deepEqual(state.sync(),[]);
+  assert.deepEqual(state.boards(note),[b]);
+});
+
+test("Obsidian narrowing a search skips misses only while stamp, identity and vault events agree",()=>{
+  const {add}=setup(),scope=new BoardSearchScope<FileRef>();
+  const boards=Array.from({length:1000},(_,i)=>add(i+".mgcanvas"));
+  function read(query:string) {
+    scope.begin(query);
+    let calls=0;
+    for (const [i,file] of boards.entries()) {
+      const done=scope.check(file);
+      if (!done) continue;
+      calls++;
+      assert(done(i>=5));
+    }
+    return calls;
+  }
+  assert.equal(read("会"),1000);
+  assert.equal(read("会议 #计划"),5);
+  boards[5].stat.mtime++;
+  scope.invalidate(boards[6]);
+  boards[7]=add(boards[7].path);
+  assert.equal(read("#计划/项目 会议"),8);
+  assert.equal(read("#计划/项目二 会议"),1000);
+  assert.equal(read("会议"),1000);
+  const done=scope.check(boards[0])!;
+  scope.invalidate(boards[0]);
+  assert.equal(done(true),false);
+  assert.equal(read("会议"),5);
+});
+
+test("Obsidian tag filtering preserves whole tags, conjunctive terms and NFC when refining a query",()=>{
+  assert(refinesBoardSearch("Cafe\u0301 tag:Meet","tag:#meet/team CAFÉ 新词"));
+  assert(!refinesBoardSearch("#计划","#计划书"));
+  assert(!refinesBoardSearch("tag","tag:项目"));
+  const card=newCard("markdown",{x:0,y:0},"会议 #计划/本月 #Meet %% #隐藏 %% [档案](周记.md#本年)");
+  const doc={...demo,objects:{[card.id]:card},order:[card.id]};
+  assert.equal(searchBoardText(doc,"#计划 会议 tag:Meet #计划/本月").length,1);
+  assert.equal(searchBoardText(doc,"#计划 #隐藏").length,0);
+  assert.equal(searchBoardText(doc,"#计划 #本年").length,0);
 });
 
 test("Obsidian board backlinks deduplicate aliases and headings and filter non-note targets", () => {
@@ -305,6 +392,40 @@ test("Obsidian bounded index gives priority to larger boards and caches empty re
   reads.length = 0;
   await boot();
   assert.deepEqual(reads, [small.path]);
+});
+
+test("Obsidian reuses cached rows, skips unchanged storage and invalidates same-stamp edits",async()=>{
+  const {add,index}=setup();
+  const a=add("A.mgcanvas"),b=add("B.mgcanvas"),c=add("C.mgcanvas");
+  a.stat.size=1000;
+  b.stat.size=500;
+  const large=Array.from({length:300},(_,i)=>"x".repeat(1000)+i);
+  const links=new Map([[a,large],[b,large],[c,["原位置.md"]]]);
+  let writes=0;
+  const storage=scanFixture().storage,save=storage.saveLocalStorage.bind(storage);
+  storage.saveLocalStorage=(key,value)=>{writes++;save(key,value);};
+  const scan=new BacklinkScanner(index(),storage,async file=>links.get(file)!,()=>true,()=>{});
+  await scan.start([a,b,c]);
+  scan.flush();
+  assert.equal(writes,1);
+  b.stat.mtime++;
+  await scan.start([b],true);
+  scan.flush();
+  assert.equal(writes,1);
+  links.set(c,["新位置.md"]);
+  await scan.start([c],true);
+  scan.flush();
+  assert.equal(writes,2);
+  const warm=index(),reads:FileRef[]=[];
+  const scanner=new BacklinkScanner(warm,storage,async file=>{reads.push(file);return large;},()=>true,()=>{});
+  await scanner.start([a,b,c]);
+  assert.deepEqual(reads,[b]);
+  assert.deepEqual(warm.paths(c),new Set(["新位置.md"]));
+  scan.remove(a);
+  scan.flush();
+  assert.equal(writes,3);
+  assert.doesNotMatch(JSON.stringify(storage.data),/A\.mgcanvas/u);
+  assert.match(JSON.stringify(storage.data),/B\.mgcanvas/u);
 });
 
 test("Obsidian coalesces save bursts but invalidates matching timestamps and rejects superseded reads", async t => {

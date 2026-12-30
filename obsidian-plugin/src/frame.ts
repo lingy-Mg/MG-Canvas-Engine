@@ -37,6 +37,7 @@ interface Options {
 }
 
 interface Pending {
+  saved?: BoardSnapshot;
   resolve: (snapshot: BoardSnapshot) => void;
   reject: (reason: Error) => void;
   timer: number;
@@ -88,7 +89,7 @@ export class BoardFrame {
       if (options.compatibility) {
         this.offer(html);
       } else {
-        try { frame.src = this.url = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"})); }
+        try { frame.src = this.url = URL.createObjectURL(options.workbench.page(html)); }
         catch (error) {
           if (!options.onMissingConnection) throw error;
           this.destroy();
@@ -258,6 +259,24 @@ export class BoardFrame {
         if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
         break;
       case "save": opts.onSave?.(); break;
+      case "unchanged":
+      case "snapshot": this.receiveSnapshot(msg); break;
+      case "vault-menu":
+      case "website":
+      case "announcement-link":
+      case "shortcut": this.receiveCommand(msg); break;
+      case "markdown":
+        if (this.exporting && typeof msg.title === "string" && typeof msg.text === "string") {
+          this.exporting = false;
+          opts.onMarkdown?.(msg.title, msg.text);
+        }
+        break;
+    }
+  }
+
+  private receiveCommand(msg:Extract<FromBoard,{type:"vault-menu"|"website"|"announcement-link"|"shortcut"}>) {
+    const opts=this.options;
+    switch(msg.type){
       case "vault-menu":{
         const {x,y}=msg,rect=this.iframe.getBoundingClientRect();
         if(Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x<=rect.width&&y<=rect.height)
@@ -277,24 +296,21 @@ export class BoardFrame {
           this.win.open(projectLinks[msg.resource],"_blank","noopener,noreferrer");
         break;
       case "shortcut": void this.shortcut(msg).catch(error => opts.onError?.(String(error))); break;
-      case "snapshot": {
-        const pending = this.take(msg.id);
-        if (!pending) break;
-        if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
-            Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength)
-          pending.reject(new Error("画板快照无效。"));
-        else {
-          this.captures.set(msg.data,msg.id);
-          pending.resolve({revision:msg.revision, data:msg.data});
-        }
-        break;
-      }
-      case "markdown":
-        if (this.exporting && typeof msg.title === "string" && typeof msg.text === "string") {
-          this.exporting = false;
-          opts.onMarkdown?.(msg.title, msg.text);
-        }
-        break;
+    }
+  }
+
+  private receiveSnapshot(msg:Extract<FromBoard,{type:"snapshot"|"unchanged"}>) {
+    const pending=this.take(msg.id);
+    if(!pending)return;
+    if(msg.type==="unchanged"){
+      if(pending.saved && pending.saved.revision===msg.revision)pending.resolve(pending.saved);
+      else pending.reject(new Error("画板保存版本不匹配。"));
+    }else if (!Number.isSafeInteger(msg.revision) || msg.revision < 0 ||
+        Object.prototype.toString.call(msg.data) !== "[object ArrayBuffer]" || !msg.data.byteLength) {
+      pending.reject(new Error("画板快照无效。"));
+    }else{
+      this.captures.set(msg.data,msg.id);
+      pending.resolve({revision:msg.revision,data:msg.data});
     }
   }
 
@@ -328,9 +344,23 @@ export class BoardFrame {
   }
 
   private send(message: ToBoard) {
-    const transfer = message.type === "file" || (message.type === "load" && message.preview);
+    const transfer = message.type === "file" || message.type === "preview-update" || (message.type === "load" && message.preview);
     this.port?.postMessage(message, transfer ? [message.data] :
       message.type === "note" && message.media ? message.media.files.map(f => f.data) : []);
+  }
+
+  // Reuse a mounted read-only surface. No editable pane accepts replacement
+  // bytes, and an interrupted refresh always restarts with a fresh frame.
+  refreshPreview(data:ArrayBuffer,title:string,ready:()=>void,failed:(message:string)=>void) {
+    if(!this.options.preview||!this.loaded||this.closed||!this.port)return false;
+    this.loaded=false;
+    this.iframe.title=title;
+    this.options.onReady=ready;
+    this.options.onError=this.options.onStartupIssue=failed;
+    this.phase="更新预览";
+    this.startup=this.win.setTimeout(()=>this.fail("读取画板超时"),60000);
+    this.send({type:"preview-update",data,title});
+    return true;
   }
 
   focusObject(objectId:string) {
@@ -363,7 +393,7 @@ export class BoardFrame {
     });
   }
 
-  snapshot(flush = false): Promise<BoardSnapshot> {
+  snapshot(flush = false, saved?:BoardSnapshot): Promise<BoardSnapshot> {
     if (!this.loaded || this.closed || this.options.preview || !this.iframe.isConnected)
       return Promise.reject(new Error("画板编辑器未连接。"));
     return new Promise((resolve, reject) => {
@@ -371,7 +401,7 @@ export class BoardFrame {
       const timer = this.win.setTimeout(() => {
         this.take(id)?.reject(new Error("画板保存超时。"));
       }, 60000);
-      this.pending.set(id, {resolve, reject, timer});
+      this.pending.set(id, {resolve, reject, timer, saved});
       // A tab can be detached between the save request and its response.
       // Reject immediately so the owner can use its last captured revision.
       this.detach ??= new MutationObserver(() => {
@@ -379,7 +409,7 @@ export class BoardFrame {
           for (const key of this.pending.keys()) this.take(key)?.reject(new Error("画板已关闭。"));
       });
       this.detach.observe(this.iframe.ownerDocument.body, {childList:true, subtree:true});
-      this.send({type:"snapshot", id, flush});
+      this.send({type:"snapshot", id, flush, savedRevision:saved?.revision});
     });
   }
 

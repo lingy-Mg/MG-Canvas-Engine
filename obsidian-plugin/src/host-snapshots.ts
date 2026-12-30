@@ -6,7 +6,7 @@ import type {BoardSnapshot as Snapshot} from "../../platform/obsidian/protocol.t
  * Never run two encoders for one pane, even while typing or drawing rapidly.
  */
 export class BoardSnapshots {
-  private readonly capture: (flush: boolean) => Promise<Snapshot>;
+  private readonly capture: (flush: boolean, saved?:Snapshot) => Promise<Snapshot>;
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<Snapshot>;
   private latest?: Snapshot;
@@ -17,7 +17,7 @@ export class BoardSnapshots {
   private durable = 0;
   private closing = false;
 
-  constructor(capture: (flush: boolean) => Promise<Snapshot>) {
+  constructor(capture: (flush: boolean, saved?:Snapshot) => Promise<Snapshot>) {
     this.capture = capture;
   }
 
@@ -45,7 +45,7 @@ export class BoardSnapshots {
     void this.read(false).catch(() => {});
   }
 
-  async read(flush: boolean): Promise<Snapshot> {
+  async read(flush: boolean, savedBytes?:ArrayBuffer): Promise<Snapshot> {
     // Keep an older speculative capture for emergency use after a detach.
     // A normal write must encode against the latest successful receipt so
     // its embedded history includes that revision, even with a slow vault.
@@ -57,7 +57,10 @@ export class BoardSnapshots {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.runningBase=this.baseline;
-    this.running = this.capture(flush).then(snapshot => {
+    // A clean close still asks the editor to commit the active input. Only a
+    // save can offer the durable bytes. Exports always request a fresh snapshot.
+    const saved=flush && !this.dirty && savedBytes ? {revision:this.durable,data:savedBytes} : undefined;
+    this.running = this.capture(flush,saved).then(snapshot => {
       this.latestBase=this.runningBase;
       this.latest = snapshot;
       if (!this.closing) {

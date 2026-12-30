@@ -6,6 +6,7 @@ type FileRef = {path: string; extension: string};
 type Alias = [string, string];
 export type IndexedLink = string | BoardReference;
 type Targets = Map<string, Set<string>>;
+type Sources<F> = {board:F;ids:string[]}[];
 
 /** Cache the original relative path. Moving the board or its parent must
  * re-evaluate that path against its new folder even with no content change. */
@@ -47,19 +48,24 @@ export class NoteAliases<F extends FileRef> {
     this.byFile.delete(file);
   }
   update(file:F) {
-    if (!this.built) return;
-    this.remove(file);
-    if (file.extension!=="md") return;
+    if (!this.built) return false;
+    const values=file.extension==="md"?this.aliases(file):null;
+    const previous=this.byFile.get(file);
+    if (!values?.length && !previous) return false;
     const names=new Set<string>();
-    for (const alias of this.aliases(file)??[]) {
+    for (const alias of values??[]) {
       if (typeof alias!=="string" || !alias.trim()) continue;
-      const key=alias.trim().normalize().toLowerCase();
+      names.add(alias.trim().normalize().toLowerCase());
+    }
+    if ((previous?.size??0)===names.size && [...names].every(name=>previous?.has(name))) return false;
+    this.remove(file);
+    for (const key of names) {
       let notes=this.byName.get(key);
       if (!notes) this.byName.set(key,notes=new Set());
-      names.add(key);
       notes.add(file);
     }
     if (names.size) this.byFile.set(file,names);
+    return true;
   }
   lookup(name:string) {
     if (name.includes("/") || name.endsWith(".md")) return;
@@ -80,6 +86,10 @@ export class BacklinkIndex<F extends FileRef> {
   private readonly native: (path: string, board: F) => F | null;
   private readonly fileAt: (path: string) => F | null;
   private readonly incoming = new Map<F, Map<F, Set<string>>>();
+  private readonly dirty = new Set<F>();
+  private readonly outgoing = new Map<F, {notes:Set<F>; used:Set<string>}>();
+  private readonly aliasCounts = new Map<string,number>();
+  private sorted = new WeakMap<F,Sources<F>>();
   private readonly frontmatter?:NoteAliases<F>;
 
   constructor(native: (path: string, board: F) => F | null, fileAt: (path: string) => F | null, aliases: readonly Alias[],
@@ -108,9 +118,12 @@ export class BacklinkIndex<F extends FileRef> {
     const previous=this.links.get(board);
     if (previous && unchanged(previous,paths)) return false;
     this.links.set(board, paths);
+    this.dirty.add(board);
     return true;
   }
-  remove(board: F) { this.links.delete(board); }
+  remove(board: F) {
+    if (this.links.delete(board)) this.dirty.add(board);
+  }
   paths(board: F): ReadonlySet<string> | undefined {
     const paths=this.links.get(board);
     if (paths) return new Set(paths.keys());
@@ -174,27 +187,59 @@ export class BacklinkIndex<F extends FileRef> {
     if (alias && this.fileAt(alias.path)===alias) return alias;
   }
 
-  /** Re-resolve without opening any board again. During a scan, keep aliases
-   * that may still be needed by a board further down the queue. */
+  /** Vault changes can alter the resolution of otherwise unchanged links. */
   rebuild(prune = true): Alias[] {
     this.incoming.clear();
-    const used = new Set<string>();
-    for (const [board, paths] of this.links) {
+    this.outgoing.clear();
+    this.aliasCounts.clear();
+    this.sorted=new WeakMap();
+    for (const board of this.links.keys()) this.dirty.add(board);
+    return this.sync(prune);
+  }
+
+  /** A scan batch or an ordinary board edit changes only that board's edges.
+   * Count rename aliases per source so untouched boards keep their redirects. */
+  sync(prune = true): Alias[] {
+    for (const board of this.dirty) {
+      const previous=this.outgoing.get(board);
+      if (previous) {
+        for (const note of previous.notes) {
+          const from=this.incoming.get(note)!;
+          from.delete(board);
+          if (!from.size) this.incoming.delete(note);
+          this.sorted.delete(note);
+        }
+        for (const key of previous.used) {
+          const count=this.aliasCounts.get(key)!;
+          if (count===1) this.aliasCounts.delete(key);
+          else this.aliasCounts.set(key,count-1);
+        }
+        this.outgoing.delete(board);
+      }
+      const paths=this.links.get(board);
+      if (!paths) continue;
       if (board.extension !== "mgcanvas" || this.fileAt(board.path) !== board) {
         this.links.delete(board);
         continue;
       }
+      if (!paths.size) continue;
+      const notes=new Set<F>(),used=new Set<string>();
       for (const [path,ids] of paths) {
         const note = this.resolve(path, board, used);
         if (note?.extension !== "md") continue;
+        notes.add(note);
+        this.sorted.delete(note);
         let from = this.incoming.get(note);
         if (!from) this.incoming.set(note, from = new Map());
         let sources=from.get(board);
         if (!sources) from.set(board,sources=new Set());
         for (const id of ids) sources.add(id);
       }
+      if (notes.size) this.outgoing.set(board,{notes,used});
+      for (const key of used) this.aliasCounts.set(key,(this.aliasCounts.get(key)??0)+1);
     }
-    if (prune) for (const old of this.aliases.keys()) if (!used.has(old)) this.aliases.delete(old);
+    this.dirty.clear();
+    if (prune) for (const old of this.aliases.keys()) if (!this.aliasCounts.has(old)) this.aliases.delete(old);
     return [...this.aliases];
   }
 
@@ -202,6 +247,12 @@ export class BacklinkIndex<F extends FileRef> {
     return [...(this.incoming.get(note)?.keys() ?? [])].sort((a, b) => a.path.localeCompare(b.path));
   }
   sources(note:F) {
-    return this.boards(note).map(board=>({board,ids:[...this.incoming.get(note)!.get(board)!]}));
+    const cached=this.sorted.get(note);
+    if (cached) return cached;
+    const incoming=this.incoming.get(note);
+    if (!incoming) return [];
+    const rows=this.boards(note).map(board=>({board,ids:[...incoming.get(board)!]}));
+    this.sorted.set(note,rows);
+    return rows;
   }
 }

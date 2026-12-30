@@ -1,6 +1,6 @@
-import {Modal, Notice, type Plugin, type TFile} from "obsidian";
+import {Modal, Notice, type Plugin, TFile} from "obsidian";
 import type {BoardMatch,BoardReference} from "../../platform/obsidian/board-links.ts";
-import {boardStamp} from "./storage.ts";
+import {BoardSearchScope} from "./backlinks-query.ts";
 
 export type BoardReader = (file:TFile, source?:ArrayBuffer, query?:string) => Promise<readonly (BoardReference|BoardMatch)[]>;
 
@@ -30,6 +30,14 @@ export function registerBoardSearch(plugin:Plugin, read:BoardReader) {
     input.setAttribute("aria-label","画板正文和标签");
     const status=modal.contentEl.createEl("p",{cls:"mgc-search-status",attr:{role:"status"}});
     const list=modal.contentEl.createDiv({cls:"mgc-backlinks-list mgc-search-results"});
+    const scope=new BoardSearchScope<TFile>();
+    let ordered:TFile[]|undefined;
+    const events=[
+      vault.on("modify",file=>{if (file instanceof TFile) scope.invalidate(file);}),
+      vault.on("create",file=>{if (file instanceof TFile && file.extension==="mgcanvas") ordered=undefined;}),
+      vault.on("delete",file=>{ordered=undefined;if (file instanceof TFile) scope.invalidate(file);}),
+      vault.on("rename",file=>{ordered=undefined;if (file instanceof TFile) scope.invalidate(file);}),
+    ];
     let revision=0, timer:ReturnType<typeof setTimeout>|undefined;
     function update() {
       const token=++revision,query=input.value.trim();
@@ -45,17 +53,22 @@ export function registerBoardSearch(plugin:Plugin, read:BoardReader) {
     }
     async function search(query:string,token:number) {
       if (revision!==token) return;
-      const boards=vault.getFiles().filter(file=>file.extension==="mgcanvas").sort((a,b)=>a.path.localeCompare(b.path));
-      let count=0, failed=0;
+      scope.begin(query);
+      const boards=ordered??=vault.getFiles().filter(file=>file.extension==="mgcanvas").sort((a,b)=>a.path.localeCompare(b.path));
+      let count=0, failed=0, progressAt=0;
       for (const [i,board] of boards.entries()) {
-        status.setText("正在查找 "+(i+1)+" / "+boards.length+" · 已找到 "+count+" 个对象");
-        const stamp=boardStamp(board);
+        const checked=scope.check(board);
+        if (!checked) continue;
+        if (performance.now()>=progressAt) {
+          status.setText("正在查找 "+(i+1)+" / "+boards.length+" · 已找到 "+count+" 个对象");
+          progressAt=performance.now()+100;
+        }
         let matches;
         try { matches=await read(board,undefined,query); }
         catch { failed++; }
         if (revision!==token) return;
         if (!matches) continue;
-        if (vault.getFileByPath(board.path)!==board || stamp!==boardStamp(board)) { failed++; continue; }
+        if (vault.getFileByPath(board.path)!==board || !checked(matches.length===0)) { failed++; continue; }
         for (const match of matches) {
           if (!("text" in match)) continue;
           const button=list.createEl("button",{type:"button"});
@@ -89,6 +102,7 @@ export function registerBoardSearch(plugin:Plugin, read:BoardReader) {
     };
     modal.onClose=()=>{
       revision++;
+      for (const event of events) vault.offref(event);
       clearTimeout(timer);
       modal.contentEl.empty();
       if (active===modal) active=undefined;

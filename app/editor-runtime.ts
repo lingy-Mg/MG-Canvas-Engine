@@ -13712,7 +13712,12 @@ function openEmbeddedBoard(){
     adopt(portable.initial,true);
     portable.bind({fit,zoomAt:(p,factor)=>editor.zoomAt(p,factor),pan:delta=>editor.pan(delta)},lifetime.signal);
     obsidian?.bind({
-      editor,vault,capture:projectSnapshot,title:currentBoardTitle,topic:singleTopicSelection,status:clipboardStatus,
+      editor,get vault(){return vault;},capture:projectSnapshot,title:currentBoardTitle,topic:singleTopicSelection,status:clipboardStatus,
+      replacePreview(project){
+        if(!obsidian.preview)return;
+        adopt(project,true);
+        fit();
+      },
       editing:()=>!!(textOverlay.active||activeNote()||dayEditor.active||ink.drawing),
       focusObject(id){
         if(!objectById(editor.doc,id)||editor.busy||editor.isHidden(id)||textOverlay.active||ink.drawing)return false;

@@ -22,7 +22,7 @@ export function rescueReport(value:unknown):readonly RescueIssue[]|undefined{
 export type NoteMedia={source:string;files:{path:string;name:string;data:ArrayBuffer}[]};
 export type ExcerptCard = {id:string;link:string;label:string};
 export type BoardQuery =
-  | {action:"selection"|"outgoing"}
+  | {action:"selection"|"outgoing"|"selected-outgoing"}
   | {action:"excerpts";ids?:string[]}
   | {action:"insert-note";link:string;body:string;x:number;y:number}
   | {action:"refresh";card:ExcerptCard;link:string;excerpt?:string};
@@ -36,6 +36,7 @@ export type BoardAnswer = {
   error?:string;
 };
 export type ToBoard =
+  | {type:"preview-update";data:ArrayBuffer;title:string}
   | {type:"load";data:ArrayBuffer;dark:boolean;theme?:ThemePreference;preview:boolean;title?:string;mode?:"lite"|"pro";preferences?:Record<string,string>;rescueIssues?:readonly RescueIssue[]}
   | {type:"theme";dark:boolean;theme?:ThemePreference}
   | PreferenceChange
@@ -43,7 +44,7 @@ export type ToBoard =
   | {type:"focus";objectId:string}
   | {type:"query";request:BoardQuery;reply:MessagePort}
   | {type:"history"}
-  | {type:"snapshot";id:number;flush?:boolean}
+  | {type:"snapshot";id:number;flush?:boolean;savedRevision?:number}
   | {type:"saved";revision:number;message:string;archive?:Blob}
   | {type:"note";link:string;x:number;y:number;excerpt?:string;media?:NoteMedia}
   | {type:"text-drop";text:string;x:number;y:number}
@@ -65,6 +66,7 @@ export type FromBoard =
   | {type:"save"}
   | {type:"restore-copy";data:ArrayBuffer;automatic?:boolean;rescueIssues?:readonly RescueIssue[]}
   | ({type:"snapshot";id:number}&BoardSnapshot)
+  | {type:"unchanged";id:number;revision:number}
   | {type:"open";link:string}
   | {type:"website";url:string}
   | {type:"vault-menu";x:number;y:number}

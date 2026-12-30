@@ -51,7 +51,7 @@ class BoardSession {
     this.view = view;
     const plugin = view.plugin;
     this.storage = new BoardStorage(plugin.app.vault, file, data);
-    this.snapshots = new BoardSnapshots(flush => this.frame.snapshot(flush));
+    this.snapshots = new BoardSnapshots((flush,saved) => this.frame.snapshot(flush,saved));
     let restoring=false;
     const protectOriginal=()=>{
       this.recovering=true;
@@ -229,7 +229,7 @@ class BoardSession {
     const snapshots = this.snapshots;
     if (!flush && !snapshots.dirty) return true;
     try {
-      const snapshot = await snapshots.read(flush).catch(error => {
+      const snapshot = await snapshots.read(flush,this.storage.savedBytes).catch(error => {
         // A detached iframe cannot answer. The last archive still goes through
         // the same conflict check, never through an unconditional write.
         if (this.closing && snapshots.cached) return snapshots.cached;
@@ -436,7 +436,9 @@ export class BoardView extends FileView {
           this.status("读取画板文件较慢，可继续等待或重试。", true, "重试", () => void this.reload());
       }, 15000);
       try {
-        const data = await readBoard(this.app.vault, file);
+        const reading = readBoard(this.app.vault, file);
+        this.plugin.workbench.prepare();
+        const data = await reading;
         const report=reports.get(file);
         const issues=report&&report.hash===await reportHash(data)?report.issues:undefined;
         clearTimeout(slowRead);

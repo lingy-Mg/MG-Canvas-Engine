@@ -1,16 +1,16 @@
-import {Modal,Notice,Setting,resolveSubpath,type CachedMetadata,type Plugin,type TFile} from "obsidian";
+import {Modal,Notice,Setting,TFile,resolveSubpath,type CachedMetadata,type Plugin} from "obsidian";
+import {excerptLabel} from "../../platform/obsidian/note-card.ts";
 import type {ExcerptCard} from "../../platform/obsidian/protocol.ts";
 import {noteExcerpt,noteTarget,excerptByteLimit,visibleCenter} from "./notes-model.ts";
 import {resolveNote} from "./notes.ts";
 import type {BoardFrame} from "./frame.ts";
-import {FollowRecords,fingerprint,matchesPermission,type FollowMode} from "./follow-records.ts";
+import {FollowRecords,fingerprint,restorePermissions,type FollowMode} from "./follow-records.ts";
+import {FollowSources,type SourceBatch} from "./follow-sources.ts";
 
 type Binding={
   card:ExcerptCard;file:TFile;subpath:string;documentId:string;mode:FollowMode;remember:boolean;
-  timer?:ReturnType<typeof setTimeout>;running?:boolean;again?:boolean;
-  indexed?:IndexedText;
+  timer?:ReturnType<typeof setTimeout>;running?:boolean;again?:SourceBatch;confirmed?:boolean;
 };
-type IndexedText={source:string;cache:CachedMetadata};
 
 // Two independent editors following the same note would both dirty the board
 // and the second saver would get a conflict copy. Use one writer per file.
@@ -18,6 +18,10 @@ const owners=new WeakMap<TFile,LiveNotes>();
 
 export class LiveNotes {
   private readonly watches=new Map<string,Binding>();
+  private readonly sources=new FollowSources<Binding>((binding,batch)=>{
+    clearTimeout(binding.timer);
+    void this.refresh(binding,false,batch);
+  });
   private readonly dispose:()=>void;
   private readonly records:FollowRecords;
   private readonly plugin:Plugin;
@@ -33,12 +37,7 @@ export class LiveNotes {
     this.records=new FollowRecords(plugin.app,board.path);
     const {vault,metadataCache}=plugin.app;
     const update=(file:TFile,source:string,cache:CachedMetadata)=>{
-      for(const binding of this.watches.values())if(binding.file===file){
-        // Pair offsets with the exact text that produced them. A newer save
-        // may already be on disk while Obsidian is still indexing it.
-        if(file.stat.size<=excerptByteLimit)binding.indexed={source,cache};
-        this.schedule(binding);
-      }
+      if(this.sources.rows(file))this.sources.schedule(file,file.stat.size<=excerptByteLimit?{source,cache}:undefined);
     };
     const changed=metadataCache.on("changed",update);
     const renamed=vault.on("rename",file=>{
@@ -46,10 +45,16 @@ export class LiveNotes {
         try{this.records.rename(board.path);}
         catch{new Notice("画板已改名，无法转移本机跟随设置。");}
       }
-      for(const binding of this.watches.values())if(binding.file===file)this.schedule(binding);
+      if(file instanceof TFile)this.sources.schedule(file);
     });
     const deleted=vault.on("delete",file=>{
-      for(const binding of this.watches.values())if(binding.file===file||file===board)this.remove(binding);
+      const rows=file===board?this.watches.values():file instanceof TFile?this.sources.rows(file):undefined;
+      if(rows){
+        const ids=new Set<string>();
+        for(const binding of rows)this.remove(binding,ids);
+        try{this.records.discard(ids);}
+        catch{new Notice("本机跟随设置未能清除，请检查存储权限。");}
+      }
       if(file===board)this.close();
     });
     this.dispose=()=>{
@@ -67,22 +72,35 @@ export class LiveNotes {
       const entries=this.records.read();
       if(!entries.length)return;
       owners.set(this.board,this);
-      for(const entry of entries){
-        if(this.stopped)return;
-        const {cards,documentId}=await this.frame.query({action:"excerpts",ids:[entry.id]});
-        const card=cards?.[0],file=this.plugin.app.vault.getFileByPath(entry.path);
-        const valid=file&&card&&await matchesPermission(entry,documentId,card);
-        if(this.stopped)return;
-        if(this.watches.has(entry.id))continue;
-        if(!valid||!file||!card){
-          this.records.change(entry.id);
-          continue;
+      const {vault}=this.plugin.app,stale=new Set<string>();
+      const files=new Map([...new Set(entries.map(entry=>entry.path))].map(path=>[path,vault.getFileByPath(path)]));
+      const active=()=>!this.stopped&&owners.get(this.board)===this&&vault.getFileByPath(this.board.path)===this.board;
+      await restorePermissions(entries,ids=>this.frame.query({action:"excerpts",ids}),active,(entry,card)=>{
+        if(this.watches.has(entry.id))return;
+        const file=files.get(entry.path);
+        if(!file||!card||file.path!==entry.path||vault.getFileByPath(entry.path)!==file){
+          stale.add(entry.id);
+          return;
         }
-        const binding={card,file,subpath:entry.subpath,mode:entry.mode,documentId:entry.documentId,remember:true};
-        this.watches.set(card.id,binding);
-        this.schedule(binding);
+        this.watch({card,file,subpath:entry.subpath,mode:entry.mode,documentId:entry.documentId,remember:true,confirmed:true});
+        this.sources.schedule(file);
+      });
+      if(active()){
+        for(const id of this.watches.keys())stale.delete(id);
+        this.records.discard(stale);
       }
     }catch(error){if(!this.stopped)new Notice("无法恢复本机笔记跟随设置 · "+String(error));}
+    finally{if(!this.watches.size&&owners.get(this.board)===this)owners.delete(this.board);}
+  }
+
+  private watch(binding:Binding){
+    const previous=this.watches.get(binding.card.id);
+    if(previous){
+      clearTimeout(previous.timer);
+      this.sources.remove(previous);
+    }
+    this.watches.set(binding.card.id,binding);
+    this.sources.add(binding);
   }
 
   private available(){
@@ -154,17 +172,18 @@ export class LiveNotes {
     this.available();
     owners.set(this.board,this);
     const binding={...previous,file,subpath,mode,remember};
-    this.watches.set(binding.card.id,binding);
+    this.watch(binding);
     await this.refresh(binding,true);
   }
 
-  private async read(file:TFile,subpath:string,mode:FollowMode,indexed?:IndexedText){
+  private async read(file:TFile,subpath:string,mode:FollowMode,batch?:SourceBatch){
     const {vault,metadataCache}=this.plugin.app;
     const path=file.path,link=path+subpath;
     if(file.extension!=="md"||file.stat.size>excerptByteLimit||noteTarget(link)!==link||
       path.includes("#")||vault.getFileByPath(path)!==file)
       throw new Error("原文超过 512 KiB、路径不可用或文件已更换。");
-    const source=indexed?.source??await vault.cachedRead(file);
+    const indexed=batch?.indexed;
+    const source=indexed?.source??await (batch?(batch.read??=vault.cachedRead(file)):vault.cachedRead(file));
     if(file.path!==path||vault.getFileByPath(path)!==file)throw new Error("原文正在移动或删除。");
     const cache=indexed?.cache??metadataCache.getFileCache(file);
     // A generated index can contain this very card. Feeding it back into
@@ -179,36 +198,41 @@ export class LiveNotes {
     return {link,body};
   }
 
-  private schedule(binding:Binding,delay=200){
-    clearTimeout(binding.timer);
-    binding.timer=setTimeout(()=>void this.refresh(binding),delay);
-  }
-
   // Serialize each card's replies. Coalesce rapid saves without losing the
   // label returned by an already committed refresh.
-  private async refresh(binding:Binding,first=false){
+  private async refresh(binding:Binding,first=false,batch?:SourceBatch){
     const {file,subpath,card,mode}=binding;
     const current=()=>this.watches.get(card.id)===binding&&!this.stopped;
-    if(!current())return;
-    if(binding.running){binding.again=true;return;}
+    const fresh=()=>current()&&(!batch||batch.current());
+    if(!fresh())return;
+    if(binding.running){binding.again=batch;return;}
     binding.running=true;
     try{
-      const indexed=binding.indexed;
-      binding.indexed=undefined;
-      const {body,link}=await this.read(file,subpath,mode,indexed);
-      if(!current()||binding.indexed||file.path+subpath!==link)return;
+      const {body,link}=await this.read(file,subpath,mode,batch);
+      if(!fresh()||file.path+subpath!==link)return;
       this.available();
+      // A save outside the followed heading or excerpt normally changes
+      // nothing. A real edit still goes through the frame's stale-label guard.
+      if(binding.confirmed&&card.link===link&&card.label===excerptLabel("[["+link+"]]",body))return;
       const {refreshed,retry}=await this.frame.query({action:"refresh",card,link,excerpt:body});
       if(!current())return;
-      if(retry){binding.indexed??=indexed;this.schedule(binding,800);return;}
+      if(retry){
+        if(!binding.again&&fresh())binding.timer=setTimeout(()=>{
+          binding.timer=undefined;
+          void this.refresh(binding,first,batch);
+        },800);
+        return;
+      }
       if(!refreshed||refreshed.link!==link||refreshed.id!==card.id)throw new Error("未收到卡片更新确认。");
       binding.card=refreshed;
+      binding.confirmed=false;
       if(binding.remember){
         const digest=await fingerprint(refreshed);
         if(!current())return;
         this.records.change(card.id,{id:card.id,documentId:binding.documentId,
           path:link.slice(0,link.length-subpath.length),subpath,mode,digest});
       }
+      binding.confirmed=true;
       if(first)new Notice((binding.remember?"本机":"此标签内")+"已开始跟随笔记"+(mode==="full"?"全文。":"摘录。"));
     }catch(error){
       if(!current())return;
@@ -218,15 +242,21 @@ export class LiveNotes {
       new Notice((current()?"本次未更新":"已停止跟随")+" · "+String(error));
     }finally{
       binding.running=false;
-      if(binding.again&&current()){binding.again=false;this.schedule(binding);}
+      if(binding.again&&current()){
+        const next=binding.again;
+        binding.again=undefined;
+        void this.refresh(binding,false,next);
+      }
     }
   }
 
-  private remove(binding:Binding){
+  private remove(binding:Binding,discard?:Set<string>){
     clearTimeout(binding.timer);
+    this.sources.remove(binding);
     this.watches.delete(binding.card.id);
     if(!this.watches.size&&owners.get(this.board)===this)owners.delete(this.board);
     if(binding.remember){
+      if(discard){discard.add(binding.card.id);return;}
       try{this.records.change(binding.card.id);}
       catch{new Notice("本机跟随设置未能清除，请检查存储权限。");}
     }
@@ -255,6 +285,7 @@ export class LiveNotes {
     this.stopped=true;
     if(owners.get(this.board)===this)owners.delete(this.board);
     for(const binding of this.watches.values())clearTimeout(binding.timer);
+    this.sources.clear();
     this.watches.clear();
     this.dialog?.close();
     this.dispose();

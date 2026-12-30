@@ -1,7 +1,7 @@
 {
   "id": "map-it-out",
   "name": "图个明白 · Map It Out",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "minAppVersion": "1.8.0",
   "description": "在库内编辑和搜索 .mgcanvas，实时跟随笔记、标题或块，在 Bases 浏览画板，嵌入局部预览并转换 JSON Canvas。",
   "author": "lingy-Mg",

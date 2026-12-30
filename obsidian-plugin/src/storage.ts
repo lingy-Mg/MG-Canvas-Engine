@@ -34,8 +34,15 @@ async function ordered<T>(file: TFile, action: () => Promise<T>): Promise<T> {
 function equal(a: ArrayBuffer, b: ArrayBuffer) {
   if (a === b) return true;
   if (a.byteLength !== b.byteLength) return false;
-  const left = new Uint8Array(a), right = new Uint8Array(b);
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+  // Compare full words on the UI thread without allocating a second copy.
+  // The final 0–3 bytes may contain part of a ZIP trailer.
+  const words = Math.floor(a.byteLength / 4);
+  const left = new Uint32Array(a,0,words), right = new Uint32Array(b,0,words);
+  for (let i = 0; i < words; i++) if (left[i] !== right[i]) return false;
+  if (words*4 !== a.byteLength) {
+    const x=new Uint8Array(a,words*4), y=new Uint8Array(b,words*4);
+    for (let i=0;i<x.length;i++) if (x[i]!==y[i]) return false;
+  }
   return true;
 }
 
@@ -95,21 +102,22 @@ async function digest(data: ArrayBuffer) {
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,"0")).join("");
 }
 
-async function predecessors({adapter}: RecoveryVault, path: string, create: boolean, edit=false) {
+async function predecessors({adapter}: RecoveryVault, path: string, create: boolean) {
   const key = await digest(new TextEncoder().encode(path).buffer);
   const folder = recoveryRoot + "/" + key.slice(0,32);
   for (const dir of [recoveryRoot, folder]) {
     if (await adapter.exists(dir)) continue;
-    if (!create) return {folder, files: []};
+    if (!create) return {folder, files: [], edits: []};
     try { await adapter.mkdir(dir); }
     catch (error) { if (!await adapter.exists(dir)) throw error; }
   }
   const entries = await adapter.list(folder);
-  const files = entries.files.filter(file => {
+  const files:string[]=[], edits:string[]=[];
+  for(const file of entries.files) {
     const parts=snapshotParts(folder,file);
-    return parts&&!!parts[2]===edit;
-  }).sort().reverse();
-  return {folder, files};
+    if(parts)(parts[2]?edits:files).push(file);
+  }
+  return {folder,files:files.sort().reverse(),edits:edits.sort().reverse()};
 }
 
 async function verifiedBackup({adapter}: RecoveryVault, backup: string) {
@@ -119,9 +127,10 @@ async function verifiedBackup({adapter}: RecoveryVault, backup: string) {
   if (bytes && bytes.byteLength===stat.size && backup.endsWith("-"+(await digest(bytes))+".mgcanvas")) return bytes;
 }
 
-async function preserve(vault: RecoveryVault, path: string, current: ArrayBuffer, edit=false) {
+async function preserve(vault: RecoveryVault, path: string, current: ArrayBuffer,
+                        previous:Awaited<ReturnType<typeof predecessors>>, edit=false) {
   const {adapter} = vault;
-  const {folder,files} = await predecessors(vault,path,true,edit);
+  const {folder}=previous, files=edit?previous.edits:previous.files;
   const hash = await digest(current);
   // A failed modify can leave a complete backup. A retry should not evict
   // another useful version to make a second copy of the very same bytes.
@@ -234,6 +243,9 @@ export class BoardStorage {
     return file.extension === "mgcanvas" && this.vault.getAbstractFileByPath(file.path) === file;
   }
 
+  // Borrowed by the save queue for an unchanged flush. Never transfer this buffer.
+  get savedBytes() { return this.baseline; }
+
   async changed() {
     const file = this.target;
     const current = localWrites.get(file);
@@ -273,10 +285,13 @@ export class BoardStorage {
       if (!equal(current, data)) {
         if (!equal(current, this.baseline)) return this.copy(data, "冲突副本");
         const path = file.path;
-        await preserve(this.vault, path, current);
+        // The two generations live in disjoint sets in the same directory.
+        // List it once. Never prune a new file that appeared during this save.
+        const previous=await predecessors(this.vault,path,true);
+        await preserve(this.vault, path, current, previous);
         // The provider can truncate before rejecting modify. Keep the proposed
         // bytes durably readable even if neither the pane nor the TFile survives.
-        await preserve(this.vault, path, data, true);
+        await preserve(this.vault, path, data, previous, true);
         // Taking the backup can be slow on a synced drive. Recheck the live
         // bytes and identity after all other I/O and immediately before modify.
         if (!this.exists(file) || file.path!==path) return this.copy(data, "冲突副本");

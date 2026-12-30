@@ -15,6 +15,7 @@ const CACHE_KEY = "map-it-out:board-links";
 const VERSION = 2;
 const LIMIT = 512 * 1024; // UTF-16 code units
 type Row = [path: string, stamp: string, links: IndexedLink[]];
+type CachedRow = {row:Row; cost:number};
 export type LinkReader<F> = (file: F, source?: ArrayBuffer) => Promise<readonly IndexedLink[]>;
 type SavedCopy = () => ArrayBuffer | undefined;
 
@@ -52,6 +53,8 @@ export class BacklinkScanner<F extends Board> {
   private readonly live: (file: F) => boolean;
   private readonly changed: (resolve: boolean) => void;
   private readonly stamps = new Map<F, string>();
+  private retained = new Map<F,CachedRow>();
+  private written?:Row[];
   private readonly pending = new Map<F, SavedCopy | undefined>();
   private readonly delayed = new Map<F, {deadline: number; timer: ReturnType<typeof setTimeout>}>();
   readonly failed = new Set<F>();
@@ -76,6 +79,7 @@ export class BacklinkScanner<F extends Board> {
       if (file.extension !== "mgcanvas") continue;
       const row = cached.get(file.path);
       if (row && row[1] === boardStamp(file)) {
+        this.retained.delete(file);
         this.stamps.set(file, row[1]);
         this.index.set(file, row[2]);
         cached.delete(file.path);
@@ -93,6 +97,7 @@ export class BacklinkScanner<F extends Board> {
     clearTimeout(this.delayed.get(file)?.timer);
     this.delayed.delete(file);
     this.pending.delete(file);
+    this.retained.delete(file);
     if (this.stamps.delete(file)) this.dirty = true;
   }
 
@@ -155,20 +160,32 @@ export class BacklinkScanner<F extends Board> {
     if (!this.dirty || !this.storage.saveLocalStorage) return;
     this.dirty = false;
     const rows: Row[] = [];
+    const retained=new Map<F,CachedRow>();
     let room = LIMIT - 64;
     // If the vault outgrows the budget, prefer the most expensive files.
     for (const [file, signature] of [...this.stamps].sort(([a], [b]) => b.stat.size - a.stat.size)) {
+      if (room<file.path.length+signature.length+10) continue;
       if (!signature || signature !== boardStamp(file) || !this.live(file)) continue;
-      const links = this.index.references(file,room);
-      if (!links) continue;
-      const row: Row = [file.path, signature, links];
-      const cost = JSON.stringify(row).length + 1;
-      if (cost > room) continue;
-      rows.push(row);
-      room -= cost;
+      let saved=this.retained.get(file);
+      if (!saved || saved.row[0]!==file.path || saved.row[1]!==signature) {
+        const links = this.index.references(file,room);
+        if (!links) continue;
+        const row: Row = [file.path, signature, links];
+        saved={row,cost:JSON.stringify(row).length+1};
+      }
+      if (saved.cost>room) continue;
+      retained.set(file,saved);
+      rows.push(saved.row);
+      room-=saved.cost;
     }
+    // Reuse only rows within the storage budget. A save below the priority
+    // cut-off can leave every persisted row untouched, avoiding a vault write.
+    this.retained=retained;
+    const previous=this.written;
+    if (previous && previous.length===rows.length && rows.every((row,i)=>row===previous[i])) return;
     try {
       this.storage.saveLocalStorage(CACHE_KEY, rows.length ? {version: VERSION, rows} : null);
+      this.written=rows;
     } catch {
       // Storage may be disabled or full. The live index is independent.
     }

@@ -822,15 +822,30 @@ async function checkEmbeds(page) {
     assert.deepEqual(await embed.evaluate(el=>[el.offsetWidth,el.querySelector(".mg-board-preview").offsetHeight]),[width,height]);
     // A whole-board fit leaves only a few colored pixels on either side.
     // Focusing must make the intended shape visible at a usable scale.
-    await waitFor(()=>canvas.evaluate((el,id)=>{
+    const shows=color=>canvas.evaluate((el,color)=>{
       const data=el.getContext("2d").getImageData(0,0,el.width,el.height).data;
       let count=0;
       for(let i=0;i<data.length;i+=4){
-        const contrast=id==="first"?data[i]-data[i+1]:data[i+1]-data[i];
+        const contrast=color==="blue"?data[i+2]-Math.max(data[i],data[i+1]):
+          color==="first"?data[i]-data[i+1]:data[i+1]-data[i];
         if(contrast>100)count++;
       }
       return count>500;
-    },id));
+    },color);
+    await waitFor(()=>shows(id));
+    // A source save must update the pixels and keep the object framed,
+    // including a second refresh after adopting a new editor generation.
+    const original=await embed.locator("iframe").elementHandle();
+    const replace=text=>page.evaluate(async({path,text})=>{
+      const {vault}=window.app;
+      await vault.modify(vault.getFileByPath(path),text);
+    },{path,text});
+    await replace(board.replace(id==="first"?"#ff2222":"#22ff22","#2222ff"));
+    await waitFor(()=>shows("blue"));
+    await replace(board);
+    await waitFor(()=>shows(id));
+    assert(await original.evaluate(el=>el.isConnected),"preview was recreated");
+    await original.dispose();
     await embed.locator(".mg-board-open").click();
     await page.waitForFunction(path=>{
       const {workspace}=window.app;
@@ -855,5 +870,5 @@ async function checkEmbeds(page) {
     return text;
   });
   assert.equal(copied,"![[Embed Plan.mgcanvas#^second]]");
-  console.log("Wiki and Markdown embeds sized, framed and reopened each target without edits");
+  console.log("Wiki and Markdown embeds refreshed in place twice and reopened each target without edits");
 }

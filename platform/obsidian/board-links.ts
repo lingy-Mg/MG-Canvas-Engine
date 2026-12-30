@@ -121,6 +121,7 @@ export function boardReferences(doc:BoardDocument):BoardReference[] {
   const result:BoardReference[]=[], seen=new Set<string>();
   let previous:string|undefined;
   for (const {id,text} of boardText(doc)) {
+    if (!text.includes("[")) continue;
     if (previous!==id) { previous=id; seen.clear(); }
     for (const target of wikiLinks(text)) if (!seen.has(target)) {
       seen.add(target);
@@ -144,28 +145,47 @@ export function* boardTags(text:string):Generator<string> {
     }
   }
 }
-function hasTag(text:string,tag:string) {
-  for (const name of boardTags(text)) if (name===tag || name.startsWith(tag+"/")) return true;
+function hasTags(text:string,wanted:string[]) {
+  const missing=new Set(wanted);
+  for (const name of boardTags(text)) {
+    for (const tag of missing) if (name===tag || name.startsWith(tag+"/")) missing.delete(tag);
+    if (!missing.size) return true;
+  }
   return false;
+}
+
+function termsFor(query:string) {
+  return normalize(query.trim()).split(/\s+/u).filter(Boolean).map(term=>{
+    const tag=/^(?:tag:#?|#)(.+)$/u.exec(term)?.[1];
+    return {literal:tag?"#"+tag:term,tag};
+  });
+}
+
+/** A new search can reuse negative results only if it implies every previous
+ * term. #plan/a implies #plan, but #planning does not. */
+export function refinesBoardSearch(previous:string,query:string) {
+  const next=termsFor(query);
+  return termsFor(previous).every(old=>next.some(term=>old.tag
+    ? term.tag===old.tag || term.tag?.startsWith(old.tag+"/")
+    : term.literal.includes(old.literal)));
 }
 
 /** Runs inside the converter worker. Only a short excerpt per matched object
  * crosses the channel, and no query, tag list or excerpt enters the cache. */
 export function searchBoardText(doc:BoardDocument,query:string):BoardMatch[] {
-  const terms=normalize(query.trim()).split(/\s+/u).filter(Boolean);
+  const terms=termsFor(query);
   if (!terms.length) return [];
-  const predicates=terms.map(term=>{
-    const tag=/^(?:tag:#?|#)(.+)$/u.exec(term)?.[1];
-    return tag ? (text:string)=>hasTag(text,tag)?text.indexOf("#"+tag):-1 : (text:string)=>text.indexOf(term);
-  });
+  const wanted=terms.flatMap(term=>term.tag??[]);
   const result:BoardMatch[]=[];
   for (const {id,text:raw} of boardText(doc)) {
-    if (result.at(-1)?.id===id) continue;
+    if (result.at(-1)?.id===id || wanted.length && !raw.includes("#")) continue;
     // Normalize before taking the excerpt so that a long run of decomposed
     // characters before a match does not shift it out of the displayed text.
     const text=raw.normalize("NFC"), source=text.toLowerCase();
-    const at=predicates[0](source);
-    if (at<0 || !predicates.every((test,i)=>i===0 || test(source)>=0)) continue;
+    const at=source.indexOf(terms[0].literal);
+    if (at<0 || !terms.every(({literal},i)=>i===0 || source.includes(literal))) continue;
+    // Only parse Markdown if all terms occur literally in this field.
+    if (wanted.length && !hasTags(source,wanted)) continue;
     let offset=at;
     if (text.length!==source.length) {
       offset=0;

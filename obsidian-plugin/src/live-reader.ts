@@ -1,5 +1,5 @@
 import {Component, MarkdownRenderer, MarkdownView, Notice, resolveSubpath, setIcon,
-  type CachedMetadata, type Plugin, type TFile} from "obsidian";
+  type CachedMetadata, type Plugin, type TAbstractFile, type TFile} from "obsidian";
 import {isId} from "../../core/id.ts";
 import type {BoardFrame} from "./frame.ts";
 import {noteTarget} from "./notes-model.ts";
@@ -52,6 +52,19 @@ function readerPanel(panel:HTMLElement,close:()=>void){
 
 type Panel=ReturnType<typeof readerPanel>;
 
+// Let Obsidian render transclusions. Only track direct, rendered Markdown
+// embeds for invalidation, never walk their links or read them here.
+function embeddedNotes(plugin:Plugin,file:TFile,content:HTMLElement){
+  const embedded=new Set<TAbstractFile>();
+  for(const el of content.querySelectorAll<HTMLElement>(".internal-embed[src]")){
+    if(el.parentElement?.closest(".internal-embed"))continue;
+    const link=el.getAttribute("src")!.split("#",1)[0];
+    const child=link&&plugin.app.metadataCache.getFirstLinkpathDest(link,file.path);
+    if(child&&child!==file&&child.extension==="md")embedded.add(child);
+  }
+  return embedded;
+}
+
 function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
   const {vault,workspace,metadataCache}=plugin.app;
   const {file,subpath}=target;
@@ -60,11 +73,14 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
   let timer:ReturnType<typeof setTimeout>|undefined;
   let path=file.path;
   let draft:MarkdownView|undefined,composing:Node|null=null;
-  let embedded=new Set<TFile>();
+  let embedded=new Set<TAbstractFile>();
+  let displayed:{path:string;section:string}|undefined;
   function editing(){
     return draft?.file===file&&draft.containerEl.isConnected&&draft.getMode()==="source";
   }
   function message(text:string){
+    displayed=undefined;
+    embedded.clear();
     if(rendered)life.removeChild(rendered);
     rendered=undefined;
     body.empty();
@@ -93,6 +109,9 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
         if(current!==revision||!body.isConnected)return;
         if(file.path!==path||!readable(plugin,target)){missing();return;}
         const section=markdown(text,view&&text!==data?null:cache??metadataCache.getFileCache(file),subpath);
+        // Saving a draft or editing another heading can produce an identical
+        // section. Preserve the rendered DOM, selection and child components.
+        if(displayed?.path===path&&displayed.section===section)return;
         if(!section.trim()){message("这篇笔记暂无正文。");return;}
         pending=life.addChild(new Component());
         const content=body.ownerDocument.createElement("div");
@@ -100,15 +119,7 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
         await MarkdownRenderer.render(plugin.app,section,content,path,pending);
         if(current!==revision||!body.isConnected)return;
         if(file.path!==path||!readable(plugin,target)){missing();return;}
-        // Leave transclusion to Obsidian. Only track direct, rendered Markdown
-        // embeds for invalidation, never walk their links or read them here.
-        embedded=new Set();
-        for(const el of content.querySelectorAll<HTMLElement>(".internal-embed[src]")){
-          if(el.parentElement?.closest(".internal-embed"))continue;
-          const link=el.getAttribute("src")!.split("#",1)[0];
-          const child=link&&metadataCache.getFirstLinkpathDest(link,path);
-          if(child&&child!==file&&child.extension==="md")embedded.add(child);
-        }
+        embedded=embeddedNotes(plugin,file,content);
         for(const box of content.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))box.disabled=true;
         const position=body.scrollTop;
         if(rendered)life.removeChild(rendered);
@@ -116,6 +127,7 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
         pending=undefined;
         body.replaceChildren(content);
         body.scrollTop=position;
+        displayed={path,section};
       }catch(error){
         if(current===revision)message(error instanceof Error?error.message:"笔记读取失败，请打开原文检查。");
       }finally{
@@ -140,14 +152,19 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
   life.register(()=>{
     revision++;
     clearTimeout(timer);
+    displayed=undefined;
+    embedded.clear();
+    draft=undefined;
+    composing=null;
     body.onclick=null;
     open.onclick=null;
   });
   if(!subpath){
     life.registerDomEvent(body.ownerDocument,"compositionstart",event=>{composing=event.target as Node;},true);
-    life.registerDomEvent(body.ownerDocument,"compositionend",()=>{
+    life.registerDomEvent(body.ownerDocument,"compositionend",event=>{
+      const relevant=editing()&&draft?.contentEl.contains(composing??event.target as Node);
       composing=null;
-      if(editing())refresh(undefined,undefined,true);
+      if(relevant)refresh(undefined,undefined,true);
     },true);
     life.registerEvent(workspace.on("editor-change",(editor,view)=>{
       if(view.file!==file||!(view instanceof MarkdownView)||editor!==view.editor)return;
@@ -158,15 +175,23 @@ function watchNote(plugin:Plugin,target:Target,ui:Panel,life:Component) {
       if(draft&&!editing()){draft=undefined;refresh();}
     }));
   }
+  function invalidateEmbed(changed:TAbstractFile){
+    if(!embedded.has(changed))return;
+    // Nested Markdown changes without changing the parent source.
+    displayed=undefined;
+    refresh(undefined,undefined,true);
+  }
   life.registerEvent(metadataCache.on("changed",(changed,text,cache)=>{
     if(changed===file)refresh(text,cache);
-    else if(embedded.has(changed))refresh();
+    else invalidateEmbed(changed);
   }));
   life.registerEvent(vault.on("rename",changed=>{
     if(changed===file||file.path!==path)refresh();
+    else invalidateEmbed(changed);
   }));
   life.registerEvent(vault.on("delete",changed=>{
     if(changed===file||vault.getFileByPath(path)!==file)missing();
+    else invalidateEmbed(changed);
   }));
   message("正在读取笔记…");
   refresh();
@@ -188,12 +213,10 @@ export class LiveReader {
   async open(board:TFile){
     const current=++this.revision;
     const {plugin,frame}=this;
-    const {selection}=await frame.query({action:"selection"});
+    const {selection,links}=await frame.query({action:"selected-outgoing"});
     if(current!==this.revision)return;
     if(!Array.isArray(selection)||selection.length!==1||!isId(selection[0]))
       throw new Error("请选择一个含笔记链接的画板对象。");
-    const {links}=await frame.query({action:"outgoing"});
-    if(current!==this.revision)return;
     const {iframe}=frame,panel=iframe.parentElement;
     if(!panel||!iframe.isConnected||iframe.inert||plugin.app.vault.getFileByPath(board.path)!==board)return;
     const targets=new Map<string,Target>();

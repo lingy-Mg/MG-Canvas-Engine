@@ -60,6 +60,7 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const texts:{text:string;x:number;y:number}[]=[];
   const renamed=Promise.withResolvers<void>();
   board.bind({
+    replacePreview(project){editor.open(project.document,true);},
     editor,vault,title:()=>title,rename:name=>{title=name;renamed.resolve();},theme:value=>themes.push(value),
     focusObject:id=>{if(!editor.doc.objects[id])return false;editor.select(id);return true;},
     editing:()=>editing,
@@ -74,6 +75,18 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   return {board,editor,next,send,query,notes,texts,themes,status,files,renamed:renamed.promise,
     setEditing:(active:boolean)=>{editing=active;}};
 }
+
+test("a live reader request only transfers the selected object's references",{timeout:5000},async t=>{
+  const cards=Array.from({length:1000},(_,i)=>newCard("sticky",{x:i,y:0},"[[Note-"+i+".md]]"));
+  const doc={...demo,objects:Object.fromEntries(cards.map(item=>[item.id,item])),order:cards.map(item=>item.id)};
+  const data=new TextEncoder().encode(encodeProject(doc,new AssetVault())).buffer;
+  const {editor,query}=await connect(t.signal,data);
+  assert.deepEqual(await query({action:"selected-outgoing"}),{selection:[],links:[]});
+  const {id}=cards[729];
+  editor.select(id);
+  assert.deepEqual(await query({action:"selected-outgoing"}),{selection:[id],links:[{id,target:"Note-729.md"}]});
+  assert.equal((await query({action:"outgoing"})).links?.length,1000);
+});
 
 test("following a standalone embed preserves multiline Markdown, waits for editing and respects undo",{timeout:5000},async t=>{
   const item=newCard("sticky",{x:10,y:20},"![[笔记.md#标题|可读别名]]");
@@ -197,7 +210,8 @@ for(const format of ["archive","legacy","editable"] as const){
     assert(baseline.type==="snapshot"&&baseline.revision===0);
     send({type:"theme",dark:false});
     send({type:"rename",title:"改名"});
-    send({type:"snapshot",id:2,flush:true});
+    // The input finished by flush must invalidate the offered saved revision.
+    send({type:"snapshot",id:2,flush:true,savedRevision:0});
     assert.deepEqual(await next(),{type:"changed",revision:1});
     const saved=await next();
     assert(saved.type==="snapshot"&&saved.revision===1&&saved.id===2);
@@ -222,8 +236,40 @@ for(const format of ["archive","legacy","editable"] as const){
     assert(fresh.type==="snapshot"&&fresh.revision===2);
     assert.equal(editor.dirty,false);
     assert.deepEqual(status,["已保存"]);
+    send({type:"snapshot",id:4,flush:true,savedRevision:2});
+    assert.deepEqual(await next(),{type:"unchanged",id:4,revision:2});
+    // Exports still need the current name and bytes, even for a clean board.
+    send({type:"snapshot",id:5,flush:true});
+    assert.equal((await next()).type,"snapshot");
   });
 }
+
+test("only a read-only preview accepts replacement boards and survives multiple generations",{timeout:5000},async t=>{
+  const data=new TextEncoder().encode(encodeProject(demo,new AssetVault())).buffer;
+  const preview=await connect(t.signal,data,true),edit=await connect(t.signal,data);
+  const before=edit.editor.generation;
+  for(const id of ["first","second"]){
+    const doc={...demo,id};
+    const bytes=await (await encodeProjectArchive(doc,new AssetVault(),{})).arrayBuffer();
+    const update={type:"preview-update" as const,data:bytes,title:id};
+    preview.send(update);
+    edit.send(update);
+    assert.deepEqual(await preview.next(),{type:"loaded"});
+    assert.equal(preview.editor.doc.id,id);
+    assert.equal(preview.board.initial.document.id,id);
+    assert(!preview.editor.dirty);
+    preview.send({type:"focus",objectId:"flow-source"});
+    preview.board.open();
+    assert.deepEqual(await preview.next(),{type:"open",link:""});
+  }
+  edit.send({type:"rename",title:"原件"});
+  await edit.renamed;
+  assert.equal(edit.editor.generation,before);
+  assert.equal(edit.editor.doc.id,demo.id);
+  preview.send({type:"preview-update",data:new ArrayBuffer(0),title:"broken"});
+  assert.equal((await preview.next()).type,"error");
+  assert.equal(preview.editor.doc.id,"second");
+});
 
 test("Obsidian notes are single card links and preview cannot edit",{timeout:5000},async t=>{
   const data=new TextEncoder().encode(encodeProject(demo,new AssetVault())).buffer;

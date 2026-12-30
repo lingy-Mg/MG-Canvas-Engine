@@ -27,7 +27,12 @@ export async function measure({page,open,frame,example,community}) {
   await page.evaluate(()=>{
     const {vault} = window.app;
     const read = vault.readBinary, write = vault.modifyBinary;
-    const m = window.metrics = {reads:0,writes:0,imports:[],frames:[]};
+    const m = window.metrics = {reads:0,writes:0,imports:[],frames:[],archives:0,bytes:0,unchanged:0,lists:0,loaded:0};
+    const list=vault.adapter.list;
+    vault.adapter.list=function(path,...args){
+      if(path.startsWith(".mgcanvas-recovery/"))m.lists++;
+      return list.call(this,path,...args);
+    };
     vault.readBinary = function(file,...args) {
       if (file.extension==="mgcanvas") m.reads++;
       return read.call(this,file,...args);
@@ -44,6 +49,9 @@ export async function measure({page,open,frame,example,community}) {
       m.frames.push(item);
       event.ports[0].addEventListener("message",e=>{
         if (["ready","rendering","loaded"].includes(e.data.type)) item[e.data.type] = elapsed();
+        if (e.data.type==="loaded"){m.loaded++;m.lastLoad=elapsed();}
+        if(e.data.type==="snapshot"){m.archives++;m.bytes+=e.data.data.byteLength;}
+        if(e.data.type==="unchanged")m.unchanged++;
       });
     },true);
   });
@@ -77,10 +85,28 @@ export async function measure({page,open,frame,example,community}) {
   await frame.locator("textarea:visible").first().press("Enter");
   await page.waitForFunction(()=>window.metrics.writes>0);
   await delay(2200); // include the debounced index pass
-  const {reads,writes} = await page.evaluate(()=>window.metrics);
-  console.log("Autosave including index",{reads,writes});
+  const {reads,writes,lists} = await page.evaluate(()=>window.metrics);
+  console.log("Autosave including index",{reads,writes,lists});
   assert.equal(writes,1);
-  assert(reads>=1,"missing pre-write conflict check");
+  assert.equal(reads,3,"expected two conflict checks and one verified readback");
+  assert.equal(lists,1,"duplicate recovery directory scans");
+
+  const clean=await page.evaluate(async()=>{
+    const view=window.app.workspace.getLeavesOfType("mgcanvas-board")
+      .find(leaf=>leaf.view.file?.path==="Large0.mgcanvas").view;
+    const m=window.metrics,ms=[];
+    m.bytes=m.archives=m.unchanged=m.writes=0;
+    for(let i=0;i<5;i++){
+      const start=performance.now();
+      await view.save();
+      ms.push(Math.round(performance.now()-start));
+    }
+    return {ms,archives:m.archives,bytes:m.bytes,unchanged:m.unchanged,writes:m.writes};
+  });
+  console.log("Five unchanged saves",JSON.stringify(clean));
+  assert.equal(clean.writes,0);
+  assert.equal(clean.unchanged,5);
+  assert.equal(clean.archives,0);
 
   // Simulate restoring a stack of tabs in the same event loop turn.
   await page.evaluate(async ()=>{
@@ -93,4 +119,26 @@ export async function measure({page,open,frame,example,community}) {
   const starts = await page.evaluate(()=>window.metrics.frames.length);
   console.log("New editors initialized for four stacked tabs",starts);
   assert(starts<4,"all hidden tabs started");
+
+  await page.evaluate(async()=>{
+    const {workspace,vault}=window.app;
+    const note=await vault.create("Repeated.md",Array(4).fill("![[Large10.mgcanvas|240x70]]").join("\n\n"));
+    Object.assign(window.metrics,{reads:0,frames:[],start:performance.now()});
+    await workspace.getLeaf("tab").openFile(note,{state:{mode:"preview",source:false}});
+  });
+  await page.waitForFunction(()=>window.metrics.frames.filter(f=>f.loaded).length>=4,null,{timeout:30000});
+  const repeated=await page.evaluate(()=>({reads:window.metrics.reads,
+    frames:document.querySelectorAll(".workspace-leaf.mod-active .mg-board-preview iframe").length}));
+  console.log("Repeated Markdown embeds",repeated);
+  assert.deepEqual(repeated,{reads:1,frames:4});
+  await page.evaluate(async()=>{
+    const {vault}=window.app;
+    const data=await vault.readBinary(vault.getFileByPath("Large0.mgcanvas"));
+    Object.assign(window.metrics,{reads:0,frames:[],loaded:0,start:performance.now()});
+    await vault.modifyBinary(vault.getFileByPath("Large10.mgcanvas"),data);
+  });
+  await page.waitForFunction(()=>window.metrics.loaded>=4,null,{timeout:30000});
+  const refresh=await page.evaluate(()=>({newFrames:window.metrics.frames.length,ms:window.metrics.lastLoad}));
+  console.log("Four embeds refreshed including debounce",refresh);
+  assert.equal(refresh.newFrames,0);
 }

@@ -5,7 +5,7 @@ import type {WorkspaceMode} from "./workspace-mode.ts";
 import {boardReferences,wikiLinks} from "../platform/obsidian/board-links.ts";
 import type {BoardAnswer,BoardQuery,ExcerptCard} from "../platform/obsidian/protocol.ts";
 import {isId} from "../core/id.ts";
-import {MAX_CARD_TEXT} from "../core/card.ts";
+import {excerptLabel} from "../platform/obsidian/note-card.ts";
 import {installBoardPreferences} from "../platform/obsidian/board-preferences.ts";
 import type {ThemePreference} from "../platform/theme.ts";
 import {applyLanguage} from "./i18n.ts";
@@ -25,6 +25,7 @@ type Load=Extract<ToBoard,{type:"load"}>;
 type Actions={
   editor:EditorSession;
   capture?:()=>EditorSession["doc"];
+  replacePreview?:(project:ProjectPackage)=>void;
   vault:AssetVault;
   title:()=>string;
   rename:(title:string)=>void;
@@ -40,14 +41,6 @@ type Actions={
 };
 
 // The last line is an editable source link, also readable by standalone clients.
-function excerptLabel(reference:string,excerpt?:string){
-  const path=reference.slice(2,-2);
-  const title=(path.split("#")[0].split("/").pop()||path).replace(/\.md$/i,"");
-  const heading=path.includes("#")?" · "+path.slice(path.indexOf("#")+1):"";
-  const label="### "+title+heading+(excerpt?"\n\n"+excerpt.replace(/\r\n?/g,"\n"):"")+"\n\n> "+reference;
-  if(label.length>MAX_CARD_TEXT)throw new Error("笔记内容超过卡片上限，请改为跟随摘录或指定标题。");
-  return label;
-}
 export function noteCard(reference:string,at:Point,excerpt?:string){
   return newCard("markdown",at,excerptLabel(reference,excerpt),undefined,300);
 }
@@ -73,6 +66,13 @@ function excerptCard(editor:EditorSession,id:string):ExcerptCard|undefined{
 async function answerQuery(actions:Actions,request:BoardQuery):Promise<BoardAnswer>{
   const {editor}=actions;
   if(request.action==="outgoing")return {links:boardReferences(editor.doc)};
+  if(request.action==="selected-outgoing"){
+    const {doc,selectedIds}=editor;
+    if(selectedIds.length!==1)return {selection:[],links:[]};
+    const id=selectedIds[0],item=doc.objects[id];
+    const links=item?boardReferences({...doc,objects:{[id]:item},order:[id]}):[];
+    return {selection:[id],links};
+  }
   if(request.action==="selection")return {selection:[...editor.selectedIds]};
   if(request.action==="excerpts"){
     const ids=request.ids??editor.selectedIds;
@@ -154,10 +154,11 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   // Only a repair made while decoding these bytes protects the current target.
   // A report sent by the host belongs to an already verified, editable copy.
   const {rescueIssues,...decoded}=await readProjectForOpen(bytes,new AbortController().signal,undefined,true);
-  const recovered=rescueIssues!==undefined||decoded.recoveredVersion!==undefined;
+  let recovered=rescueIssues!==undefined||decoded.recoveredVersion!==undefined;
   const display=!preview&&!recovered?rescueReport(report):undefined;
-  const initial=display?{...decoded,rescueIssues:display}:decoded;
-  let baseline=new Blob([data]);
+  let initial=display?{...decoded,rescueIssues:display}:decoded;
+  // Read-only embeds can neither open history nor commit a new archive.
+  let baseline=preview||recovered?undefined:new Blob([data]);
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
   let timerChanged:(()=>void)|undefined;
@@ -165,7 +166,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   return {
     get targeted(){return targeted;},
     timerChanged(){timerChanged?.();},
-    initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
+    get initial(){return initial;},preview,mode:mode==="pro"?"pro" as const:"lite" as const,
     renderError(error:unknown){fail(error);},
     rememberMode(mode:WorkspaceMode){if(!preview)send({type:"mode",mode});},
     rememberTheme(theme:ThemePreference){if(!preview)send({type:"theme",theme});},
@@ -188,9 +189,44 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
     website(url:string){if(!preview)send({type:"website",url});},
     menu(rect:DOMRect){if(!preview)send({type:"vault-menu",x:rect.right,y:rect.bottom});},
     bind(actions:Actions,signal:AbortSignal){
-      const {editor,vault}=actions,generation=editor.generation;
       actions.theme(pending.dark,pending.theme);
       if(pending.title)actions.rename(pending.title);
+      function displayMessage(msg:ToBoard){
+        if(msg.type==="theme")actions.theme(msg.dark,msg.theme);
+        else if(msg.type==="preference")preference(msg);
+        else if(msg.type==="rename")actions.rename(msg.title);
+        else if(msg.type==="focus"&&!recovered&&isId(msg.objectId)){
+          targeted=!!actions.focusObject?.(msg.objectId);
+          if(!targeted)fail(new Error("无法定位画板对象，请检查对象是否存在、可见或正在编辑。"));
+        }else return false;
+        return true;
+      }
+      function loaded(){send({type:"loaded",...(recovered&&{recovered:true})});}
+      if(preview){
+        // Only a visible, ready preview receives a refresh. The host tears
+        // down the frame if another version supersedes an outstanding decode.
+        let reading=false;
+        signal.addEventListener("abort",()=>port.close(),{once:true});
+        port.onmessage=async({data:msg}:MessageEvent<ToBoard>)=>{
+          if(signal.aborted||displayMessage(msg)||msg.type!=="preview-update"||reading)return;
+          reading=true;
+          try{
+            const {rescueIssues,...project}=await readProjectForOpen(new Uint8Array(msg.data),signal,undefined,true);
+            if(signal.aborted)return;
+            if(!actions.replacePreview)throw new Error("预览已失效，请重新打开。");
+            actions.replacePreview(project);
+            actions.rename(msg.title);
+            initial=project;
+            recovered=rescueIssues!==undefined||project.recoveredVersion!==undefined;
+            targeted=false;
+            loaded();
+          }catch(error){if(!signal.aborted)fail(error);}
+          finally{reading=false;}
+        };
+        loaded();
+        return;
+      }
+      const {editor,vault}=actions,generation=editor.generation;
       let history=editor.history.revision,revision=history;
       let pendingWrite:{revision:number;blob:Blob}|undefined;
       const restore=async(project:ProjectPackage,automatic=false)=>{
@@ -202,15 +238,15 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       };
       // The host tracks saves as well as edits. Timer checkpoints do not add undo frames.
       timerChanged=()=>{
-        if(!preview&&!recovered&&generation===editor.generation)send({type:"changed",revision:++revision});
+        if(!recovered&&generation===editor.generation)send({type:"changed",revision:++revision});
       };
       const off=editor.listen(()=>{
-        if(preview||recovered||generation!==editor.generation||history===editor.history.revision)return;
+        if(recovered||generation!==editor.generation||history===editor.history.revision)return;
         history=editor.history.revision;
         send({type:"changed",revision:++revision});
       });
       signal.addEventListener("abort",()=>{timerChanged=undefined;off();port.close();},{once:true});
-      if(embedded&&!preview){
+      if(embedded){
         const capture={capture:true,signal};
         let composing=false;
         window.addEventListener("compositionstart",()=>{composing=true;},capture);
@@ -232,6 +268,12 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
         // A normal autosave must not blur a field or interrupt IME composition.
         if(msg.flush)actions.flush();
         const captured=revision;
+        // Only the host knows which revision was durably saved. Finishing an
+        // input or checkpointing a running timer above can change it.
+        if(msg.flush&&msg.savedRevision===captured){
+          send({type:"unchanged",id:msg.id,revision:captured});
+          return;
+        }
         const title=actions.title();
         const names=initial.fileName?{title,fileName:title+".mgcanvas"}:{title};
         const blob=await projectDownload(actions.capture?.()??editor.doc,vault,names,encoding,signal,undefined,archive?baseline:undefined);
@@ -242,17 +284,9 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       port.onmessage=async({data:msg}:MessageEvent<ToBoard>)=>{
         try{
           if(signal.aborted||generation!==editor.generation)return;
-          if(msg.type==="theme"){actions.theme(msg.dark,msg.theme);return;}
-          if(msg.type==="preference"){preference(msg);return;}
-          if(msg.type==="rename"){actions.rename(msg.title);return;}
-          if(msg.type==="focus"&&!recovered&&isId(msg.objectId)){
-            targeted=!!actions.focusObject?.(msg.objectId);
-            if(!targeted)fail(new Error("无法定位画板对象，请检查对象是否存在、可见或正在编辑。"));
-            return;
-          }
-          if(preview||recovered)return;
+          if(displayMessage(msg)||recovered)return;
           if(msg.type==="history"){
-            if(document.querySelector("dialog[open]"))return;
+            if(!baseline||document.querySelector("dialog[open]"))return;
             const source=baseline;
             const item=await showVersions(source,undefined,signal);
             if(item&&"index" in item)await restore(await readProjectVersion(source,item.index,signal));
@@ -293,8 +327,8 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           }
         }catch(error){if(!signal.aborted)fail(error,msg.type==="snapshot"?msg.id:undefined);}
       };
-      send({type:"loaded",...(recovered&&{recovered:true})});
-      if(!preview&&recovered){
+      loaded();
+      if(recovered){
         const workspace=globalThis.document?.getElementById("workspace");
         if(workspace)workspace.inert=true;
         void restore(initial,true).catch(error=>{if(!signal.aborted)fail(error);});

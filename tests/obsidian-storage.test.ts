@@ -83,6 +83,30 @@ function fixture() {
   return {paths, files, backups, vault, file, open, read: (file: TFile) => decode(files.get(file)!)};
 }
 
+test("Obsidian checks every byte including the final partial word before writing",async()=>{
+  for(let length=1;length<=9;length++)for(let i=0;i<length;i++){
+    const {vault,file,files,read}=fixture();
+    const original=bytes("a".repeat(length));
+    const other=original.slice(0);
+    new Uint8Array(other)[i]++;
+    files.set(file,other);
+    const storage=new BoardStorage(vault,file,original);
+    assert.equal(await storage.changed(),true);
+    assert.notEqual(await storage.write(bytes("save")),file);
+    assert.equal(read(file),decode(other));
+  }
+});
+
+test("Obsidian lists recovery files once for both generations, including on a synced drive",async()=>{
+  const {vault,open,backups}=fixture(),store=open();
+  const list=vault.adapter.list;
+  let lists=0;
+  vault.adapter.list=async path=>{lists++;return list(path);};
+  for(const value of ["two","three","four"])await store.write(bytes(value));
+  assert.equal(lists,3);
+  assert.deepEqual(Array.from(backups.values(),decode).sort(),["four","three","two"]);
+});
+
 test("Obsidian new boards keep both files if two panes pick the same name", async () => {
   const {vault, read} = fixture();
   const create = () => createBoard(vault, "/", "未命名画板", bytes);
@@ -376,6 +400,27 @@ test("Obsidian autosave reuses its cache and a late acknowledgement cannot clear
   snapshots.saved(last.revision);
   assert.equal(snapshots.dirty, false);
   assert.equal(snapshots.cached, undefined);
+});
+
+test("Obsidian offers the durable revision only for clean saves, never for exports or dirty closes",async t=>{
+  const {open}=fixture(),store=open();
+  const offers:(number|undefined)[]=[];
+  const snapshots=new BoardSnapshots(async(_flush,saved)=>{
+    offers.push(saved?.revision);
+    return saved??{revision:1,data:bytes("second")};
+  });
+  t.after(()=>snapshots.stop());
+  const original=await snapshots.read(true,store.savedBytes);
+  assert.equal(original.data,store.savedBytes);
+  snapshots.saved(original.revision);
+  snapshots.change(1);
+  const next=await snapshots.read(true,store.savedBytes);
+  await store.write(next.data);
+  snapshots.saved(next.revision);
+  await snapshots.read(true);
+  const clean=await snapshots.read(true,store.savedBytes);
+  assert.equal(clean.data,next.data);
+  assert.deepEqual(offers,[0,undefined,undefined,1]);
 });
 
 test("Obsidian close keeps the last complete archive if the pane detaches during a flush", async () => {

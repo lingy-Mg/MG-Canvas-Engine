@@ -74,7 +74,8 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     else if(editing)setEditing(false);
   }):undefined;
   const obsidian=marker.hasAttribute("data-obsidian")?await connectObsidian():undefined;
-  const initial=obsidian?.initial??readRecoverableJson(host?.project??marker.textContent!);
+  const offline=obsidian?undefined:readRecoverableJson(host?.project??marker.textContent!);
+  const initial=obsidian?.initial??offline!;
   marker.remove();
   html.dataset.boardHost=obsidian?"obsidian":host?"app":"offline";
   function setTitle(title:string){
@@ -100,7 +101,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     },true);
   }
   return {
-    initial,obsidian,setTitle,
+    get initial(){return obsidian?.initial??offline!;},obsidian,setTitle,
     bind(actions:Controls,signal:AbortSignal){
       controls=actions;
       bindViewerGestures(surface,()=>"zoom",actions.zoomAt,actions.pan,signal);

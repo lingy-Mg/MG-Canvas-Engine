@@ -26,11 +26,13 @@ test("Obsidian shares a single verified entry, defers modules and releases idle 
   assert.deepEqual(reads,[]);
   const [first,second] = await Promise.all([loader.acquire(),loader.acquire()]);
   assert.equal(first,second);
+  assert.equal(loader.page(first),loader.page(second));
   assert.equal(new TextDecoder().decode(first),"offline");
   assert.deepEqual(reads,[".config/plugins/map-it-out/runtime/editor.html.gz"]);
   const [a,b] = await Promise.all([loader.module("extra.js"),loader.module("extra.js")]);
   assert.equal(a,b);
   assert.equal(a.type,"text/javascript");
+  assert.equal(await loader.module("extra.js"),a);
   assert.equal(reads.length,2);
   loader.release();
   t.mock.timers.tick(16000);
@@ -39,7 +41,41 @@ test("Obsidian shares a single verified entry, defers modules and releases idle 
   loader.release();
   t.mock.timers.tick(16000);
   assert.notEqual(await loader.acquire(),first);
+  assert.notEqual(await loader.module("extra.js"),a);
   loader.release();
+  loader.clear();
+});
+
+test("visible leaf preparation overlaps a vault read and releases the page after cancellation",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const {loader,reads}=setup();
+  loader.prepare();
+  loader.prepare();
+  assert.equal(reads.length,1);
+  const page=await loader.acquire();
+  loader.release();
+  await Promise.resolve();
+  t.mock.timers.tick(16000);
+  assert.notEqual(await loader.acquire(),page);
+  assert.equal(reads.length,2);
+  loader.release();
+  loader.clear();
+});
+
+test("Obsidian evicts the least recently used module when the byte budget fills",async()=>{
+  const raw=new Uint8Array(3*1024*1024);
+  const compressed=Uint8Array.from(gzipSync(raw));
+  const asset={sha256:createHash("sha256").update(compressed).digest("hex")};
+  const reads:string[]=[];
+  const adapter={async readBinary(path:string){reads.push(path);return compressed.buffer;}};
+  const plugin={app:{vault:{adapter}},manifest:{dir:"plugin"}};
+  const loader=new Workbench(plugin as never,{"a.js":asset,"b.js":asset,"c.js":asset});
+  const a=await loader.module("a.js"),b=await loader.module("b.js");
+  assert.equal(await loader.module("a.js"),a);
+  await loader.module("c.js");
+  assert.equal(await loader.module("a.js"),a);
+  assert.notEqual(await loader.module("b.js"),b);
+  assert.equal(reads.length,4);
   loader.clear();
 });
 

@@ -55,11 +55,12 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     path => vault.getFileByPath(path), preferences.aliases, aliases);
   indexes.set(plugin, index);
   const panels = new Map<MarkdownView, HTMLDetailsElement>();
+  const displayed = new WeakMap<HTMLDetailsElement,Sources>();
   const scanner = new BacklinkScanner(index, plugin.app, async (file,source)=>
     (await readLinks(file,source)).filter(ref=>"target" in ref),
     file => file.extension === "mgcanvas" && vault.getFileByPath(file.path) === file, refreshIndex);
   let disposed = false, started = false;
-  let resolvePending = false;
+  let resolvePending = false, resolveAll = false, awaitMetadata = true;
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let dialog: {modal: Modal; note: TFile} | undefined;
 
@@ -80,9 +81,8 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
         panels.set(view, panel);
       }
       if (panel.parentElement !== view.contentEl) view.contentEl.appendChild(panel);
-      const key = JSON.stringify(boards.map(({board,ids}) => [board.path,ids]));
-      if (panel.dataset.boards === key) continue;
-      panel.dataset.boards = key;
+      if (displayed.get(panel)===boards) continue;
+      displayed.set(panel,boards);
       panel.empty();
       panel.createEl("summary", {text: "引用这篇笔记的画板 (" + boards.length + ")"});
       boardButtons(plugin, panel, boards);
@@ -103,7 +103,11 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     }
   }
 
-  function rebuild() { refreshIndex(true); }
+  function rebuild() {
+    resolveAll=true;
+    awaitMetadata=true;
+    refreshIndex(true);
+  }
 
   function refreshIndex(resolve: boolean) {
     resolvePending ||= resolve;
@@ -113,7 +117,8 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
       const scanning = scanner.busy;
       if (!scanning) scanner.flush();
       if (resolvePending) {
-        const aliases = index.rebuild(!scanning);
+        const aliases = resolveAll ? index.rebuild(!scanning) : index.sync(!scanning);
+        resolveAll=false;
         resolvePending = scanning && aliases.length > 0;
         if (!scanning && JSON.stringify(aliases) !== JSON.stringify(preferences.aliases)) {
           preferences.aliases.length = 0;
@@ -131,6 +136,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     void scanner.start(vault.getFiles());
   });
   plugin.addCommand({id: "rebuild-board-backlinks", name: "重新索引画板引用", callback: () => {
+    resolveAll=true;
     void scanner.start(vault.getFiles(), true);
     new Notice("已开始重新索引画板引用");
   }});
@@ -162,8 +168,15 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     }
     rebuild();
   }));
-  plugin.registerEvent(metadataCache.on("changed",file=>aliases.update(file)));
-  plugin.registerEvent(metadataCache.on("resolved", rebuild));
+  // Editing ordinary note prose also emits "resolved". Only path changes,
+  // metadata startup and a change in aliases can alter a board's targets.
+  plugin.registerEvent(metadataCache.on("changed",file=>{if (aliases.update(file)) rebuild();}));
+  plugin.registerEvent(metadataCache.on("resolved", ()=>{
+    if (!awaitMetadata) return;
+    awaitMetadata=false;
+    resolveAll=true;
+    refreshIndex(true);
+  }));
   plugin.registerEvent(workspace.on("file-open", render));
   plugin.registerEvent(workspace.on("layout-change", render));
   plugin.registerEvent(workspace.on("active-leaf-change", render));

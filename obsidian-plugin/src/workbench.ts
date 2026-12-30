@@ -3,6 +3,7 @@ import {decode, inflate} from "./assets.ts";
 
 interface Asset {sha256:string; inline?:string; tokenOffset?:number; pageHash?:string; moduleHash?:string}
 declare const __WORKBENCH_ASSETS__: Record<string,Asset>;
+const moduleBudget=8*1024*1024;
 
 async function hash(bytes:BufferSource) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
@@ -15,7 +16,10 @@ export class Workbench {
   private readonly plugin: Plugin;
   private readonly assets: Record<string,Asset>;
   private entry?: Promise<Uint8Array<ArrayBuffer>>;
+  private pages=new WeakMap<Uint8Array<ArrayBuffer>,Blob>();
   private readonly pending = new Map<string,Promise<Blob>>();
+  private readonly modules = new Map<string,Blob>();
+  private retained=0;
   private users = 0;
   private idle?: ReturnType<typeof setTimeout>;
 
@@ -35,6 +39,21 @@ export class Workbench {
     return this.entry;
   }
 
+  // Overlap loading the verified page with the visible leaf's vault read.
+  // A failed or cancelled file open must not keep the workbench alive.
+  prepare() {
+    if(this.entry)return;
+    void this.acquire().catch(()=>{}).finally(()=>this.release());
+  }
+
+  page(bytes:Uint8Array<ArrayBuffer>) {
+    // Each frame owns a separate revocable URL, but the multi-MiB immutable
+    // backing store can be shared even between the preview and editor.
+    let blob=this.pages.get(bytes);
+    if(!blob)this.pages.set(bytes,blob=new Blob([bytes],{type:"text/html;charset=utf-8"}));
+    return blob;
+  }
+
   compatibilitySource(bytes:Uint8Array<ArrayBuffer>, token:string) {
     const offset = this.assets["editor.html"].tokenOffset;
     const page = new TextDecoder("utf-8",{fatal:true}).decode(bytes);
@@ -51,16 +70,37 @@ export class Workbench {
   clear() {
     clearTimeout(this.idle);
     this.entry = undefined;
+    this.pages=new WeakMap();
     this.pending.clear();
+    this.modules.clear();
+    this.retained=0;
   }
 
   async module(name:unknown) {
     if (typeof name !== "string" || !name.endsWith(".js") || !Object.hasOwn(this.assets, name))
       throw new Error("未知的画板模块。");
-    // Each frame's ESM loader retains its imports. Only share in-flight modules.
+    // Keep recently used resources for other tabs, never their execution state.
+    const cached=this.modules.get(name);
+    if(cached){
+      this.modules.delete(name);
+      this.modules.set(name,cached);
+      return cached;
+    }
     const current = this.pending.get(name);
     if (current) return current;
-    const request = this.load(name).then(bytes => new Blob([bytes],{type:"text/javascript"})).finally(() => {
+    const request = this.load(name).then(bytes => {
+      const blob=new Blob([bytes],{type:"text/javascript"});
+      if(this.pending.get(name)===request && blob.size<=moduleBudget){
+        for(const [key,old] of this.modules){
+          if(this.retained+blob.size<=moduleBudget)break;
+          this.modules.delete(key);
+          this.retained-=old.size;
+        }
+        this.modules.set(name,blob);
+        this.retained+=blob.size;
+      }
+      return blob;
+    }).finally(() => {
       if (this.pending.get(name) === request) this.pending.delete(name);
     });
     this.pending.set(name,request);

@@ -1,6 +1,6 @@
 import type {App} from "obsidian";
 import {isId} from "../../core/id.ts";
-import type {ExcerptCard} from "../../platform/obsidian/protocol.ts";
+import type {BoardAnswer,ExcerptCard} from "../../platform/obsidian/protocol.ts";
 import {noteTarget} from "./notes-model.ts";
 
 export type FollowMode="excerpt"|"full";
@@ -25,11 +25,34 @@ export async function matchesPermission(entry:Permission,documentId:string|undef
   return documentId===entry.documentId&&card.id===entry.id&&card.link===entry.path+entry.subpath&&
     await fingerprint(card)===entry.digest;
 }
+
+// Cap the worst-case response at 16 full-size card labels. Entries and
+// responses must match by ID because a deleted card leaves no placeholder.
+export async function restorePermissions(entries:Permission[],query:(ids:string[])=>Promise<BoardAnswer>,
+    active:()=>boolean,accept:(entry:Permission,card?:ExcerptCard)=>void){
+  for(let i=0;i<entries.length&&active();i+=16){
+    const batch=entries.slice(i,i+16);
+    const {cards,documentId}=await query(batch.map(row=>row.id));
+    if(!active())return;
+    const byId=new Map(cards?.map(card=>[card.id,card]));
+    const verified=await Promise.all(batch.map(async entry=>{
+      const card=byId.get(entry.id);
+      return card&&await matchesPermission(entry,documentId,card)?card:undefined;
+    }));
+    if(!active())return;
+    batch.forEach((entry,index)=>accept(entry,verified[index]));
+  }
+}
 export class FollowRecords {
   private readonly app:Local;
   private path:string;
   constructor(app:Local,path:string){this.app=app;this.path=path;}
   read(){return checkedPermissions(this.app.loadLocalStorage(key(this.path)));}
+  discard(ids:ReadonlySet<string>){
+    if(!ids.size)return;
+    const entries=this.read().filter(row=>!ids.has(row.id));
+    this.app.saveLocalStorage(key(this.path),entries.length?entries:null);
+  }
   change(id:string,value?:Permission){
     const records=this.read().filter(row=>row.id!==id);
     if(value)records.push(value);

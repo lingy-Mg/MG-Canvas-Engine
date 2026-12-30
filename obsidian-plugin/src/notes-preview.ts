@@ -2,7 +2,7 @@ import {ViewPlugin} from "@codemirror/view";
 import {editorInfoField, MarkdownRenderChild, Notice, type TFile} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
-import {readBoard} from "./storage.ts";
+import {watchPreview} from "./preview-pool.ts";
 import {boardEmbedSize,boardEmbedTarget} from "./preview-model.ts";
 
 type Preview={file:TFile,objectId?:string};
@@ -17,7 +17,7 @@ function sizePreview(container:HTMLElement,embed:HTMLElement) {
 // Reading view and Live Preview own different DOM trees, but share the same
 // read-only viewer. Never keep a workbench alive for every embed in a long note.
 export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objectId}:Preview) {
-  const {vault,workspace}=plugin.app;
+  const {workspace}=plugin.app;
   const doc=container.ownerDocument;
   const surface=doc.createElement("span"), button=doc.createElement("button");
   container.className="mg-board-embed";
@@ -35,64 +35,38 @@ export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objec
   const open=()=>void workspace.getLeaf("tab").openFile(file,subpath?{eState:{subpath}}:undefined)
     .catch(error=>new Notice(String(error)));
   button.onclick=event=>{event.stopPropagation();open();};
-  let frame:BoardFrame|undefined, revision=0, visible=false, stale=false;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  function release() {
-    clearTimeout(timer);
-    revision++;
-    frame?.destroy();
-    frame=undefined;
-    surface.replaceChildren();
-    status.replaceChildren();
-  }
-  async function render() {
-    release();
-    if(!visible)return;
-    stale=false;
-    const current=revision;
-    const fail=(message:string)=>{
-      if(current!==revision)return;
+  let frame:BoardFrame|undefined;
+  const dispose=watchPreview(plugin,container,file,{
+    clear(){
+      frame?.destroy();
+      frame=undefined;
+      surface.replaceChildren();
+      status.replaceChildren();
+    },
+    theme:()=>frame?.theme(dark()),
+    error(message,again){
       const retry=doc.createElement("button");
       retry.type="button";
       retry.textContent="重试";
-      retry.onclick=event=>{event.stopPropagation();if(current===revision)void render();};
+      retry.onclick=event=>{event.stopPropagation();again();};
       status.replaceChildren(message,retry);
-    };
-    try {
-      const data=await readBoard(vault,file);
-      if(current!==revision||!visible)return;
+    },
+    start(data,ready,fail){
+      const title=file.basename+subpath;
+      const shown=()=>{status.replaceChildren();ready();};
+      if(frame?.refreshPreview(data,title,shown,fail))return;
+      frame?.destroy();
       frame=new BoardFrame(surface,data,{
         workbench:plugin.workbench,
-        title:file.basename+subpath, dark:dark(), preview:true, objectId,
+        title, dark:dark(), preview:true, objectId,
         onOpen:open, onError:fail, onStartupIssue:fail,
-        onReady:()=>{if(current===revision)status.replaceChildren();},
+        onReady:shown,
       });
-    } catch(error) {
-      fail("无法预览画板 · "+String(error));
-    }
-  }
-  const observer=new IntersectionObserver(([entry])=>{
-    visible=entry.isIntersecting;
-    clearTimeout(timer);
-    if(visible){if(!frame||stale)void render();}
-    else timer=setTimeout(release,1000);
-  },{rootMargin:"150px"});
-  observer.observe(container);
-  const change=vault.on("modify",target=>{
-    if(target!==file)return;
-    stale=true;
-    if(!visible)return;
-    clearTimeout(timer);
-    timer=setTimeout(render,500);
+    },
   });
-  const theme=workspace.on("css-change",()=>frame?.theme(dark()));
   return ()=>{
-    visible=false;
-    observer.disconnect();
-    vault.offref(change);
-    workspace.offref(theme);
     button.onclick=null;
-    release();
+    dispose();
   };
 }
 
@@ -134,6 +108,7 @@ export function registerNotes(plugin:MapItOut) {
     const root=view.contentDOM;
     const selector=".internal-embed.file-embed[src]";
     const mounted=new Map<HTMLElement,{src:string,container:HTMLElement,restore:()=>void}>();
+    const removed=new WeakMap<HTMLElement,()=>void>();
     function attach(embed:HTMLElement){
       if(mounted.has(embed)||!root.contains(embed))return;
       const src=embed.getAttribute("src")!;
@@ -143,28 +118,38 @@ export function registerNotes(plugin:MapItOut) {
       const container=create(embed,target);
       embed.classList.remove("file-embed");
       embed.replaceChildren(container);
-      mounted.set(embed,{src,container,restore(){
+      function restore(){
         destroy(container);
+        removed.delete(container);
         if(embed.contains(container)){
           embed.classList.add("file-embed");
           embed.replaceChildren(...original);
         }
         mounted.delete(embed);
-      }});
+      }
+      mounted.set(embed,{src,container,restore});
+      removed.set(container,restore);
     }
     function scan(node:HTMLElement){
       if(node.matches(selector))attach(node);
       node.querySelectorAll<HTMLElement>(selector).forEach(attach);
     }
     const observer=new MutationObserver(records=>{
-      for(const [embed,entry] of mounted)
-        if(!root.contains(entry.container)||embed.getAttribute("src")!==entry.src)entry.restore();
       for(const record of records){
         if(record.type==="attributes"){
           const embed=record.target as HTMLElement;
           const entry=mounted.get(embed);
-          if(entry)sizePreview(entry.container,embed);
-          else if(record.attributeName==="src")scan(embed);
+          if(record.attributeName==="src"){
+            if(entry&&embed.getAttribute("src")!==entry.src)entry.restore();
+            if(embed.matches(selector))attach(embed);
+          }else if(entry)sizePreview(entry.container,embed);
+        }
+        // Ordinary text edits should not rescan every mounted preview.
+        for(const node of record.removedNodes){
+          if(node.nodeType!==1||root.contains(node))continue;
+          removed.get(node as HTMLElement)?.();
+          (node as HTMLElement).querySelectorAll<HTMLElement>(".mg-board-embed")
+            .forEach(container=>removed.get(container)?.());
         }
         for(const node of record.addedNodes)if(node.nodeType===1)scan(node as HTMLElement);
       }
