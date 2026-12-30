@@ -37,6 +37,7 @@ pub struct ProjectUpload {
 
 #[derive(Default)]
 pub struct ProjectWindow {
+    pub board: super::workbench::boards::Registration,
     pub sharing: OnceLock<Box<super::collaboration::Sharing>>,
     pub queue: Queue,
     pub files: tokio::sync::Mutex<ProjectFiles>,
@@ -136,6 +137,10 @@ impl Workbenches {
 
     pub fn window_count(&self) -> usize {
         self.windows.lock().unwrap().workbenches.len()
+    }
+
+    pub fn board_windows(&self) -> Vec<Arc<ProjectWindow>> {
+        self.windows.lock().unwrap().workbenches.iter().map(|w| w.state.clone()).collect()
     }
 
     pub fn updating(&self) -> bool {
@@ -498,6 +503,7 @@ impl Windows {
             if let Some(sharing) = window.state.sharing.get() {
                 sharing.reset();
             }
+            window.state.board.clear();
             window.state.queue.close();
             false
         });

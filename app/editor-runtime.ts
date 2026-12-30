@@ -261,7 +261,7 @@ import { hitTopicFold,layoutGroups,layoutMap,topicBox,topicStructureView,topicTi
 import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,listTrashedNotes,moveDesktopNote,migrateDesktopHistory,newDesktopProject,openMacProject,printMacDocument,syncMacMenu,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,listTrashedNotes,moveDesktopNote,migrateDesktopHistory,newDesktopProject,openMacProject,printMacDocument,publishDesktopBoard,syncMacMenu,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {copyDesktopImage,desktopAlwaysOnTop,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,setDesktopAlwaysOnTop,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import {alternateCopyButtons,type DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopProjectPreferences,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
@@ -506,7 +506,9 @@ const privateStart=desktopFiles&&isEncryptedWindow();
 let chooseFirstPath=Boolean(practice);
 let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
 const workbenchTitle=document.title;
+let announceBoard:(()=>void)|undefined;
 function updateProjectHeading(){
+  announceBoard?.();
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
   const fallback=editor.doc.id===demo.id?demoTitle:tr("未命名");
   const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
@@ -2986,6 +2988,7 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
 cleanups.push(editor.listen((change,origin)=>{
   syncAttachedContent();
   if(previousDoc!==editor.doc){
+    announceBoard?.();
     revealRestoredTopic();
     taskLinks.index.changed(previousDoc,editor.doc,change);
     // Empty sticky notes are already visible before the first keystroke stores them.
@@ -8139,6 +8142,7 @@ function releaseComponents(){
 function setProtectedBoard(value:boolean){
   if(value===desktopEncrypted)return;
   desktopEncrypted=value;
+  announceBoard?.();
   if(value){pinPicker?.close();pins?.bind(undefined,true);}
   selectionClipboard.dispose();
   releaseComponents();
@@ -13978,7 +13982,16 @@ function startWorkspaceServices(){
             !desktopCloseBlocked(true)&&!canvasBlockers().length&&!required("workspace").inert);
         },()=>{});
       }
-      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,updateDirty,updateExit:prepareForUpdate,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
+      const board=()=>{
+        if(desktopEncrypted)return null;
+        const {revision}=currentLocalCommands().status();
+        return {boardId:editor.doc.id,sessionId:revision.slice(0,revision.lastIndexOf(".")),revision,title:currentBoardTitle().slice(0,160)};
+      };
+      if(windows)void ready.then(()=>{
+        if(lifetime.signal.aborted)return;
+        announceBoard=publishDesktopBoard(board,lifetime.signal);
+      },()=>{});
+      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,board,updateDirty,updateExit:prepareForUpdate,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
         if(desktopEncrypted||securityBusy)return {ok:false,code:"BUSY",message:tr("加密画板已限制共享、脚本和外部工具访问。")};
         const {revision}=currentLocalCommands().status(),names=projectNames;
         const encoded=await desktopProjectWire(projectSnapshot(),vault,names,lifetime.signal);

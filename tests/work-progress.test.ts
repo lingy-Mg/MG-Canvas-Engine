@@ -7,7 +7,7 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
-import {progress,waitForChoice} from "../skills/mg-work-progress/scripts/progress.mjs";
+import {boardTransport,progress,waitForChoice} from "../skills/mg-work-progress/scripts/progress.mjs";
 
 const main = "session-1", other = "session-2";
 const data = {title:"长标题导出",now:"正在对比两种缩放比例",feedback:"等打印分支通过后交付",
@@ -259,6 +259,38 @@ test("three choices fit a short panel and waiting times out without accepting a 
   const result=await waitForChoice(b.call,main,"qa",panel.choice!.ticket,{seconds:1});
   assert.equal(result.event,"timeout");
   assert.equal(result.confirmed,undefined);
+});
+
+test("background sessions pin each request including native waits and reject ambiguous or missing targets",async()=>{
+  const b=workbench();
+  const exchange=async(name:string,args:Record<string,unknown>)=>{
+    if(name==="canvas_boards")return {boards:[{boardId:"qa",sessionId:"qa"},{boardId:"qa",sessionId:"copy"}]};
+    const {boardId,sessionId,...rest}=args;
+    assert.equal(boardId,"qa");
+    assert.equal(sessionId,"qa");
+    return b.call(name,rest);
+  };
+  await assert.rejects(boardTransport(exchange,"qa",undefined),/多个副本/);
+  await assert.rejects(boardTransport(exchange,"missing",undefined),/不可用/);
+  const call=await boardTransport(exchange,"qa","qa");
+  const pending={...data,rows:[["验收","待确认","确认版式"]],choice:["合并","拆分"]};
+  const panel=await progress(call,main,{board:"qa",stamp:b.revision(),data:pending});
+  let count=0;
+  let saving=true;
+  const events=await boardTransport(async(name:string,args:Record<string,unknown>)=>{
+    assert.notEqual(name,"canvas_boards");
+    if(saving){saving=false;throw Object.assign(Error("saving"),{code:"BUSY"});}
+    if(name!=="canvas_wait")return exchange(name,args);
+    assert.equal(args.sessionId,"qa");
+    assert.equal(args.boardId,"qa");
+    assert.equal(args.baseRevision,b.revision());
+    const stage=++count===1?{id:panel.area+".pick",input:"拆分"}:{id:panel.area+".submit"};
+    await b.edit([{op:"triggerInteraction",...stage}]);
+    return {event:"changed"};
+  },"qa","qa");
+  const result=await waitForChoice(events,main,"qa",panel.choice!.ticket,{seconds:2,interval:1});
+  assert.equal(result.confirmed,"拆分");
+  assert.equal(count,2);
 });
 
 test("a large board keeps placement local and returns only this panel to the assistant",async t=>{

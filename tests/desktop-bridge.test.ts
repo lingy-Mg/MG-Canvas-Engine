@@ -2,12 +2,48 @@ import assert from "node:assert/strict";
 import {getEventListeners} from "node:events";
 import {setImmediate} from "node:timers/promises";
 import {test} from "node:test";
-import {createDesktopBridge} from "../app/desktop-bridge.ts";
+import {createDesktopBridge,publishDesktopBoard} from "../app/desktop-bridge.ts";
 import {receiveProjectBuffer,type ProjectBufferDelivery} from "../app/project-buffer.ts";
 import {chooseRecovery} from "../app/recovery-dialog.ts";
 import type {CanvasTools} from "../platform/canvas-tools.ts";
 import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
 import {passwordProblem} from "../app/board-security.ts";
+
+test("the desktop directory coalesces edits and clears protected boards without transmitting objects",async()=>{
+  const lifetime=new AbortController(),first=Promise.withResolvers<void>(),updates:unknown[]=[];
+  let current:{boardId:string;sessionId:string;revision:string;title:string}|null=
+    {boardId:"board",sessionId:"page",revision:"page.0",title:"未命名"};
+  const schedule=publishDesktopBoard(()=>current,lifetime.signal,async<T>(name:string,args?:unknown)=>{
+    assert.equal(name,"desktop_board_state");
+    updates.push(args);
+    if(updates.length===1)await first.promise;
+    return undefined as T;
+  });
+  await setImmediate();
+  current={...current,revision:"page.1"};schedule();
+  current={...current,revision:"page.2"};schedule();
+  first.resolve();await setImmediate();
+  schedule();await setImmediate();
+  assert.equal(updates.length,2);
+  assert.deepEqual(updates[1],{board:current});
+  current=null;schedule();await setImmediate();
+  assert.deepEqual(updates[2],{board:null});
+  lifetime.abort();
+});
+
+test("a routed job cannot run on another opening of the same board",async()=>{
+  const lifetime=new AbortController(),done=Promise.withResolvers<unknown>();
+  const bridge=createDesktopBridge(async<T>(name:string,args?:unknown)=>{
+    if(name==="desktop_next")return {action:"call",id:"job",args:{name:"canvas_edit",arguments:{},
+      boardId:"same",sessionId:"previous"}} as T;
+    done.resolve(args);lifetime.abort();
+    return undefined as T;
+  });
+  bridge({ready:Promise.resolve(),signal:lifetime.signal,tools:{} as CanvasTools,
+    board:()=>({boardId:"same",sessionId:"current",revision:"current.1",title:"未命名"}),
+    open:async()=>({ok:false}),snapshot:()=>({ok:false})});
+  assert.equal((await done.promise as {result:{code:string}}).result.code,"STALE");
+});
 
 test("password prompts preserve Unicode, spaces and reject short or mismatched entries",()=>{
   const phrase="  画板 début 2026 🐦";

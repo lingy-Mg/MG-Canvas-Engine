@@ -2,9 +2,29 @@
 
 要编辑已打开的工作台，Windows 使用 `mgcanvas.exe mcp`，Mac 使用[应用包内的可执行文件](#mac-工作台)。对话中展示工程走 [`show_board`](AI-CLI.md#在-codex-app-里画图和另存)，修改授权浏览器页面走 [Node 桥接](AI-Sessions.md)，后台改文件走[磁盘批次](AI-CLI.md#python-与原生-cli)。
 
-1. [配置连接](#配置连接)后，先调用 `canvas_read {"detail":"status"}`。多窗口核对画板 ID、修订和选区，切换窗口或换板后重新读取。
+1. [配置连接](#配置连接)后，先调用 `canvas_read {"detail":"status"}`。Windows 多窗口优先[按画板 ID 定位](#多画板后台操作)，每个窗口单独保存修订和会话。
 2. [查找对象](#查找和编辑画板内容)，按需[预演并提交](#减少实时调用和传输量)。原生排期用 `ganttTask` 与 `taskLink`，[按日历区分日记与任务](AI-Batches.md#编辑日历)。编程操作先检查[本机开关](#画板程序与通用素材)。
 3. [检查画面与排版](#看当前画面并检查排版)，需要交付文件再用 [Windows CLI 导出](#实时工作台)。`canvas_edit` 成功表示已提交到窗口，保存状态仍需核实。
+
+## 多画板后台操作
+
+Windows 工作台在 `tools/list` 公布 `canvas_boards` 和 `canvas_wait` 时，调用 `canvas_boards {}` 列出可用的已打开画板。每项含 `boardId`、`sessionId`、`title`、`revision`。同名画板可按 ID 区分，同 ID 的副本用打开会话区分。加密画板、仅供固定小窗的隐藏工作台不参与。打开或保存期间忙碌的窗口可能暂时缺席。
+
+在 `canvas_read`、`canvas_plan`、`canvas_edit`、`canvas_history` 等实时工具的参数顶层传 `boardId` 和可选的 `sessionId`。它们随每次调用发送，工具直接进入目标窗口队列，不激活或还原窗口。首次定位后建议固定两者，所有分页、预演、提交、回读、监听都使用相同目标。省略目标仍使用最近活动窗口。不要用切窗或按标题猜测来代替定向调用。
+
+```powershell
+$open = (mgcanvas.exe boards | ConvertFrom-Json).boards
+$open | Format-Table title,boardId,sessionId,revision
+# $id 和 $session 取自核实过的同一项
+$target = @('--board',$id,'--session',$session)
+$state = '{"detail":"status"}' | mgcanvas.exe read @target --stdin | ConvertFrom-Json
+@{baseRevision=$state.revision;timeoutMs=5000} | ConvertTo-Json -Compress |
+  mgcanvas.exe call canvas_wait @target --stdin
+```
+
+`canvas_wait` 等待指定会话的文档修订变化。传 `baseRevision`，超时 `timeoutMs` 为 1–10000 毫秒，默认 5000。返回 `event:"changed"` 或 `"timeout"` 和当前修订。若已变更立即返回。等待期间不占编辑队列，Windows 宿主最多同时接收四个等待请求，额外请求遇到 `BUSY` 退避重试。同一 MCP 连接可并发发送带目标的请求，按 JSON-RPC ID 匹配乱序回执。
+
+写入文档的单选、按钮和撤销会触发变化。多次变更可以合并，收到变化后按 ID 回读所关心的控件，确认仍为本题，区分试选和提交。纯悬停、鼠标位置及只存在于运行时的动作不产生文档修订。等待超时可续等。会话关闭、重开、加密或换板时暂停，`NOT_FOUND` / `STALE` 后重新核对。只有 ID 且命中多个窗口返回 `CONFLICT`。目标错误不会改投前台。写入仍须核对 `baseRevision` 和权限，截图仍有可见性要求。
 
 ## 配置连接
 
@@ -246,7 +266,7 @@ $state = & $mg read | ConvertFrom-Json
 $state.objects | Format-Table id,kind,label
 ```
 
-在资源管理器中双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已打开多个窗口时，桌面 CLI 和 Explorer 打开请求使用最近获得焦点的工作台窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
+在资源管理器中双击已关联的 `.mgcanvas` 文件会打开桌面工作台。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。需要后台操作时用 `boards` 和带 `--board` 的 `read`、`call`。`open`、`export` 和 `png --active` 沿用原窗口语义。`NO_WINDOW` 表示需要先打开工作台。
 
 `tools` 返回实时工具目录、输入 Schema 和注解。`read` 等同于 `call canvas_read`。每次 `call` 接受一个 JSON 参数对象，省略时使用 `{}`。中文参数可通过 UTF-8 文件 `--args-file PATH` 传入，支持 BOM。自动化也可用 `--stdin` 或 `--args-file -` 写入 UTF-8 标准输入，再关闭输入流。单次命令在标准输出返回一行 JSON，中文和其他非 ASCII 字符用 JSON 转义保留。
 

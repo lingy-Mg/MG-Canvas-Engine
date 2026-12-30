@@ -139,7 +139,7 @@ export async function progress(call, key, input) {
   const {objects,stamp} = snapshot;
   const frame = objects.get(area);
   const choice = decision(snapshot,area,board.id);
-  if (!input) return {board,area,stamp,at:frame?.at,choice,labels:[...objects.values()]
+  if (!input) return {board,sessionId:snapshot.epoch,area,stamp,at:frame?.at,choice,labels:[...objects.values()]
     .map(o=>(o.label||o.title||"").slice(0,100)).filter(Boolean)};
   if (input.stamp !== stamp || (objects.size && frame?.kind !== "section"))
     throw Error("修订或进度区已改变，请核对用户修改和撤销");
@@ -218,7 +218,39 @@ export async function progress(call, key, input) {
   return {area,at,stamp:result.stamp,choice:decision(result,area,board.id),changed:true,revision:edit.appliedRevision,dirty:edit.dirty};
 }
 
-// Stay in the calling AI turn. Poll just the small status reply until the revision changes.
+// Bind all pages, preview, write and readback to the same opening, even if focus changes.
+export async function boardTransport(exchange,boardId,sessionId) {
+  function pinned(target){
+    const call=(name,args)=>exchange(name,{...args,...target});
+    call.wait=(baseRevision,timeoutMs)=>call("canvas_wait",{baseRevision,timeoutMs});
+    return call;
+  }
+  // Discovery can temporarily omit a window during a save. Send a known pair
+  // directly so the native host can distinguish BUSY from a closed session.
+  if (boardId && sessionId) return pinned({boardId,sessionId});
+  if (sessionId) throw Error("指定会话时需要画板 ID");
+  let directory;
+  try { directory=await exchange("canvas_boards",{}); }
+  catch(error) {
+    // Older workbenches only accept commands for their active board.
+    if (error.code!=="NOT_FOUND") throw error;
+    return async(name,args)=>{
+      const reply=await exchange(name,args);
+      if (boardId && reply.board && reply.board.id!==boardId) throw Error("旧版工作台的活动画板已切换");
+      return reply;
+    };
+  }
+  if (!boardId) {
+    const active=await exchange("canvas_read",{detail:"status"});
+    boardId=active.board.id;
+    sessionId=active.revision.slice(0,active.revision.lastIndexOf("."));
+  }
+  const matches=directory.boards.filter(b=>b.boardId===boardId && (!sessionId || b.sessionId===sessionId));
+  if (matches.length!==1) throw Error(matches.length?"画板 ID 有多个副本，请用 MG_PROGRESS_SESSION 指定会话":"目标画板或会话不可用");
+  return pinned({boardId,sessionId:matches[0].sessionId});
+}
+
+// Stay in the calling AI turn. Native waits leave each editor's command queue free.
 export async function waitForChoice(call,key,board,ticket,{seconds=120,interval=1250,signal}={}) {
   if (!/^[a-zA-Z0-9_-]{8,48}$/.test(key) || !board || !/^[0-7](\.[a-f0-9]{20}){2}$/.test(ticket) ||
       !Number.isInteger(seconds) || seconds<1 || seconds>1800) throw Error("请指定画板、问题回执和 1–1800 秒等待时间");
@@ -226,7 +258,13 @@ export async function waitForChoice(call,key,board,ticket,{seconds=120,interval=
   let revision;
   do {
     signal?.throwIfAborted();
-    const status = await call("canvas_read",{detail:"status"});
+    let status;
+    try { status=await call("canvas_read",{detail:"status"}); }
+    catch(error) { if(error.code!=="BUSY") throw error; }
+    if (!status) {
+      await sleep(Math.min(interval,Math.max(1,deadline-Date.now())),undefined,{signal});
+      continue;
+    }
     if (status.board.id!==board || status.readOnly || !status.programmingEnabled)
       throw Error("活动画板或权限已变化，已停止等待");
     if (!status.busy && !status.blockingReasons?.length && status.revision!==revision) {
@@ -249,6 +287,12 @@ export async function waitForChoice(call,key,board,ticket,{seconds=120,interval=
         if (error.code!=="STALE" && error.code!=="BUSY") throw error;
       }
     }
+    if (call.wait && revision===status.revision && !status.busy && !status.blockingReasons?.length) {
+      try {
+        await call.wait(revision,Math.max(1,Math.min(10000,deadline-Date.now())));
+        continue;
+      } catch(error) { if(error.code!=="BUSY") throw error; }
+    }
     await sleep(Math.min(interval,Math.max(1,deadline-Date.now())),undefined,{signal});
   } while (Date.now()<deadline);
   return {event:"timeout",board,area,ticket};
@@ -258,16 +302,18 @@ if (import.meta.main) {
   try {
     const [cli,board,stamp,file,seconds] = process.argv.slice(2);
     if (!cli || board !== "status" && (!board || !stamp || !file))
-      throw Error("node progress.mjs <mgcanvas.exe> status | wait <boardId> <ticket> [秒] | <boardId> <stamp> <json文件或->");
+      throw Error("node progress.mjs <mgcanvas.exe> status [boardId] | wait <boardId> <ticket> [秒] | <boardId> <stamp> <json文件或->");
     const key = process.env.MG_PROGRESS_KEY || (process.env.CODEX_THREAD_ID && digest(process.env.CODEX_THREAD_ID));
     if (!key) throw Error("请为本对话指定 MG_PROGRESS_KEY");
-    function call(name,args) {
+    function exchange(name,args) {
       const run = spawnSync(cli,["call",name,"--stdin"],{input:JSON.stringify(args),encoding:"utf8",windowsHide:true,timeout:15000});
       if (run.error) throw run.error;
       const reply = JSON.parse(run.stdout);
       if (run.status || !reply.ok) throw Object.assign(Error(reply.code+" "+reply.message),{code:reply.code});
       return reply;
     }
+    const target=board==="status"||board==="wait"?stamp:board;
+    const call=await boardTransport(exchange,target,process.env.MG_PROGRESS_SESSION);
     if (board==="wait") {
       console.log(JSON.stringify(await waitForChoice(call,key,stamp,file,{seconds:Number(seconds??120)})));
     } else {

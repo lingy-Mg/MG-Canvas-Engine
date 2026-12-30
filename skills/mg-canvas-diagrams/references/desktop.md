@@ -17,9 +17,17 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 & $mg --help
 ```
 
-仅当用户要求实时工作台编辑时查询 `& $mg tools`。CLI 与工作台需在同一 Windows 用户和登录会话。`NO_WINDOW` 时按需打开工作台，`NOT_READY` 时稍等并重试读取。核对 `& $mg read | ConvertFrom-Json` 返回的 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。实时工具使用最近活动的工作台，CLI 没有按窗口句柄定址的选项。切换窗口或打开文件后重新核对。对无版本参数的视口和导出操作，在操作前后检查是否仍是目标。
+仅当用户要求实时工作台编辑时查询 `& $mg tools`。CLI 与工作台需在同一 Windows 用户和登录会话。`NO_WINDOW` 时按需打开工作台，`NOT_READY` 时稍等并重试读取。核对 `& $mg read | ConvertFrom-Json` 返回的 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。未指定目标时实时工具使用最近活动的工作台，多个窗口优先按画板 ID 定位。切换窗口或打开文件后重新核对。对无版本参数的视口和导出操作，在操作前后检查是否仍是目标。
 
 用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`，后台新建使用[磁盘工具](project.md)的 `new`。
+
+## 多画板后台操作
+
+Windows 工具目录有 `canvas_boards` 时，先用 `& $mg boards` 或 `canvas_boards {}`。每条记录含 `boardId`、`sessionId`、`title`、`revision`。按已知画板 ID 和打开会话锁定目标。两个窗口的文件名、标题甚至画板 ID 都可能相同。多份副本必须区分会话。
+
+- CLI 用 `& $mg read --board $id --session $session`，编辑或等待用 `& $mg call canvas_TOOL --board $id --session $session --stdin`。每个请求都沿用同一对值。
+- MCP 在工具参数顶层加 `boardId` 和 `sessionId`。指向目标的 `canvas_wait` 还需要 `baseRevision`，`timeoutMs` 为 1–10000，默认 5000。收到 `changed` 后重读必要的控件，`timeout` 可续等。只观察写入文档的交互，不能把修订变化当确认。
+- 不抢焦点、不还原窗口。窗口关闭、文件换板、ID 冲突或会话失效时重新核实。未指定目标的命令、`export` 与 `png --active` 仍面向活动窗口。旧版缺少这些工具时不要尝试切换用户窗口。
 
 ## CLI 与 MCP
 

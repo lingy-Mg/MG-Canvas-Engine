@@ -104,6 +104,7 @@ fn reserved_windows_file_name(name: &str) -> bool {
 #[cfg(windows)]
 mod workbench {
     use super::{reserved_windows_file_name, windows_file_character};
+    pub(crate) mod boards;
     pub(crate) mod placement;
     mod standby;
     mod tray;
@@ -2186,6 +2187,12 @@ mod workbench {
             request => request,
         };
         let workbenches = app.state::<Workbenches>();
+        if let Request::Call { name, arguments } = &request {
+            if boards::is_routed(name, arguments) {
+                return boards::dispatch(&workbenches, name, arguments).await
+                    .unwrap_or_else(|error| error.result());
+            }
+        }
         let Some(label) = workbenches.active_label() else {
             return closed_workbench().result();
         };
@@ -2214,9 +2221,9 @@ mod workbench {
                 json!({"ok":true})
             }
             Request::Tools => {
-                queue
-                    .submit("tools", json!({}), pipe::COMMAND_TIMEOUT)
-                    .await
+                let mut reply = queue.submit("tools", json!({}), pipe::COMMAND_TIMEOUT).await;
+                boards::describe(&mut reply);
+                reply
             }
             Request::Call { name, arguments } => {
                 if !name.starts_with("canvas_") || name.len() > 128 || !arguments.is_object() {
@@ -2545,6 +2552,7 @@ mod workbench {
                     // A reloaded page no longer owns the outstanding close prompt.
                     standby::closed(webview.app_handle(), webview.label(), true);
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
+                        state.board.clear();
                         state.queue.reset_page();
                         if let Some(sharing) = state.sharing.get() {
                             sharing.reset();
@@ -2632,6 +2640,7 @@ mod workbench {
                 desktop_open_link,
                 open_sticky_link,
                 desktop_next,
+                boards::desktop_board_state,
                 desktop_complete,
                 desktop_show_project_recovery,
                 desktop_new_project,

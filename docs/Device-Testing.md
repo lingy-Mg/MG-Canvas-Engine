@@ -29,6 +29,10 @@ npm run preview -- --file "docs/fixtures/Interaction-Table.mgcanvas"
 
 仅原生桥接、权限、WebView2 差异、设备或交付验收需要桌面验证。要检查桌面静态资源也可以先用 `npm run desktop:assets`，这一步只构建前端。
 
+## Windows 多画板路由
+
+构建 Windows 桌面资源后，在仓库根目录执行 `cargo build --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol --bins`。用装有 pywin32 的 Python 运行 `python -B -X utf8 scripts/check-background-boards.py --folder src-tauri/target/debug`。脚本在不激活的独立 Windows 桌面和私有实例中打开两张同名画板，最小化第一张，检验 CLI、MCP、并行编辑和两张卡片各自的确认。回归同时检查前台目标未切换、后台窗口仍最小化。
+
 ## Windows 手写字体验收
 
 用 `npm run desktop:assets -- --windows` 和 `node scripts/check-desktop.mjs` 检查 Windows 编辑器与 PNG 渲染器均未内嵌手写字库。打包后运行 `python -B -X utf8 scripts/check-windows-writing.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本会在独立实例中从 GitHub 下载真实字体，检查灰色状态、失败重试、切换顺序、共享缓存和离线 PNG。加 `--baseline 路径/旧版/mgcanvas.exe` 可与同机 0.2.78 的四种风格逐字节比较。

@@ -62,7 +62,7 @@ description: 在图个明白项目的每次对话开工前主动建立工作进�
 ```
 
 1. 按下节写入并保留 JSON 回执。**立即在当前回合启动等待**，告诉用户可在右侧试选并点「确认并继续」。未选时按钮禁用，改选会重置确认并预览对应影响。用工具的可续等会话运行下列命令，同时推进独立分支。保留会话句柄并主动收取结果，不要求用户再发「继续」。
-2. `wait` 仅在本地轮询，每约 1.25 秒读轻量状态，修订变化时按 ID 核对五个对象，确认后才校验整个进度区。等待期间更新其他行须保留题目、行序、行数、选项及影响。以最新写入回执的 `choice.ticket` 为准，换票后停止旧等待并重启，同题只保留一个监听。
+2. `wait` 优先通过 `canvas_wait` 在本机等待目标画板修订变化，每段最长 10 秒。收到变化后按 ID 核对五个对象，确认后才校验整个进度区。旧工作台仅能轮询当前窗口，切走时停止。等待期间更新其他行须保留题目、行序、行数、选项及影响。以最新写入回执的 `choice.ticket` 为准，换票后停止旧等待并重启，同题只保留一个监听。
 3. 仅接收 `event:"confirmed"`，核对原 `board`、`area`、`ticket` 和 `choice[index] === confirmed`。用返回的 `stamp` 将原行改为「完成」，说明中写入确认原文，去掉 `choice` 与 `impacts` 收起控件。**保留原题和背景**，在 `decision` 内加 `answer`（确认原文）和 `result`（具体影响，≤36 字），更新 `next` 写后续处理。直到有新问题或需要回到普通反馈时再替换或收起这张卡。写入冲突先重读，确认未被撤销或改选再恢复对应分支。答案只决定本题，不替代对外发送等额外授权。
 4. `timeout` 仅表示本次等待结束（默认 120 秒，可设 1–1800 秒）。仍在处理且需要答案时续等。超时、试选、切板、权限变化或错误都不能视作同意。对话结束后不会被画板唤醒，下次恢复时先读 `status`，核对原题及 `choice.confirmed`。聊天答复或撤销问题时将原问题行标「取消」并记录原因。不要替用户开启原型设计或自动脚本。
 
@@ -82,6 +82,12 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 if (!$env:CODEX_THREAD_ID -and !$env:MG_PROGRESS_KEY) { $env:MG_PROGRESS_KEY = [guid]::NewGuid().ToString('N') }
 $start = node $script $mg status | ConvertFrom-Json
 $start
+# 新版工作台首次锁定后，每个后续命令沿用这两个值
+$board = $start.board.id
+if ($start.sessionId -and ((& $mg tools | ConvertFrom-Json).tools.name -contains 'canvas_boards')) {
+  $env:MG_PROGRESS_SESSION = $start.sessionId
+  node $script $mg status $board
+}
 ```
 
 确认 `board.id`、标题和 `area`。记住会话短码（`area` 去掉 `progress.`）、画板 ID 和最近成功回执的 `stamp`。若已有区域，核对返回的 labels 和上次回执。不要仅按标题认领或用新 stamp 强行覆盖手改。每次调用传入完整新状态，末尾的 `-` 也可换成 UTF-8 JSON 文件。
@@ -99,7 +105,7 @@ $receipt
 下次用上次写入返回的新 `stamp`。预演后以原修订提交差异，再回读核实。不要自动移动镜头。区域在视口外时告知位置，可用 Ctrl+F 查找「AI 进度」。
 
 - **跟随移动**用同一画板、会话和对象 ID 定位。拖动标题栏使整框平移时，内部相对位置及回执不变，沿用新坐标。单独移动、改字、删卡、编组、锁定、隐藏、撤销或手改控件时先核对用户操作。不要用新回执强行覆盖。
-- **多个窗口**分别记住画板 ID、打开会话（修订号末尾计数之前的部分）和本区回执。Windows 0.9.2 实时命令只发往最近活动的工作台，同名标题不能定位。环境支持且用户要求操作指定窗口时，可短暂聚焦候选窗口，仅查轻量状态。匹配原板及会话后再核实区域和回执，按原修订提交并回读。切回前尊重用户正在进行的操作，尽量恢复先前焦点和最小化状态。不要循环抢焦点维持监听。
+- **多个窗口**先用 `& $mg boards` 或 MCP `canvas_boards {}` 查可用会话。指定目标时，直接设置 `$env:MG_PROGRESS_SESSION` 为该项的 `sessionId`，用 `node $script $mg status $board` 查该项的 `boardId`，跳过默认窗口定位。每个监听进程单独传环境变量、画板 ID 和本题回执。在后续命令中显式保留会话值。MCP 的读、预演、写、回读与等待都带同一对 `boardId` 和 `sessionId`。用户切到另一窗口不影响原目标。目标关闭、重载、切换文件或受保护时停止，绝不回退到其他窗口。不要主动聚焦、还原、最小化或重开用户窗口。只有旧工作台时核对当前窗口，无法安全匹配就暂停同步。
 - **大画板**优先运行本地脚本。支持 `regionRead` 时按 `idPrefix` 过滤，否则本地筛选 `query` 命中的摘要。最多回读 68 个本区对象，送入对话的只有摘要和回执。仅新建或增高时寻找空位。支持 `regionRead` 且无隐藏对象时先查视口边界，留出 64 个世界单位。放不下、有隐藏对象或旧版工作台时在本地分页核对全板边界（旧版用摘要）。别把分页原文贴进对话。
 - **仅实时 MCP**先 `canvas_read {"detail":"status"}`。优先按已知 ID 取详情。支持 `regionRead` 时可用 `{"sectionId":"progress.短码","detail":"bounds"}` 分页列出完全落在框内的可见对象。只认本区 ID，缺项用原 ID 核对，不能认领移入框内的用户内容。保留同一 `baseRevision` 并用 `nextOffset` 续页。首次用 [模板](scripts/template.mjs) 的 `template(area,data,x,y)` 批量创建，再追加 `choiceControls(frame,data,本题唯一短码)`。用 `canvas_plan` 检查裁切、碰撞，再按原修订、新 operationId 和保留的 planId 调 `canvas_edit` 并回读。无本地等待能力时在本轮主动复查本题控件，核对选值、状态「已确认」及对应回执。静态截图不能验证交互。
 - 切板、只读、加密、权限不足、忙碌、修订冲突或无法核实原区时暂停同步。超时先回读，不盲目重发或换新短码。不要用磁盘工程、`show_board` 或新窗口代替当前窗口。

@@ -8,6 +8,8 @@
 
 ## 选择入口
 
+Windows 实时工具有 `canvas_boards` 时，它列出可用的画板 ID、会话和修订。用 `boardId`、`sessionId` 指向指定窗口，`canvas_wait` 等待该会话的文档变化。见[实时多窗口](desktop.md#多画板后台操作)。
+
 | 任务 | 磁盘文件 | 打开的 Windows 窗口 |
 | --- | --- | --- |
 | 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |

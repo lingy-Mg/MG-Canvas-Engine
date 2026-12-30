@@ -28,6 +28,8 @@ Windows 的[钉到桌面](Editing.md#windows-钉到桌面)由本机界面管理�
 
 连接共享画板的成员窗口时，用 `canvas_read {"detail":"status"}` 检查权限。返回 `readOnly:true` 表示发起人已开启[只读共享](Collaboration.md#只读共享)。可继续读取和定位，编辑及撤销重做会被拒绝。恢复读写后先重读当前画板和修订。
 
+Windows 多画板用 `mgcanvas.exe boards` 列出会话，`mgcanvas.exe read --board ID --session SESSION` 和 `mgcanvas.exe call canvas_TOOL --board ID --session SESSION` 直接操作后台窗口。MCP 用 `canvas_boards`、参数 `boardId` 和 `sessionId`，`canvas_wait` 分别等待各画板修订变化。详见[多画板后台操作](Desktop-MCP.md#多画板后台操作)。这里的会话与 Node 授权网页会话分开。
+
 大画板按 ID 取详情。实时工作台返回 `regionRead:true` 时还可用 `canvas_read {"sectionId":"frame","detail":"bounds"}` [只读一个区域](Desktop-MCP.md#只读一个区域)。这两个参数仅适用于实时工具。
 
 在 Windows 或 Mac 工作台的专业模式中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。

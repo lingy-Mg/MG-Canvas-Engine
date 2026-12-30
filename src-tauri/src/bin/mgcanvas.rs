@@ -27,13 +27,14 @@ mod cli {
     const USAGE: &[&str] = &[
         "mgcanvas --version",
         "mgcanvas tools",
+        "mgcanvas boards",
         "mgcanvas disk-tools",
-        "mgcanvas read [--args-file PATH | --stdin]",
+        "mgcanvas read [--board ID [--session SESSION]] [--args-file PATH | --stdin]",
         "mgcanvas read --file PATH [--args-file PATH | --stdin]",
         "mgcanvas new --out PATH [--id BOARD_ID] [--ops PATH|-]",
         "mgcanvas apply --file PATH --batch PATH|-",
         "mgcanvas verify --file PATH",
-        "mgcanvas call canvas_TOOL [--args-file PATH | --stdin]",
+        "mgcanvas call canvas_TOOL [--board ID [--session SESSION]] [--args-file PATH | --stdin]",
         "mgcanvas open PATH",
         "mgcanvas export --out PATH",
         "mgcanvas png (--file PATH | --active) --out PATH [--id ID | --region X,Y,WIDTH,HEIGHT] [--scale auto|NUMBER] | --frames FILE|- (owner,times,columns?,world?,maxEdge?,events?,playing?)",
@@ -166,6 +167,7 @@ mod cli {
                 | "-h"
                 | "--version"
                 | "tools"
+                | "boards"
                 | "capabilities"
                 | "disk-tools"
                 | "open"
@@ -174,6 +176,10 @@ mod cli {
                 "help" | "--help" | "-h" => Command::Help,
                 "--version" => Command::Version,
                 "tools" | "capabilities" => Command::Workbench(Request::Tools),
+                "boards" => Command::Workbench(Request::Call {
+                    name: "canvas_boards".into(),
+                    arguments: json!({}),
+                }),
                 "disk-tools" => Command::DiskTools,
                 "open" => Command::Workbench(Request::Open {
                     path: absolute(positional(&mut args, "PATH")?)?,
@@ -261,22 +267,37 @@ mod cli {
                     String::from("canvas_read")
                 };
                 let allowed: &[&str] = if command == "call" {
-                    &["--args-file"]
+                    &["--args-file", "--board", "--session"]
                 } else {
-                    &["--args-file", "--file"]
+                    &["--args-file", "--file", "--board", "--session"]
                 };
                 let mut options = flags(args, allowed, &["--stdin"])?;
                 if let Some(path) = options.remove("--file") {
+                    if options.contains_key("--board") || options.contains_key("--session") {
+                        return Err(invalid("Desktop targets cannot be used with --file"));
+                    }
                     return Ok(Command::Disk {
                         tool: "read",
                         path: absolute(path)?,
                         arguments: tool_args(options)?,
                     });
                 }
-                Ok(Command::Workbench(Request::Call {
-                    name,
-                    arguments: tool_args(options)?,
-                }))
+                let board = options.remove("--board");
+                let session = options.remove("--session");
+                let mut arguments = tool_args(options)?;
+                for (key, value) in [("boardId", board), ("sessionId", session)] {
+                    if let Some(value) = value {
+                        if arguments.get(key).is_some() {
+                            return Err(invalid("Duplicate desktop target"));
+                        }
+                        arguments[key] =
+                            json!(value.to_str().ok_or_else(|| invalid("Invalid target"))?);
+                    }
+                }
+                if arguments.get("sessionId").is_some() && arguments.get("boardId").is_none() {
+                    return Err(invalid("--session requires --board"));
+                }
+                Ok(Command::Workbench(Request::Call { name, arguments }))
             }
             "export" => {
                 let mut options = flags(args, &["--out"], &[])?;
@@ -449,7 +470,7 @@ mod cli {
     fn execute(command: Command) -> Result<Value> {
         match command {
             Command::Help => Ok(
-                json!({"ok":true,"usage":USAGE,"target":"active Windows workbench","arguments":"One UTF-8 JSON object. Omitted arguments default to {}."}),
+                json!({"ok":true,"usage":USAGE,"target":"Windows workbench by board ID or active window","arguments":"One UTF-8 JSON object. Omitted arguments default to {}."}),
             ),
             Command::Version => {
                 let path = std::env::current_exe().map_err(Failure::io)?;
@@ -873,6 +894,22 @@ mod cli {
             ] {
                 assert!(parse_png(args).is_err());
             }
+        }
+
+        #[test]
+        fn board_targets_are_explicit_and_live_only() {
+            let command = |args: &str| parse(args.split_whitespace().map(OsString::from));
+            let Command::Workbench(Request::Call { name, arguments }) =
+                command("read --board sample --session page").unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(name, "canvas_read");
+            assert_eq!(arguments, json!({"boardId":"sample","sessionId":"page"}));
+            assert!(command("call canvas_edit --session page").is_err());
+            assert!(command("read --board sample --file sample.mgcanvas").is_err());
+            assert!(command("read --board a --board b").is_err());
+            assert!(command("boards").is_ok());
         }
 
         #[test]

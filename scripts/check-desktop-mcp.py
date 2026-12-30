@@ -15,7 +15,7 @@ from mcp.client.stdio import stdio_client
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan"}
+TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan", "canvas_boards", "canvas_wait"}
 
 
 async def verify(cli, gui, directory):

@@ -39,7 +39,37 @@ export type DesktopPreferenceChange=
   {key:"thumbnails"|"prewarm"|"startAtLogin"|"pinStartAtLogin"|"watchExternalChanges"|"versionHistory";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
+type BoardState={boardId:string;sessionId:string;revision:string;title:string};
+
+// Keep only the latest revision while an IPC is in flight. No canvas objects or file paths.
+export function publishDesktopBoard(read:()=>BoardState|null,signal:AbortSignal,send:Invoke=invoke){
+  let scheduled=false,sending=false,changed=false,previous:string|undefined;
+  async function flush(){
+    scheduled=false;
+    if(signal.aborted||sending)return;
+    const board=read(),key=JSON.stringify(board);
+    if(key===previous)return;
+    sending=true;changed=false;
+    try{
+      await send("desktop_board_state",{board});
+      previous=key;
+    }catch{
+      // A closing/reloaded window has no receiver. Retry on the next change.
+    }finally{
+      sending=false;
+      if(changed)schedule();
+    }
+  }
+  function schedule(){
+    if(sending){changed=true;return;}
+    if(!scheduled&&!signal.aborted){scheduled=true;queueMicrotask(flush);}
+  }
+  schedule();
+  return schedule;
+}
+
 type Hooks={
+  board?:()=>BoardState|null;
   signal:AbortSignal;
   ready:Promise<void>;
   tools:CanvasTools;
@@ -129,6 +159,11 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
       case "tools":return {ok:true,tools:hooks.tools.listTools()};
       case "call":
         if(typeof args.name!=="string")return {ok:false,code:"INVALID",message:"桌面请求缺少工具名称。"};
+        if(args.boardId!==undefined){
+          const current=hooks.board?.();
+          if(!current||current.boardId!==args.boardId||current.sessionId!==args.sessionId)
+            return {ok:false,code:"STALE",message:"Target board or session changed before dispatch"};
+        }
         return (await hooks.tools.callTool(args.name,args.arguments,hooks.signal)).structuredContent;
       case "open":return await openProject(job,args,hooks,transport);
       case "snapshot":return hooks.snapshot();

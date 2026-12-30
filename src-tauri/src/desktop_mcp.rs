@@ -160,12 +160,11 @@ fn handle(
     })
 }
 
-fn serve_stdio(
+fn receive(
     mut input: impl BufRead,
-    mut output: impl Write,
-    mut call: impl FnMut(Request) -> Result<Value, Failure>,
+    mut process: impl FnMut(Value) -> Option<Value>,
+    mut reply: impl FnMut(Value) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut state = State::default();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -185,20 +184,80 @@ fn serve_stdio(
             None
         } else {
             match serde_json::from_slice(&line) {
-                Ok(message) => handle(&mut state, message, &mut call),
+                Ok(message) => process(message),
                 Err(_) => Some(rpc_error(&Value::Null, -32700, "Invalid JSON")),
             }
         };
         if let Some(response) = response {
-            serde_json::to_writer(&mut output, &response).map_err(io::Error::from)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
+            reply(response)?;
         }
     }
 }
 
+fn write_response(mut output: impl Write, response: Value) -> io::Result<()> {
+    serde_json::to_writer(&mut output, &response).map_err(io::Error::from)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn serve_stdio(
+    input: impl BufRead,
+    mut output: impl Write,
+    mut call: impl FnMut(Request) -> Result<Value, Failure>,
+) -> io::Result<()> {
+    let mut state = State::default();
+    receive(
+        input,
+        |message| handle(&mut state, message, &mut call),
+        |reply| write_response(&mut output, reply),
+    )
+}
+
+#[cfg(target_os = "macos")]
 pub fn serve(call: impl FnMut(Request) -> Result<Value, Failure>) -> io::Result<()> {
     serve_stdio(io::stdin().lock(), io::stdout().lock(), call)
+}
+
+// Addressed jobs can finish out of order. Keep initialization and unaddressed
+// calls ordered, and lock stdout only for the duration of one JSON-RPC reply.
+#[cfg(windows)]
+pub fn serve(call: fn(Request) -> Result<Value, Failure>) -> io::Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut state = State::default();
+    let pending = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        receive(
+            io::stdin().lock(),
+            |message| {
+                if state == State::Ready
+                    && message["method"] == "tools/call"
+                    && message["params"]["arguments"].get("boardId").is_some()
+                    && message.get("id").is_some_and(request_id)
+                {
+                    if pending.load(Ordering::Acquire) >= 8 {
+                        return Some(bridge_error(
+                            &message["id"],
+                            "BUSY",
+                            "Too many in-flight board calls",
+                        ));
+                    }
+                    pending.fetch_add(1, Ordering::Release);
+                    let pending = &pending;
+                    scope.spawn(move || {
+                        if let Some(response) = handle(&mut State::Ready, message, &mut { call }) {
+                            let _ = write_response(io::stdout().lock(), response);
+                        }
+                        pending.fetch_sub(1, Ordering::Release);
+                    });
+                    None
+                } else {
+                    handle(&mut state, message, &mut { call })
+                }
+            },
+            |reply| write_response(io::stdout().lock(), reply),
+        )
+    })
 }
 
 #[cfg(test)]
