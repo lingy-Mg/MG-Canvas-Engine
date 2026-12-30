@@ -10,16 +10,17 @@ const gutters=(axis:"x"|"y",length:number):SnapGuide[]=>[100,225].map(from=>({
 }));
 function paint(guides:SnapGuide[],ui=space,theme:"light"|"dark"="light"){
   const labels:{text:string;x:number;y:number;color:string}[]=[],dashes:number[][]=[];
+  let strokes=0;
   const noop=()=>{};
   const pen={
-    save:noop,restore:noop,beginPath:noop,moveTo:noop,lineTo:noop,stroke:noop,roundRect:noop,fill:noop,
+    save:noop,restore:noop,beginPath:noop,moveTo:noop,lineTo:noop,stroke(){strokes++;},roundRect:noop,fill:noop,
     setLineDash(values:number[]){dashes.push(values);},
     measureText(text:string){return {width:7*text.length};},
     fillStyle:"",
     fillText(text:string,x:number,y:number){labels.push({text,x,y,color:this.fillStyle});}
   };
   drawSnapGuides(pen as unknown as CanvasRenderingContext2D,guides,camera,theme,520,400,ui);
-  return {labels,dashes};
+  return {labels,dashes,strokes};
 }
 
 test("every equal gap has its own number, including short rulers in both themes and directions",()=>{
@@ -39,6 +40,20 @@ test("every equal gap has its own number, including short rulers in both themes 
     }
     assert.equal(paint(gutters(axis,88)).labels.length,2);
     assert.equal(paint(gutters(axis,12),{...space,occlusions:[space]}).labels.length,0);
+  }
+});
+
+test("when both sides are blocked, short rulers keep their brackets without painting numbers over the objects",()=>{
+  for(const axis of ["x","y"] as const){
+    const ui=axis==="x"?{...space,top:55,bottom:325}:{...space,left:55,right:325};
+    // A two-digit badge is 24 by 18 pixels, with two pixels of clearance at each end.
+    const fit=axis==="x"?28:22;
+    for(const length of [2,fit-1]){
+      const {labels,strokes}=paint(gutters(axis,length),ui);
+      assert.deepEqual(labels,[]);
+      assert.equal(strokes,2);
+    }
+    assert.equal(paint(gutters(axis,fit),ui).labels.length,2);
   }
 });
 

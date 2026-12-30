@@ -322,13 +322,16 @@ test("close columns switch on deliberate approach, not on jitter around the midp
     assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["88","88"]);
   }
 });
-test("a tiny repeated gap can take over from a touching edge without oscillating",()=>{
+test("a tiny repeated gap and a touching edge can take over from each other without oscillating",()=>{
   const d=new DragAlignment(rect(0,0,100,50),view,1,()=>[target("a",0,0,100,50),target("b",103,0,100,50)]);
   assert.equal(d.resolve(p(203,0)).x,203);
   assert.equal(d.resolve(p(204,0)).x,203);
   assert.equal(d.resolve(p(206,0)).x,206);
   assert.deepEqual(d.guides.filter(g=>g.kind==="spacing").map(g=>g.label),["3","3"]);
   assert.equal(d.resolve(p(205,0)).x,206);
+  assert.equal(d.resolve(p(203,0)).x,203);
+  assert(!d.guides.some(g=>g.kind==="spacing"));
+  assert.equal(d.resolve(p(204,0)).x,203);
 });
 test("anchor ties are deterministic and the two axes choose independently",()=>{
   const first=target("z",100,45),second=target("a",108,45),raw=p(84,31);
@@ -358,6 +361,83 @@ test("either edge and the center of a dragged box can meet every anchor of a nei
 });
 
 const oriented=(axis:"x"|"y",along:number,across:number):Point=>axis==="x"?p(along,across):p(across,along);
+test("a grid drag back to its starting cell shows all three gaps, without moving the flow node or adding history",()=>{
+  for(const axis of ["x","y"] as const)for(const zoom of [1,2.46,4])for(const index of [0,1,2,3]){
+    const at=(along:number,across:number)=>oriented(axis,along,across);
+    const nodes=["a","b","c","d"].map((id,i)=>({...shape(id,0,0,axis==="x"?66:132,axis==="y"?66:132),at:at(i*88,0)}));
+    const e=setup(board(nodes),{zoom,offset:p(0,0)}),original=e.doc;
+    const pointer=(cross:number)=>at((index*88+33)*zoom,(66+cross)*zoom);
+    const gaps=()=>e.alignmentGuides?.filter(g=>g.kind==="spacing").map(g=>[g.axis,g.from,g.to,g.label]);
+    e.setSnapping(true,"grid");e.down(1,"mouse",pointer(0),nodes[index].id,false);
+    assert(!e.alignmentGuides);
+    for(const cross of [22,-22]){
+      e.move(1,pointer(cross));
+      assert.deepEqual(gaps(),[]);
+      e.move(1,pointer(cross/4));
+      assert.deepEqual(gaps(),[66,154,242].map(start=>[axis,start,start+22,"22"]));
+      assert.equal(e.alignmentGuides!.filter(g=>g.kind==="alignment"&&g.paired&&g.count===4).length,2);
+      assert.equal(e.preview!.objects.size,0);
+    }
+    e.setMoveCenterSnap(true);assert.deepEqual(gaps(),[]);
+    e.setMoveCenterSnap(false);assert.equal(gaps()?.length,3);
+    e.setMoveBypass(true);assert.deepEqual(gaps(),[]);
+    e.setMoveBypass(false);assert.equal(gaps()?.length,3);
+    e.up(1,pointer(0));assert(!e.alignmentGuides);assert.equal(e.history.past.length,0);assert.equal(e.doc,original);
+  }
+});
+
+test("spacing follows the aligned column through the entire perpendicular hold band",()=>{
+  const targets=[1,2,3].map(i=>target(String(i),0,i*88,132,66));
+  for(const zoom of [.1,1,2.46]){
+    const d=new DragAlignment(rect(0,-100,132,66),view,zoom,()=>targets);
+    const gaps=()=>d.guides.filter(g=>g.kind==="spacing").map(g=>[g.at,g.from,g.to]);
+    assert.deepEqual(d.resolve(p(0,100)),p(0,100));
+    const expected=gaps();assert.equal(expected.length,3);
+    for(const dx of [8,-14,19]){
+      assert.deepEqual(d.resolve(p(dx/zoom,100+1/zoom)),p(0,100));
+      assert.deepEqual(gaps(),expected);
+    }
+    assert.deepEqual(d.resolve(p(0,0)),p(0,0));assert.deepEqual(gaps(),[]);
+  }
+});
+
+test("offset columns cannot attract, continue or retain a ruler through a shared sliver",()=>{
+  for(const axis of ["x","y"] as const){
+    const box=(i:number,offset:number,width=132):Rect=>({
+      min:oriented(axis,i*88,offset),max:oriented(axis,i*88+66,offset+width)});
+    const pair=[{id:"a",bounds:box(1,0)},{id:"b",bounds:box(2,0)}];
+    for(const offset of [-131,-22,22,131]){
+      const d=new DragAlignment(box(-1,offset),view,1,()=>pair);
+      const raw=oriented(axis,86,0);
+      assert.deepEqual(d.resolve(raw),raw);assert(!d.guides.some(g=>g.kind==="spacing"));
+    }
+    const drag=new DragAlignment(box(-1,0),view,1,()=>[...pair,{id:"other",bounds:box(3,22)}]);
+    assert.deepEqual(drag.resolve(oriented(axis,86,0)),oriented(axis,88,0));
+    assert.deepEqual(drag.guides.filter(g=>g.kind==="spacing").map(g=>g.from),[66,154]);
+    assert(!drag.displayedGuides(oriented(axis,0,22),()=>undefined).some(g=>g.kind==="spacing"));
+    // A narrower fourth box with the same leading edge still extends the sequence.
+    const narrow=new DragAlignment(box(-1,0),view,1,()=>[...pair,{id:"narrow",bounds:box(3,0,40)}]);
+    narrow.resolve(oriented(axis,88,0));
+    const gauges=narrow.guides.filter(g=>g.kind==="spacing");
+    assert.deepEqual(gauges.map(g=>g.from),[66,154,242]);
+    assert(gauges.every(g=>g.at>0&&g.at<40));
+    // Small deviations on opposite sides must not accumulate along the run.
+    const drift=[4,4,-4].map((offset,i)=>({id:String(i),bounds:box(i+1,offset)}));
+    const uneven=new DragAlignment(box(-1,0),view,1,()=>drift);
+    uneven.resolve(oriented(axis,88,0));
+    assert.deepEqual(uneven.guides.filter(g=>g.kind==="spacing").map(g=>g.from),[66,154]);
+  }
+});
+
+test("extending a gap must leave room for the whole moving box on the opposite side",()=>{
+  const items=[target("a",40,0),target("b",82,0),target("c",137,0)];
+  for(const direction of [1,-1]){
+    const d=helper(items.map(({id,bounds})=>target(id,direction*bounds.min.x,0)));
+    const raw=p(direction*122,0);
+    assert.deepEqual(d.resolve(raw),raw);assert(!d.guides.some(g=>g.kind==="spacing"));
+  }
+});
+
 test("unequal-size objects snap before, between and after adjacent neighbors on either axis, with two equal edge gaps",()=>{
   for(const axis of ["x","y"] as const){
     const box=(start:number,length:number):Rect=>({min:oriented(axis,start,0),max:oriented(axis,start+length,24)});
@@ -379,8 +459,11 @@ test("spacing uses screen acquisition and release distances, including reversal 
       ()=>[{id:"a",bounds:box(48,64)},{id:"b",bounds:box(160,80)}]);
     const ideal=288/z;
     for(const [css,locked] of [[4.1,false],[4,true],[-8,true],[-8.1,false],[-5,false],[-3,true]] as const){
-      const raw=ideal+css/z;near(drag.resolve(p(raw,0)).x,locked?ideal:raw);
-      assert.equal(drag.guides.filter(g=>g.kind==="spacing").length,locked?2:0);
+      const raw=ideal+css/z,resolved=drag.resolve(p(raw,0)).x;
+      near(resolved,locked?ideal:raw);
+      // At 16x the unlocked pointer can still round to the exact same world unit.
+      const gaps=drag.guides.filter(g=>g.kind==="spacing").map(g=>g.to-g.from);
+      assert.deepEqual(gaps,Math.round(resolved)===ideal?[48/z,48/z]:[]);
     }
     const raw=p(ideal+3/z,0);assert.deepEqual(drag.resolve(raw,true),raw);assert.deepEqual(drag.guides,[]);
     near(drag.resolve(raw).x,ideal);assert.deepEqual(drag.resolve(p(0,0)),p(0,0));assert.deepEqual(drag.guides,[]);

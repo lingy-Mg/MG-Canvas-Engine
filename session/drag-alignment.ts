@@ -18,6 +18,9 @@ type Pose={source:Anchor;at:number;delta:number};
 type AnchorMatch=Pose & {kind:"alignment";target:Target;edge:Anchor;acrossGap:number};
 type Slot="before"|"between"|"after";
 type SpacingMatch=Pose & {kind:"spacing";first:Target;second:Target;slot:Slot;gap:number;lane:Span};
+type Neighbor=(index:number)=>Target|undefined;
+type Gap=Pick<SpacingGuide,"from"|"to"|"targetId">;
+type RowLine=Span & {anchor:Anchor;tolerance:number};
 type Match=AnchorMatch|SpacingMatch;
 type Matches=Partial<Record<Axis,Match>>;
 type Query=(neighborhood:Rect,strips:readonly Rect[],area?:Rect,editingGroup?:Id)=>readonly Target[];
@@ -69,6 +72,17 @@ function preferred(a:Match,b:Match):boolean{
     return a.second.id<b.second.id;
   }
   return a.kind==="spacing";
+}
+
+function pick(best:Match|undefined,latch:Match|undefined,z:number){
+  if(!latch||!best||latch===best)return latch??best;
+  // The 16-unit margin is often within the edge's release band.
+  const lead=(Math.abs(latch.delta)-Math.abs(best.delta))*z;
+  if(best.kind==="alignment"&&latch.kind==="alignment"&&best.target.frame&&latch.target.frame)
+    return lead>=SWITCH_LEAD?best:latch;
+  const competing=best.kind==="spacing"||latch.kind==="spacing"||
+    best.target.id!==latch.target.id&&best.source===best.edge&&latch.source===latch.edge;
+  return competing&&Math.abs(best.delta)*z<=SWITCH_NEAR&&lead>=SWITCH_LEAD?best:latch;
 }
 
 function lowerBound(sorted:readonly number[],key:number){
@@ -124,9 +138,9 @@ function alignmentRuns(axis:Axis,at:number,from:number,to:number,source:Rect,tar
 
 /** The lock determines a single movement. Describe the actual rounded pose
  * separately, so a simultaneous equal gap cannot hide the aligned edges. */
-function alignedLines(axis:Axis,match:Match,box:Rect,targets:readonly Target[],centersOnly:boolean,view:Rect,zoom:number):Aligned[]{
+function alignedLines(axis:Axis,match:Match|undefined,box:Rect,targets:readonly Target[],centersOnly:boolean,view:Rect,zoom:number):Aligned[]{
   const aligned=(i:Anchor,n:number,source=i)=>targets.filter(t=>supportsPair(t,source,i)&&Math.abs(value(t.bounds,axis,i)-n)<1e-7);
-  const primary=match.kind==="alignment"?{source:match.source,edge:match.edge,at:match.at,peers:aligned(match.edge,match.at,match.source)}:undefined;
+  const primary=match?.kind==="alignment"?{source:match.source,edge:match.edge,at:match.at,peers:aligned(match.edge,match.at,match.source)}:undefined;
   if(centersOnly||primary&&primary.source!==primary.edge||(box.max[axis]-box.min[axis])*zoom<24)return primary?[primary]:[];
   const lines:Aligned[]=[];
   for(const i of anchors){
@@ -148,31 +162,33 @@ function alignedLines(axis:Axis,match:Match,box:Rect,targets:readonly Target[],c
   return best?[best]:[];
 }
 
-/** Follow a repeated gap only along the actual ruler, stopping at a blocker. */
-function repeatedGaps(rulers:SpacingGuide[],start:Rect,end:Rect,targets:readonly Target[],view:Rect){
-  const first=rulers[0],{axis,at}=first,across=other(axis),gap=first.to-first.from;
-  const row=targets.filter(({bounds:b,frame})=>!frame&&b.min[across]<=at&&at<=b.max[across]);
-  for(const side of ["min","max"] as const){
-    const before=side==="min",facing=before?"max":"min";
-    let cursor=before?start.min[axis]:end.max[axis],lane=first.lane;
-    const candidates=row.filter(t=>before?t.bounds.min[axis]<cursor:t.bounds.max[axis]>cursor);
-    candidates.sort((a,b)=>(before?-1:1)*(a.bounds[facing][axis]-b.bounds[facing][axis]));
-    for(const {id,bounds} of candidates){
-      const next=bounds[facing][axis],from=before?next:cursor,to=before?cursor:next;
-      if(from<view.min[axis]||to>view.max[axis]||Math.abs(to-from-gap)>1e-7)break;
-      lane={min:Math.max(lane.min,bounds.min[across]),max:Math.min(lane.max,bounds.max[across])};
-      const ruler={...first,from,to,targetId:id,lane};
-      if(before)rulers.unshift(ruler);else rulers.push(ruler);
-      cursor=bounds[side][axis];
-    }
+// Compare the full boxes, not the visible strip left by clipping or a blocker.
+// Allow slight imperfections in an existing row, at most four world units
+// and never more than the edge-snap distance or half the smaller box.
+function extendLines(lines:RowLine[],across:Axis,box:Rect){
+  const next:RowLine[]=[];
+  for(const line of lines){
+    const at=value(box,across,line.anchor),min=Math.min(line.min,at),max=Math.max(line.max,at);
+    const tolerance=Math.min(line.tolerance,(box.max[across]-box.min[across])/2);
+    if(max-min<=tolerance)next.push({anchor:line.anchor,min,max,tolerance});
   }
+  return next;
+}
+function rowLines(across:Axis,box:Rect,a:Rect,b:Rect,zoom:number){
+  const tolerance=Math.min(4,ALIGN_ACQUIRE/zoom,(box.max[across]-box.min[across])/2);
+  const lines=anchors.map(anchor=>{
+    const at=value(box,across,anchor);
+    return {anchor,min:at,max:at,tolerance};
+  });
+  return extendLines(extendLines(lines,across,a),across,b);
 }
 
 /** Sweep the cross-axis edges of the visible neighbors. In each band, the
  * nearest two facing edges on either side suffice for all three placements. */
-function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,consider:(m:SpacingMatch)=>void){
+function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,zoom:number,
+    consider:(m:SpacingMatch,neighbor:Neighbor,lines:RowLine[])=>void,projected=box){
   if(targets.length<2)return;
-  const across=other(axis),min=Math.max(view.min[across],box.min[across]),max=Math.min(view.max[across],box.max[across]);
+  const across=other(axis),min=Math.max(view.min[across],projected.min[across]),max=Math.min(view.max[across],projected.max[across]);
   if(min>=max)return;
   const before:Target[]=[],after:Target[]=[],center=value(box,axis,1);
   for(const t of targets){
@@ -190,15 +206,18 @@ function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,c
   }
   events.sort((a,b)=>a.at-b.at);
   const size=box.max[axis]-box.min[axis];
-  function add(first:Target|undefined,second:Target|undefined,slot:Slot,lane:Span,opposite?:Target){
+  function add(first:Target|undefined,second:Target|undefined,slot:Slot,lane:Span,neighbor:Neighbor,opposite?:Target){
     if(!first||!second)return;
     const a=first.bounds,b=second.bounds;
     const space=b.min[axis]-a.max[axis],gap=slot==="between"?(space-size)/2:space;
     if(!(gap>0))return;
     const source=slot==="before"?2:0;
     const at=slot==="before"?a.min[axis]-gap:slot==="between"?a.max[axis]+gap:b.max[axis]+gap;
-    if(opposite&&(slot==="after"?opposite.bounds.min[axis]<at:opposite.bounds.max[axis]>at))return;
-    consider({kind:"spacing",first,second,slot,gap,lane,source,at,delta:at-value(box,axis,source)});
+    const delta=at-value(box,axis,source);
+    if(Math.abs(delta)*zoom>PRECISE_RELEASE)return;
+    if(opposite&&(slot==="after"?opposite.bounds.min[axis]<at+size:opposite.bounds.max[axis]>at-size))return;
+    const lines=rowLines(across,projected,a,b,zoom);
+    if(lines.length)consider({kind:"spacing",first,second,slot,gap,lane,source,at,delta},neighbor,lines);
   }
   const active:number[]=[];
   for(let i=0;i<events.length;){
@@ -209,11 +228,49 @@ function spacingMatches(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,c
     }while(i<events.length&&events[i].at===start);
     if(i===events.length||active.length<2)continue;
     const split=lowerBound(active,before.length),lane={min:start,max:events[i].at};
-    const left=ordered[active[split-1]],right=ordered[active[split]];
-    add(ordered[active[split-2]],left,"after",lane,right);
-    add(left,right,"between",lane);
-    add(right,ordered[active[split+1]],"before",lane,left);
+    // Neighbors -1 and 0 face the moving box. Keep off-row objects in
+    // the sweep so they can still block an otherwise valid ruler.
+    const neighbor:Neighbor=index=>ordered[active[split+index]];
+    const left=neighbor(-1),right=neighbor(0);
+    add(neighbor(-2),left,"after",lane,neighbor,right);
+    add(left,right,"between",lane,neighbor);
+    add(right,neighbor(1),"before",lane,neighbor,left);
   }
+}
+
+/** Measure the actual pose. Follow adjacent edges in each clear strip before
+ * placing the ruler, so a narrower aligned box can extend the same run. */
+function measuredSpacing(axis:Axis,box:Rect,targets:readonly Target[],view:Rect,zoom:number){
+  let result:{match:SpacingMatch;gaps:Gap[]}|undefined;
+  const across=other(axis);
+  spacingMatches(axis,box,targets,view,zoom,(match,neighbor,common)=>{
+    const {first,second,slot,gap}=match;
+    if(Math.abs(match.delta)>1e-7)return;
+    const a=first.bounds,b=second.bounds;
+    const [start,middle,end]=slot==="before"?[box,a,b]:slot==="between"?[a,box,b]:[a,b,box];
+    const gaps:Gap[]=[{from:start.max[axis],to:middle.min[axis],targetId:first.id},
+      {from:middle.max[axis],to:end.min[axis],targetId:second.id}];
+    const index=slot==="before"?0:slot==="between"?-1:-2;
+    for(const before of [true,false]){
+      let cursor=before?start.min[axis]:end.max[axis];
+      for(let k=before?index-1:index+2;;k+=before?-1:1){
+        const target=neighbor(k);
+        if(!target)break;
+        const {bounds,id}=target;
+        const from=before?bounds.max[axis]:cursor,to=before?cursor:bounds.min[axis];
+        if(from<view.min[axis]||to>view.max[axis]||Math.abs(to-from-gap)>1e-7)break;
+        const next=extendLines(common,across,bounds);
+        if(!next.length)break;
+        common=next;
+        const segment={from,to,targetId:id};
+        if(before)gaps.unshift(segment);else gaps.push(segment);
+        cursor=before?bounds.min[axis]:bounds.max[axis];
+      }
+    }
+    if(!result||gaps.length>result.gaps.length||gaps.length===result.gaps.length&&preferred(match,result.match))
+      result={match,gaps};
+  });
+  return result;
 }
 
 /** Exists only for one ordinary drag. All coordinates are in world space.
@@ -231,7 +288,7 @@ export class DragAlignment{
   constructor(source:Rect,viewport:Rect,zoom:number,query:Query,region?:SnapRegion){
     this.source=source;this.viewport=viewport;this.zoom=zoom;this.query=query;this.region=region;
   }
-  private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect):Match|undefined{
+  private candidates(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect){
     const prior=this.held[axis],across=other(axis),view=this.viewport,z=this.zoom;
     let best:Match|undefined,latch:Match|undefined;
     const consider=(match:Match)=>{
@@ -265,16 +322,39 @@ export class DragAlignment{
         if(Math.abs(delta)*z<=ALIGN_RELEASE)consider({kind:"alignment",target,source:i,edge:j,at,delta,acrossGap});
       }
     }
-    if(!centersOnly)spacingMatches(axis,box,targets,view,consider);
-    if(!latch||!best||latch===best)return latch??best;
-    // The 16-unit margin is often within the edge's release band. Let a
-    // deliberate drag between the two reach either guide without a detour.
-    if(best.kind==="alignment"&&latch.kind==="alignment"&&best.target.frame&&latch.target.frame)
-      return (Math.abs(latch.delta)-Math.abs(best.delta))*z>=SWITCH_LEAD?best:latch;
-    const competing=best.kind==="spacing"||best.kind==="alignment"&&latch.kind==="alignment"&&
-      best.target.id!==latch.target.id&&best.source===best.edge&&latch.source===latch.edge;
-    return competing&&Math.abs(best.delta)*z<=SWITCH_NEAR&&
-      (Math.abs(latch.delta)-Math.abs(best.delta))*z>=SWITCH_LEAD?best:latch;
+    const alignment=pick(best,latch,z);
+    return {alignment,withSpacing(projected:Rect){
+      if(centersOnly||grid&&(axis==="y"||grid.pattern!=="lines"))return alignment;
+      spacingMatches(axis,box,targets,view,z,consider,projected);
+      return pick(best,latch,z);
+    }};
+  }
+  private placement(box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect){
+    // An active drag can be back in its original grid cell. Drop all locks
+    // without moving it, but still measure the exact gaps at that position.
+    if(!raw.x&&!raw.y){this.held={};return raw;}
+    const x=this.candidates("x",box,raw,targets,centersOnly,grid,area);
+    const y=this.candidates("y",box,raw,targets,centersOnly,grid,area);
+    const travel=(axis:Axis,match?:Match)=>match?match.at-value(this.source,axis,match.source):raw[axis];
+    // A held perpendicular edge may be well away from the pointer. Test
+    // spacing in that row, keeping distances along the drag axis unrounded.
+    const projected=shifted(this.source,gridPoint({x:travel("x",x.alignment),y:travel("y",y.alignment)}));
+    this.held={x:x.withSpacing(projected),y:y.withSpacing(projected)};
+    const delta={x:travel("x",this.held.x),y:travel("y",this.held.y)};
+    if(this.held.x?.kind==="spacing"&&this.held.y?.kind==="spacing"){
+      // Simultaneous gaps can change each other's row. Retain the original
+      // edge choice on an axis whose spacing no longer fits.
+      const final=shifted(this.source,gridPoint(delta));
+      for(const axis of axes){
+        const match=this.held[axis]!,across=other(axis);
+        if(match.kind==="spacing"&&(!rowLines(across,final,match.first.bounds,match.second.bounds,this.zoom).length||
+            Math.max(match.lane.min,final.min[across])>=Math.min(match.lane.max,final.max[across]))){
+          this.held[axis]=axis==="x"?x.alignment:y.alignment;
+          delta[axis]=travel(axis,this.held[axis]);
+        }
+      }
+    }
+    return delta;
   }
   private targetSpan(box:Rect,axis:Axis):Span{
     const pad=ALIGN_ACQUIRE/this.zoom,view=this.viewport,prior=this.held[axis];
@@ -288,7 +368,7 @@ export class DragAlignment{
   resolve(raw:Point,bypass=false,centersOnly=false,grid?:CanvasGrid,editingGroup?:Id):Point{
     this.guides=[];this.sample=undefined;
     const box=shifted(this.source,raw),view=this.viewport;
-    if(bypass||(!raw.x&&!raw.y)||!Number.isFinite(raw.x)||!Number.isFinite(raw.y)||
+    if(bypass||!Number.isFinite(raw.x)||!Number.isFinite(raw.y)||
       apart(box,view,"x")||apart(box,view,"y")){
       this.held={};return raw;
     }
@@ -304,24 +384,11 @@ export class DragAlignment{
     const row={min:{x:view.min.x,y:region.min.y},max:{x:view.max.x,y:region.max.y}};
     const column={min:{x:region.min.x,y:view.min.y},max:{x:region.max.x,y:view.max.y}};
     const targets=this.query(region,[row,column],area,editingGroup);
-    this.held={x:this.choose("x",box,raw,targets,centersOnly,grid,area),y:this.choose("y",box,raw,targets,centersOnly,grid,area)};
-    // Subtract from the original anchor to avoid drift at a snap boundary.
-    const {x,y}=this.held;
-    const delta={x:x?x.at-value(this.source,"x",x.source):raw.x,y:y?y.at-value(this.source,"y",y.source):raw.y};
-    let final=shifted(this.source,gridPoint(delta));
-    for(const axis of axes){
-      const match=this.held[axis];
-      if(match?.kind!=="spacing")continue;
-      const across=other(axis);
-      if(Math.max(match.lane.min,final.min[across])>=Math.min(match.lane.max,final.max[across])){
-        this.held[axis]=undefined;delta[axis]=raw[axis];final=shifted(this.source,gridPoint(delta));
-      }
-    }
+    const delta=this.placement(box,raw,targets,centersOnly,grid,area);
+    const final=shifted(this.source,gridPoint(delta));
     if(this.region?.(final)!==area){this.held={};return raw;}
-    if(x||y){
-      this.sample={box:final,targets,centersOnly};
-      this.guides=this.describe(final,targets,centersOnly,this.held);
-    }
+    this.guides=this.describe(final,targets,centersOnly,this.held);
+    if(this.guides.length)this.sample={box:final,targets,centersOnly};
     return delta;
   }
   /** Avoidance can shorten a drag, push references or ease them back. Reuse
@@ -344,49 +411,36 @@ export class DragAlignment{
           locks[axis]={...lock,at,target:next};
       }
     }
-    for(const axis of axes)if(this.held[axis]&&!locks[axis]&&!centersOnly){
-      spacingMatches(axis,final,visible,this.viewport,m=>{
-        const current=locks[axis];
-        if(Math.abs(m.delta)<1e-7&&(!current||preferred(m,current)))locks[axis]=m;
-      });
-    }
     return this.describe(final,visible,centersOnly,locks);
   }
   private describe(final:Rect,targets:readonly Target[],centersOnly:boolean,locks:Matches):AlignmentGuide[]{
     const view=this.viewport;
+    // A guide describes painted geometry, even when it coincides with a
+    // grid point or a rounded position outside the pointer's acquisition band.
+    const measured=centersOnly?undefined:{
+      x:measuredSpacing("x",final,targets,view,this.zoom),y:measuredSpacing("y",final,targets,view,this.zoom)};
     const lines:Record<Axis,Aligned[]>={x:[],y:[]};
     for(const axis of axes){
       const match=locks[axis];
-      if(match)lines[axis]=alignedLines(axis,match,final,targets,centersOnly,view,this.zoom);
+      if(match||measured?.x||measured?.y)lines[axis]=alignedLines(axis,match,final,targets,centersOnly,view,this.zoom);
     }
     const rulers:SpacingGuide[]=[];
     for(const axis of axes){
-      const lock=locks[axis];
-      if(!lock||centersOnly)continue;
-      let match=lock.kind==="spacing"?lock:undefined;
-      // An already latched edge can arrive at the very same position as a
-      // spacing match. Show it without changing acquisition or release bands.
-      if(!match)spacingMatches(axis,final,targets,view,m=>{
-        if(Math.abs(m.delta)<=8*Number.EPSILON*Math.max(1,Math.abs(m.at))&&(!match||preferred(m,match)))match=m;
-      });
-      if(!match)continue;
-      const a=match.first.bounds,b=match.second.bounds,across=other(axis);
+      const row=measured?.[axis];
+      if(!row)continue;
+      const {match,gaps}=row,across=other(axis);
       const placement=rulerPlacement(across,match,final,view,this.zoom,lines[across]);
-      const [start,middle,end]=match.slot==="before"?[final,a,b]:match.slot==="between"?[a,final,b]:[a,b,final];
       const label=String(Number(match.gap.toFixed(2)));
-      const row:SpacingGuide[]=[{kind:"spacing",axis,...placement,from:start.max[axis],to:middle.min[axis],targetId:match.first.id,label},
-        {kind:"spacing",axis,...placement,from:middle.max[axis],to:end.min[axis],targetId:match.second.id,label}];
-      repeatedGaps(row,start,end,targets,view);
-      rulers.push(...row);
+      for(const gap of gaps)rulers.push({kind:"spacing",axis,...placement,...gap,label});
     }
     const guides:AlignmentGuide[]=[];
     for(const axis of axes)for(const {source,edge,at,peers,paired} of lines[axis]){
-      const match=locks[axis]!;
+      const match=locks[axis];
       const across=other(axis),margin=paired||peers.some(peer=>peer.frame)?0:4/this.zoom;
       let from=final.min[across],to=final.max[across];
       for(const {bounds} of peers){from=Math.min(from,bounds.min[across]);to=Math.max(to,bounds.max[across]);}
       from=Math.max(view.min[across],from-margin);to=Math.min(view.max[across],to+margin);
-      const target=match.kind==="alignment"&&peers.includes(match.target)?match.target:peers[0];
+      const target=match?.kind==="alignment"&&peers.includes(match.target)?match.target:peers[0];
       if(from<=to)guides.push({kind:"alignment",axis,at,from,to,targetId:target.id,
         source,edge,...(paired&&{paired}),count:peers.length+1,runs:alignmentRuns(axis,at,from,to,final,targets,rulers,this.zoom,paired)});
     }

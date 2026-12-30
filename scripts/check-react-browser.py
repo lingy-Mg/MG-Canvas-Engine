@@ -2728,6 +2728,62 @@ def verify_scoped_snap(context, url):
     print("Verified cross-section snapping, isolated member drag and resize, and undo.")
 
 
+def verify_grid_spacing(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1360, "height": 900})
+    page.add_init_script("""for (const [key,value] of Object.entries({
+        'drag-snap':'on','grid-snap':'on','grid':'grid','theme':'light'
+    })) localStorage.setItem('mg-canvas:workspace-'+key,value)""")
+    page.goto(url)
+    nodes = [dict(id=key, kind="shape", label="流程步骤", width=132, height=66, at=dict(x=0, y=i*88))
+             for i, key in enumerate("abcd")]
+    source = dict(nodes[0], id="root", at=dict(x=-264, y=132))
+    wires = [{"kind": "connector", "id": "wire-"+key, "routing": "curve", "from": "root", "to": key}
+             for key in "abcd"]
+    data = dict(format="mg-canvas.project", version=3, id="grid-spacing", objects=[source, *nodes, *wires],
+                view=dict(zoom=1.6, center=dict(x=-66, y=165)))
+    page.locator("#project-picker").set_input_files({"name": "spacing.mgcanvas", "mimeType": "application/json",
+                                                    "buffer": json.dumps(data).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    canvas, hint = page.locator("#canvas"), page.locator("#flow-help")
+
+    def read():
+        return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent""")
+
+    initial, bounds = read(), canvas.bounding_box()
+    view = initial["viewport"]
+    # Record the world-space midpoint of each painted number, even if a frame is drawn twice.
+    canvas.evaluate("""(canvas, {offset, zoom}) => {
+        const ctx=canvas.getContext('2d'), fill=ctx.fillText;
+        canvas.gaps=new Set();
+        ctx.fillText=function(text,x,y,...rest){
+            if(text==='22') canvas.gaps.add(Math.round((y-offset.y)/zoom));
+            return fill.call(this,text,x,y,...rest);
+        };
+    }""", view)
+
+    def painted_gaps():
+        return sorted(canvas.evaluate("""el => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve([...el.gaps]))))"""))
+
+    x, y = (bounds[k]+view["offset"][k]+n*view["zoom"] for k, n in (("x", 66), ("y", 33)))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x+22*view["zoom"], y)
+    expect(hint).to_contain_text("格距 22")
+    expect(hint).not_to_contain_text("垂直间距")
+    assert painted_gaps() == []
+    # Still dragging, but snapped back into the original grid cell.
+    page.mouse.move(x+4*view["zoom"], y)
+    expect(hint).to_contain_text("垂直间距 22")
+    assert painted_gaps() == [77, 165, 253]
+    page.mouse.up()
+    final = read()
+    assert final["revision"] == initial["revision"] and final["objects"] == initial["objects"]
+    page.close()
+    print("Verified three equal gaps on returning to the original grid cell without a document edit.")
+
+
 def verify_snap_feedback(context, url):
     # Check rendered pixels as well as the final coordinates. The orange grips
     # used to stay on the locked card while the solver moved the selected one.
@@ -6768,7 +6824,7 @@ def verify_web(browser):
                 verify_project_worker(context, address)
             # Import each independent fixture without restoring edits from a different test.
             for check in (verify_topic_wrapping, verify_topic_connect, verify_property_transitions,
-                          verify_object_snap, verify_layout_guides, verify_scoped_snap, verify_snap_feedback):
+                          verify_object_snap, verify_layout_guides, verify_scoped_snap, verify_grid_spacing, verify_snap_feedback):
                 with professional_context(browser, accept_downloads=True, reduced_motion="reduce") as context:
                     check(context, address)
             with professional_context(browser, reduced_motion="reduce", device_scale_factor=1.5) as context:

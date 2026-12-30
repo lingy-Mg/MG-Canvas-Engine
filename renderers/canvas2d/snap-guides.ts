@@ -122,7 +122,8 @@ export function drawSnapGuides(c:CanvasRenderingContext2D,guides:readonly SnapGu
       const near=at>=(low+high)/2?1:-1;
       let anchor=clamp(at,low+cap,high-cap);
       for(const sign of [near,-near,0]){
-        if(!sign&&high-low<2*extent+24)continue;
+        // An inside fallback must fit between the two measured edges as well as across the lane.
+        if(!sign&&(high-low<2*extent+24||end-start<2*((vertical?9:half)+gap)))continue;
         const edge=sign>0?high:low;
         const free=sign>0?(vertical?area.right:area.bottom)-edge:edge-(vertical?area.left:area.top);
         const inset=clamp(free-extent*2-gap,7,12);
