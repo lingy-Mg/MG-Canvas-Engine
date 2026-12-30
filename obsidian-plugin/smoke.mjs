@@ -8,6 +8,8 @@ import {chromium} from "playwright-core";
 import {PDFDocument} from "pdf-lib";
 import {isProjectArchive, readProjectVersion, readValidatedProjectInput, writeProjectArchive} from "../platform/project-archive.ts";
 import {blankBoard} from "../platform/project-format.ts";
+import {checkNotes} from "./note-smoke.mjs";
+import {checkIndexNotes} from "./index-smoke.mjs";
 
 const executable = process.env.OBSIDIAN_EXE ?? join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe");
 await access(executable);
@@ -75,7 +77,14 @@ try {
   assert.equal(await page.evaluate(() => window.app.vault.adapter.getBasePath()), vault);
   console.log("Isolated Obsidian vault ready");
   const trust = page.locator(".modal button").filter({hasText:/^信任|我信任|Trust author|Trust the author/i});
-  if (await trust.count()) await trust.first().click();
+  if (await trust.count()) {
+    await trust.first().click();
+    // Trusting a fresh vault can open Settings after the plugin has loaded.
+    // Obsidian will otherwise send the next command dialog to that window.
+    await page.waitForFunction(()=>activeDocument.querySelector(".mod-settings"),null,{timeout:2000}).catch(()=>{});
+    await page.evaluate(()=>window.app.setting.close());
+    await page.waitForFunction(()=>activeDocument===document);
+  }
   else console.log(await page.locator(".modal button").allTextContents());
   await checkBoards(page);
 } catch (error) {
@@ -192,6 +201,10 @@ async function checkBoards(page) {
   await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
   if (performanceTest) return performanceTest.measure({page,open,frame,example,community});
+  if (process.argv.includes("--embeds")) return checkEmbeds(page);
+  if (process.argv.includes("--media")) return checkCanvasMedia(page,command,count);
+  if (process.argv.includes("--index")) return checkIndexNotes({page,command,waitFor,read});
+  if (process.argv.includes("--notes")) return checkNotes({page,command,waitFor,read});
   if (process.argv.includes("--rescue")) {
     await checkRescue();
     return checkMirror(await readFile(join(vault,"Fields - 恢复副本.mgcanvas")),3);
@@ -733,4 +746,104 @@ async function checkBoards(page) {
   assert(modules>0);
   console.log("Offline deferred modules passed",modules);
   await checkRescue();
+  await checkEmbeds(page);
+  await checkIndexNotes({page,command,waitFor,read});
+  await checkNotes({page,command,waitFor,read});
+  await checkCanvasMedia(page,command,count);
+}
+
+async function checkCanvasMedia(page,command,count){
+  const board="Media.mgcanvas";
+  await page.evaluate(async data=>{
+    const {vault,workspace}=window.app;
+    await workspace.getLeaf("tab").openFile(await vault.create("Media.mgcanvas",data));
+  },new TextDecoder().decode(blankBoard("Media")));
+  await page.waitForFunction(()=>window.app.workspace.activeLeaf.view.session?.frame.loaded);
+  const originals=["插图.png","文档.pdf"];
+  for(const [i,name] of originals.entries()){
+    await page.evaluate(async name=>{
+      const {vault,workspace}=window.app;
+      const frame=workspace.activeLeaf.view.session.frame;
+      frame.file(name,await vault.readBinary(vault.getFileByPath(name)),140,160);
+    },name);
+    await waitFor(async()=>await count(board)===i+1);
+  }
+  const dialog=page.locator(".modal:visible").filter({hasText:"将画板中的图片和 PDF"});
+  assert(await command("export-canvas"));
+  await dialog.getByRole("button",{name:"取消",exact:true}).click();
+  await dialog.waitFor({state:"hidden"});
+  assert(!(await readdir(vault)).some(name=>name.startsWith("Media - 资源-")||name==="Media.canvas"));
+  assert(await command("export-canvas"));
+  await dialog.getByRole("button",{name:"另存画布和附件"}).click();
+  await page.waitForFunction(()=>window.app.workspace.getActiveFile()?.path==="Media.canvas");
+  const {nodes}=JSON.parse(await readFile(join(vault,"Media.canvas"),"utf8"));
+  assert.equal(nodes.length,2);
+  for(const name of originals){
+    const node=nodes.find(n=>n.type==="file"&&n.file.endsWith(name.slice(-4)));
+    assert(node&&/^Media - 资源-[0-9a-f]{8}-[12]\.(?:png|pdf)$/.test(node.file));
+    assert.deepEqual(await readFile(join(vault,node.file)),await readFile(join(vault,name)));
+  }
+  assert(await command("import-canvas"));
+  await waitFor(async()=>await count("Media 2.mgcanvas")===2);
+  assert.equal(await count(board),2);
+  console.log("Canvas media cancellation, byte-for-byte image/PDF export and file-node reimport passed");
+}
+
+async function checkEmbeds(page) {
+  const path="Embed Plan.mgcanvas";
+  const board=JSON.stringify({...JSON.parse(new TextDecoder().decode(blankBoard("Embed Plan"))),objects:[
+    {id:"first",kind:"shape",at:{x:0,y:0},fill:"#ff2222"},
+    {id:"second",kind:"shape",at:{x:4800,y:0},fill:"#22ff22"},
+  ]});
+  await page.evaluate(async({path,board})=>{await window.app.vault.create(path,board);},{path,board});
+  for(const [mode,id,link,width,height] of [
+    ["source","first","![[Embed Plan.mgcanvas#^first|300x190]]",300,190],
+    ["preview","second","![340x215](Embed%20Plan.mgcanvas#%5Esecond)",340,215],
+  ]){
+    await page.evaluate(async({mode,link})=>{
+      const {workspace,vault}=window.app;
+      const note=await vault.create("Embed "+mode+".md","# Test\n\n"+link+"\n\nText\n");
+      await workspace.getLeaf("tab").openFile(note,{state:{mode,source:false}});
+    },{mode,link});
+    const view=mode==="source"?".markdown-source-view":".markdown-reading-view";
+    const embed=page.locator(".workspace-leaf.mod-active "+view+" .mg-board-embed:visible");
+    const canvas=embed.frameLocator("iframe").locator("#canvas");
+    await canvas.waitFor();
+    assert.deepEqual(await embed.evaluate(el=>[el.offsetWidth,el.querySelector(".mg-board-preview").offsetHeight]),[width,height]);
+    // A whole-board fit leaves only a few colored pixels on either side.
+    // Focusing must make the intended shape visible at a usable scale.
+    await waitFor(()=>canvas.evaluate((el,id)=>{
+      const data=el.getContext("2d").getImageData(0,0,el.width,el.height).data;
+      let count=0;
+      for(let i=0;i<data.length;i+=4){
+        const contrast=id==="first"?data[i]-data[i+1]:data[i+1]-data[i];
+        if(contrast>100)count++;
+      }
+      return count>500;
+    },id));
+    await embed.locator(".mg-board-open").click();
+    await page.waitForFunction(path=>{
+      const {workspace}=window.app;
+      return workspace.getActiveFile()?.path===path&&workspace.activeLeaf.view.session?.frame.loaded;
+    },path);
+    const selected=await page.evaluate(async()=>{
+      const frame=window.app.workspace.activeLeaf.view.session.frame;
+      return (await frame.query({action:"selection"})).selection;
+    });
+    assert.deepEqual(selected,[id]);
+  }
+  assert.equal(await readFile(join(vault,path),"utf8"),board);
+  await page.evaluate(path=>window.app.workspace.openLinkText(path+"#^second","Embed preview.md","tab"),path);
+  await page.waitForFunction(()=>window.app.workspace.activeLeaf.view.session?.frame.loaded);
+  const copied=await page.evaluate(async()=>{
+    const view=window.app.workspace.activeLeaf.view;
+    let text;
+    const clipboard=navigator.clipboard;
+    Object.defineProperty(clipboard,"writeText",{configurable:true,value:async value=>{text=value;}});
+    try{await view.noteAction("embed");}
+    finally{delete clipboard.writeText;}
+    return text;
+  });
+  assert.equal(copied,"![[Embed Plan.mgcanvas#^second]]");
+  console.log("Wiki and Markdown embeds sized, framed and reopened each target without edits");
 }

@@ -5,13 +5,15 @@ import type {NoteMedia} from "../../platform/obsidian/protocol.ts";
 import {excerptByteLimit, noteExcerpt} from "./notes-model.ts";
 
 export type DropItem = {file:TFile; subpath:string};
+type ReadSection = (file:TFile,subpath:string,source:string)=>string|undefined;
 type Point = {x:number; y:number};
 type Source = Pick<Vault,"getFileByPath"|"cachedRead"|"readBinary">;
 
 /** Both drag and command insertion resolve the destination again after I/O.
  * A detached frame cannot receive a late result, even if its file has reopened. */
 export async function insertVaultFiles(vault:Source, frame:Pick<BoardFrame,"file"|"note">,
-    items:DropItem[], destination:()=>Point|undefined, readMedia?:(path:string)=>Promise<NoteMedia|undefined>) {
+    items:DropItem[], destination:()=>Point|undefined, readMedia?:(path:string)=>Promise<NoteMedia|undefined>,
+    section?:ReadSection) {
   let remaining=MAX_BOARD_ASSET_BYTES, placed=0;
   const failures:string[]=[];
   for(const {file,subpath} of items){
@@ -28,7 +30,8 @@ export async function insertVaultFiles(vault:Source, frame:Pick<BoardFrame,"file
           remaining-=size;
         }else if(file.stat.size<=excerptByteLimit){
           // An unavailable excerpt should not prevent inserting a valid link.
-          excerpt=noteExcerpt(await vault.cachedRead(file).catch(()=>""));
+          const source=await vault.cachedRead(file).catch(()=>"");
+          excerpt=subpath&&section?section(file,subpath,source):noteExcerpt(source);
         }
       }else{
         if(file.stat.size>remaining)throw new Error("本次附件合计超过 192 MiB");

@@ -108,7 +108,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {(windows||mac||offline)&&<DesktopOnboarding/>}
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
-        <NativeCanvasControls phone={phone} floatingSettings={!desktop} obsidian={!!obsidian}/>
+        <NativeCanvasControls phone={phone} floatingSettings={!desktop} obsidian={obsidian?.menu}/>
         {!obsidian?.preview&&<CanvasAnnouncement embedded={!!obsidian}
           openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>}
         {desktop&&<DesktopHistory/>}

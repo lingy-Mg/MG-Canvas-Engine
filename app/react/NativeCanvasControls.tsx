@@ -30,7 +30,7 @@ function CanvasNavigation(){
   </div>;
 }
 
-export function NativeCanvasControls({floatingSettings=true,obsidian=false,phone=false}:{floatingSettings?:boolean;obsidian?:boolean;phone?:boolean}){
+export function NativeCanvasControls({floatingSettings=true,obsidian,phone=false}:{floatingSettings?:boolean;obsidian?:(rect:DOMRect)=>void;phone?:boolean}){
   const ui=useWorkspace(),lite=useView(ui.mode)==="lite";
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
@@ -38,6 +38,12 @@ export function NativeCanvasControls({floatingSettings=true,obsidian=false,phone
     {!ui.android&&<BoardFindButton/>}
     {!ui.android&&<CanvasNavigation/>}
     {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label={tr("画布设置")}>
+      {obsidian&&<button type="button" className="workspace-command" id="obsidian-vault" aria-haspopup="menu"
+        title={tr("笔记库")} aria-label={tr("笔记库")} onClick={e=>obsidian(e.currentTarget.getBoundingClientRect())}>
+        <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M6 9h2m-2 4h2m8-4h2m-2 4h2"/>
+        </svg><span>{tr("笔记库")}</span>
+      </button>}
       {obsidian?<Control as="button" id="toggle-layers" type="button" className="workspace-command" title={tr("图层")}
         aria-label={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>:
         <><ZenButton/><FullscreenButton/></>}

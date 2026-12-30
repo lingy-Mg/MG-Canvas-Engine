@@ -632,7 +632,7 @@ const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetim
     propertyPress.clearDay=clear;return true;
   });
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay,{
-  open:url=>void activateStickyLink(url,true),wiki:obsidian?.follow,
+  open:url=>obsidian&&!stickyLinkHref(url)?obsidian.followMarkdown(url):void activateStickyLink(url,true),wiki:obsidian?.follow,
   blob:id=>{
     const file=vault.get(id);
     if(file)return new Blob([blobBytes(file.bytes)],{type:file.meta.mime});
@@ -4651,9 +4651,14 @@ function noteDestination(note:NoteDrag,p:Point,event:PointerEvent){
   const to=calendarHit(item,screenToWorld(p,editor.camera))?.day;
   return to===day?undefined:to;
 }
-function noteLinkAt(screen:Point,id=targetAt(screen)){
+function noteLinkAt(screen:Point,id=targetAt(screen),internal=false){
   const item=id?(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]):undefined;
-  if(isCard(item)&&!isTierCard(item)&&!editor.groupAt(item.id))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
+  if(!isCard(item)||isTierCard(item)||editor.groupAt(item.id))return;
+  const point=worldToLocal(screenToWorld(screen,editor.camera),item);
+  if(!internal)return stickyLinkAt(item,point);
+  if(!obsidian||!item.label.includes("[")||item.content.kind!=="markdown"&&item.content.kind!=="sticky")return;
+  const offset=cardOffsetAt(item,point,true);
+  if(offset!==undefined)return obsidian.inlineTarget(item.label,offset);
 }
 function overAttachmentDownload(item:Extract<BoardObject,{kind:"attachment"}>,screen:Point){
   const box=attachmentDownloadBox(item),{x,y}=worldToLocal(screenToWorld(screen,editor.camera),box);
@@ -5096,7 +5101,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     if(startGanttDrag())return true;
     const extendTable=Boolean(item&&item.kind==="table"&&event.shiftKey&&tables.table?.id===item.id&&tables.range);
     prepareTableTap();
-    const link=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit&&noteLinkAt(p,hit);
+    const follow=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit;
+    const localLink=follow&&obsidian&&(event.ctrlKey||event.metaKey)&&noteLinkAt(p,hit,true);
+    const link=localLink||follow&&noteLinkAt(p,hit);
     if(!prepareTierTap()&&!prepareCalculatorTap()&&!prepareCardTap())prepareLabelTap();
     editor.down(event.pointerId,event.pointerType,p,hit,space||event.button===1,event.shiftKey&&!extendTable);
     return false;
@@ -5204,8 +5211,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
         nodeTap={id:event.pointerId,start:p,finish:release=>{
           if(!event.isTrusted||!release.isTrusted||release.shiftKey||release.altKey||open!==(release.ctrlKey||release.metaKey))return;
           const end=local(release);
-          if(editor.doc.objects[item.id]===item&&targetAt(end,touch)===item.id&&noteLinkAt(end,item.id)===link)
-            void activateStickyLink(link,open);
+          if(editor.doc.objects[item.id]!==item||targetAt(end,touch)!==item.id||noteLinkAt(end,item.id,!!localLink)!==link)return;
+          if(localLink)obsidian?.follow(localLink);
+          else void activateStickyLink(link,open);
         }};
       }else if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&!editor.groupAt(item.id)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
         !obsidian?.noteTarget(item.label)&&cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
@@ -5888,6 +5896,10 @@ listen(canvas,"dblclick",event=>{
   }
 
   function openNoteLink():boolean{
+    // A modifier click already followed the exact link on pointerup.
+    if(obsidian&&item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id,true)){
+      event.preventDefault();return true;
+    }
     if(obsidian&&!event.shiftKey&&item){
       const label="label" in item?item.label:item.kind==="text"?item.text:"";
       const link=(isCard(item)&&obsidian.noteTarget(label))||
@@ -11178,6 +11190,7 @@ async function activateStickyLink(link:string,open:boolean){
       const href=stickyLinkHref(link);
       if(!href)return;
       if(windows||android||mac)await openNativeStickyLink(href);
+      else if(obsidian)obsidian.website(href);
       else window.open(href,"_blank","noopener,noreferrer");
     }else{
       await writePlainClipboard(link);
@@ -13700,6 +13713,18 @@ function openEmbeddedBoard(){
     portable.bind({fit,zoomAt:(p,factor)=>editor.zoomAt(p,factor),pan:delta=>editor.pan(delta)},lifetime.signal);
     obsidian?.bind({
       editor,vault,capture:projectSnapshot,title:currentBoardTitle,topic:singleTopicSelection,status:clipboardStatus,
+      editing:()=>!!(textOverlay.active||activeNote()||dayEditor.active||ink.drawing),
+      focusObject(id){
+        if(!objectById(editor.doc,id)||editor.busy||editor.isHidden(id)||textOverlay.active||ink.drawing)return false;
+        size();updateScene();
+        const group=projector.group(id,scenePatch);
+        if(!group)return false;
+        zoomMotion.cancel();
+        if(!obsidian.preview&&!editor.selectDirect(id))editor.select(id);
+        editor.setCamera(fitCanvas([group],canvasViewport(true)));
+        invalidate();
+        return true;
+      },
       rename:title=>{projectNames={...projectNames,title};updateProjectHeading();portable.setTitle(title);},
       theme:(dark,preference)=>{obsidianDark=dark;themePreference=preference??"system";updateTheme();},
       flush(){

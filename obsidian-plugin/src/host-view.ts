@@ -1,4 +1,4 @@
-import {FileView, Notice, type Menu, type TFile, type WorkspaceLeaf} from "obsidian";
+import {FileView, Menu, Notice, type TFile, type WorkspaceLeaf} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
 import {editorStartups} from "./startup-queue.ts";
@@ -8,6 +8,8 @@ import {BoardSnapshots} from "./host-snapshots.ts";
 import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
 import {BoardStorage, readBoard} from "./storage.ts";
 import {exportCopy,intactBoard} from "./interchange.ts";
+import {isId} from "../../core/id.ts";
+import {copyObjectLink,LiveExcerpts,showOutgoing} from "./board-actions.ts";
 
 export const BOARD_VIEW = "mgcanvas-board";
 // Learn only from a completed startup. Never persist an environment-specific
@@ -28,6 +30,7 @@ function describe(error: unknown) {
 /** One file and frame per instance. Late replies always belong to this session. */
 class BoardSession {
   readonly frame: BoardFrame;
+  readonly excerpts: LiveExcerpts;
   readonly storage: BoardStorage;
   private readonly snapshots: BoardSnapshots;
   private readonly unbind: () => void;
@@ -88,6 +91,9 @@ class BoardSession {
         this.report();
       },
       onSave: () => void this.save(),
+      onMenu:(x,y)=>{
+        if(this.ready&&!this.closing&&this.frame.iframe.isConnected)view.vaultMenu(x,y);
+      },
       onRestoreCopy:(bytes,automatic,issues)=>{
         if(this.closing||restoring||this.recovering&&!automatic)return;
         restoring=true;
@@ -122,6 +128,7 @@ class BoardSession {
       },
     });
     this.unbind = bindNoteDrop(plugin, this.frame, file);
+    this.excerpts = new LiveExcerpts(plugin,this.frame);
   }
 
   private async restoreCopy(data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[]){
@@ -232,6 +239,7 @@ class BoardSession {
       const previous = this.storage.target;
       const file = await this.storage.write(snapshot.data);
       this.view.plugin.versions.remember(file,snapshot.data);
+      this.view.plugin.indexes.saved(file);
       this.stale = false;
       snapshots.saved(snapshot.revision);
       if (file !== previous) {
@@ -252,6 +260,7 @@ class BoardSession {
     if (this.closing) return this.closing;
     clearTimeout(this.timer);
     this.unbind();
+    this.excerpts.close();
     this.snapshots.stop();
     this.frame.iframe.inert = true;
     // Start flushing synchronously while the frame may still be attached.
@@ -278,6 +287,7 @@ export class BoardView extends FileView {
   private panel!: HTMLElement;
   private statusEl!: HTMLElement;
   private session?: BoardSession;
+  private targetId?:string;
   private cancelStartup?: () => void;
   private version = 0;
 
@@ -292,7 +302,39 @@ export class BoardView extends FileView {
 
   onPaneMenu(menu:Menu,source:string) {
     super.onPaneMenu(menu,source);
+    this.addNoteActions(menu);
+  }
+
+  vaultMenu(x:number,y:number){
+    const menu=new Menu();
+    this.addNoteActions(menu);
+    menu.addItem(item=>item.setTitle("导出为 Markdown 笔记").setIcon("file-output").onClick(()=>this.markdown()));
+    menu.addItem(item=>item.setTitle("导出为 JSON Canvas 副本").setIcon("layout-dashboard").onClick(()=>this.exportCanvas()));
+    this.session?.frame.iframe.blur();
+    menu.showAtPosition({x,y,left:true},this.contentEl.ownerDocument);
+  }
+
+  private addNoteActions(menu:Menu){
+    menu.addItem(item=>item.setTitle("搜索库内画板正文和标签").setIcon("search").onClick(()=>this.plugin.searchBoards?.()));
+    menu.addItem(item=>item.setTitle("查看画板出链").setIcon("external-link").onClick(()=>this.noteAction("outgoing")));
+    menu.addSeparator();
     menu.addItem(item=>item.setTitle("插入库内笔记、图片或附件").setIcon("paperclip").onClick(()=>this.insertVaultFile()));
+    menu.addItem(item=>item.setTitle("插入笔记标题或块").setIcon("heading").onClick(()=>this.insertVaultFile(true)));
+    menu.addItem(item=>item.setTitle("跟随或停止跟随选中笔记摘录").setIcon("refresh-cw").onClick(()=>this.noteAction("follow")));
+    menu.addSeparator();
+    menu.addItem(item=>item.setTitle("复制选中对象链接").setIcon("link").onClick(()=>this.noteAction("link")));
+    menu.addItem(item=>item.setTitle("复制选中对象嵌入语法").setIcon("code").onClick(()=>this.noteAction("embed")));
+    menu.addSeparator();
+    menu.addItem(item=>item.setTitle("生成并随保存更新画板索引笔记").setIcon("file-search").onClick(()=>this.indexNote()));
+  }
+
+  setEphemeralState(state:unknown) {
+    super.setEphemeralState(state);
+    if(!state||typeof state!=="object"||!("subpath" in state)||typeof state.subpath!=="string")return;
+    const id=state.subpath.startsWith("#^")&&state.subpath.slice(2);
+    if(!isId(id))return;
+    this.targetId=id;
+    this.session?.frame.focusObject(id);
   }
 
   protected async onOpen() {
@@ -399,6 +441,7 @@ export class BoardView extends FileView {
           if (this.version === version) void this.loadBoard(file, false);
         };
         this.session = new BoardSession(this, panel, file, data, release, mayReconnect ? reconnect : undefined,issues);
+        if(this.targetId)this.session.frame.focusObject(this.targetId);
       } catch (error) {
         clearTimeout(slowRead);
         release();
@@ -417,15 +460,36 @@ export class BoardView extends FileView {
     this.session?.rename(file);
   }
   async save() { await this.session?.save(); }
-  insertVaultFile() {
+  async indexNote(stop=false){
     const session=this.session;
-    if(session)chooseVaultFile(this.plugin,session.frame,session.storage.target);
+    if(!session)return;
+    if(stop){
+      this.plugin.indexes.stop(session.storage.target.path);
+      new Notice("已停止更新，现有索引笔记仍保留在库中。");
+      return;
+    }
+    if(await session.save()&&this.session===session)this.plugin.indexes.run(session.storage.target,true);
+  }
+  insertVaultFile(section=false) {
+    const session=this.session;
+    if(session)chooseVaultFile(this.plugin,session.frame,session.storage.target,section);
+  }
+  async noteAction(action:"link"|"embed"|"outgoing"|"follow"){
+    const session=this.session;
+    if(!session){new Notice("请等画板打开后再试。");return;}
+    const {frame,storage,excerpts}=session;
+    try{
+      if(action==="follow")await excerpts.choose(storage.target);
+      else if(action==="outgoing")await showOutgoing(this.plugin,frame,storage.target);
+      else await copyObjectLink(frame,storage.target,action==="embed");
+    }catch(error){new Notice(describe(error));}
   }
   markdown() { this.session?.frame.markdown(); }
   history() { this.session?.frame.history(); }
   exportCanvas() { this.session?.exportCanvas(); }
 
   async disposeBoard() {
+    this.targetId=undefined;
     const version = ++this.version;
     this.cancelStartup?.();
     this.cancelStartup = undefined;

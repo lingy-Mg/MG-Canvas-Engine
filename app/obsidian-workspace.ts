@@ -2,12 +2,14 @@ import type {AnnouncementResource,FromBoard,ToBoard,NoteMedia} from "../platform
 import {rescueReport} from "../platform/obsidian/protocol.ts";
 import {hostShortcut} from "../platform/obsidian/shortcuts.ts";
 import type {WorkspaceMode} from "./workspace-mode.ts";
-import {wikiLinks} from "../platform/obsidian/board-links.ts";
+import {boardReferences,wikiLinks} from "../platform/obsidian/board-links.ts";
+import type {BoardAnswer,BoardQuery,ExcerptCard} from "../platform/obsidian/protocol.ts";
+import {isId} from "../core/id.ts";
 import {installBoardPreferences} from "../platform/obsidian/board-preferences.ts";
 import type {ThemePreference} from "../platform/theme.ts";
 import {applyLanguage} from "./i18n.ts";
 import {languageKey,readLanguage} from "./workspace-language.ts";
-import {newCard} from "../features/card-content.ts";
+import {newCard,fittedCard} from "../features/card-content.ts";
 import type {Point} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -27,6 +29,8 @@ type Actions={
   rename:(title:string)=>void;
   theme:(dark:boolean,theme?:ThemePreference)=>void;
   flush:()=>void;
+  focusObject?:(id:string)=>boolean;
+  editing?:()=>boolean;
   status:(message:string)=>void;
   topic:()=>{mapId:string;topicId:string}|undefined;
   note:(text:string,x:number,y:number,excerpt?:string,media?:NoteMedia)=>void;
@@ -35,11 +39,44 @@ type Actions={
 };
 
 // The last line is an editable source link, also readable by standalone clients.
-export function noteCard(reference:string,at:Point,excerpt?:string){
+function excerptLabel(reference:string,excerpt?:string){
   const path=reference.slice(2,-2);
   const title=(path.split("#")[0].split("/").pop()||path).replace(/\.md$/i,"");
-  const label="### "+title+(excerpt?"\n\n"+excerpt:"")+"\n\n> "+reference;
-  return newCard("markdown",at,label,undefined,300);
+  const heading=path.includes("#")?" · "+path.slice(path.indexOf("#")+1):"";
+  return "### "+title+heading+(excerpt?"\n\n"+excerpt:"")+"\n\n> "+reference;
+}
+export function noteCard(reference:string,at:Point,excerpt?:string){
+  return newCard("markdown",at,excerptLabel(reference,excerpt),undefined,300);
+}
+
+function excerptCard(editor:EditorSession,id:string):ExcerptCard|undefined{
+  const item=editor.doc.objects[id];
+  if(item?.kind!=="shape"||item.content?.kind!=="markdown"||item.content.media?.length||item.content.readOnly)return;
+  const match=/^### [^\n]+(?:\n\n([^\n]{1,280}))?\n\n> \[\[([^\[\]\r\n|]+)\]\]$/u.exec(item.label);
+  if(match&&excerptLabel("[["+match[2]+"]]",match[1])===item.label)return {id,link:match[2],label:item.label};
+}
+
+function answerQuery(actions:Actions,request:BoardQuery):BoardAnswer{
+  const {editor}=actions;
+  if(request.action==="outgoing")return {links:boardReferences(editor.doc)};
+  if(request.action==="selection")return {selection:[...editor.selectedIds]};
+  if(request.action==="excerpts"){
+    const cards=editor.selectedIds.flatMap(id=>excerptCard(editor,id)??[]);
+    return {cards};
+  }
+  if(request.action!=="refresh")throw new Error("不支持的画板操作。");
+  const {card,link,excerpt}=request;
+  const current=excerptCard(editor,card.id),item=editor.doc.objects[card.id];
+  if(!current||current.label!==card.label||item?.kind!=="shape"||!item.content)
+    throw new Error("卡片内容已变化，已停止跟随原文。");
+  const label=excerptLabel("[["+link+"]]",excerpt);
+  if(current.label===label)return {refreshed:current};
+  if(editor.busy||actions.editing?.()||editor.isLocked(card.id)||editor.isHidden(card.id))
+    throw new Error("卡片正在编辑、已锁定或隐藏，本次未刷新。");
+  const value=fittedCard({...item,content:item.content,label});
+  if(!editor.commitEdit({label:"更新笔记摘录",patches:[{op:"putObject",value}]},editor.generation))
+    throw new Error("当前画板无法更新笔记摘录。");
+  return {refreshed:{id:card.id,link,label}};
 }
 
 /** An iframe gets one private channel and one file for its entire lifetime.
@@ -100,7 +137,9 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
   let timerChanged:(()=>void)|undefined;
+  let targeted=false;
   return {
+    get targeted(){return targeted;},
     timerChanged(){timerChanged?.();},
     initial,preview,mode:mode==="pro"?"pro" as const:"lite" as const,
     renderError(error:unknown){fail(error);},
@@ -114,9 +153,16 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       if(!/^\[\[[^\[\]\r\n]+\]\]$/u.test(reference.trim()))return;
       return wikiLinks(reference).next().value;
     },
-    inlineTarget(text:string){return wikiLinks(text).next().value;},
+    inlineTarget(text:string,offset?:number){return wikiLinks(text,offset).next().value;},
     noteCard,
     follow(link:string){if(!preview)send({type:"open",link});},
+    followMarkdown(url:string){
+      if(preview||!url||/^[a-z][a-z0-9+.-]*:|^\/|[<>\r\n]/i.test(url))return;
+      try{send({type:"open",link:decodeURIComponent(url)});}
+      catch{fail(new Error("笔记链接编码无效。"));}
+    },
+    website(url:string){if(!preview)send({type:"website",url});},
+    menu(rect:DOMRect){if(!preview)send({type:"vault-menu",x:rect.right,y:rect.bottom});},
     bind(actions:Actions,signal:AbortSignal){
       const {editor,vault}=actions,generation=editor.generation;
       actions.theme(pending.dark,pending.theme);
@@ -175,6 +221,11 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           if(msg.type==="theme"){actions.theme(msg.dark,msg.theme);return;}
           if(msg.type==="preference"){preference(msg);return;}
           if(msg.type==="rename"){actions.rename(msg.title);return;}
+          if(msg.type==="focus"&&!recovered&&isId(msg.objectId)){
+            targeted=!!actions.focusObject?.(msg.objectId);
+            if(!targeted)fail(new Error("无法定位画板对象，请检查对象是否存在、可见或正在编辑。"));
+            return;
+          }
           if(preview||recovered)return;
           if(msg.type==="history"){
             if(document.querySelector("dialog[open]"))return;
@@ -184,6 +235,11 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
             return;
           }
           switch(msg.type){
+            case "query":
+              try{msg.reply.postMessage(answerQuery(actions,msg.request));}
+              catch(error){msg.reply.postMessage({error:error instanceof Error?error.message:String(error)});}
+              finally{msg.reply.close();}
+              break;
             case "saved":
               if(msg.archive){baseline=msg.archive;pendingWrite=undefined;}
               else if(pendingWrite?.revision===msg.revision){baseline=pendingWrite.blob;pendingWrite=undefined;}

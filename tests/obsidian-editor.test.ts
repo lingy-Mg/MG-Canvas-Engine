@@ -10,7 +10,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
 import {encodeProject,type ProjectPackage} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput} from "../platform/project-archive.ts";
-import type {FromBoard,ToBoard} from "../platform/obsidian/protocol.ts";
+import type {FromBoard,ToBoard,BoardAnswer,BoardQuery} from "../platform/obsidian/protocol.ts";
 import {rescueReport} from "../platform/obsidian/protocol.ts";
 import type {RescueIssue} from "../core/document-rescue.ts";
 
@@ -42,6 +42,12 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const messages=on(port2,"message",{signal});
   const next=async():Promise<FromBoard>=>(await messages.next()).value[0];
   const send=(message:ToBoard)=>port2.postMessage(message);
+  async function query(request:BoardQuery){
+    const channel=new MessageChannel();
+    const response=new Promise<BoardAnswer>(resolve=>{channel.port1.onmessage=event=>resolve(event.data);});
+    port2.postMessage({type:"query",request,reply:channel.port2} satisfies ToBoard,[channel.port2]);
+    return response.finally(()=>channel.port1.close());
+  }
   const opening=openObsidianPort(port1);
   assert.deepEqual(await next(),{type:"ready"});
   send({type:"load",data,preview,dark:true,mode,rescueIssues});
@@ -54,6 +60,7 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const renamed=Promise.withResolvers<void>();
   board.bind({
     editor,vault,title:()=>title,rename:name=>{title=name;renamed.resolve();},theme:value=>themes.push(value),
+    focusObject:id=>{if(!editor.doc.objects[id])return false;editor.select(id);return true;},
     note:text=>notes.push(text),status:value=>status.push(value),topic:()=>({mapId:"mind-room",topicId:"child-a"}),
     file:file=>files.push(file),
     dropText:(text,x,y)=>texts.push({text,x,y}),
@@ -62,8 +69,40 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
     },
   },signal);
   assert.deepEqual(await next(),{type:"loaded",...(recovered&&{recovered:true})});
-  return {board,editor,next,send,notes,texts,themes,status,files,renamed:renamed.promise};
+  return {board,editor,next,send,query,notes,texts,themes,status,files,renamed:renamed.promise};
 }
+
+test("object navigation is read-only and stale excerpt updates cannot overwrite card edits",{timeout:5000},async t=>{
+  const card=noteCard("[[会议.md#安排]]",{x:0,y:0},"周一");
+  const doc={...demo,objects:{...demo.objects,[card.id]:card},order:[...demo.order,card.id]};
+  const data=new TextEncoder().encode(encodeProject(doc,new AssetVault())).buffer;
+  const {editor,send,query,next,board}=await connect(t.signal,data);
+  editor.markSaved(editor.generation,editor.history.revision);
+  board.followMarkdown("javascript:alert(1)");
+  board.followMarkdown("../Meeting%20notes.md#agenda");
+  assert.deepEqual(await next(),{type:"open",link:"../Meeting notes.md#agenda"});
+  send({type:"focus",objectId:card.id});
+  assert.deepEqual(await query({action:"selection"}),{selection:[card.id]});
+  assert(board.targeted);
+  assert.equal(editor.dirty,false);
+  assert((await query({action:"outgoing"})).links?.some(x=>x.id===card.id&&x.target==="会议.md#安排"));
+  const [before]=(await query({action:"excerpts"})).cards!;
+  const refresh={action:"refresh" as const,card:before,link:"新会议.md#安排",excerpt:"周二"};
+  const {refreshed}=await query(refresh);
+  assert(refreshed?.label.includes("周二")&&refreshed.label.includes("[[新会议.md#安排]]"));
+  assert.deepEqual(await next(),{type:"changed",revision:1});
+  assert.match((await query(refresh)).error!,/变化/);
+  assert.equal(editor.history.revision,1);
+  editor.undo();
+  assert.equal((await query({action:"excerpts"})).cards?.[0]?.label,card.label);
+  const preview=await connect(t.signal,data,true);
+  preview.editor.markSaved(preview.editor.generation,preview.editor.history.revision);
+  preview.send({type:"focus",objectId:card.id});
+  preview.send({type:"rename",title:"预览"});
+  await preview.renamed;
+  assert(preview.board.targeted);
+  assert.equal(preview.editor.dirty,false);
+});
 
 test("Obsidian repairs once, protects the old target and only passes diagnostics to the editable copy",{timeout:5000},async t=>{
   const json=JSON.stringify({format:"mg-canvas.project",version:3,id:"test",objects:[

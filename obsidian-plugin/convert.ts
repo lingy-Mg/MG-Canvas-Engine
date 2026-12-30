@@ -1,11 +1,16 @@
 // Worker-only, data-only projection between JSON Canvas 1.0 and native boards.
 // The source file is never a destination. No vault, fetch or script APIs here.
-import {contentVersion,isHexPaint,isRecord,type BoardObject,type Endpoint} from "../core/document.ts";
+import {contentVersion,isHexPaint,isRecord,objectAnchorPoint,type Anchor,type BoardObject,type Endpoint} from "../core/document.ts";
 import {allocateId,isId} from "../core/id.ts";
-import {SECTION_MIN} from "../core/section.ts";
+import {samePoint,type Box} from "../core/geometry.ts";
+import {MAX_CARD_TEXT} from "../core/card.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {encodeProject} from "../platform/project.ts";
 import {readValidatedProjectInput} from "../platform/project-archive.ts";
+import {exportGroup,exportReference,fileReference,importGroup,webReference} from "./canvas-references.ts";
+import {annotated,objectText,shapeText} from "./canvas-markdown.ts";
+import {canvasTopics} from "./canvas-topics.ts";
+import {planMedia,type CanvasBundle,type MediaPath} from "./canvas-media.ts";
 
 const maxBytes=8*1024*1024,maxItems=10000;
 const sides=["top","right","bottom","left"];
@@ -35,9 +40,14 @@ function integer(value:unknown,positive=false){
 }
 function color(value:unknown){
   if(value===undefined)return colors[0];
-  if(isHexPaint(value))return value;
+  if(isHexPaint(value))return colors.includes(value)?value.toUpperCase():value;
   if(typeof value==="string"&&/^[1-6]$/.test(value))return colors[Number(value)];
   throw new Error("节点或连线颜色无效。");
+}
+function canvasColor(paint:string){
+  const index=colors.indexOf(paint);
+  if(index>=0)return index?String(index):undefined;
+  return isHexPaint(paint)?paint:undefined;
 }
 function arrow(value:unknown){
   if(value!=="arrow"&&value!=="none")throw new Error("连线箭头无效。");
@@ -62,23 +72,20 @@ export async function importCanvas(json:string,title:string):Promise<ArrayBuffer
     const id=reserve(node.id),at={x:integer(node.x),y:integer(node.y)};
     const width=integer(node.width,true),height=integer(node.height,true),stroke=color(node.color);
     if(node.type==="group"){
-      const title=text(node.label??"");
-      objects[id]={kind:"section",id,at,rotation:0,title,description:"",
-        width:Math.max(SECTION_MIN.width,width),height:Math.max(SECTION_MIN.height,height),
-        color:node.color==="6"?"violet":node.color==="4"?"teal":node.color==="5"?"blue":node.color?"amber":"slate"};
+      objects[id]=importGroup(node,id,{at,rotation:0,width,height},text(node.label??""));
       continue;
     }
     let label:string;
     switch(node.type){
       case "text":label=text(node.text);break;
-      case "file":label=text(node.file)+text(node.subpath??"");break;
-      case "link":label=text(node.url);break;
+      case "file":label="[["+fileReference(node.file,node.subpath)+"]]";break;
+      case "link":label=webReference(node.url);break;
       default:throw new Error("仅支持文字、文件、网址和分组节点。");
     }
     objects[id]={kind:"shape",shape:"rect",id,at,rotation:0,width,height,label,
       content:{kind:node.type==="text"?"markdown":"sticky",fontSize:16},cornerRadius:5,fill:"#ffffff",stroke};
   }
-  function endpoint(raw:unknown,side:unknown):Endpoint{
+  function endpoint(raw:unknown,side:unknown):Anchor{
     const objectId=ids.get(text(raw)),index=sides.indexOf(text(side));
     if(!objectId||!objects[objectId]||objects[objectId].kind==="connector"||index<0)
       throw new Error("连线引用的节点不存在或连接方向无效。");
@@ -87,47 +94,97 @@ export async function importCanvas(json:string,title:string):Promise<ArrayBuffer
   }
   for(const edge of edges){
     const id=reserve(edge.id),start=arrow(edge.fromEnd??"none"),end=arrow(edge.toEnd??"arrow");
-    objects[id]={id,kind:"connector",routing:"straight",waypoints:[],stroke:color(edge.color),label:text(edge.label??""),
-      from:endpoint(edge.fromNode,edge.fromSide??"right"),to:endpoint(edge.toNode,edge.toSide??"left"),
+    const from=endpoint(edge.fromNode,edge.fromSide??"right"),to=endpoint(edge.toNode,edge.toSide??"left");
+    const a=objectAnchorPoint(objects[from.objectId],from),b=objectAnchorPoint(objects[to.objectId],to);
+    // Touching nodes and self-edges can have coincident ports. Keep both
+    // bindings with a visible loop instead of producing a zero-length line.
+    const loop=a&&b&&samePoint(a,b),waypoints=loop?[
+      {x:Math.round(a.x)+32,y:Math.round(a.y)-32},{x:Math.round(a.x)+32,y:Math.round(a.y)+32}]:[];
+    objects[id]={id,kind:"connector",routing:loop?"curve":"straight",waypoints,stroke:color(edge.color),label:text(edge.label??""),
+      from,to,
       arrow:start?(end?"both":"start"):(end?"end":"none")};
   }
   const doc={schemaVersion:contentVersion(Object.values(objects)),id:allocateId("board"),theme:"paper",assets:{},order,objects};
   return new TextEncoder().encode(encodeProject(doc,new AssetVault(),{title},"editable")).buffer;
 }
 
-function projectEndpoint(end:Endpoint){
-  if(end.kind!=="anchor"||end.topicId||end.along!==undefined)throw new Error("仅支持连接普通节点的连线。");
-  if(end.portId)return {id:end.objectId,side:sides[ports.indexOf(end.portId)]};
+function projectEndpoint(end:Endpoint,topics:Map<string,Map<string,string>>){
+  if(end.kind!=="anchor"||end.along!==undefined)throw new Error("JSON Canvas 要求连线的两端都绑定到节点。");
+  const id=end.topicId?topics.get(end.objectId)?.get(end.topicId):end.objectId;
+  if(!id)throw new Error("找不到连线对应的脑图主题。");
+  if(end.portId)return {id,side:sides[ports.indexOf(end.portId)]};
   const {x,y}=end.relative;
   const distances=[y,1-x,1-y,x];
-  return {id:end.objectId,side:sides[distances.indexOf(Math.min(...distances))]};
+  return {id,side:sides[distances.indexOf(Math.min(...distances))]};
+}
+
+function nodeBox(id:string,box:Box){
+  return {id,x:integer(Math.round(box.at.x)),y:integer(Math.round(box.at.y)),
+    width:integer(Math.max(1,Math.round(box.width)),true),height:integer(Math.max(1,Math.round(box.height)),true)};
+}
+
+function canvasNode(item:Exclude<BoardObject,{kind:"mindmap"|"connector"}>,path:MediaPath){
+  if(item.kind==="path"||item.kind==="ink")
+    throw new Error("无法转换对象 "+item.id+"（"+item.kind+"）。请保留原画板。");
+  const box=nodeBox(item.id,item);
+  if(item.kind==="image")return {...box,type:"file",file:path(item.assetId)};
+  if(item.kind==="attachment"){
+    if(item.reference||item.web)throw new Error("不支持将本机文件引用或网页项目导出为库内文件。");
+    return {...box,type:"file",file:path(item.assetId,item.name)};
+  }
+  if(item.kind==="section")return {...box,...exportGroup(item)};
+  if(item.kind==="shape"){
+    const reference=item.content?.kind==="sticky"?exportReference(item.label):undefined;
+    return {...box,color:canvasColor(item.stroke),...reference??{type:"text",text:shapeText(item,path)}};
+  }
+  return {...box,type:"text",text:objectText(item)};
 }
 
 export async function exportCanvas(data:ArrayBuffer):Promise<string>{
-  const {document:doc}=await readValidatedProjectInput(new Uint8Array(data));
+  return (await exportCanvasBundle(data)).json;
+}
+
+export async function exportCanvasBundle(data:ArrayBuffer,mediaPrefix?:string):Promise<CanvasBundle>{
+  const {document:doc,assets}=await readValidatedProjectInput(new Uint8Array(data));
   checkCount(doc.order.length);
-  if(doc.automation||doc.scriptLibrary||doc.componentDefinitions||Object.keys(doc.assets).length)
-    throw new Error("无法转换带有脚本、组件定义或内嵌资源的画板。");
-  const nodes=[],edges=[];
+  if(doc.automation||doc.scriptLibrary||doc.componentDefinitions)
+    throw new Error("无法转换带有脚本或组件定义的画板。");
+  const media=planMedia(assets,mediaPrefix);
+  const nodes=[],edges=[],topics=new Map<string,Map<string,string>>();
+  let serial=0,count=doc.order.length;
+  function nextId(){
+    let id:string;
+    do{id="mg-topic-"+(++serial);}while(Object.hasOwn(doc.objects,id));
+    return id;
+  }
   for(const id of doc.order){
     const item=doc.objects[id];
-    if(item.interaction||item.taskLinks)throw new Error("无法转换含交互控件或任务关联的画板。");
-    if(item.kind==="connector"){
-      const from=projectEndpoint(item.from),to=projectEndpoint(item.to);
-      edges.push({id,fromNode:from.id,fromSide:from.side,toNode:to.id,toSide:to.side,label:item.label,
-        fromEnd:item.arrow==="start"||item.arrow==="both"?"arrow":"none",
-        toEnd:item.arrow==="end"||item.arrow==="both"?"arrow":"none",color:isHexPaint(item.stroke)?item.stroke:undefined});
-      continue;
-    }
-    if(item.kind!=="text"&&item.kind!=="shape"&&item.kind!=="section")
-      throw new Error("仅支持文字、图形、区域框和普通连线，无法转换对象 "+id+"（"+item.kind+"）。");
-    const box={id,x:integer(Math.round(item.at.x)),y:integer(Math.round(item.at.y)),
-      width:integer(Math.max(1,Math.round(item.width)),true),height:integer(Math.max(1,Math.round(item.height)),true)};
-    if(item.kind==="section")nodes.push({...box,type:"group",label:item.title});
-    else nodes.push({...box,type:"text",text:item.kind==="text"?item.text:item.label,
-      color:item.kind==="shape"&&isHexPaint(item.stroke)?item.stroke:undefined});
+    if(item.interaction)throw new Error("无法转换含交互控件的画板。");
+    if(item.kind==="mindmap"){
+      const list=Object.values(item.topics);
+      count+=2*(list.length-1);
+      for(const topic of list)count+=topic.task?.predecessors?.length??0;
+      for(const summary of item.summaries??[])count+=1+summary.topicIds.length;
+      checkCount(count);
+      const tree=canvasTopics(item,nextId,media.path);
+      topics.set(id,tree.ids);
+      for(const node of tree.nodes)nodes.push({...nodeBox(node.id,node.box),type:"text",text:node.text,color:node.color});
+      edges.push(...tree.edges);
+    }else if(item.kind!=="connector")nodes.push(canvasNode(item,media.path));
   }
+  // A connector may occur earlier in z-order than its destination map.
+  for(const id of doc.order){
+    const item=doc.objects[id];
+    if(item.kind==="connector"){
+      const from=projectEndpoint(item.from,topics),to=projectEndpoint(item.to,topics);
+      edges.push({id,fromNode:from.id,fromSide:from.side,toNode:to.id,toSide:to.side,label:annotated(item.label,item.note),
+        fromEnd:item.arrow==="start"||item.arrow==="both"?"arrow":"none",
+        toEnd:item.arrow==="end"||item.arrow==="both"?"arrow":"none",color:canvasColor(item.stroke)});
+    }
+  }
+  for(const node of nodes)if("text" in node&&node.text.length>MAX_CARD_TEXT)
+    throw new Error("转换后的卡片 "+node.id+" 文字过长，无法重新导入，请拆分内容。");
   const result=JSON.stringify({nodes,edges},null,2);
   checkSize(result);
-  return result;
+  return {json:result,media:media.finish()};
 }

@@ -123,6 +123,14 @@ button:disabled{cursor:default;opacity:.45}
 html[data-board-host=obsidian] #workspace{
   --navigation-space:calc(var(--canvas-utility-size) + var(--canvas-popup-gap));
 }
+#canvas-utilities #obsidian-vault{width:auto;gap:5px;padding-inline:9px;color:var(--accent-ink);font-weight:600}
+@media(max-width:460px){
+  #canvas-utilities #obsidian-vault{width:var(--canvas-utility-size);padding-inline:0}
+  #obsidian-vault span{display:none}
+}
+@media(max-width:305px){
+  html[data-board-host=obsidian] #canvas-navigation .canvas-zoom{display:none}
+}
 html[data-board-host=obsidian] #layers-panel{
   margin-block-start:calc(var(--space) + var(--navigation-space));
   max-height:calc(100% - var(--space) - var(--navigation-space) - var(--dock-bottom) - var(--dock-height) - var(--secondary-space) - var(--format-space) - 6px)
@@ -153,6 +161,11 @@ html[data-board-mode=preview] #root{pointer-events:none}
 .board-preview footer{padding:6px 12px;background:var(--surface);border-top:1px solid var(--line)}
 .board-preview strong{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .board-preview .workspace-command,.board-copy .workspace-command{min-width:36px;height:36px;padding-inline:10px}
+@media(max-width:260px),(max-height:138px){
+  html[data-board-host=obsidian][data-board-mode=preview] #workspace{height:100dvh}
+  html[data-board-host=obsidian] .board-preview{grid-template-rows:minmax(0,1fr)}
+  html[data-board-host=obsidian] .board-preview footer{display:none}
+}
 .board-primary.workspace-command{background:var(--brand);color:var(--on-brand);font-weight:600;padding-inline:16px}
 .board-primary.workspace-command:hover{background:var(--brand-hover)}
 .board-copy{background:var(--surface);color:var(--text);padding:20px;width:min(368px,92vw);border:1px solid var(--line);border-radius:var(--radius-panel);margin:auto}

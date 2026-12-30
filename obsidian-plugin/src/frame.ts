@@ -1,5 +1,7 @@
 import type {BoardSnapshot, FromBoard, ToBoard, PreferenceChange, HostShortcut, NoteMedia} from "../../platform/obsidian/protocol.ts";
 import {rescueReport} from "../../platform/obsidian/protocol.ts";
+import type {BoardAnswer,BoardQuery} from "../../platform/obsidian/protocol.ts";
+import {isId} from "../../core/id.ts";
 import type {RescueIssue} from "../../core/document-rescue.ts";
 import type {ThemePreference} from "../../platform/theme.ts";
 import type {Workbench} from "./workbench.ts";
@@ -13,6 +15,7 @@ interface Options {
   onMissingConnection?: () => void;
   dark: boolean;
   preview: boolean;
+  objectId?: string;
   title?: string;
   mode?: "lite" | "pro";
   theme?: ThemePreference;
@@ -26,6 +29,7 @@ interface Options {
   onRestoreCopy?: (data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[])=>void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
+  onMenu?: (x:number,y:number) => void;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
   onStartupIssue: (message:string) => void;
@@ -47,6 +51,7 @@ export class BoardFrame {
   private serial = 0;
   private captures = new WeakMap<ArrayBuffer,number>();
   private pending = new Map<number, Pending>();
+  private queries = new Set<() => void>();
   private detach?: MutationObserver;
   private closed = false;
   private exporting = false;
@@ -211,6 +216,7 @@ export class BoardFrame {
     } else if (msg.type === "loaded") {
       this.win.clearTimeout(this.startup);
       this.loaded = true;
+      if (opts.objectId && !msg.recovered) this.focusObject(opts.objectId);
       opts.onReady?.(msg.recovered===true);
     } else if (!opts.preview && !this.initial && msg.type === "restore-copy" && (this.loaded || msg.automatic===true)) {
       this.restoreCopy(msg);
@@ -252,6 +258,20 @@ export class BoardFrame {
         if (Number.isSafeInteger(msg.revision) && msg.revision > 0) opts.onChange?.(msg.revision);
         break;
       case "save": opts.onSave?.(); break;
+      case "vault-menu":{
+        const {x,y}=msg,rect=this.iframe.getBoundingClientRect();
+        if(Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x<=rect.width&&y<=rect.height)
+          opts.onMenu?.(rect.left+x,rect.top+y+4);
+        break;
+      }
+      case "website": {
+        if(typeof msg.url!=="string"||msg.url.length>8192||!/^https?:\/\//i.test(msg.url))break;
+        let url:URL;
+        try{url=new URL(msg.url);}catch{break;}
+        if(!url.username&&!url.password&&this.iframe.ownerDocument.activeElement===this.iframe)
+          this.win.open(url.href,"_blank","noopener,noreferrer");
+        break;
+      }
       case "announcement-link":
         if (typeof msg.resource === "string" && Object.hasOwn(projectLinks,msg.resource))
           this.win.open(projectLinks[msg.resource],"_blank","noopener,noreferrer");
@@ -311,6 +331,36 @@ export class BoardFrame {
     const transfer = message.type === "file" || (message.type === "load" && message.preview);
     this.port?.postMessage(message, transfer ? [message.data] :
       message.type === "note" && message.media ? message.media.files.map(f => f.data) : []);
+  }
+
+  focusObject(objectId:string) {
+    if (!isId(objectId)||this.closed) return;
+    if (this.loaded) this.send({type:"focus",objectId});
+    else this.options.objectId=objectId;
+  }
+
+  // Only a host command can request selection data. Each reply has its
+  // own channel, separate from the save queue and invalidated on close.
+  query(request:BoardQuery):Promise<BoardAnswer> {
+    if(!this.loaded||this.closed||this.options.preview||!this.iframe.isConnected||this.iframe.inert)
+      return Promise.reject(new Error("画板编辑器未连接。"));
+    const {port1,port2}=new MessageChannel();
+    let cancel:()=>void;
+    const result=new Promise<BoardAnswer>((resolve,reject)=>{
+      cancel=()=>reject(new Error("画板没有响应或已关闭。"));
+      this.queries.add(cancel);
+      port1.onmessage=({data}:MessageEvent<BoardAnswer>)=>{
+        if(!data||data.error)reject(new Error(data?.error||"没有收到画板信息。"));
+        else resolve(data);
+      };
+      this.port!.postMessage({type:"query",request,reply:port2} satisfies ToBoard,[port2]);
+    });
+    const timer=this.win.setTimeout(cancel!,10000);
+    return result.finally(()=>{
+      this.queries.delete(cancel);
+      this.win.clearTimeout(timer);
+      port1.close();
+    });
   }
 
   snapshot(flush = false): Promise<BoardSnapshot> {
@@ -386,6 +436,7 @@ export class BoardFrame {
     this.win.clearTimeout(this.startup);
     this.win.removeEventListener("message", this.connect);
     for (const id of this.pending.keys()) this.take(id)?.reject(new Error("画板已关闭。"));
+    for (const cancel of this.queries) cancel();
     this.port?.close();
     this.port = undefined;
     this.iframe.remove();

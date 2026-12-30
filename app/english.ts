@@ -1105,6 +1105,7 @@ export const english={
   "属性范围":"Property scope",
   "属性面板":"Properties",
   "画布导航":"Canvas navigation",
+  "笔记库":"Vault",
   "计时器":"Timer",
   "正计时与倒计时":"Up or down",
   "放置计时器":"Place timer",

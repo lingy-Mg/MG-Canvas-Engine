@@ -1,6 +1,8 @@
 import {FuzzySuggestModal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder} from "obsidian";
 import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
+import {IndexNotes} from "./index-notes.ts";
+import {registerNoteCommands} from "./note-commands.ts";
 import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
@@ -16,6 +18,8 @@ const themes = {system: "跟随 Obsidian", light: "浅色", dark: "深色"};
 export default class MapItOut extends Plugin {
   readonly workbench = new Workbench(this);
   readonly versions = new LocalVersions(this.app);
+  readonly indexes = new IndexNotes(this);
+  searchBoards?:()=>void;
   private *openViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(BOARD_VIEW))
       if (leaf.view instanceof BoardView) yield leaf.view;
@@ -34,6 +38,7 @@ export default class MapItOut extends Plugin {
     if (typeof saved?.autosave === "number" && Object.hasOwn(delays, saved.autosave)) this.settings.autosave = saved.autosave;
     this.registerView(BOARD_VIEW, leaf => new BoardView(leaf, this));
     this.registerExtensions(["mgcanvas"], BOARD_VIEW);
+    this.registerHoverLinkSource("map-it-out",{display:"图个明白画板出链",defaultMod:true});
     this.addSettingTab(new BoardSettings(this));
     this.addRibbonIcon("layout-dashboard", "新建画板", () => this.create());
     this.addCommand({id: "new-board", name: "新建画板", callback: () => this.create()});
@@ -42,6 +47,13 @@ export default class MapItOut extends Plugin {
     this.boardAction("board-history", "画板内历史版本", view => view.history());
     this.boardAction("save-board", "保存画板", view => void view.save());
     this.boardAction("insert-vault-file", "插入库内笔记、图片或附件", view => view.insertVaultFile());
+    this.boardAction("insert-note-section","插入笔记标题或块",view=>view.insertVaultFile(true));
+    this.boardAction("toggle-note-excerpt","跟随或停止跟随选中笔记摘录",view=>view.noteAction("follow"));
+    this.boardAction("board-outgoing","查看画板出链",view=>view.noteAction("outgoing"));
+    this.boardAction("copy-object-link","复制选中对象链接",view=>view.noteAction("link"));
+    this.boardAction("copy-object-embed","复制选中对象嵌入语法",view=>view.noteAction("embed"));
+    this.boardAction("board-index-note","生成并随保存更新画板索引笔记",view=>view.indexNote());
+    this.boardAction("stop-board-index","停止更新画板索引笔记",view=>view.indexNote(true));
     this.boardAction("export-markdown", "导出为 Markdown 笔记", view => view.markdown());
     this.boardAction("export-canvas", "导出为 JSON Canvas 副本", view => view.exportCanvas());
     this.addCommand({id:"import-canvas", name:"从当前 JSON Canvas 导入副本", checkCallback: checking => {
@@ -65,7 +77,8 @@ export default class MapItOut extends Plugin {
         .setIcon("layout-dashboard").onClick(() => this.create(file)));
     }));
     registerNotes(this);
-    registerBacklinks(this, boardLinkReader(this), {
+    registerNoteCommands(this);
+    this.searchBoards=registerBacklinks(this, boardLinkReader(this), {
       aliases:this.settings.noteAliases, save:() => this.persist(),
     });
   }
@@ -134,6 +147,7 @@ export default class MapItOut extends Plugin {
   }
 
   onunload() {
+    this.indexes.close();
     for (const view of this.openViews()) void view.disposeBoard();
     this.workbench.clear();
   }

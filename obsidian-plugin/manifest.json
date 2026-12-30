@@ -1,9 +1,9 @@
 {
   "id": "map-it-out",
   "name": "图个明白 · Map It Out",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "minAppVersion": "1.8.0",
-  "description": "在库内编辑 .mgcanvas 画板、思维导图和流程图，在笔记里嵌入预览并导出 Markdown。",
+  "description": "在库内编辑和搜索 .mgcanvas，双向定位画板对象和笔记，嵌入局部预览，跟随笔记摘录并转换 JSON Canvas。",
   "author": "lingy-Mg",
   "authorUrl": "https://github.com/lingy-Mg",
   "isDesktopOnly": true

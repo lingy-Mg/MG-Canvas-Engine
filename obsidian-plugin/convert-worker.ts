@@ -1,10 +1,17 @@
-import {importCanvas,exportCanvas} from "./convert.ts";
+import {importCanvas,exportCanvasBundle} from "./convert.ts";
 import {readProjectStructure,readValidatedProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
-import {boardLinks} from "../platform/obsidian/board-links.ts";
+import {boardReferences,searchBoardText} from "../platform/obsidian/board-links.ts";
+import {indexData} from "./index-note.ts";
 
 // Link scans reuse the worker sequentially. Conversion jobs run in isolation.
-self.onmessage = async ({data:{source,title,links,check}}) => {
+self.onmessage = async ({data:{source,title,links,check,query}}) => {
   try {
+    if(check==="index"){
+      const {document,recoveredVersion}=await readProjectStructure(new Uint8Array(source));
+      if(recoveredVersion!==undefined)throw new Error("请先将画板恢复为完整副本。");
+      self.postMessage({result:indexData(document)});
+      return;
+    }
     if(check){
       const project=await readValidatedProjectInput(source);
       if(project.recoveredVersion===undefined){self.postMessage({result:"intact"});return;}
@@ -20,11 +27,11 @@ self.onmessage = async ({data:{source,title,links,check}}) => {
     }
     if (links) {
       const {document} = await readProjectStructure(new Uint8Array(source));
-      self.postMessage({result:boardLinks(document)});
+      self.postMessage({result:query?searchBoardText(document,query):boardReferences(document)});
       return;
     }
-    const result = typeof source === "string" ? await importCanvas(source,title) : await exportCanvas(source);
-    self.postMessage({result},{transfer:result instanceof ArrayBuffer ? [result] : []});
+    const result = typeof source === "string" ? await importCanvas(source,title) : await exportCanvasBundle(source,title);
+    self.postMessage({result},{transfer:result instanceof ArrayBuffer ? [result] : result.media.map(m=>m.data)});
   } catch (error) {
     self.postMessage({error:error instanceof Error ? error.message : String(error)});
   }

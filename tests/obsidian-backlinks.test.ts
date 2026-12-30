@@ -1,12 +1,16 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {BacklinkIndex} from "../obsidian-plugin/src/backlinks-index.ts";
+import {readFileSync} from "node:fs";
+import {BacklinkIndex,NoteAliases,type IndexedLink} from "../obsidian-plugin/src/backlinks-index.ts";
 import {BacklinkScanner} from "../obsidian-plugin/src/backlinks-scan.ts";
-import {boardLinks} from "../platform/obsidian/board-links.ts";
+import {boardLinks,boardReferences,boardTags,searchBoardText,vaultRelativeTarget,wikiLinks} from "../platform/obsidian/board-links.ts";
+import {decodeProject} from "../platform/project.ts";
 import {demo} from "../app/demo.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
+import {createTable} from "../features/table.ts";
+import {newCard} from "../features/card-content.ts";
 import {encodeProjectArchive, readProjectStructure} from "../platform/project-archive.ts";
 
 type FileRef = {path: string; extension: string; stat: {mtime: number; ctime: number; size: number}};
@@ -17,10 +21,10 @@ function setup() {
     files.set(path, file);
     return file;
   }
-  function index(aliases: [string, string][] = []) {
+  function index(aliases: [string, string][] = [],frontmatter?:NoteAliases<FileRef>) {
     return new BacklinkIndex<FileRef>(
       path => files.get(path) ?? files.get(path + ".md") ?? null,
-      path => files.get(path) ?? null, aliases);
+      path => files.get(path) ?? null, aliases,frontmatter);
   }
   function move(state: BacklinkIndex<FileRef>, file: FileRef, path: string) {
     files.delete(file.path);
@@ -30,6 +34,88 @@ function setup() {
   }
   return {add, files, index, move};
 }
+
+test("Obsidian navigation and scans share ordered Markdown, Wiki, heading and block targets",()=>{
+  const mixed="[[甲]]\r\n%% [[隐藏]] %% [第二项](B%20C.md#章节) 和 [[丙|第三项]]";
+  assert.equal(wikiLinks(mixed,mixed.indexOf("第二项")).next().value,"B C.md#章节");
+  assert.equal(wikiLinks(mixed,mixed.indexOf("第三项")).next().value,"丙");
+  assert.equal(wikiLinks(mixed,mixed.indexOf("隐藏")).next().value,undefined);
+  assert.equal(wikiLinks(mixed,mixed.indexOf("和")).next().value,undefined);
+  const text=[
+    "先看 [会议](项目/周%20会.md#%E5%B0%8F%E7%BB%93) 再看 ![[书#目录#章节|说明]]",
+    "![图](<资料/路线 图.png>) [任务](../笔记/计划(二).md#^abc-2 \"提示\") [[卡片\\|表格别名]]",
+    "\\[[转义]] `[[代码]]` <!-- [[注释]] --> [坏链接](%XX) [网页](https://example.com) [[#本页]]",
+    "~~~js","[[代码块]]","~~~","%% [[跨行","注释]] [[笔记]] %% [[公开]]",
+    "[远程](https%3A%2F%2Fexample.com) [网络](//server/a) [[file:foo]]",
+  ].join("\n");
+  assert.deepEqual([...wikiLinks(text)],["项目/周 会.md#小结","书#目录#章节","资料/路线 图.png","../笔记/计划(二).md#^abc-2","卡片","公开"]);
+  const source="项目/画板/示例.mgcanvas";
+  assert.equal(vaultRelativeTarget("../笔记/计划.md#^abc-2",source),"项目/笔记/计划.md#^abc-2");
+  assert.equal(vaultRelativeTarget("./本地#标题",source),"项目/画板/本地#标题");
+  assert.equal(vaultRelativeTarget("项目/笔记",source),"项目/笔记");
+  for (const unsafe of ["../../../库外.md","..//根.md","./目录/../笔记.md","./","../#标题"])
+    assert.equal(vaultRelativeTarget(unsafe,source),undefined);
+});
+
+test("Obsidian indexes ownership across cells, calendar, Gantt and linked tasks without exposing scripts",()=>{
+  const doc=decodeProject(readFileSync(new URL("../docs/fixtures/Task-Links.mgcanvas",import.meta.url),"utf8")).document;
+  const {month,schedule,plan}=doc.objects;
+  assert(month.kind==="calendar" && schedule.kind==="gantt" && plan.kind==="mindmap");
+  const table=createTable({x:0,y:0});
+  const modified={...doc,objects:{
+    ...doc.objects,
+    month:{...month,entries:{"2026-12-02":"[[周报]] #项目/冬季"},holidays:{"2026-12-03":"[[纪念日]]"},
+      taskLinks:[{key:"check",date:"2026-12-03",progress:0,text:"[确认](负责人.md#^abc)"}]},
+    schedule:{...schedule,title:"[[周报]]",tasks:schedule.tasks.map(t=>({...t,text:"[[排班]]"}))},
+    plan:{...plan,summaries:[{id:"summary",topicIds:[plan.rootId],text:"[[总结]]"}]},
+    [table.id]:{...table,cells:[[{text:"[[周报]] #项目/冬季"},{text:"[周报](周报)"}]]},
+  }};
+  Object.assign(modified,{scriptLibrary:{source:"[[隐藏]] #机密"}});
+  const refs=boardReferences(modified);
+  assert.deepEqual(refs.filter(ref=>ref.target==="周报").map(ref=>ref.id),["schedule","month",table.id]);
+  assert.deepEqual(new Set(boardLinks(modified)),new Set(["周报","纪念日","负责人.md#^abc","排班","总结"]));
+  assert.deepEqual(searchBoardText(modified,"#项目 周报").map(m=>m.id),["month",table.id]);
+  assert.deepEqual(searchBoardText(modified,"隐藏"),[]);
+});
+
+test("Obsidian board text search matches NFC, nested whole tags and one bounded excerpt per object",()=>{
+  const text="中文 #Meet/Review #会议/12 #✨ #123 ## [[开会#机密]] [读](记录.md#机密) %% #私有 %% `#代码` \\#示例";
+  assert.deepEqual([...boardTags(text)],["Meet/Review","会议/12","✨"]);
+  const card=newCard("markdown",{x:0,y:0},"前İe\u0301".repeat(1024)+"Cafe\u0301 "+text+"后".repeat(1024));
+  const objects={[card.id]:{...card,note:"咖啡 #Meet/Review"}};
+  const doc={...demo,objects,order:[card.id]};
+  for (const query of ["CAFÉ","#meet","tag:Meet/REVIEW","tag:#会议","#✨","#MEET CAFÉ"]) {
+    const matches=searchBoardText(doc,query);
+    assert.equal(matches.length,1,query);
+    assert.equal(matches[0].id,card.id);
+    assert(matches[0].text.length<=122);
+    assert.match(matches[0].text,/Café/);
+  }
+  for (const query of ["#me","#会议/1","#123","#机密","#私有","#代码","#示例","  "])
+    assert.deepEqual(searchBoardText(doc,query),[],query);
+});
+
+test("Obsidian resolves frontmatter aliases only when unique, after exact paths and rename history",()=>{
+  const {add,index,move,files}=setup();
+  const board=add("团队/流程.mgcanvas"),a=add("甲.md"),b=add("乙.md");
+  const names=new Map([[a,["ALPHA","小组"]],[b,["小组"]]]);
+  const aliases=new NoteAliases(()=>[...files.values()],file=>names.get(file)??null);
+  const state=index([],aliases);
+  state.set(board,[{target:"alpha#标题",id:"one"},{target:"小组",id:"two"}]);
+  state.rebuild();
+  assert.deepEqual(state.sources(a),[{board,ids:["one"]}]);
+  assert.deepEqual(state.sources(b),[]);
+  names.set(a,["ALPHA"]);
+  aliases.update(a);
+  state.rebuild();
+  assert.deepEqual(state.sources(b),[{board,ids:["two"]}]);
+  const real=add("alpha.md");
+  assert.equal(state.resolve("alpha",board),real);
+  move(state,real,"其他.md");
+  assert.equal(state.resolve("alpha",board),real);
+  aliases.remove(b);
+  assert.equal(state.resolve("小组",board),undefined);
+});
 
 test("Obsidian board backlinks deduplicate aliases and headings and filter non-note targets", () => {
   const {add, index} = setup(), state = index();
@@ -110,7 +196,7 @@ function scanFixture() {
     saveLocalStorage(_key: string, data: unknown) { this.data = structuredClone(data); },
   };
   let reads = 0;
-  function scanner(read = async () => ["计划.md"]) {
+  function scanner(read:()=>Promise<IndexedLink[]> = async () => ["计划.md"]) {
     const state = index();
     const scan = new BacklinkScanner(state, storage, async () => { reads++; return read(); },
       file => files.get(file.path) === file, () => {});
@@ -118,6 +204,33 @@ function scanFixture() {
   }
   return {board, note, move, scanner, storage, count: () => reads};
 }
+
+test("Obsidian replaces v1 caches, retains owner IDs only and refreshes moved source links",async()=>{
+  const {board,note,scanner,storage,count}=scanFixture();
+  storage.data={version:1,rows:[[board.path,"2/10/100",["旧路径.md"]]]};
+  const refs=[{target:"../计划.md#私密标题",id:"card"},{target:"../计划.md#^block",id:"card"},
+    {target:"计划.md#标题",id:"flow"}];
+  const cold=scanner(async()=>refs);
+  await cold.scan.start([board]);
+  cold.scan.dispose();
+  assert.equal(count(),1);
+  assert.doesNotMatch(JSON.stringify(storage.data),/私密|block|标题|旧路径/);
+  const warm=scanner(async()=>refs);
+  await warm.scan.start([board]);
+  assert.equal(count(),1);
+  warm.state.rebuild();
+  assert.deepEqual(warm.state.sources(note),[{board,ids:["card","flow"]}]);
+  assert.equal(warm.state.set(board,refs),false);
+  assert.equal(warm.state.set(board,[{target:"../计划.md",id:"other"},refs[2]]),true);
+  warm.state.rebuild();
+  assert.deepEqual(warm.state.sources(note),[{board,ids:["other","flow"]}]);
+  storage.data={version:2,rows:[[board.path,"2/10/100",[{target:"计划.md",id:"../bad"}]]]};
+  const invalid=scanner(async()=>refs);
+  await invalid.scan.start([board]);
+  assert.equal(count(),2);
+  invalid.scan.dispose();
+  warm.scan.dispose();
+});
 
 test("Obsidian warm index skips an attachment ZIP, keeps only paths and re-resolves a note rename", async () => {
   const {board, note, scanner, storage, count, move} = scanFixture();

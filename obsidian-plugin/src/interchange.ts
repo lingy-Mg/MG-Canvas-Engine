@@ -1,7 +1,11 @@
-import {Notice, type Plugin, type TFile} from "obsidian";
+import {Modal,Notice,Setting,type Plugin,type TFile} from "obsidian";
 import {unpack} from "./assets.ts";
 import {createBoard,readBoard} from "./storage.ts";
 import type {BoardSnapshot} from "../../platform/obsidian/protocol.ts";
+import type {BoardReference, BoardMatch} from "../../platform/obsidian/board-links.ts";
+import type {IndexData} from "../index-note.ts";
+import type {CanvasBundle} from "../canvas-media.ts";
+import {canvasDestination,saveCanvasCopy} from "./canvas-export.ts";
 
 declare const __CONVERTER_GZIP__: string;
 
@@ -12,7 +16,7 @@ async function startWorker() {
   finally { URL.revokeObjectURL(url); }
 }
 
-async function convert(source:string|ArrayBuffer|Blob,title:string,scanner?:Worker,check?:"validate"|"rebuild"):Promise<string|ArrayBuffer|string[]> {
+async function convert(source:string|ArrayBuffer|Blob,title:string,scanner?:Worker,check?:"validate"|"rebuild"|"index",query?:string):Promise<string|ArrayBuffer|CanvasBundle|IndexData|(BoardReference|BoardMatch)[]> {
   const job=scanner??await startWorker();
   let timer: number | undefined;
   try {
@@ -21,13 +25,19 @@ async function convert(source:string|ArrayBuffer|Blob,title:string,scanner?:Work
       job.onerror = event => reject(new Error(event.message || "无法加载转换器"));
       job.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.result);
       // An editor snapshot may still be needed for recovery. Never detach it.
-      job.postMessage({source,title,check,links:!!scanner}, scanner && source instanceof ArrayBuffer ? [source] : []);
+      job.postMessage({source,title,check,links:!!scanner,query}, scanner && source instanceof ArrayBuffer ? [source] : []);
     });
   } finally {
     window.clearTimeout(timer);
     job.onmessage=job.onerror=null;
     if(!scanner)job.terminate();
   }
+}
+
+export async function readIndexData(source:ArrayBuffer) {
+  const result=await convert(source,"",undefined,"index");
+  if(typeof result!=="object"||!("fields" in result))throw new Error("无法生成画板索引。");
+  return result;
 }
 
 export async function intactBoard(data:Blob){
@@ -51,16 +61,17 @@ export function boardLinkReader(plugin:Plugin) {
     idle=undefined;
   }
   plugin.register(()=>{disposed=true;release();});
-  return async(file:TFile, savedCopy?:ArrayBuffer)=>{
+  return async(file:TFile, savedCopy?:ArrayBuffer,query?:string)=>{
     const source=savedCopy??await readBoard(plugin.app.vault,file);
     if(disposed)return [];
     const scanner=idle??await startWorker();
     idle=undefined;
     window.clearTimeout(timer);
     try {
-      const result=await convert(source,file.basename,scanner);
+      const result=await convert(source,file.basename,scanner,undefined,query);
       if(!Array.isArray(result))throw new Error("无法读取画板链接");
       if(!disposed){
+        release();
         idle=scanner;
         timer=window.setTimeout(release,5000);
       }
@@ -78,23 +89,45 @@ export async function importCopy(plugin: Plugin, file: TFile) {
     const data = await convert(await vault.read(file), file.basename);
     if (!(data instanceof ArrayBuffer)) throw new Error("画板转换失败");
     const board = await createBoard(vault, file.parent?.path ?? "/", file.basename, () => data);
-    new Notice("已生成画板副本。文件和网址转为文字，外观可能有差异。");
+    new Notice("已生成画板副本。文件和网页保留为链接，分组背景记录在区域说明中。");
     await workspace.getLeaf("tab").openFile(board);
   } catch (error) {
     new Notice("导入失败 · " + String(error));
   }
 }
 
+const confirmations=new WeakMap<Plugin,Set<Modal>>();
+function confirmMedia(plugin:Plugin,path:string,{media}:CanvasBundle){
+  const dialogs=confirmations.get(plugin)??new Set<Modal>();
+  if(!confirmations.has(plugin)){
+    confirmations.set(plugin,dialogs);
+    plugin.register(()=>{for(const dialog of dialogs)dialog.close();confirmations.delete(plugin);});
+  }
+  return new Promise<boolean>(resolve=>{
+    const dialog=new Modal(plugin.app);
+    dialogs.add(dialog);
+    let confirmed=false;
+    dialog.onClose=()=>{dialogs.delete(dialog);resolve(confirmed);};
+    dialog.setTitle("将画板中的图片和 PDF 一并另存到库中？");
+    const total=media.reduce((n,item)=>n+item.data.byteLength,0);
+    dialog.contentEl.createEl("p",{text:"将在 "+path+" 旁创建 "+media.length+" 个独立文件，合计 "+
+      Math.ceil(total/1024).toLocaleString()+" KiB。原画板保持不变。"});
+    dialog.contentEl.createEl("p",{text:"这些副本可能随库同步或分享。请确认信任画板来源并允许另存附件。"});
+    new Setting(dialog.contentEl).addButton(b=>b.setButtonText("取消").onClick(()=>dialog.close()))
+      .addButton(b=>b.setButtonText("另存画布和附件").setCta().onClick(()=>{confirmed=true;dialog.close();}));
+    dialog.open();
+  });
+}
+
 export async function exportCopy(plugin: Plugin, file: TFile, snapshot: Promise<BoardSnapshot>) {
   try {
     const {vault,workspace} = plugin.app;
-    const data = await convert((await snapshot).data, file.basename);
-    if (typeof data !== "string") throw new Error("画板转换失败");
-    const stem = file.path.slice(0,-file.extension.length-1);
-    let path = stem + ".canvas";
-    for (let i = 2; vault.getAbstractFileByPath(path); i++) path = stem + " " + i + ".canvas";
-    const copy = await vault.create(path, data);
-    new Notice("已生成 JSON Canvas 副本。图形转为文字卡片，外观可能有差异。");
+    const target=canvasDestination(vault,file.path);
+    const data=await convert((await snapshot).data,target.prefix);
+    if(typeof data!=="object"||!("media" in data))throw new Error("画板转换失败");
+    if(data.media.length&&!await confirmMedia(plugin,target.path,data))return;
+    const copy=await saveCanvasCopy(vault,file,target,data);
+    new Notice("已生成 JSON Canvas 副本。脑图转为卡片和连线，表格与排期转为 Markdown，任务不再联动。");
     await workspace.getLeaf("tab").openFile(copy);
   } catch (error) {
     new Notice("导出失败 · " + String(error));

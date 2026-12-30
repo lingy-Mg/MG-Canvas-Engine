@@ -1,24 +1,37 @@
-import {FileView, FuzzySuggestModal, Notice, parseLinktext, type Plugin, type TFile} from "obsidian";
+import {FileView, FuzzySuggestModal, Notice, parseFrontMatterAliases, parseLinktext, resolveSubpath, type Plugin, type TFile} from "obsidian";
 import type {BoardFrame} from "./frame.ts";
 import {resolveBoardNote} from "./backlinks.ts";
-import {canOpenInVault, droppedTargets, exportPath, isVaultDrag, noteTarget, visibleCenter} from "./notes-model.ts";
+import {canOpenInVault, droppedTargets, exportPath, isVaultDrag, noteExcerpt, noteTarget, visibleCenter} from "./notes-model.ts";
+import {vaultRelativeTarget} from "../../platform/obsidian/board-links.ts";
 import {insertVaultFiles, type DropItem} from "./notes-insert.ts";
 import {readNoteMedia} from "./note-media.ts";
 import type MapItOut from "./main.ts";
 export {registerNotes} from "./notes-preview.ts";
 
-function resolveNote(plugin:Plugin, board:TFile, link:string, origin?:string) {
-  const target=noteTarget(link);
+export function resolveNote(plugin:Plugin, board:TFile, link:string, origin?:string) {
+  const target=noteTarget(vaultRelativeTarget(link,origin??board.path)??"");
   if(!target)return;
   const {path,subpath}=parseLinktext(target);
   const file=origin?plugin.app.metadataCache.getFirstLinkpathDest(path,origin):resolveBoardNote(plugin,board,path);
   if(file)return {file,subpath};
 }
 
+export function sectionReader(plugin:Plugin){
+  return (file:TFile,subpath:string,source:string)=>{
+    if(!subpath)return noteExcerpt(source);
+    const cache=plugin.app.metadataCache.getFileCache(file);
+    const range=cache&&resolveSubpath(cache,subpath);
+    if(!range)return;
+    return noteExcerpt(source.slice(range.start.offset,range.end?.offset));
+  };
+}
+
 export async function openNote(plugin:Plugin, board:TFile, link:string) {
   const target=resolveNote(plugin,board,link);
   if(!target)throw new Error("在当前库中找不到链接的文件");
   if(!canOpenInVault(target.file.extension))throw new Error("此文件类型不能在 Obsidian 内打开");
+  if(target.file.extension==="mgcanvas")
+    return plugin.app.workspace.getLeaf("tab").openFile(target.file,{eState:{subpath:target.subpath}});
   await plugin.app.workspace.openLinkText(target.file.path+target.subpath,board.path,"tab");
 }
 
@@ -42,28 +55,45 @@ function mediaReader(plugin:MapItOut) {
   return plugin.settings.includeNoteMedia ? (path:string)=>readNoteMedia(plugin.app,path) : undefined;
 }
 
-export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile) {
+export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile,section=false) {
   const {vault,workspace}=plugin.app;
   const {iframe}=frame;
   const view=workspace.getActiveViewOfType(FileView);
   const original=view?.file;
   if(!view||!original||!view.contentEl.contains(iframe))return;
-  const files=vault.getFiles().filter(file=>file!==board&&file!==original);
+  const files=section?vault.getMarkdownFiles():vault.getFiles().filter(file=>file!==board&&file!==original);
+  function insert(file:TFile,subpath=""){
+    void insertVaultFiles(vault,frame,[{file,subpath}],()=>{
+      if(workspace.getActiveViewOfType(FileView)!==view||view?.file!==original||
+        !iframe.isConnected||iframe.inert||!view?.contentEl.contains(iframe)||vault.getFileByPath(board.path)!==board)
+        throw new Error("当前画板已变化，请重新选择");
+      const point=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
+      if(!point)throw new Error("请先切回画板");
+      return point;
+    },mediaReader(plugin),sectionReader(plugin)).then(reportFailure);
+  }
   const picker=new class extends FuzzySuggestModal<TFile> {
     getItems(){return files;}
-    getItemText(file:TFile){return file.path;}
+    getItemText(file:TFile){
+      const aliases=file.extension==="md"&&parseFrontMatterAliases(plugin.app.metadataCache.getFileCache(file)?.frontmatter);
+      return aliases&&aliases.length?file.path+" · "+aliases.join(" · "):file.path;
+    }
     onChooseItem(file:TFile) {
-      void insertVaultFiles(vault,frame,[{file,subpath:""}],()=>{
-        if(workspace.getActiveViewOfType(FileView)!==view||view.file!==original||
-          !iframe.isConnected||iframe.inert||!view.contentEl.contains(iframe)||vault.getFileByPath(board.path)!==board)
-          throw new Error("当前画板已变化，请重新选择");
-        const point=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
-        if(!point)throw new Error("请先切回画板");
-        return point;
-      },mediaReader(plugin)).then(reportFailure);
+      if(!section)return insert(file);
+      const cache=plugin.app.metadataCache.getFileCache(file);
+      const entries=[...new Set([...(cache?.headings??[]).map(h=>"#"+h.heading),
+        ...Object.keys(cache?.blocks??{}).map(id=>"#^"+id)])].filter(s=>noteTarget(file.path+s)===file.path+s);
+      if(!entries.length){new Notice("这篇笔记没有可引用的标题或块标识。");return;}
+      const locations=new class extends FuzzySuggestModal<string>{
+        getItems(){return entries;}
+        getItemText(s:string){return s;}
+        onChooseItem(s:string){insert(file,s);}
+      }(plugin.app);
+      locations.setPlaceholder("搜索「"+file.basename+"」的标题或块标识");
+      locations.open();
     }
   }(plugin.app);
-  picker.setPlaceholder("搜索笔记、图片或附件，插入「"+board.basename+"」");
+  picker.setPlaceholder(section?"选择要引用标题或块的笔记":"搜索笔记、图片或附件，插入「"+board.basename+"」");
   picker.emptyStateText="找不到匹配的库内文件";
   // Direct command invocation can leave the sandbox focused. Obsidian
   // needs focus in its own document to mount the suggestion modal.
@@ -131,7 +161,7 @@ export function bindNoteDrop(plugin:MapItOut, frame:BoardFrame, board:TFile) {
     const targets=captured&&links.length<=1?[captured]:
       links.map(link=>resolveNote(plugin,board,link)).filter((item):item is DropItem=>!!item);
     if(!targets.length){new Notice("未找到对应文件，请拖入当前库中的文件或内部链接");return;}
-    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y},mediaReader(plugin)).then(reportFailure);
+    void insertVaultFiles(plugin.app.vault,frame,targets,()=>signal.aborted?undefined:{x,y},mediaReader(plugin),sectionReader(plugin)).then(reportFailure);
   }
   const controller=new AbortController();
   const {signal}=controller;

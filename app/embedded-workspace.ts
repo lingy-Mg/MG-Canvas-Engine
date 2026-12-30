@@ -67,7 +67,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     editing=value;
     shell.hidden=value;root.inert=!value;
     html.dataset.boardMode=value?"edit":"preview";
-    requestAnimationFrame(()=>controls?.fit());
+    requestAnimationFrame(()=>{if(!obsidian?.targeted)controls?.fit();});
   };
   const host=marker.hasAttribute("data-mcp")?await connectBoardHost(mode=>{
     if(mode==="fullscreen")setEditing(true);
@@ -104,7 +104,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     bind(actions:Controls,signal:AbortSignal){
       controls=actions;
       bindViewerGestures(surface,()=>"zoom",actions.zoomAt,actions.pan,signal);
-      const resize=new ResizeObserver(()=>actions.fit());
+      const resize=new ResizeObserver(()=>{if(!obsidian?.targeted)actions.fit();});
       resize.observe(document.documentElement);
       signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     },

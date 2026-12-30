@@ -1,5 +1,5 @@
-import type {BacklinkIndex} from "./backlinks-index.ts";
-import {noteTarget} from "./notes-model.ts";
+import {type BacklinkIndex, indexPath, type IndexedLink} from "./backlinks-index.ts";
+import {isId} from "../../core/id.ts";
 import {boardStamp} from "./storage.ts";
 
 type Board = {path: string; extension: string; stat: {ctime: number; mtime: number; size: number}};
@@ -9,13 +9,20 @@ type Storage = {
 };
 
 // App local storage is vault-specific. Bump the version if link extraction
-// changes. Cache only raw target paths, never titles, excerpts or file bytes.
+// changes. Cache only raw target paths and owning object IDs. A v1 cache must
+// be rescanned to discover Markdown links and object-level locations.
 const CACHE_KEY = "map-it-out:board-links";
-const VERSION = 1;
+const VERSION = 2;
 const LIMIT = 512 * 1024; // UTF-16 code units
-type Row = [path: string, stamp: string, links: string[]];
-export type LinkReader<F> = (file: F, source?: ArrayBuffer) => Promise<readonly string[]>;
+type Row = [path: string, stamp: string, links: IndexedLink[]];
+export type LinkReader<F> = (file: F, source?: ArrayBuffer) => Promise<readonly IndexedLink[]>;
 type SavedCopy = () => ArrayBuffer | undefined;
+
+function validLink(link:unknown, source:string) {
+  if (typeof link==="string") return !!link && indexPath(link,source)===link;
+  if (!link || typeof link!=="object" || !("id" in link) || !isId(link.id) || !("target" in link)) return false;
+  return typeof link.target==="string" && !!link.target && indexPath(link.target,source)===link.target;
+}
 
 function load(storage: Storage) {
   const rows = new Map<string, Row>();
@@ -26,7 +33,7 @@ function load(storage: Storage) {
       if (!Array.isArray(row) || row.length !== 3) continue;
       const [path, signature, links] = row;
       if (typeof path === "string" && typeof signature === "string" && signature && Array.isArray(links) &&
-          links.every(link => typeof link === "string" && !link.includes("#") && noteTarget(link) === link))
+          links.every(link => validLink(link,path)))
         rows.set(path, [path, signature, links]);
     }
   } catch {
@@ -117,7 +124,7 @@ export class BacklinkScanner<F extends Board> {
       this.pending.delete(file);
       if (!this.live(file)) continue;
       const before = boardStamp(file);
-      let links: readonly string[] | undefined;
+      let links: readonly IndexedLink[] | undefined;
       try { links = await this.read(file, savedCopy?.()); }
       catch { /* Keep scanning other boards and report this one in the dialog. */ }
       if (this.disposed) return;
@@ -127,15 +134,13 @@ export class BacklinkScanner<F extends Board> {
         continue;
       }
       if (links) {
-        const previous = this.index.paths(file);
-        this.index.set(file, links);
+        const changed = this.index.set(file, links);
         this.stamps.set(file, before);
         this.dirty = true;
         this.failed.delete(file);
         // Moving a shape changes the file stamp, but needn't re-resolve all
         // wiki links in every other board in the vault.
-        const next = this.index.paths(file)!;
-        if (previous && previous.size === next.size && [...next].every(path => previous.has(path))) continue;
+        if (!changed) continue;
       } else {
         this.index.remove(file);
         this.failed.add(file);
@@ -153,9 +158,10 @@ export class BacklinkScanner<F extends Board> {
     let room = LIMIT - 64;
     // If the vault outgrows the budget, prefer the most expensive files.
     for (const [file, signature] of [...this.stamps].sort(([a], [b]) => b.stat.size - a.stat.size)) {
-      const paths = this.index.paths(file);
-      if (!paths || paths.size * 4 > room || !signature || signature !== boardStamp(file) || !this.live(file)) continue;
-      const row: Row = [file.path, signature, [...paths]];
+      if (!signature || signature !== boardStamp(file) || !this.live(file)) continue;
+      const links = this.index.references(file,room);
+      if (!links) continue;
+      const row: Row = [file.path, signature, links];
       const cost = JSON.stringify(row).length + 1;
       if (cost > room) continue;
       rows.push(row);

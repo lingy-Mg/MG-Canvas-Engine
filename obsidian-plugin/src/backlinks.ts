@@ -1,6 +1,7 @@
-import {MarkdownView, Modal, Notice, TFile, TFolder, type Plugin} from "obsidian";
-import {BacklinkIndex} from "./backlinks-index.ts";
-import {BacklinkScanner, type LinkReader} from "./backlinks-scan.ts";
+import {MarkdownView, Modal, Notice, parseFrontMatterAliases, TFile, TFolder, type Plugin} from "obsidian";
+import {BacklinkIndex, NoteAliases} from "./backlinks-index.ts";
+import {BacklinkScanner} from "./backlinks-scan.ts";
+import {openSource, registerBoardSearch, type BoardReader} from "./backlinks-search.ts";
 import {boardModified} from "./storage.ts";
 
 const indexes = new WeakMap<Plugin, BacklinkIndex<TFile>>();
@@ -18,28 +19,44 @@ export function resolveBoardNote(plugin: Plugin, board: TFile, path: string) {
   return index ? index.resolve(path, board) : lookup(plugin, board, path) ?? undefined;
 }
 
-function boardButtons(plugin: Plugin, host: HTMLElement, boards: TFile[], modal?: Modal) {
+type Sources=ReturnType<BacklinkIndex<TFile>["sources"]>;
+function boardButtons(plugin: Plugin, host: HTMLElement, boards: Sources, modal?: Modal) {
   const list = host.createDiv({cls: "mgc-backlinks-list"});
-  for (const board of boards) {
-    const button = list.createEl("button", {text: board.path, type: "button"});
-    button.onclick = () => {
-      modal?.close();
-      void plugin.app.workspace.getLeaf("tab").openFile(board).catch(error => new Notice(String(error)));
-    };
+  let row=0, column=0;
+  function showMore() {
+    for (let count=0; row<boards.length && count<40; count++) {
+      const {board,ids}=boards[row], id=ids[column];
+      const text=board.path+(ids.length>1?" · 对象 "+(column+1)+"/"+ids.length:"");
+      const button=list.createEl("button",{text,type:"button"});
+      if (id) button.title="定位到 "+board.path+"#^"+id;
+      button.onclick=()=>{
+        modal?.close();
+        openSource(plugin,board,id);
+      };
+      if (++column>=ids.length) { column=0; row++; }
+    }
+    if (row>=boards.length) return;
+    const more=list.createEl("button",{text:"显示更多引用",type:"button"});
+    more.onclick=()=>{more.remove();showMore();};
   }
+  showMore();
 }
 
 /** Board references are plugin-owned. Neither note text nor Obsidian's internal
  * Markdown cache is modified. The same index serves all windows and panes. */
-export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
+export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     preferences: Preferences) {
   const {workspace, vault, metadataCache} = plugin.app;
+  const search=registerBoardSearch(plugin,readLinks);
+  const aliases = new NoteAliases<TFile>(()=>vault.getMarkdownFiles(),
+    file=>parseFrontMatterAliases(metadataCache.getFileCache(file)?.frontmatter??null));
   const index = new BacklinkIndex<TFile>(
     (path, board) => lookup(plugin, board, path),
-    path => vault.getFileByPath(path), preferences.aliases);
+    path => vault.getFileByPath(path), preferences.aliases, aliases);
   indexes.set(plugin, index);
   const panels = new Map<MarkdownView, HTMLDetailsElement>();
-  const scanner = new BacklinkScanner(index, plugin.app, readLinks,
+  const scanner = new BacklinkScanner(index, plugin.app, async (file,source)=>
+    (await readLinks(file,source)).filter(ref=>"target" in ref),
     file => file.extension === "mgcanvas" && vault.getFileByPath(file.path) === file, refreshIndex);
   let disposed = false, started = false;
   let resolvePending = false;
@@ -52,7 +69,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
     for (const leaf of workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
       if (!(view instanceof MarkdownView) || !view.file) continue;
-      const boards = index.boards(view.file);
+      const boards = index.sources(view.file);
       if (!boards.length) continue;
       previous.delete(view);
       let panel = panels.get(view);
@@ -63,7 +80,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
         panels.set(view, panel);
       }
       if (panel.parentElement !== view.contentEl) view.contentEl.appendChild(panel);
-      const key = JSON.stringify(boards.map(board => board.path));
+      const key = JSON.stringify(boards.map(({board,ids}) => [board.path,ids]));
       if (panel.dataset.boards === key) continue;
       panel.dataset.boards = key;
       panel.empty();
@@ -77,7 +94,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
     if (dialog) {
       const {busy: scanning, failed} = scanner;
       const {note, modal} = dialog;
-      const boards = index.boards(note);
+      const boards = index.sources(note);
       modal.contentEl.empty();
       if (!boards.length && !scanning) modal.contentEl.createEl("p", {text: "没有画板引用这篇笔记。"});
       else boardButtons(plugin, modal.contentEl, boards, modal);
@@ -129,6 +146,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
   }));
   plugin.registerEvent(vault.on("delete", file => {
     if (file instanceof TFile && file.extension === "mgcanvas") scanner.remove(file);
+    if (file instanceof TFile) aliases.remove(file);
     rebuild();
   }));
   plugin.registerEvent(vault.on("rename", (file, old) => {
@@ -137,12 +155,14 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
       for (const note of vault.getMarkdownFiles())
         if (note.path.startsWith(prefix)) index.rename(old + note.path.slice(file.path.length), note.path);
     } else if (file instanceof TFile) {
+      aliases.update(file);
       index.rename(old, file.path);
       if (file.extension === "mgcanvas") scanner.update(file);
       else if (old.endsWith(".mgcanvas")) scanner.remove(file);
     }
     rebuild();
   }));
+  plugin.registerEvent(metadataCache.on("changed",file=>aliases.update(file)));
   plugin.registerEvent(metadataCache.on("resolved", rebuild));
   plugin.registerEvent(workspace.on("file-open", render));
   plugin.registerEvent(workspace.on("layout-change", render));
@@ -170,4 +190,5 @@ export function registerBacklinks(plugin: Plugin, readLinks: LinkReader<TFile>,
     for (const panel of panels.values()) panel.remove();
     panels.clear();
   });
+  return search;
 }

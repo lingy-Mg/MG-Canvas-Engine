@@ -20,11 +20,24 @@ export function rescueReport(value:unknown):readonly RescueIssue[]|undefined{
 
 // Only plain data crosses this boundary. The editor never receives a Vault or a file handle.
 export type NoteMedia={source:string;files:{path:string;name:string;data:ArrayBuffer}[]};
+export type ExcerptCard = {id:string;link:string;label:string};
+export type BoardQuery =
+  | {action:"selection"|"outgoing"|"excerpts"}
+  | {action:"refresh";card:ExcerptCard;link:string;excerpt?:string};
+export type BoardAnswer = {
+  selection?:string[];
+  links?:{id:string;target:string}[];
+  cards?:ExcerptCard[];
+  refreshed?:ExcerptCard;
+  error?:string;
+};
 export type ToBoard =
   | {type:"load";data:ArrayBuffer;dark:boolean;theme?:ThemePreference;preview:boolean;title?:string;mode?:"lite"|"pro";preferences?:Record<string,string>;rescueIssues?:readonly RescueIssue[]}
   | {type:"theme";dark:boolean;theme?:ThemePreference}
   | PreferenceChange
   | {type:"rename";title:string}
+  | {type:"focus";objectId:string}
+  | {type:"query";request:BoardQuery;reply:MessagePort}
   | {type:"history"}
   | {type:"snapshot";id:number;flush?:boolean}
   | {type:"saved";revision:number;message:string;archive?:Blob}
@@ -49,6 +62,8 @@ export type FromBoard =
   | {type:"restore-copy";data:ArrayBuffer;automatic?:boolean;rescueIssues?:readonly RescueIssue[]}
   | ({type:"snapshot";id:number}&BoardSnapshot)
   | {type:"open";link:string}
+  | {type:"website";url:string}
+  | {type:"vault-menu";x:number;y:number}
   | {type:"announcement-link";resource:AnnouncementResource}
   | {type:"markdown";title:string;text:string}
   | {type:"error";message:string;id?:number};
