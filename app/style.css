@@ -460,6 +460,7 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 .desktop-projects .desktop-recent-row strong{color:var(--head);font-size:14px;font-weight:550}
 .desktop-projects .desktop-recent-row small{margin:0;direction:rtl;text-align:left}
 .desktop-projects .desktop-recent-row :is(strong,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.desktop-projects .desktop-recent-row small.distinct-folder{direction:ltr;white-space:normal;overflow-wrap:anywhere}
 .desktop-projects .desktop-recent-row:not(:hover,:focus-visible)>.ui-icon{opacity:0}
 @media(max-width:850px){
   .desktop-projects .desktop-project-columns{display:none}

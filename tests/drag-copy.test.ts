@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
 import {resolveEndpoint} from "../core/document.ts";
-import {prepareDragCopies} from "../features/clipboard.ts";
+import {captureClipboard,duplicateClipboardSelection,pasteClipboard,prepareDragCopies} from "../features/clipboard.ts";
+import {newCard} from "../features/card-content.ts";
 import {createSection} from "../features/sections.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {topicBox} from "../features/mindmap-layout.ts";
@@ -11,6 +12,8 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {marqueeHit} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
+import {ObjectAvoidance} from "../session/object-avoidance.ts";
+import {avoidanceHost} from "../session/avoidance-host.ts";
 import type {DragSetup} from "../session/editor.ts";
 
 const point=(x:number,y:number)=>({x,y});
@@ -25,9 +28,73 @@ function setup(doc:BoardDocument,vault=new AssetVault()){
     return copies&&scene.prepareCopyDrag(copies,view,cam.zoom);
   });
   editor.listen(change=>{if(change)scene.update(editor.doc,change);scene.setHidden(editor.hiddenIds);});
-  return {editor,scene};
+  return {editor,scene,vault};
 }
 const copyDown=(e:EditorSession,id:string)=>e.down(1,"mouse",point(0,0),id,false,false,"copy");
+
+const note={...newCard("sticky",point(0,0),"事项",undefined,160),id:"note"};
+const notes={...plain,objects:{note},order:["note"]};
+const at=(e:EditorSession)=>(e.doc.objects[e.selection!] as ShapeObject).at;
+test("duplicate follows a single drag-copied sticky's snapped world offset with one undo step per copy",()=>{
+  const {editor:e,vault}=setup(notes);
+  e.setCamera({...camera,zoom:2});
+  copyDown(e,"note");e.up(1,point(480,6));
+  assert.deepEqual(at(e),point(240,0));
+  e.markSaved(e.generation,e.history.revision);
+  const second=e.doc;
+  assert(duplicateClipboardSelection(e,vault));assert.deepEqual(at(e),point(480,0));
+  const third=e.doc;
+  assert(duplicateClipboardSelection(e,vault));assert.deepEqual(at(e),point(720,0));
+  const fourth=e.doc;
+  assert.equal(e.history.past.length,3);
+  e.undo();assert.equal(e.doc,third);e.undo();assert.equal(e.doc,second);
+  e.redo();assert.equal(e.doc,third);e.redo();assert.equal(e.doc,fourth);
+  assert.deepEqual(e.doc.order.map(id=>(e.doc.objects[id] as ShapeObject).at.x),[0,240,480,720]);
+});
+
+test("a sticky step can run in either axis but doesn't cross selections, edits, replay, boards or ordinary paste",()=>{
+  const {content:_,...shape}=note;
+  for(const action of ["repeat","selection","edit","replay","reopen","paste","shape"]){
+    const {editor:e,vault}=setup(action==="shape"?{...notes,objects:{note:shape}}:notes);
+    copyDown(e,"note");e.up(1,point(-120,140));
+    const id=e.selection!;
+    if(action==="selection"){e.select("note");e.select(id);}
+    if(action==="edit")assert(e.moveSelection(point(1,0)));
+    if(action==="replay"){e.undo();e.redo();e.select(id);}
+    if(action==="reopen"){e.open(e.doc,true);e.select(id);}
+    const from=at(e);
+    if(action==="paste")assert(pasteClipboard(e,vault,captureClipboard(e.doc,e.selectedIds,vault)!));
+    else assert(duplicateClipboardSelection(e,vault));
+    assert.deepEqual(at(e),action==="repeat"?point(-240,280):point(from.x+18,from.y+18),action);
+  }
+});
+
+test("drag-copying multiple stickies leaves ordinary duplication at its default offset",()=>{
+  const other={...note,id:"other",at:point(240,0)};
+  const {editor:e,vault}=setup({...notes,objects:{note,other},order:["note","other"]});
+  e.selectAll();copyDown(e,"note");e.up(1,point(0,-180));
+  assert.equal(e.selectedIds.length,2);
+  assert(duplicateClipboardSelection(e,vault));
+  assert.deepEqual(e.selectedIds.map(id=>(e.doc.objects[id] as ShapeObject).at),[point(18,-162),point(258,-162)]);
+});
+
+test("avoidance conflicts fall back to normal duplication without disturbing the next slot or warning",()=>{
+  for(const locked of [false,true]){
+    const wall={...note,id:"wall",at:point(720,0)};
+    const {editor:e,vault,scene}=setup({...notes,objects:{note,wall},order:["note","wall"]});
+    if(locked)assert(e.setLayerLocks(["wall"],true));
+    const messages:string[]=[],solver=new ObjectAvoidance(e,scene,s=>messages.push(s),avoidanceHost());
+    e.prepareAvoidance=solver.plan;
+    copyDown(e,"note");e.up(1,point(240,0));
+    assert(duplicateClipboardSelection(e,vault));assert.deepEqual(at(e),point(480,0));
+    const before=e.doc;
+    assert(duplicateClipboardSelection(e,vault));assert.deepEqual(at(e),point(498,18));
+    assert.deepEqual(messages,[]);assert.deepEqual(e.doc.objects.wall,wall);
+    e.prepareAvoidance=undefined;
+    assert(duplicateClipboardSelection(e,vault));assert.deepEqual(at(e),point(516,36));
+    e.undo();e.undo();assert.equal(e.doc,before);
+  }
+});
 
 test("drag copies have stable preview IDs, keep both drawings visible and snap to the originals' edge gap",()=>{
   const a={...plain.objects.a as ShapeObject,at:point(0,0),width:20,height:20};

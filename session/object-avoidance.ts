@@ -284,8 +284,8 @@ export class ObjectAvoidance{
     }
     return result;
   }
-  plan=(transaction:Transaction):Transaction|undefined=>{
-    this.rejected=false;
+  plan=(transaction:Transaction,mode?:"check"):Transaction|undefined=>{
+    if(!mode)this.rejected=false;
     const drag=this.editor.dragTranslation,raw=this.editor.preview;
     if(drag&&raw&&this.canTranslate(raw,drag)&&transaction.patches.length===drag.plan.movers.length&&
       transaction.patches.every(p=>p.op==="putObject"&&raw.objects.get(p.value.id)===p.value))return transaction;
@@ -299,6 +299,9 @@ export class ObjectAvoidance{
       if(geometryChanged(this.editor.doc.objects[item.id],item))needs=true;
     }
     if(!needs)return transaction;
+    // A suggested position must be free without pushing anything or showing
+    // a warning. The caller still has its normal placement to fall back to.
+    if(mode==="check")return this.solve(objects,removed)===objects?transaction:undefined;
     const row=drag&&objects.size===1&&raw?.objects.get(drag.plan.movers[0]?.id)===objects.values().next().value?
       this.contactRow(drag):undefined;
     const positions=drag&&row&&row.ready()&&row.accepts(drag.delta)?

@@ -96,7 +96,7 @@ import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,panBy,rectBet
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import { EditorSession } from "../session/editor.ts";
-import type {DragSetup} from "../session/editor.ts";
+import type {DragSetup,NudgeGesture} from "../session/editor.ts";
 import {liveProperties,publishingProperty,resetPropertyPanel} from "./property-draft.ts";
 import {pathFrame,pathHandleBox,pathStrokeBox} from "../core/path-transform.ts";
 import {pathInspector} from "./path-inspector.ts";
@@ -1052,6 +1052,7 @@ let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
 let sharpenNext=false;
 let space=false,snapMoves=false,snapGrid=false;
+let nudge:NudgeGesture|undefined;
 function syncSnapping(){
   if(mounted)flushPointerPreview();
   editor.setSnapping(snapMoves,snapGrid?ui.canvasBackground.read():"none");
@@ -7100,6 +7101,7 @@ function hasContact(){
   return Boolean(filesOnCanvas.drag||editor.busy||ink.drawing||rightPress||paths.pointer||flow.pointer||textPointer||mind.pointer||outlineEditor.dragging);
 }
 function interruptCanvas(forget:boolean){
+  nudge=undefined;
   summaries.cancelPointer();
   endPropertyPress();
   stickers.hidePreview();
@@ -7933,7 +7935,8 @@ listen(document,"keydown",event=>{
       const direction=action.slice(5),n=action.startsWith("jump-")?10:1;
       if(navigateTopic("arrow"+direction.toLowerCase())){event.preventDefault();return true;}
       event.preventDefault();if(desktop&&localSelection())return true;
-      editor.moveSelection({x:direction==="Left"?-n:direction==="Right"?n:0,y:direction==="Up"?-n:direction==="Down"?n:0});
+      if(!event.repeat||!nudge)nudge={};
+      editor.moveSelection({x:direction==="Left"?-n:direction==="Right"?n:0,y:direction==="Up"?-n:direction==="Down"?n:0},nudge);
       return true;
     }
     return false;
@@ -7953,6 +7956,7 @@ listen(window,"keydown",event=>{
   if(target===document.body||target===document.documentElement||target instanceof Node&&root.contains(target))event.preventDefault();
 });
 listen(document,"keyup",event=>{
+  nudge=undefined;
   if(space&&(event.code||event.key)===panCode)releaseSpace();
   if(event.key==="Alt"&&(editor.draggingObjects||editor.resizingObject)){flushPointerPreview();editor.setMoveBypass(false);}
   if(event.key==="Shift"){
@@ -7960,7 +7964,7 @@ listen(document,"keyup",event=>{
     else if(editor.transforming)editor.setRotationSnap(false);
   }
 });
-listen(canvas,"blur",releaseSpace);
+listen(canvas,"blur",()=>{nudge=undefined;releaseSpace();});
 function toggleMultiSelect(){
   if(lockControlsBusy()||textOverlay.active)return;
   const next=!multiSelect;

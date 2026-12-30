@@ -276,8 +276,12 @@ test("group scaling fixes the opposite corner, scales styles and pins once, and 
   e.redo();assert.deepEqual(e.doc,rotated);near(handles(e).frame.rotation,Math.PI/6);
   assert(e.setBoardLocks([note],true));assert(!e.transformableGroup);
   assert(e.unlockAll());near(handles(e).frame.rotation,Math.PI/6);
-  assert(e.moveSelection(p(7,9)));const moved=handles(e).frame;
-  near(moved.at.x,box.at.x+7);near(moved.at.y,box.at.y+9);near(moved.rotation,box.rotation);
+  const held={};
+  assert(e.moveSelection(p(7,9),held));assert(e.moveSelection(p(7,9),held));
+  const moved=handles(e).frame;
+  near(moved.at.x,box.at.x+14);near(moved.at.y,box.at.y+18);near(moved.rotation,box.rotation);
+  e.undo();assert.deepEqual(handles(e).frame,box);
+  e.redo();assert.deepEqual(handles(e).frame,moved);
   e.setLayerVisibility([note],false);assert(!e.transformableGroup);
 });
 

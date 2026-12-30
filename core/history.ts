@@ -114,9 +114,14 @@ export function completeInsertion(placed:History,edited:History,id:Id):History{
 
 /** Each sample has a new revision for save/render. Undo returns to the start of the gesture. */
 export function groupEdits(start:History,edited:History,label:string):History {
-  const changes=diffDocuments(start.doc,edited.doc);
+  // Repeated moves usually touch just a few rows. The previous frame already
+  // covers the gesture up to the last sample, even at the history limit.
+  const prior=edited.past.at(-2),last=edited.past.at(-1);
+  const geometry=prior?.kind==="geometry"&&last?.kind==="geometry"&&prior.source.deref()===start.doc;
+  const changes=geometry?freezeData({...unchanged,...diffObjects(start.doc,edited.doc,
+    new Set([...prior.forward.updated,...last.forward.updated]))}):diffDocuments(start.doc,edited.doc);
   if(!hasChanges(changes))return asState(start.doc,edited.revision,[...start.past],[...start.future]);
-  return asState(edited.doc,edited.revision,appendCapped(start.past,frame(label,start.doc,changes)),[]);
+  return asState(edited.doc,edited.revision,appendCapped(start.past,frame(label,start.doc,changes,geometry)),[]);
 }
 
 /** A theme token has no dependencies on object data, order or schema version. */
@@ -834,14 +839,14 @@ function collectMetadataEdits(before:BoardDocument,after:BoardDocument,updated:I
   }
 }
 
-function diffObjects(before:BoardDocument,after:BoardDocument){
+function diffObjects(before:BoardDocument,after:BoardDocument,candidates?:Iterable<Id>){
   const added: Id[] = [];
   const updated: Id[] = [];
   const removed: Id[] = [];
   const invalidatedMaps = new Set<Id>();
   const invalidatedConnectors = new Set<Id>();
   const movedAnchors = new Set<Id>();
-  const allIds = before.objects===after.objects?[]:before.order===after.order?before.order:new Set([...before.order, ...after.order]);
+  const allIds = candidates??(before.objects===after.objects?[]:before.order===after.order?before.order:new Set([...before.order, ...after.order]));
   for (const id of allIds) {
     const old = objectById(before, id);
     const next = objectById(after, id);

@@ -446,19 +446,30 @@ function withClipboardAssets<T>(editor:EditorSession,vault:AssetVault,payloads:R
   }
 }
 
-function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition,label:string):boolean{
+function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition,label:string,step?:Point):boolean{
   const expected=position.expected??editor.generation;
   if(editor.busy||editor.generation!==expected||!fragment.document.order.length)return false;
   const payloads=checkedAssets(fragment),delta=pasteDelta(fragment,position);
   if(!delta||!Number.isFinite(delta.x)||!Number.isFinite(delta.y))return false;
   const before=editor.doc;
   return withClipboardAssets(editor,vault,payloads,(assetIds,patches)=>{
-    const copies=cloneFragment(before,localizeClipboard(before,fragment.document),assetIds,delta);
+    const source=localizeClipboard(before,fragment.document);
+    let copies=cloneFragment(before,source,assetIds,step??delta);
     if(!copies)return false;
+    if(step&&editor.prepareAvoidance){
+      const trial={label,patches:movePatches(copies.objects)};
+      if(editor.prepareAvoidance(trial,"check")!==trial){
+        step=undefined;
+        copies=cloneFragment(before,source,assetIds,delta);
+        if(!copies)return false;
+      }
+    }
     for(const patch of movePatches(copies.objects))patches.push(patch);
     if(copies.groupPatch)patches.push(copies.groupPatch);
     if(copies.automationPatches)patches.push(...copies.automationPatches);
-    return editor.commitEdit({label,patches},expected,copies.ids);
+    const committed=editor.commitEdit({label,patches},expected,copies.ids);
+    if(committed&&step)editor.rememberStickyCopy(source.objects[source.order[0]],copies.ids[0]);
+    return committed;
   });
 }
 
@@ -481,7 +492,7 @@ export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragm
 }
 export function duplicateClipboardSelection(editor:EditorSession,vault:AssetVault):boolean {
   const fragment=captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
-  return Boolean(fragment&&paste(editor,vault,fragment,{},"复制所选对象"));
+  return Boolean(fragment&&paste(editor,vault,fragment,{},"复制所选对象",editor.takeStickyStep()));
 }
 
 /** Preflight the entire deletion, including surviving lines, before offering data to a clipboard writer. */

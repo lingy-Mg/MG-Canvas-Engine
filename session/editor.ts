@@ -47,6 +47,10 @@ export type ChangeOrigin="undo"|"redo"|"remote"|"batch"|"series";
 type SessionListener=(change?:ChangeSet,origin?:ChangeOrigin)=>void;
 
 export type Tool = "select" | "hand";
+/** Owned by the input handling one continuous press, never saved with the board. */
+export type NudgeGesture={series?:{
+  start:History;head:History;ids:readonly Id[];delta:Point;scope?:Id;locks:number;visibility:number;
+}};
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
 type PrepareResize=(id:Id,camera:Camera)=>ResizeAlignment;
@@ -243,6 +247,22 @@ export class EditorSession {
 
   camera: Camera;
   private picked: readonly Id[] = [];
+  private stickyStep?:{selection:readonly Id[];revision:number;delta:Point};
+  /** Only a freshly selected copy can continue a row. A new selection has a
+   * different array even if it later contains the same note again. */
+  takeStickyStep(){
+    const step=this.stickyStep;
+    this.stickyStep=undefined;
+    if(step?.selection===this.picked&&step.revision===this.state.revision)return step.delta;
+  }
+  rememberStickyCopy(source:BoardObject,id:Id){
+    if(this.picked.length!==1||this.selection!==id||source.kind!=="shape"||source.content?.kind!=="sticky")return;
+    const copy=this.doc.objects[id],change=this.state.past.at(-1)?.forward;
+    if(copy?.kind!=="shape"||copy.content?.kind!=="sticky"||change?.added.length!==1||
+      change.added[0]!==id||change.updated.length||change.removed.length)return;
+    const delta=sub(copy.at,source.at);
+    if(delta.x||delta.y)this.stickyStep={selection:this.picked,revision:this.state.revision,delta};
+  }
   /** A member explicitly chosen from the full canvas. It is not expanded to its group. */
   private directMember?:Id;
   private topicRanges=new Map<Id,Set<Id>>();
@@ -705,7 +725,7 @@ export class EditorSession {
   prepareInteraction?:(transaction:Transaction)=>Transaction|undefined;
   /** Local workspace edits only. History, remote revisions and explicit tool
    * batches must reproduce their original coordinates. */
-  prepareAvoidance?:(transaction:Transaction)=>Transaction|undefined;
+  prepareAvoidance?:(transaction:Transaction,mode?:"check")=>Transaction|undefined;
   prepareDrop?:(raw:MovePreview)=>Promise<{result:HistoryResult;install?:()=>void}|undefined>|"blocked"|undefined;
   commitPreparedMoves(base:History,{result,install}:{result:HistoryResult;install?:()=>void}){
     if(this.busy||this.state!==base||!this.accepts(result,true))return false;
@@ -768,11 +788,27 @@ export class EditorSession {
     this.emit(result.changeSet,"batch");
     return "committed";
   }
-  moveSelection(delta:Point):boolean {
+  moveSelection(delta:Point,gesture?:NudgeGesture):boolean {
+    const prior=gesture?.series;
+    if(gesture)gesture.series=undefined;
     if(this.busy||!this.picked.length||this.selectionLocked)return false;
-    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))},delta);
-    if(r)this.emit(r);
-    return Boolean(r);
+    const previous=this.state,label="微移对象";
+    const r=this.apply({label,patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))},delta);
+    if(!r)return false;
+    if(gesture){
+      const start=prior?.head===previous&&prior.ids===this.picked&&prior.scope===this.groupScope&&
+        prior.locks===this.lockRevision&&prior.visibility===this.visibilityRevision&&
+        prior.delta.x===delta.x&&prior.delta.y===delta.y?prior.start:previous;
+      if(start!==previous){
+        this.state=groupEdits(start,this.state,label);
+        // A rotated group's handles belong to the entire move, not its final step.
+        const before=this.frames.get(start.doc),after=this.frames.get(this.doc);
+        if((before||after)&&this.doc!==start.doc)this.frameHistory.set(this.state.past.at(-1)!.forward,{before,after});
+      }
+      gesture.series={start,head:this.state,ids:this.picked,delta,scope:this.groupScope,locks:this.lockRevision,visibility:this.visibilityRevision};
+    }
+    this.emit(r);
+    return true;
   }
   transformSelection(values:ShapeTransform&ImageTransform):boolean {
     if(this.busy||this.picked.length!==1||!this.selection||!Number.isFinite(values.x)||!Number.isFinite(values.y))return false;
@@ -1229,7 +1265,10 @@ export class EditorSession {
         if(copies.groupPatch)patches.push(copies.groupPatch);
         if(copies.automationPatches)patches.push(...copies.automationPatches);
         change=this.apply({label:"拖动复制所选对象",patches});
-        if(change)this.keep(copies.ids);
+        if(change){
+          this.keep(copies.ids);
+          if(copies.ids.length===1)this.rememberStickyCopy(copies.objects.get(copies.ids[0])!,copies.ids[0]);
+        }
       } else if (this.preview) {
         this.keep(this.preview.ids);
         if(g.kind==="pending"&&g.action==="drag"&&!g.copy&&this.deferDrop(g,this.preview))return;

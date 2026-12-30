@@ -10,6 +10,7 @@ import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {BoardFindButton} from "./BoardSearch.tsx";
 import {FullscreenButton,HeaderGlyph,ZenButton} from "./HeaderCanvasActions.tsx";
 import {alternateCopyButtons,type DesktopFilePage} from "./workspace-ui.ts";
+import {recentProjectRows} from "../recent-projects.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>=localized(()=>({
   start:{label:tr("最近打开"),title:tr("最近打开"),glyph:"history"},
@@ -97,18 +98,14 @@ function RecentProjects(){
   return <section className="desktop-file-section desktop-projects" aria-labelledby="desktop-file-title">
     {recent?.length?<><div className="desktop-project-columns" aria-hidden="true"><span>{tr("画板名称")}</span><span>{tr("所在位置")}</span></div>
     <ul className="desktop-recent-list">
-      {recent.map(path=>{
-        const display=path.startsWith("\\\\?\\UNC\\")?"\\\\"+path.slice(8):path.startsWith("\\\\?\\")?path.slice(4):path;
-        const split=Math.max(display.lastIndexOf("\\"),display.lastIndexOf("/"));
-        const name=display.slice(split+1),folder=display.slice(0,split);
-        return <li key={path}><button type="button" className="desktop-recent-row" title={display} aria-label={name+" · "+folder} disabled={opening}
+      {recentProjectRows(recent).map(({path,display,name,title,folder,distinct})=>
+        <li key={path}><button type="button" className="desktop-recent-row" title={display} aria-label={name+" · "+folder} disabled={opening}
           onClick={event=>ui.dispatch("desktop-recent-project","click",event.nativeEvent)} data-recent-project={path}>
           <span className="desktop-action-glyph"><HeaderGlyph name="document"/></span>
-          <strong dir="auto">{name.replace(/\.mgcanvas$/i,"")||name}</strong>
-          <small><bdi>{folder}</bdi></small>
+          <strong dir="auto">{title}</strong>
+          <small className={distinct?"distinct-folder":undefined}><bdi>{distinct??folder}</bdi></small>
           <HeaderGlyph name="chevron"/>
-        </button></li>;
-      })}
+        </button></li>)}
     </ul></>:<div className="desktop-file-empty">
       {recent?<><BrandDiagram/><span>{tr("新建画板或打开本地工程后，就能在这里继续编辑。")}</span></>:tr("正在读取最近工程…")}
     </div>}

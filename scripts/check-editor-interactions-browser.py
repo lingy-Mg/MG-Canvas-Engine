@@ -54,7 +54,10 @@ DESKTOP_MOCK = r"""(() => {
       switch (command) {
         case "desktop_next": return new Promise(() => {});
         case "desktop_project_update": return args.request.kind==="wait"?new Promise(() => {}):null;
-        case "desktop_project_settings": return {openMode:"newWindow", startup:"blank"};
+        case "desktop_project_settings": return {openMode:"newWindow", startup:"blank",recentProjects:testFiles.recent};
+        case "desktop_open_project":
+          testFiles.opened=args.recent;
+          return {ok:false,code:"CANCELLED"};
         case "desktop_drafts": return [];
         case "desktop_bind_project": return null;
         case "desktop_checkpoint": testFiles.checkpoints.push(args); return {warning:null,checkpoint:null};
@@ -324,6 +327,93 @@ def touch_navigation(board):
     assert after["selection"]["focusedTopic"]["topicId"] == "first"
     session.detach()
     return {"unselectedPan":True,"threeContacts":True,"dpr":page.evaluate("devicePixelRatio")}
+
+
+def held_nudge(board):
+    p = board.p
+    board.open(project(shape("a","移动",0,0)))
+    p.mouse.click(*board.node("a"))
+
+    def position(x, y=0):
+        at = board.objects()["a"]["at"]
+        assert at == dict(x=x,y=y), at
+
+    # Playwright sends repeat=true only while the physical key stays down.
+    for _ in range(120):
+        p.keyboard.down("ArrowRight")
+    p.keyboard.up("ArrowRight")
+    position(120)
+    board.key("Control+z")
+    position(0)
+    board.key("Control+y")
+    position(120)
+    p.keyboard.press("ArrowRight")
+    p.keyboard.press("ArrowRight")
+    board.key("Control+z")
+    position(121)
+
+    for _ in range(3):
+        p.keyboard.down("ArrowRight")
+    p.keyboard.down("Shift")
+    for _ in range(3):
+        p.keyboard.down("ArrowRight")
+    for _ in range(2):
+        p.keyboard.down("ArrowDown")
+    for key in ("ArrowDown","ArrowRight","Shift"):
+        p.keyboard.up(key)
+    position(154,20)
+    for x in (154,124,121,120,0):
+        board.key("Control+z")
+        position(x)
+    return {"repeats":120,"separateTaps":True,"directionAndStep":True}
+
+
+def repeat_sticky(board):
+    p = board.p
+    board.open(project(dict(shape("a","便签",0,0),content=dict(kind="sticky",fontSize=19))))
+    x, y = board.node("a")
+    p.keyboard.down("Alt")
+    board.drag((x,y),(x+200,y+32))
+    p.keyboard.up("Alt")
+
+    def positions():
+        return sorted((o["at"]["x"],o["at"]["y"]) for o in board.objects().values())
+
+    first, (dx,dy) = positions()
+    assert first == (0,0) and dx > 100 and dy > 0
+    line = [(dx*i,dy*i) for i in range(4)]
+    for count in (3,4):
+        board.key("Control+d")
+        assert positions() == line[:count], positions()
+    board.key("Control+z")
+    assert positions() == line[:3]
+    board.key("Control+y")
+    assert positions() == line
+    p.mouse.click(*board.node("a"))
+    board.key("Control+d")
+    assert positions() == sorted(line + [(18,18)])
+    return {"spacing":[dx,dy],"independentUndo":True,"defaultAfterReselect":True}
+
+
+def recent_names(board):
+    p = board.p
+    paths = ["C:/Long/甲组/交付/周报.mgcanvas","C:/Long/乙组/交付/周报.mgcanvas","C:/Boards/预算.mgcanvas"]
+    p.evaluate("""paths => {
+      testFiles.recent=paths;
+      dispatchEvent(new Event("mgcanvas-project-settings-changed"));
+    }""", paths)
+    p.locator("#desktop-file").click()
+    rows = p.locator(".desktop-projects .desktop-recent-row")
+    expect(rows.locator("small")).to_have_text(["甲组/交付","乙组/交付","C:/Boards"])
+    for i, path in enumerate(paths):
+        folder, name = path.rsplit("/",1)
+        expect(rows.nth(i)).to_have_attribute("title",path)
+        expect(rows.nth(i)).to_have_accessible_name(name+" · "+folder)
+    p.set_viewport_size(dict(width=320,height=720))
+    assert rows.locator("small").evaluate_all("els => els.every(e => e.clientWidth > 0 && e.scrollWidth <= e.clientWidth)")
+    rows.nth(1).click()
+    p.wait_for_function("path => testFiles.opened === path", arg=paths[1])
+    return {"shortFolders":True,"fullPathOpen":True,"narrowWidth":320}
 
 
 def topic_repeat(board):
@@ -1598,6 +1688,7 @@ def desktop_context(browser, assets, *, has_touch=False):
 
 
 CASES = {
+    "held-nudge":held_nudge,"repeat-sticky":repeat_sticky,"recent-names":recent_names,
     "shortcuts":custom_shortcuts,"desktop-shortcuts":custom_shortcuts,
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
     "touch-navigation":touch_navigation,
@@ -1609,7 +1700,8 @@ CASES = {
     "select-all-timeline":select_all_timeline,"timeline-schedule":timeline_schedule,"timeline-dates":timeline_dates,
     "timeline-drag":timeline_drag,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","timeline-schedule","timeline-dates","timeline-drag","desktop-shortcuts"}
+DESKTOP_CASES = {"held-nudge","repeat-sticky","recent-names","timeline-close","mind-export-notice",
+                 "select-all-timeline","timeline-schedule","timeline-dates","timeline-drag","desktop-shortcuts"}
 
 
 if __name__ == "__main__":

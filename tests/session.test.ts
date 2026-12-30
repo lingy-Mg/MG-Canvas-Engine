@@ -343,6 +343,51 @@ test("one group drag shifts internal waypoints, only changes the moved endpoint 
   e.redo();assert.strictEqual(e.doc,moved);
 });
 
+test("a held nudge publishes every step but preserves earlier history and bound connectors beyond 100 repeats",()=>{
+  const e=new EditorSession(mixed,camera),held={},id="shape-start";
+  const initial=e.doc;
+  e.select(id);assert(e.moveSelection(p(0,1)));
+  const start=e.doc;
+  let updates=0;
+  e.listen(change=>{
+    if(change?.updated.includes(id)){
+      updates++;
+      assert(change.invalidatedConnectors.includes("link-main"));
+    }
+  });
+  for(let i=1;i<=120;i++){
+    assert(e.moveSelection(p(1,0),held));
+    if(i===60)e.markSaved(e.generation,e.history.revision);
+  }
+  assert.equal(updates,120);
+  assert.equal(e.history.revision,121);assert(e.dirty);
+  assert.equal(e.history.past.length,2);
+  assert.equal(e.history.past.at(-1)?.kind,"geometry");
+  const finish=e.doc,shape=finish.objects[id];
+  assert(shape.kind==="shape");assert.equal(shape.at.x,mixed.objects[id].at.x+120);
+  e.undo();assert.deepEqual(e.doc,start);
+  e.undo();assert.deepEqual(e.doc,initial);
+  e.redo();e.redo();assert.deepEqual(e.doc,finish);
+});
+
+test("nudge history stops at changes in direction, speed, selection, edits and replay",()=>{
+  const e=new EditorSession(mixed,camera),held={};
+  e.select("shape-start");
+  const move=(x:number,y:number)=>assert(e.moveSelection(p(x,y),held));
+  move(1,0);move(1,0);move(0,1);move(0,10);move(0,10);
+  assert.equal(e.history.past.length,3);
+  e.select("shape-choice");e.select("shape-start");move(0,10);
+  assert.equal(e.history.past.length,4);
+  assert(e.moveSelection(p(-1,0)));
+  move(0,10);
+  assert.equal(e.history.past.length,6);
+  e.undo();e.redo();move(0,10);
+  assert.equal(e.history.past.length,7);
+  e.open(mixed,true);e.select("shape-start");move(0,10);
+  assert.equal(e.history.past.length,1);
+  e.undo();assert.deepEqual(e.doc,mixed);
+});
+
 test("nudge and numerical transform are atomic and respect bound geometry",()=>{
   const e=new EditorSession(mixed,camera);
   e.select("shape-start");e.select("shape-choice",true);
