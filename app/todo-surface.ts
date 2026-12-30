@@ -98,14 +98,14 @@ export function todoSurface(host:TodoHost){
     }
     const open=()=>{if(!locked){e.select(item.id);edit(item.id);}};
     title.ondblclick=open;
-    const grip=el("span","","mc-grip"),gear=named(btn("",open,"mc-edit"),tr("编辑待办清单"));
+    const gear=named(btn("",open,"mc-edit"),tr("编辑待办清单"));
     gear.tabIndex=blocked?0:-1;gear.hidden=locked;gear.title=tr("编辑待办清单")+" (F2)";gear.append(panelGlyph("pencil"));
     box.onkeydown=event=>{
       if(event.key==="F2"&&!event.isComposing){event.preventDefault();event.stopPropagation();open();}
     };
     const active=document.activeElement;
     const cursor=active instanceof HTMLTextAreaElement&&root.contains(active)?[active.selectionStart,active.selectionEnd] as const:undefined;
-    root.replaceChildren(grip,box,gear);
+    root.replaceChildren(box,gear);
     ctx.focusTarget?.focus({preventScroll:true});
     if(cursor&&ctx.focusTarget instanceof HTMLTextAreaElement)ctx.focusTarget.setSelectionRange(...cursor);
   }

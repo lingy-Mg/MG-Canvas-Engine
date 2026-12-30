@@ -30,9 +30,6 @@
 .mc-chip>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* The title doubles as a drag handle. Keep the list independently scrollable. */
-.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip{position:absolute;inset:0 auto 0 0;width:14px;margin:0;z-index:1}
-.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip::before{left:2px;opacity:0}
-.mc-widget:has(>.mc-face[data-variant=todo]) .mc-grip:hover::before{opacity:.55}
 .mc-widget .mc-face[data-variant=todo]{
   --todo-rule:color-mix(in srgb,currentColor 11%,transparent);
   flex-direction:column;align-items:stretch;gap:0;height:100%;margin:0;padding:0;

@@ -17,6 +17,28 @@ def export_list(page, name):
     return path
 
 
+def drag_by_title(page, todo):
+    before = todo.bounding_box()
+    title = todo.locator(".mc-label")
+    title.hover()
+    start = title.bounding_box()
+    page.mouse.down()
+    page.mouse.move(start["x"] + start["width"]/2 + 80, start["y"] + start["height"]/2, steps=8)
+    page.mouse.up()
+    page.wait_for_function("([face,x]) => face.getBoundingClientRect().x > x + 60",
+                           arg=[todo.element_handle(), before["x"]])
+    todo.hover(position={"x": 6, "y": before["height"]/2})
+    expect(page.locator(".mc-widget.selected > .mc-face[data-variant=todo]")).to_be_visible()
+    expect(page.locator(".mc-widget.selected > .mc-grip")).to_have_count(0)
+    rect = todo.bounding_box()
+    page.screenshot(path=OUT / "selected.png", clip={
+        "x": rect["x"]-32, "y": rect["y"]-32,
+        "width": rect["width"]+64, "height": rect["height"]+64})
+    history_action(page, "undo")
+    page.wait_for_function("([face,x]) => face.getBoundingClientRect().x === x",
+                           arg=[todo.element_handle(), before["x"]])
+
+
 def reorder_and_filter(page, todo):
     rows = todo.get_by_role("listitem")
     count = todo.locator(".mc-todo-count")
@@ -42,7 +64,7 @@ def reorder_and_filter(page, todo):
     visible(original)
     before = todo.bounding_box()
     drag_last_to_top()
-    # Include the floating component edit handle above the frame.
+    # Include the edit button above the list.
     page.screenshot(path=OUT / "reorder.png", clip={
         "x": before["x"]-32, "y": before["y"]-32,
         "width": before["width"]+64, "height": before["height"]+64})
@@ -271,6 +293,8 @@ def exercise(page, url):
         set_workspace_theme(page, theme)
         page.mouse.move(380, 150)
         todo.screenshot(path=OUT / (theme+".png"))
+        if theme == "light":
+            drag_by_title(page, todo)
     path = export_list(page, "todo.mgcanvas")
     with zipfile.ZipFile(path) as archive:
         board = json.loads(archive.read("board.json"))["document"]
@@ -358,9 +382,11 @@ def exercise(page, url):
     board["schemaVersion"] = 9
     card["interaction"] = dict(version=1, kind="textarea", settings=dict(variant="todo"), value=card["label"])
     card["label"] = card.pop("content")["title"]
-    page.locator("#project-picker").set_input_files(dict(
-        name="legacy.mgcanvas", mimeType="application/json", buffer=json.dumps(board).encode()))
+    legacy = OUT / "legacy.mgcanvas"
+    legacy.write_text(json.dumps(board), encoding="utf8")
+    page.locator("#project-picker").set_input_files(legacy)
     expect(count).to_have_text("2 / 4")
+    expect(page.locator(".mc-widget > .mc-grip")).to_have_count(0)
     rows.last.get_by_role("checkbox").check()
     expect(count).to_have_text("3 / 4")
     page.locator("#tool-table").click()
@@ -382,8 +408,13 @@ def touch(browser, url):
     page = context.new_page()
     page.set_default_timeout(5000)
     page.goto(url)
+    # Legacy controls take a separate rendering path with programming enabled.
+    page.locator("#project-picker").set_input_files(OUT / "legacy.mgcanvas")
+    expect(page.locator(".mc-plane .mc-todo-count")).to_have_text("2 / 4")
+    expect(page.locator(".mc-widget > .mc-grip")).to_have_count(0)
     page.locator("#project-picker").set_input_files(OUT / "todo.mgcanvas")
     todo = page.locator(".mc-face[data-variant=todo]")
+    expect(page.locator(".mc-plane .mc-todo-count")).to_have_count(0)
     draft = todo.get_by_role("textbox", name="Add a to-do")
     draft.tap()
     draft.fill("Camera")

@@ -284,7 +284,6 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
   }
   bindAvailability();
   function editControls(){
-    const grip=el("span","","mc-grip");grip.title=tr("拖动移动，单击编辑");
     const gear=btn("",edit,"mc-edit");
     const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
     icon.setAttribute("viewBox","0 0 24 24");
@@ -301,16 +300,19 @@ export function drawFace(root:HTMLElement,item:Component,host:Pick<Host,"editor"
       }
       if(event.key==="F2"&&!event.isComposing&&!gear.hidden){event.preventDefault();event.stopPropagation();edit();}
     };
-    return {grip,gear};
+    // Legacy lists use the same draggable header as toolbox lists.
+    if(p?.variant==="todo")return [box,gear];
+    const grip=el("span","","mc-grip");grip.title=tr("拖动移动，单击编辑");
+    return [grip,box,gear];
   }
-  const {grip,gear}=editControls();
+  const children=editControls();
   function replaceAndRestoreFocus(){
     const focusable='button,input,select,textarea,.mc-face[tabindex="0"]';
     const focused=root.contains(document.activeElement)?Array.from(root.querySelectorAll(focusable)).indexOf(document.activeElement!):-1;
     const activeField=document.activeElement;
     const cursor=(p?.liveInput||p?.variant==="todo")&&focused>=0&&(activeField instanceof HTMLInputElement||activeField instanceof HTMLTextAreaElement)?
       [activeField.selectionStart,activeField.selectionEnd,activeField.selectionDirection] as const:undefined;
-    root.replaceChildren(grip,box,gear);
+    root.replaceChildren(...children);
     if(p?.feedback){
       const message=el("span",p.feedbackText||feedbackLabels[p.feedback],"mc-feedback");
       message.id="mc-feedback-"+id;
