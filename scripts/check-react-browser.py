@@ -3137,10 +3137,24 @@ def verify_dock_keys(page, strip, labels):
         }"""), (strip, key.text_content(), page.viewport_size)
 
 
-def verify_announcement_history(panel):
+def verify_announcement_history(panel, compact=False):
     data = json.loads((ROOT / "app/announcements.json").read_bytes())
     log = panel.get_by_role("region", name="更新日志")
     entries = log.locator("details")
+    search = log.get_by_role("searchbox", name="搜索更新日志")
+    oldest = data["history"][-1]
+    search.fill(oldest["version"])
+    search.press("Enter")
+    expect(search).to_be_focused()
+    expect(entries).to_have_count(1)
+    expect(entries.first.locator("summary")).to_contain_text(oldest["title"])
+    search.fill("随桌面版提供命令行制图工具")
+    expect(entries).to_have_count(1)
+    expect(entries.first.locator("li")).to_have_text(oldest["changes"])
+    search.fill("no-matching-release")
+    expect(entries).to_have_count(0)
+    expect(log).to_contain_text("没有匹配的更新")
+    search.fill("")
     expect(entries).to_have_count(len(data["history"]) + bool(data["pending"]))
     expect(entries.first.locator("li").first).to_be_visible()
     expect(entries.first.locator("li")).to_have_text(data["pending"] or data["history"][0]["changes"])
@@ -3159,32 +3173,78 @@ def verify_announcement_history(panel):
     expect(last.locator("li")).to_have_text(data["history"][-1]["changes"])
     last.locator("li").last.scroll_into_view_if_needed()
     expect(last.locator("li").last).to_be_in_viewport()
-    assert log.locator(".announcement-entries").evaluate(
-        "e => e.scrollTop > 0 && e.clientHeight >= 80 && e.scrollWidth <= e.clientWidth")
-    assert links.bounding_box() == top
+    if compact:
+        links.scroll_into_view_if_needed()
+    else:
+        assert log.locator(".announcement-entries").evaluate(
+            "e => e.scrollTop > 0 && e.clientHeight >= 80 && e.scrollWidth <= e.clientWidth")
+        assert links.bounding_box() == top
     expect(panel.get_by_role("button", name="使用指南", exact=True)).to_be_in_viewport()
 
 
 def verify_windows_announcement(page):
     toggle = page.get_by_role("button", name="公告", exact=True)
     panel = page.get_by_role("region", name="公告", exact=True)
+    close = panel.get_by_role("button", name="关闭公告")
+    wechat = panel.get_by_role("img", name="软件交流群微信加群二维码")
+    qq = panel.get_by_role("img", name="软件交流群 QQ 加群二维码")
     expect(toggle).to_have_attribute("aria-expanded", "false")
     expect(panel).to_be_hidden()
-    toggle.press("Enter")
-    expect(toggle).to_have_attribute("aria-expanded", "true")
-    expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_visible()
-    expect(panel).to_contain_text("1128143826")
-    page.keyboard.press("Tab")
-    close = panel.get_by_role("button", name="关闭公告")
-    expect(close).to_be_focused()
-    page.keyboard.press("Escape")
-    expect(panel).to_be_hidden()
-    expect(toggle).to_be_focused()
+    invite = json.loads((ROOT / "app/wechat-invite.json").read_bytes())
+    deadline = page.evaluate("day => Date.parse(day + 'T00:00:00+08:00')", invite["expiresOn"])
+    real_now = page.evaluate_handle("() => Date.now")
+    try:
+        page.evaluate("now => { Date.now = () => now; }", deadline - 60000)
+        toggle.press("Enter")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(wechat).to_be_in_viewport(ratio=1)
+        expect(qq).to_be_in_viewport(ratio=1)
+        left, right = wechat.bounding_box(), qq.bounding_box()
+        assert left["x"] + left["width"] < right["x"]
+        assert abs(left["y"] - right["y"]) < min(left["height"], right["height"]) / 2
+        page.keyboard.press("Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(toggle).to_be_focused()
+
+        toggle.click()
+        wide = page.viewport_size
+        page.set_viewport_size({"width": 375, "height": 760})
+        expect(qq).to_be_in_viewport(ratio=1)
+        expect(wechat).to_be_in_viewport(ratio=1)
+        upper, lower = wechat.bounding_box(), qq.bounding_box()
+        assert upper["y"] + upper["height"] < lower["y"]
+        page.set_viewport_size(wide)
+        for label, code, other in (("放大微信二维码", wechat, qq), ("放大 QQ 二维码", qq, wechat)):
+            width = code.bounding_box()["width"]
+            panel.get_by_role("button", name=label, exact=True).click()
+            expect(other).to_be_hidden()
+            expect(code).to_be_in_viewport(ratio=1)
+            assert code.bounding_box()["width"] > width
+            panel.get_by_role("button", name="返回更新日志").click()
+            expect(panel.get_by_role("button", name=label, exact=True)).to_be_focused()
+            expect(other).to_be_visible()
+            expect(code).to_be_visible()
+            expect(panel.get_by_role("region", name="更新日志")).to_be_visible()
+        page.evaluate("now => { Date.now = () => now; document.dispatchEvent(new Event('visibilitychange')); }", deadline)
+        expect(wechat).to_be_hidden()
+        expect(qq).to_be_visible()
+        close.click()
+        expect(panel).to_be_hidden()
+
+        toggle.click()
+        expect(panel).to_contain_text("微信二维码已过期")
+        expect(wechat).to_be_hidden()
+        expect(qq).to_be_visible()
+        expect(panel).to_contain_text("1128143826")
+    finally:
+        page.evaluate("now => { Date.now = now; }", real_now)
+        real_now.dispose()
 
     page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
         async writeText(value) { desktopTestFiles.copied = value; }
     }})""")
-    toggle.click()
     group = panel.get_by_role("button", name="复制群号")
     group.click()
     expect(group).to_have_text("已复制")
@@ -3525,10 +3585,13 @@ def verify_native_shell(page):
             expect(panel).to_be_visible()
             assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
             assert panel.bounding_box()["y"] >= 0
-            panel.get_by_role("button", name="QQ 交流群", exact=True).click()
-            expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_in_viewport()
+            qq = panel.get_by_role("img", name="软件交流群 QQ 加群二维码")
+            qq.scroll_into_view_if_needed()
+            expect(qq).to_be_in_viewport(ratio=1)
+            panel.get_by_role("button", name="放大 QQ 二维码", exact=True).click()
+            expect(qq).to_be_in_viewport()
             panel.get_by_role("button", name="返回更新日志").click()
-            verify_announcement_history(panel)
+            verify_announcement_history(panel, compact=True)
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
             for mode in ("shapes", "sticky"):

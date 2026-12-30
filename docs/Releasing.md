@@ -75,6 +75,8 @@ gh api repos/lingy-Mg/MG-Canvas-Engine/releases/tags/handwriting-v1 --jq '.asset
 
 ## 归档软件内公告
 
+公告中的微信邀请有有效期。换码时，用安装了 `qrcode` 的 Python 运行 `python scripts/wechat-invite.py "微信二维码中的原始邀请链接" YYYY-MM-DD`，将日期替换为微信标注的失效日。脚本离线生成 [二维码和日期](../app/wechat-invite.json)，常规构建无需安装此库。请在重新构建后核对扫码结果。北京时间失效日零点起，已安装的版本会提示该码过期，QQ 入口不受影响。新码随新构建分发。
+
 开发时由修改代码的 AI 按 [项目指令](../AGENTS.md#ai-维护软件内公告) 撰写中文说明，用 `node scripts/announcements.mjs add "更新说明"` 追加到 [公告数据](../app/announcements.json) 的 `pending`。程序随包读取这些文字，离线可用，不会在用户电脑上调用 AI。首次收录的历史根据仓库提交和本地打包记录整理，未能核实的版本跳过。
 
 每次 Windows 交付都核对上次打包后的改动。补齐、合并待发布说明后，执行以下命令，将标题和版本号换成本次实际内容。
