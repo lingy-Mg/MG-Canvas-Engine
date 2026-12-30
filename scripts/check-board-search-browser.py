@@ -53,7 +53,10 @@ def desktop(page):
     load(page, "Task-Links")
     expect(page.locator("#status")).to_contain_text("项目已打开")
     before = canvas_status(page)
-    page.locator("#board-find").click()
+    trigger = page.locator("#board-find")
+    expect(trigger).to_be_hidden()
+    page.keyboard.press("Control+f")
+    expect(trigger).to_be_visible()
     field = page.locator("#board-search-input")
     expect(field).to_be_focused()
     expect(field).to_have_value("")
@@ -82,6 +85,8 @@ def desktop(page):
     assert field.evaluate("el=>el.selectionStart===0 && el.selectionEnd===el.value.length")
     page.keyboard.press("Escape")
     expect(field).to_have_count(0)
+    expect(trigger).to_be_hidden()
+    expect(page.locator("#canvas")).to_be_focused()
     after = canvas_status(page)
     for prop in ("revision", "canUndo", "selection", "zoom"):
         assert before[prop] == after[prop], (prop, before, after)
@@ -116,6 +121,7 @@ def desktop(page):
     page.wait_for_function("async () => !(await mgCanvasTools.callTool('canvas_read', {detail:'status'})).structuredContent.dirty")
     page.keyboard.press("Enter")
     settle(page)
+    expect(trigger).to_be_hidden()
     selected = canvas_status(page)
     assert selected["selection"]["focusedTopic"] == {"mapId": "booking-map", "topicId": "dup-same"}
     assert not selected["canUndo"] and not selected["dirty"]
@@ -174,7 +180,10 @@ def desktop(page):
 
 def mobile(page):
     load(page, "Task-Links")
-    field = search(page, "主视觉定稿")
+    page.locator("#board-find").tap()
+    field = page.locator("#board-search-input")
+    expect(field).to_be_focused()
+    field.fill("主视觉定稿")
     before = canvas_status(page)
     rows = page.locator(".find-result")
     expect(rows).to_have_count(4)

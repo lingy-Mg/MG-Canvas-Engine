@@ -122,7 +122,12 @@ def check_embedded_controls(browser):
                         "#desktop-announcement-toggle", "#board-find", "#customize-dock", ".dock-history"):
             expect(page.locator(control)).to_be_hidden()
         page.locator("#embed-edit").click()
+        expect(page.locator("#board-find")).to_be_hidden()
+        page.locator("#canvas").press("Control+f")
         expect(page.locator("#board-find")).to_be_visible()
+        expect(page.locator("#board-search-input")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#board-find")).to_be_hidden()
         page.locator("#desktop-settings-open").click()
         page.locator('[data-settings-page="project"]').click()
         dock = page.locator("#desktop-auto-dock")

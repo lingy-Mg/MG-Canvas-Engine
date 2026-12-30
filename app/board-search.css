@@ -7,6 +7,10 @@
 }
 #canvas-controls>#board-find:hover{background:var(--well)}
 #canvas-controls>#board-find[aria-expanded=true]{background:var(--soft);color:var(--accent-ink);border-color:var(--focus)}
+/* Keep a tappable entry on touch screens and when the shortcut is unassigned. */
+@media not (pointer:coarse){
+  #canvas-controls>#board-find[aria-keyshortcuts][aria-expanded=false]{display:none}
+}
 @media(min-width:880px) and (pointer:fine){
   #canvas-controls:has(>#board-find){--zoom-height:40px;--zoom-width:32px;gap:8px}
   #canvas-controls:has(>#board-find)>.canvas-zoom-bar{border-radius:12px}

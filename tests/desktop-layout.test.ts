@@ -68,7 +68,7 @@ test("the seven zones contain one copy of each persistent control, and the movab
   assert.deepEqual(layout.zones.topRight,["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"]);
   assert.deepEqual(layout.zones.bottomLeft,["announcement","undo","redo"]);
   assert.deepEqual(layout.zones.bottomRight,["theme"]);
-  assert.deepEqual(layout.hidden,["tool-multi"]);
+  assert.deepEqual(layout.hidden,["tool-multi","board-find"]);
   host.matchMedia=()=>({matches:true});
   assert.deepEqual(defaultLayout().hidden,[]);
   const ids=desktopItems().map(item=>item.id);
@@ -135,7 +135,7 @@ test("old hidden arrays and ordered tool layouts migrate without writing, includ
   records.set(dockStorageKey,'["shapes","hand","keys","unknown","history","__proto__","shapes"]');
   const fromArray=readLayout();
   assert.equal(fromArray.custom,true);
-  assert.deepEqual(fromArray.layout.hidden,["tool-multi","tool-hand","undo","redo","tool-shapes"]);
+  assert.deepEqual(fromArray.layout.hidden,["tool-multi","board-find","tool-hand","undo","redo","tool-shapes"]);
   assert.equal(fromArray.layout.keys,false);
   const old=JSON.stringify({
     hidden:["labels","element-notes"],order:["image","table","image","oops"],

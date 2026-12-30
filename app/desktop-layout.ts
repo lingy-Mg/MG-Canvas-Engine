@@ -85,6 +85,8 @@ export function desktopItems():LayoutItem[]{return registry().items;}
 
 export function defaultLayout():DesktopLayout{
   const touch=typeof window!=="undefined"&&window.matchMedia?.("(any-pointer: coarse)").matches;
+  const hidden=touch?[]:["tool-multi"];
+  if(!touch||!window.matchMedia("(pointer: coarse)").matches)hidden.push("board-find");
   return {
     zones:{
       menuLeft:["home","file","edit","arrange","export","filename","status"],
@@ -94,7 +96,7 @@ export function defaultLayout():DesktopLayout{
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],
     },
     toolbox:[...defaultToolbox],
-    hidden:touch?[]:["tool-multi"],edge:"bottom",
+    hidden,edge:"bottom",
     panels:{components:"left",properties:"right",hideComponents:false,hideProperties:false},
     labels:false,keys:false,
   };
