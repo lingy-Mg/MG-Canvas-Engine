@@ -3,7 +3,7 @@ import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {isDeepStrictEqual} from "node:util";
 import {setTimeout as sleep} from "node:timers/promises";
-import {choiceControls, controlsForRow, template} from "./template.mjs";
+import {cardKeys, choiceControls, controlsForRow, template} from "./template.mjs";
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0,20);
 const belongs = (id, area) => id === area || id.startsWith(area+".");
@@ -81,7 +81,7 @@ async function inspect(call, status, area) {
   const lookup = status.regionRead ? {detail:"bounds",idPrefix:area} : {detail:"summary",query:area};
   const page = await readPages(call,status,{...lookup,limit:100});
   const ids = page.objects.filter(o=>belongs(o.id,area)).map(o=>o.id);
-  if (ids.length>60) throw Error("进度区的对象数量超出模板范围");
+  if (ids.length>60+cardKeys.length) throw Error("进度区的对象数量超出模板范围");
   const mine = ids.length ? (await readPages(call,status,{detail:"full",ids,limit:10})).objects : [];
   if (mine.some(o=>o.locked || o.hidden || o.group)) throw Error("进度对象已锁定、隐藏或编组");
   const objects = new Map(mine.map(o=>[o.id,o.object]));
@@ -116,7 +116,7 @@ function decision({objects,epoch}, area, board) {
     }
     return o.id===badge.id || o.id===receipt.id ? {...o,label:null} : o;
   })]);
-  return {label:pick.label,options,selected:value||null,confirmed:confirmed?value:null,ticket};
+  return {label:pick.label,question:objects.get(area+".feedback")?.label,options,selected:value||null,confirmed:confirmed?value:null,ticket};
 }
 
 function matchesControl(item, op) {
@@ -157,6 +157,10 @@ export async function progress(call, key, input) {
   if (choice) {
     ids.add(area+".pick");
     ids.add(area+".submit");
+    if ((controls.length || input.data.decision) && ["feedback","context","topic"].some(key=>{
+      const id=area+"."+key;
+      return objects.has(id) && objects.get(id).label!==target.find(item=>item.id===id)?.label;
+    })) throw Error("请保留原问题和背景，换题前先处理当前问题");
     if (controls.length) {
       if (choice.confirmed || !controls.every(op=>matchesControl(objects.get(op.id),op)))
         throw Error("请先核对并处理原单选问题，不覆盖已确认的选择");
@@ -169,7 +173,17 @@ export async function progress(call, key, input) {
       const resolved = input.data.rows.some(([name,state,detail])=>name===choice.label &&
         (state==="取消" || (state==="完成" && choice.confirmed && detail.includes(choice.confirmed))));
       if (!resolved) throw Error("请保留单选控件，或在对应行记录已确认的选项");
+      const card=input.data.decision;
+      if (card && (card.task!==choice.label || card.answer!==choice.confirmed))
+        throw Error("问题卡与已确认的选项不符");
       operations.push({op:"remove",id:area+".submit"},{op:"remove",id:area+".pick"});
+    }
+  }
+  for (const key of cardKeys) {
+    const id=area+"."+key;
+    if (objects.has(id) && !ids.has(id)) {
+      operations.push({op:"remove",id});
+      ids.add(id);
     }
   }
   if ([...objects.keys()].some(id=>!ids.has(id))) throw Error("保留原有任务行，移出范围请标为取消");

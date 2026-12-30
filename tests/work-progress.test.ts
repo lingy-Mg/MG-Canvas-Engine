@@ -153,6 +153,47 @@ test("radio selection is tentative until the user confirms, persists, and can be
   assert.ok(!e.doc.objects[pick] && !e.doc.objects[submit]);
 });
 
+test("a standalone decision keeps its question, scope and exact answer through review",async()=>{
+  const b=workbench();
+  const decision={task:"样张打包",question:"两页样张要存成几个 PDF 文件？",
+    context:"字号和分页已经确定，这次只选文件数量。",next:"确认后核对文件数和页序。"};
+  const pending={...data,decision,choice:["合并为一份 PDF","按页拆成两份 PDF"],
+    impacts:["生成一个双页文件","每页单独保存"],rows:[...data.rows,[decision.task,"待确认","等文件数量"]]};
+  const panel=await b.write(b.revision(),pending);
+  function label(key:string){
+    const obj=b.editor.doc.objects[panel.area+"."+key];
+    assert.ok(obj.kind==="shape");
+    return obj.label;
+  }
+  assert.equal(panel.choice?.question,decision.question);
+  assert.equal(label("hint"),decision.task);
+  assert.equal(label("topic"),pending.title);
+  assert.equal(label("context"),decision.context);
+  assert.equal(label("next"),decision.next);
+  const answer=pending.choice[0];
+  await b.edit([{op:"triggerInteraction",id:panel.area+".pick",input:answer}]);
+  const draft=await progress(b.call,main,undefined);
+  assert.equal(label("feedback"),decision.question);
+  assert.equal(label("receipt"),pending.impacts[0]);
+  const switched={...pending,decision:{...decision,question:"要改字号吗？"}};
+  await assert.rejects(b.write(draft.stamp,switched),/原问题/);
+  await b.edit([{op:"triggerInteraction",id:panel.area+".submit"}]);
+  const accepted=await waitForChoice(b.call,main,"qa",panel.choice!.ticket);
+  const recap={...data,rows:[...data.rows,[decision.task,"完成",answer]],
+    decision:{...decision,answer,result:"两页放在同一个文件内。",next:"页序已核对。"}};
+  const wrong={...recap,decision:{...recap.decision,answer:"一份"}};
+  await assert.rejects(b.write(accepted.stamp!,wrong),/不符/);
+  const done=await b.write(accepted.stamp!,recap);
+  assert.equal(label("feedback"),decision.question);
+  assert.equal(label("answer"),answer);
+  assert.equal(label("tag"),"已确认");
+  assert.equal(label("next"),recap.decision.next);
+  assert.ok(!b.editor.doc.objects[panel.area+".pick"]);
+  await b.write(done.stamp,{...data,rows:recap.rows});
+  assert.ok(!b.editor.doc.objects[panel.area+".answer"]);
+  assert.equal(label("feedback"),data.feedback);
+});
+
 test("dragging the whole section leaves its pending question live, moving one card does not",async()=>{
   const b=workbench(), e=b.editor;
   const pending={...data,choice:["合并","拆分"],impacts:["生成一份文件","生成两份文件"],
