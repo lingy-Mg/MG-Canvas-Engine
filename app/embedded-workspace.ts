@@ -49,6 +49,7 @@ function chooseName(title:string,host?:Host):Promise<string|undefined>{
 // so the document, camera, selection and undo history never have to cross a bridge.
 export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement){
   const html=document.documentElement;
+  const obsidianHost=marker.hasAttribute("data-obsidian");
   let controls:Controls|undefined,editing=false;
   root.textContent=tr("正在打开画板…");
   const shell=document.createElement("section");
@@ -67,13 +68,13 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     editing=value;
     shell.hidden=value;root.inert=!value;
     html.dataset.boardMode=value?"edit":"preview";
-    requestAnimationFrame(()=>{if(!obsidian?.targeted)controls?.fit();});
+    if(!obsidianHost)requestAnimationFrame(()=>controls?.fit());
   };
   const host=marker.hasAttribute("data-mcp")?await connectBoardHost(mode=>{
     if(mode==="fullscreen")setEditing(true);
     else if(editing)setEditing(false);
   }):undefined;
-  const obsidian=marker.hasAttribute("data-obsidian")?await connectObsidian():undefined;
+  const obsidian=obsidianHost?await connectObsidian():undefined;
   const offline=obsidian?undefined:readRecoverableJson(host?.project??marker.textContent!);
   const initial=obsidian?.initial??offline!;
   marker.remove();
@@ -93,7 +94,7 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
     setEditing(true);void host?.changeMode("fullscreen");
   };
   // Prevent global workbench shortcuts, clipboard handlers and file drops in preview.
-  for(const type of ["keydown","keyup","paste","cut","copy","drop","dragover","beforeinput"]){
+  if(!obsidian||obsidian.preview)for(const type of ["keydown","keyup","paste","cut","copy","drop","dragover","beforeinput"]){
     window.addEventListener(type,event=>{
       if(editing)return;
       if(type==="drop"||type==="dragover")event.preventDefault();
@@ -103,9 +104,25 @@ export async function openEmbeddedWorkspace(root:HTMLElement,marker:HTMLElement)
   return {
     get initial(){return obsidian?.initial??offline!;},obsidian,setTitle,
     bind(actions:Controls,signal:AbortSignal){
+      // Obsidian editors stay in edit mode. adopt() handles the opening
+      // camera, and the editor's viewport observer preserves it on resize.
+      if(obsidian&&!obsidian.preview)return;
       controls=actions;
       bindViewerGestures(surface,()=>"zoom",actions.zoomAt,actions.pan,signal);
-      const resize=new ResizeObserver(()=>{if(!obsidian?.targeted)actions.fit();});
+      let width=0,height=0;
+      const resize=new ResizeObserver(([entry])=>{
+        if(signal.aborted)return;
+        if(obsidian){
+          // A hidden tab can report zero, then its previous size. Neither
+          // should reset preview navigation or schedule a fit for later.
+          const rect=entry.contentRect;
+          if(!rect.width||!rect.height||width===rect.width&&height===rect.height)return;
+          width=rect.width;
+          height=rect.height;
+          if(obsidian.targeted)return;
+        }
+        actions.fit();
+      });
       resize.observe(document.documentElement);
       signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     },

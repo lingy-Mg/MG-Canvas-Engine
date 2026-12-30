@@ -2,6 +2,25 @@
   display: none;
 }
 
+/* Obsidian normally uses display:none on an inactive leaf. For a loaded
+   sandbox this tears down its entire layout tree on every switch. Leave
+   the leaf itself boxless and keep only the inactive content out of flow.
+   Unopened tabs, stacked tabs, sidebars and previews use native layout. */
+.mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-container:has(> .workspace-leaf .mgc-panel > .mgc-frame.mgc-ready) {
+  position: relative;
+}
+.mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-container > .workspace-leaf[style*="display: none"]:has(> .workspace-leaf-content[data-type="mgcanvas-board"] .mgc-panel > .mgc-frame.mgc-ready) {
+  display: contents !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-container > .workspace-leaf[style*="display: none"] > .workspace-leaf-content[data-type="mgcanvas-board"]:has(.mgc-panel > .mgc-frame.mgc-ready) {
+  position: absolute !important;
+  inset: 0;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 .workspace-leaf-content .view-content.mgc-view {
   display: flex;
   flex-direction: column;

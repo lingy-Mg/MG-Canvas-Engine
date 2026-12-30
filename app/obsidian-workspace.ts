@@ -167,6 +167,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   send({type:"rendering"});
   const encoding=archive?"archive":initial.encoding??"legacy";
   let timerChanged:(()=>void)|undefined;
+  let selectedNote:(()=>string|undefined)|undefined;
   let targeted=false;
   return {
     get targeted(){return targeted;},
@@ -192,7 +193,11 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
       catch{fail(new Error("笔记链接编码无效。"));}
     },
     website(url:string){if(!preview)send({type:"website",url});},
-    menu(rect:DOMRect){if(!preview)send({type:"vault-menu",x:rect.right,y:rect.bottom});},
+    menu(rect:DOMRect){
+      if(preview)return;
+      const noteId=selectedNote?.();
+      send({type:"vault-menu",x:rect.right,y:rect.bottom,...(noteId&&{noteId})});
+    },
     bind(actions:Actions,signal:AbortSignal){
       actions.theme(pending.dark,pending.theme);
       if(pending.title)actions.rename(pending.title);
@@ -232,6 +237,9 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
         return;
       }
       const {editor,vault}=actions,generation=editor.generation;
+      // Only inspect the selected card when the user opens the menu. A
+      // selection change must not send text or trigger a vault read.
+      selectedNote=()=>editor.selectedIds.length===1?excerptCard(editor,editor.selectedIds[0])?.id:undefined;
       let history=editor.history.revision,revision=history;
       let pendingWrite:{revision:number;blob:Blob}|undefined;
       const restore=async(project:ProjectPackage,automatic=false)=>{

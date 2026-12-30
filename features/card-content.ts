@@ -15,6 +15,7 @@ import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {formulaRevision,formulasActive,typesetFormula,type Formula} from "../platform/formulas.ts";
+import {calloutTitle} from "../platform/obsidian/note-display.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
 export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"url"|"escape"|"math";open:string;close:string;url?:string}>;
@@ -289,9 +290,59 @@ function blockAscent(ctx:CanvasRenderingContext2D|undefined,style:CardStyle,bloc
   return (line-size)/2+size*.85;
 }
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout;revision:number}>();
+
+// Keep the actual note Markdown for editing, fingerprints, export and
+// navigation. Each visible fragment still addresses its original UTF-16 range.
+function noteRun(run:Inline):Inline[] {
+  if(run.at===undefined||run.code||run.math||run.link||!run.text.includes("["))return [run];
+  const parts:Inline[]=[];
+  const append=(start:number,end:number,bold=run.bold)=>{
+    if(end>start)parts.push({...run,at:run.at!+start,text:run.text.slice(start,end),bold});
+  };
+  let from=0;
+  for(const match of run.text.matchAll(/(?<!\\)!?\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]/gu)){
+    const end=match.index+match[0].length;
+    append(from,match.index);
+    const target=match[1],name=match[2]||target.slice(target.lastIndexOf("/")+1);
+    const start=end-2-name.length;
+    append(start,end-2-(!match[2]&&/\.md$/i.test(name)?3:0),true);
+    from=end;
+  }
+  if(!from)return [run];
+  append(from,run.text.length);
+  return parts;
+}
+
+function noteBlock(row:CardBlock,label:string):CardBlock{
+  if(row.kind==="code"||row.kind==="math")return row;
+  const raw=label.slice(row.bodyStart,row.bodyEnd);
+  if(!raw.includes("["))return row;
+  const task=row.kind==="list"&&/^\[([xX ])\](?:[ \t]+|$)/.exec(raw);
+  if(task){
+    const done=task[1]!==" ",bodyStart=row.bodyStart+task[0].length;
+    const runs=inlineRuns(raw.slice(task[0].length),bodyStart).flatMap(noteRun);
+    return {...row,bodyStart,marker:(row.marker==="•"?"":row.marker+" ")+(done?"☑":"☐"),
+      runs:done?runs.map(run=>({...run,strike:true})):runs};
+  }
+  const title=row.kind==="quote"&&/^\[!([\p{L}\p{N}_-]+)(?:\|[^\[\]]*)?\][+-]?(?:[ \t]+|$)/u.exec(raw);
+  if(title){
+    const bodyStart=row.bodyStart+title[0].length;
+    const runs=bodyStart===row.bodyEnd?[{text:calloutTitle(title[1]),at:row.bodyStart}]:
+      inlineRuns(raw.slice(title[0].length),bodyStart).flatMap(noteRun);
+    return {...row,bodyStart,runs:runs.map(run=>({...run,bold:true}))};
+  }
+  return {...row,runs:row.runs.flatMap(noteRun)};
+}
+
 // Split around each media block without changing the authored source offsets.
 function* layoutBlocks(label:string,style:CardStyle):Generator<CardBlock&{ref?:BoundRef}>{
   const rows=style.kind==="sticky"?stickyBlocks(label):cardBlocks(label);
+  const note=style.kind==="markdown"&&!style.media?.length&&label.startsWith("### ")&&
+    label.endsWith("]]")&&label.includes("\n\n> [[");
+  if(note){
+    for(const row of rows)yield noteBlock(row,label);
+    return;
+  }
   const refs=bindMedia(label,rows,style.media);
   let i=0;
   for(const row of rows){

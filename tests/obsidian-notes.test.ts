@@ -1,9 +1,39 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import type {TFile} from "obsidian";
+import {cardBlocks,cardLayout,cardOffsetAt,newCard} from "../features/card-content.ts";
+import {wikiLinks} from "../platform/obsidian/board-links.ts";
+import {excerptLabel} from "../platform/obsidian/note-card.ts";
+import {calloutTitle,displayNoteLine} from "../platform/obsidian/note-display.ts";
 import {insertVaultFiles} from "../obsidian-plugin/src/notes-insert.ts";
 import {readNoteMedia} from "../obsidian-plugin/src/note-media.ts";
 import {canOpenInVault, droppedTargets, excerptByteLimit, exportPath, isVaultDrag, noteExcerpt, noteTarget, visibleCenter} from "../obsidian-plugin/src/notes-model.ts";
+
+test("note layouts retain task state, callout titles and original Wiki link hit targets without rewriting Markdown",()=>{
+  const source=["**10:30** 换书","123123123","","- [x] 已分类","- [ ] 待归还",
+    "> [!example]- 今日推荐","> 见 [[市集/余书#去向|另一篇笔记]]","> [!tip]","![[市集/书架#^shelf]]",
+    "~~~","- [x] 原始代码","> [!example] 示例","~~~"].join("\n");
+  const label=excerptLabel("[[市集/换书规则.md]]",source);
+  const card=newCard("markdown",{x:0,y:0},label,undefined,500);
+  const {glyphs}=cardLayout(card);
+  assert.equal(card.label,label);
+  assert.deepEqual(glyphs.filter(g=>g.marker).map(g=>g.text),["☑","☐"]);
+  assert(glyphs.find(g=>g.text==="已分类")?.strike);
+  assert(!glyphs.find(g=>g.text==="待归还")?.strike);
+  const text=glyphs.map(g=>g.text).join("");
+  assert(text.includes("123123123")&&text.includes("今日推荐")&&text.includes("提示"));
+  assert(!text.includes("[!example]-")&&text.includes("[!example] 示例")&&text.includes("[x] 原始代码"));
+  for(const [name,path] of [["另一篇笔记","市集/余书#去向"],["书架#^shelf","市集/书架#^shelf"],["换书规则","市集/换书规则.md"]]){
+    const glyph=glyphs.findLast(g=>g.text===name)!;
+    assert(glyph,name);
+    assert.equal(label.slice(glyph.at,glyph.at+name.length),name);
+    const at=cardOffsetAt(card,{x:glyph.x+glyph.width/2,y:glyph.baseline-glyph.size*.32},true);
+    assert.notEqual(at,undefined);
+    assert.equal(wikiLinks(label,at).next().value,path);
+  }
+  const ordinary=cardLayout(newCard("markdown",{x:0,y:0},source));
+  assert(ordinary.glyphs.some(g=>g.text==="[!example]-"));
+});
 
 test("the picker inserts at the center of the visible frame, in frame coordinates",()=>{
   const viewport={innerWidth:1080,innerHeight:720};
@@ -140,13 +170,50 @@ test("only internally rendered vault formats can be opened by a card",()=>{
 test("note cards summarize visible prose without YAML, code, media or link markup",()=>{
   const note=["---","private: metadata","---","# 舞台安排","![[照片.png]]","~~~js","secret();","~~~",
     "先读 [[资料/清单|工作清单]]，再看 [排期](Plan.md)。","- [ ] **准备** ![图片](banner.png) 场地"].join("\r\n");
-  assert.equal(noteExcerpt(note),"先读 工作清单，再看 排期。 准备 场地");
+  assert.equal(noteExcerpt(note),"先读 工作清单，再看 排期。\n☐ 准备 场地");
   assert.equal(noteExcerpt("🎨".repeat(200)),"🎨".repeat(140));
   assert.equal(noteExcerpt("![[照片.png]]\n```\ncode\n```"),undefined);
   assert.equal(noteExcerpt("---\nprivate: 1"),undefined);
   assert.equal(noteExcerpt("---\nexcalidraw-plugin: parsed\n---\nDrawing data"),undefined);
   assert.equal(noteExcerpt("%%\nprivate\n%%\n<!--\nhidden\n-->\nVisible"),"Visible");
   assert.equal(noteExcerpt("x".repeat(excerptByteLimit+1)),undefined);
+});
+
+test("Obsidian excerpts preserve callout titles, task state and numbered steps in card Markdown",()=>{
+  const note=["# 换书规则","> [!example]- **换书示例**","> 1. 带上 [[书单|图书]]。","> 2) 领取号码牌。",
+    "> - [x] 核对书名","> * [ ] 归还号码牌","","换书结束。","","","下次再见。"].join("\r\n");
+  const excerpt=noteExcerpt(note);
+  assert.equal(excerpt,"> 换书示例\n1. 带上 图书。\n2) 领取号码牌。\n> ☑ 核对书名\n> ☐ 归还号码牌\n\n换书结束。\n\n下次再见。");
+  const blocks=cardBlocks(excerptLabel("[[规则.md]]",excerpt));
+  assert.deepEqual(blocks.map(b=>b.kind),["heading","space","quote","list","list","quote","quote",
+    "space","paragraph","space","paragraph","space","quote"]);
+  assert.deepEqual(blocks.filter(b=>b.kind==="list").map(b=>b.marker),["1.","2)"]);
+  assert.deepEqual(blocks.filter(b=>b.kind==="quote").map(b=>b.runs.map(r=>r.text).join("")),
+    ["换书示例","☑ 核对书名","☐ 归还号码牌","[[规则.md]]"]);
+});
+
+test("excerpt lines support folded and custom callouts without consuming ordinary links or list nesting",()=>{
+  assert.equal(calloutTitle("EXAMPLE"),"示例");
+  assert.equal(calloutTitle("project-news"),"project-news");
+  assert.equal(displayNoteLine("> [!Example]+"),"> 示例");
+  assert.equal(displayNoteLine("> [!custom|wide]-换书要求"),"> 换书要求");
+  assert.equal(displayNoteLine("[!note] 旧摘录"),"> 旧摘录");
+  assert.equal(displayNoteLine("- [x]验收"),"☑ 验收");
+  for(const line of ["[!note](Note.md)","[!name]: doc.md","[x](done.md)","[[规则]]","普通 [!example] 文本"])
+    assert.equal(displayNoteLine(line),line);
+  const list=["- 新书","  * 小说","+ 二手书","1. [X] 验收","- [ ] 上架","[x] 整理 ^done"].join("\n");
+  assert.equal(noteExcerpt(list),"- 新书\n  * 小说\n+ 二手书\n1. ☑ 验收\n☐ 上架\n☑ 整理");
+  assert.equal(noteExcerpt("> [!tip]\n> - 开始\n>   - 后续"),"> 提示\n- 开始\n  - 后续");
+});
+
+test("quotes and lists cannot expose skipped code, private comments or media through an excerpt",()=>{
+  const note=["> [!warning]","> ~~~ts","> private();","> ~~~","> %%","> 秘密","> %%",
+    "> <!--","> 注释","> -->",">     code","> ![[图.png]]","- [ ] ![图](hidden.png)",
+    "```md","> ```","- [ ] private task","```","- [ ] 公开"].join("\n");
+  assert.equal(noteExcerpt(note),"> 警告\n☐ 公开");
+  assert.equal(noteExcerpt("正文\0秘密"),undefined);
+  assert.equal(noteExcerpt("🎨".repeat(137)+"\n- [ ] 清单"),"🎨".repeat(137));
+  assert.equal(noteExcerpt("🎨".repeat(136)+"\n- [ ] 🎨🎨"),"🎨".repeat(136)+"\n☐ 🎨");
 });
 
 test("branch titles cannot create a Markdown export outside the board folder",()=>{

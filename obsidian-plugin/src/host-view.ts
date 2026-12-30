@@ -91,6 +91,7 @@ class BoardSession {
         if(!this.closing)reports.delete(file);
         if (!reconnect && !this.closing) compatibilityWindows.add(panel.ownerDocument);
         this.ready = true;
+        if(!this.closing)this.frame.iframe.classList.add("mgc-ready");
         void this.notes.restore();
         this.report();
       },
@@ -101,8 +102,8 @@ class BoardSession {
         this.report();
       },
       onSave: () => void this.save(),
-      onMenu:(x,y)=>{
-        if(this.ready&&!this.closing&&this.frame.iframe.isConnected)view.vaultMenu(x,y);
+      onMenu:(x,y,noteId)=>{
+        if(this.ready&&!this.closing&&this.frame.iframe.isConnected)view.vaultMenu(x,y,noteId);
       },
       onRestoreCopy:(bytes,automatic,issues)=>{
         if(this.closing||restoring||this.recovering&&!automatic)return;
@@ -325,23 +326,24 @@ export class BoardView extends FileView {
     this.addNoteActions(menu);
   }
 
-  vaultMenu(x:number,y:number){
+  vaultMenu(x:number,y:number,noteId?:string){
     const menu=new Menu();
-    this.addNoteActions(menu);
+    this.addNoteActions(menu,noteId);
     menu.addItem(item=>item.setTitle("导出为 Markdown 笔记").setIcon("file-output").onClick(()=>this.markdown()));
     menu.addItem(item=>item.setTitle("导出为 JSON Canvas 副本").setIcon("layout-dashboard").onClick(()=>this.exportCanvas()));
     this.session?.frame.iframe.blur();
     menu.showAtPosition({x,y,left:true},this.contentEl.ownerDocument);
   }
 
-  private addNoteActions(menu:Menu){
+  private addNoteActions(menu:Menu,noteId?:string){
     menu.addItem(item=>item.setTitle("搜索库内画板正文和标签").setIcon("search").onClick(()=>this.plugin.searchBoards?.()));
     menu.addItem(item=>item.setTitle("查看画板出链").setIcon("external-link").onClick(()=>this.noteAction("outgoing")));
     menu.addSeparator();
     menu.addItem(item=>item.setTitle("插入库内笔记、图片或附件").setIcon("paperclip").onClick(()=>this.insertVaultFile()));
     menu.addItem(item=>item.setTitle("插入笔记标题或块").setIcon("heading").onClick(()=>this.insertVaultFile(true)));
     menu.addItem(item=>item.setTitle("插入实时笔记").setIcon("file-sync").onClick(()=>this.noteAction("insert-live")));
-    menu.addItem(item=>item.setTitle("跟随或停止跟随选中笔记").setIcon("refresh-cw").onClick(()=>this.noteAction("follow")));
+    const follow=noteId&&this.session?.notes.followLabel(noteId);
+    menu.addItem(item=>item.setTitle(follow||"跟随或停止跟随选中笔记").setIcon("refresh-cw").onClick(()=>this.noteAction("follow")));
     menu.addItem(item=>item.setTitle("实时阅读选中的笔记").setIcon("book-open").onClick(()=>this.noteAction("read")));
     menu.addItem(item=>item.setTitle("管理实时笔记").setIcon("list-checks").onClick(()=>this.noteAction("manage")));
     menu.addSeparator();

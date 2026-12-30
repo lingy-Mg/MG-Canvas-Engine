@@ -69,7 +69,7 @@ export type FromBoard =
   | {type:"unchanged";id:number;revision:number}
   | {type:"open";link:string}
   | {type:"website";url:string}
-  | {type:"vault-menu";x:number;y:number}
+  | {type:"vault-menu";x:number;y:number;noteId?:string}
   | {type:"announcement-link";resource:AnnouncementResource}
   | {type:"markdown";title:string;text:string}
   | {type:"error";message:string;id?:number};

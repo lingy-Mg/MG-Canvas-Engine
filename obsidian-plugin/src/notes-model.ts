@@ -1,3 +1,5 @@
+import {displayNoteLine} from "../../platform/obsidian/note-display.ts";
+
 // Only vault references may cross the frame boundary. In particular, a board
 // cannot use a URI, an HTML fragment or a second Markdown link as a target.
 export function noteTarget(value:string):string|undefined {
@@ -64,37 +66,61 @@ export function visibleCenter(rect:Pick<DOMRect,"left"|"top"|"right"|"bottom">,
   return {x:(left+right)/2-rect.left,y:(top+bottom)/2-rect.top};
 }
 
+const quotePrefix=/^(?: {0,3}>[ \t]?)+/;
+
 export function noteExcerpt(text:string):string|undefined {
   if(!text||text.length>excerptByteLimit||text.includes("\0"))return;
-  const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/);
+  const lines=text.replace(/^\uFEFF/,"").split(/\r\n?|\n/);
   let yaml=lines[0].trim()==="---", fence="", comment="", result="";
+  let quotedFence=false,paragraph=false,remaining=140;
   for(let i=yaml?1:0;i<lines.length;i++){
-    const line=lines[i].trim();
+    const raw=lines[i];
     if(yaml){
+      const line=raw.trim();
       if(line.startsWith("excalidraw-plugin:"))return;
       if(line==="---"||line==="...")yaml=false;
       continue;
     }
-    if(comment){if(line.includes(comment))comment="";continue;}
-    const marker=line.match(/^(`{3,}|~{3,})/);
+    if(comment){if(raw.includes(comment))comment="";continue;}
     if(fence){
-      if(marker?.[1]===line&&line.startsWith(fence))fence="";
+      const end=(quotedFence?raw.replace(quotePrefix,""):raw).trim();
+      if(end.startsWith(fence)&&/^(`+|~+)$/.test(end))fence="";
       continue;
     }
-    if(marker){fence=marker[1];continue;}
+    const display=displayNoteLine(raw);
+    const block=display.replace(quotePrefix,"");
+    const content=block.trim();
+    // Quotes may contain their own lists, tasks, fenced code and comments.
+    // Keep the list marker outside inline cleanup so '*' can still be a bullet.
+    const list=/^([-+*]|\d+[.)])\s+/.exec(content);
+    const item=content.slice(list?.[0].length??0);
+    const task=/^[☐☑](?:\s+|$)/.exec(item);
+    const line=item.slice(task?.[0].length??0);
+    const marker=line.match(/^(`{3,}|~{3,})/);
+    if(marker){fence=marker[1];quotedFence=block!==display;continue;}
+    if(!content){paragraph=!!result;continue;}
     if(line.startsWith("<!--")&&!line.includes("-->"))comment="-->";
     if(line.startsWith("%%")&&!line.slice(2).includes("%%"))comment="%%";
-    if(!line||line.length>4096||/^(?:%%|<|\[.+?\]:|#{1,6} |---|\|)/.test(line)||/^(?:    |\t)/.test(lines[i]))continue;
+    if(!line||raw.trim().length>4096||/^(?:%%|<|\[.+?\]:|#{1,6}\s|---|\|)/.test(line)||
+      /^(?:    |\t)/.test(raw.replace(quotePrefix,"")))continue;
     const cleaned=line.replace(/!\[\[[^\[\]]*\]\]|!\[[^\[\]]*\]\([^)]*\)/g," ")
       .replace(/\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]/g,(_,path,alias)=>alias||path)
       .replace(/\[([^\[\]]+)\]\([^)]*\)/g,"$1")
       .replace(/<[^>]+>|%%.*?%%|`[^`]*`/g," ")
-      .replace(/^(?:>\s*|[-+*]\s+|\d+\.\s+|\[[ xX]\]\s*)+/,"")
       .replace(/[*~`]|\^\S+$/g,"").replace(/\s+/g," ").trim();
-    if(cleaned)result+=(result?" ":"")+cleaned;
-    if(result.length>=280)break;
+    if(!cleaned)continue;
+    const indent=block.slice(0,block.length-block.trimStart().length);
+    const prefix=list?indent+list[1]+" ":block!==display?"> ":task?indent:"";
+    const start=(result?(paragraph?"\n\n":"\n"):"")+prefix+(task?task[0][0]+" ":"");
+    // Never end with a lone list marker or split a surrogate pair at the cap.
+    if(start.length>=remaining)break;
+    const body=Array.from(cleaned).slice(0,remaining-start.length);
+    result+=start+body.join("");
+    remaining-=start.length+body.length;
+    if(!remaining)break;
+    paragraph=false;
   }
-  return Array.from(result).slice(0,140).join("")||undefined;
+  return result.trimEnd()||undefined;
 }
 
 export function exportPath(board:string,title:string,copy=0):string {

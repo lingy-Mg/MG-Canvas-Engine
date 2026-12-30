@@ -62,9 +62,19 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
   let disposed = false, started = false;
   let resolvePending = false, resolveAll = false, awaitMetadata = true;
   let refresh: ReturnType<typeof setTimeout> | undefined;
+  let pendingViews: ReturnType<typeof setTimeout> | undefined;
   let dialog: {modal: Modal; note: TFile} | undefined;
 
+  // One tab switch can emit all three workspace events in the same turn.
+  // No board-only activation needs to scan all of the Markdown panes.
+  function updateViews(){
+    if(disposed||pendingViews!==undefined)return;
+    pendingViews=setTimeout(render,0);
+  }
+
   function render() {
+    clearTimeout(pendingViews);
+    pendingViews=undefined;
     if (disposed) return;
     const previous = new Set(panels.keys());
     for (const leaf of workspace.getLeavesOfType("markdown")) {
@@ -177,9 +187,13 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
     resolveAll=true;
     refreshIndex(true);
   }));
-  plugin.registerEvent(workspace.on("file-open", render));
-  plugin.registerEvent(workspace.on("layout-change", render));
-  plugin.registerEvent(workspace.on("active-leaf-change", render));
+  plugin.registerEvent(workspace.on("file-open",file=>{
+    if(file?.extension==="md"||panels.size)updateViews();
+  }));
+  plugin.registerEvent(workspace.on("layout-change",updateViews));
+  plugin.registerEvent(workspace.on("active-leaf-change",leaf=>{
+    if(leaf?.view instanceof MarkdownView)updateViews();
+  }));
   plugin.addCommand({id: "show-board-backlinks", name: "查看引用当前笔记的画板", checkCallback: checking => {
     const note = workspace.getActiveViewOfType(MarkdownView)?.file;
     if (!note) return false;
@@ -197,6 +211,7 @@ export function registerBacklinks(plugin: Plugin, readLinks: BoardReader,
   plugin.register(() => {
     disposed = true;
     clearTimeout(refresh);
+    clearTimeout(pendingViews);
     scanner.dispose();
     dialog?.modal.close();
     indexes.delete(plugin);

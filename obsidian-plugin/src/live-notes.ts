@@ -110,6 +110,13 @@ export class LiveNotes {
       throw new Error("同一画板已在另一标签中跟随笔记，请前往原标签或关闭它后重新载入。");
   }
 
+  followLabel(id:string){
+    const binding=this.watches.get(id);
+    if(!binding)return "未跟随 · 刷新或跟随选中笔记…";
+    const mode=binding.mode==="full"?"全文":"摘录";
+    return "正在跟随"+mode+(binding.remember?"（本机）":"（仅本标签）")+" · 停止跟随";
+  }
+
   async choose(){
     this.available();
     const {selection}=await this.frame.query({action:"selection"});
@@ -134,7 +141,7 @@ export class LiveNotes {
     let mode:FollowMode=!previous||embed?"full":"excerpt",remember=!previous||!!embed;
     modal.setTitle(!previous?"插入实时笔记":"跟随笔记摘录或全文");
     modal.contentEl.createEl("p",{text:path+subpath,cls:"mgc-follow-path"});
-    modal.contentEl.createEl("p",{text:(previous?"将替换卡片正文。":"")+"原文保存后会更新卡片，内容随画板保存和分享。全文包含所选范围内的属性和注释，附件只保留引用。"});
+    modal.contentEl.createEl("p",{text:(previous?"当前未跟随。刷新或跟随会替换卡片正文。":"")+"跟随后，原文保存并完成索引时更新。卡片内容随画板保存和分享。全文包含所选范围内的属性和注释，附件只保留引用。"});
     const refresh=()=>{button.textContent=mode==="full"?"跟随全文":"跟随摘录";};
     new Setting(modal.contentEl).setName("卡片内容").addDropdown(c=>c
       .addOptions({full:subpath?"所选范围全文":"全文",excerpt:"摘录（最多 140 字）"})
@@ -143,6 +150,14 @@ export class LiveNotes {
       .addToggle(c=>c.setValue(remember).onChange(value=>{remember=value;}));
     const buttons=modal.contentEl.createDiv({cls:"modal-button-container"});
     buttons.createEl("button",{text:"取消"}).onclick=()=>modal.close();
+    if(previous)buttons.createEl("button",{text:"仅刷新一次"}).onclick=()=>{
+      modal.close();
+      if(this.stopped)return;
+      if(file.path!==path){new Notice("原文已移动，请重新选择。");return;}
+      void this.refreshOnce(file,subpath,mode,previous.card).catch(error=>{
+        if(!this.stopped)new Notice("未能刷新卡片 · "+String(error));
+      });
+    };
     const button=buttons.createEl("button",{cls:"mod-cta"});
     refresh();
     button.onclick=()=>{
@@ -155,6 +170,17 @@ export class LiveNotes {
     };
     modal.onClose=()=>{this.dialog=undefined;};
     modal.open();
+  }
+
+  private async refreshOnce(file:TFile,subpath:string,mode:FollowMode,card:ExcerptCard){
+    const {body,link}=await this.read(file,subpath,mode);
+    this.available();
+    if(this.watches.has(card.id))throw new Error("卡片已开始跟随。");
+    const {refreshed,retry}=await this.frame.query({action:"refresh",card,link,excerpt:body});
+    if(this.stopped)return;
+    if(retry)throw new Error("请先完成正在进行的编辑。");
+    if(!refreshed||refreshed.id!==card.id||refreshed.link!==link)throw new Error("未收到卡片更新确认。");
+    new Notice((refreshed.label===card.label?"卡片已是最新内容。":"已刷新卡片。")+"未开启自动跟随。");
   }
 
   private async start(file:TFile,subpath:string,mode:FollowMode,remember:boolean,previous?:{card:ExcerptCard;documentId:string}){

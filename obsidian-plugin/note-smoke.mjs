@@ -67,11 +67,31 @@ export async function checkNotes({page,command,waitFor,read}) {
     },{note,markdown});
   }
   const heading=await insert("#交接","上午开门。");
-  assert(await command("toggle-note-excerpt"));
+  const vaultButton=page.frameLocator(".mgc-view:visible iframe").getByRole("button",{name:"笔记库",exact:true});
+  const followItem=page.locator(".menu-item:visible").filter({hasText:"未跟随 · 刷新或跟随选中笔记"});
+  await modify(source("上午调整。\n123123123\n\n- [x] 已分类\n- [ ] 开门\n\n> [!example] 今日推荐\n> 欢迎。"));
+  assert.equal((await query("excerpts")).cards[0].label,heading.label);
+  await vaultButton.click();
+  await followItem.click();
   const modal=page.locator(".modal:visible").filter({hasText:"跟随笔记摘录"});
+  await modal.getByRole("button",{name:"仅刷新一次",exact:true}).click();
+  const once=await waitFor(async()=>{
+    const row=(await query("excerpts")).cards[0];
+    return row.label.includes("123123123")&&row;
+  });
+  assert(once.label.includes("☑ 已分类\n☐ 开门")&&once.label.includes("> 今日推荐")&&!once.label.includes("[!example]"));
+  await modify(source("重新开门。"));
+  await page.waitForTimeout(500);
+  assert.equal((await query("excerpts")).cards[0].label,once.label);
+  await vaultButton.click();
+  await followItem.click();
   assert((await modal.innerText()).includes(note+"#交接"));
   await modal.getByRole("button",{name:"跟随摘录",exact:true}).click();
   await page.locator(".notice").filter({hasText:"已开始跟随"}).waitFor();
+  await vaultButton.click();
+  await page.locator(".menu-item:visible").filter({hasText:"正在跟随摘录（仅本标签）"}).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("An existing snapshot showed status, refreshed tasks and callouts once, then opted into live updates");
   await modify(source("中午开门。"));
   const updated=heading.label.replace("上午开门。","中午开门。");
   await waitFor(async()=>(await query("excerpts")).cards[0]?.label===updated);

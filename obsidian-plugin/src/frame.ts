@@ -7,7 +7,7 @@ import type {ThemePreference} from "../../platform/theme.ts";
 import type {Workbench} from "./workbench.ts";
 import {hostKeyInit} from "../../platform/obsidian/shortcuts.ts";
 import {MAX_PROJECT_ARCHIVE_BYTES} from "../../platform/project-format.ts";
-import projectLinks from "../../app/desktop-links.json";
+import projectLinks from "../../app/desktop-links.json" with {type:"json"};
 
 interface Options {
   workbench: Workbench;
@@ -30,7 +30,7 @@ interface Options {
   onRestoreCopy?: (data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[])=>void;
   onBeforeClose?: () => Promise<boolean>;
   onOpen?: (link: string) => void;
-  onMenu?: (x:number,y:number) => void;
+  onMenu?: (x:number,y:number,noteId?:string) => void;
   onMarkdown?: (title: string, text: string) => void;
   onError?: (message: string) => void;
   onStartupIssue: (message:string) => void;
@@ -46,7 +46,7 @@ interface Pending {
 
 export class BoardFrame {
   readonly iframe: HTMLIFrameElement;
-  private readonly win: Window;
+  private readonly win: Window & typeof globalThis;
   private port?: MessagePort;
   private connectedWindow?: Window;
   private offered?: MessagePort;
@@ -62,7 +62,7 @@ export class BoardFrame {
   private loaded = false;
   private startup: number;
   private handshake?: number;
-  private resume?: ResizeObserver;
+  private stopResume?: () => void;
   private scriptError?: string;
   private phase = "解压编辑器";
   private slow = false;
@@ -131,10 +131,16 @@ export class BoardFrame {
     if (this.closed || !this.initial) return;
     const frame = this.iframe, doc = frame.ownerDocument;
     if (doc.hidden || !frame.isConnected || !frame.clientWidth || !frame.clientHeight) {
-      if (!this.resume) {
-        this.resume = new ResizeObserver(this.checkHandshake);
-        this.resume.observe(frame);
+      if (!this.stopResume) {
+        const resize = new this.win.ResizeObserver(this.checkHandshake);
+        resize.observe(frame);
         doc.addEventListener("visibilitychange",this.checkHandshake);
+        // Moving a leaf to a pop-out changes iframe.ownerDocument before
+        // the old frame closes. Unbind from the original listener target.
+        this.stopResume = () => {
+          resize.disconnect();
+          doc.removeEventListener("visibilitychange",this.checkHandshake);
+        };
       }
       return;
     }
@@ -150,8 +156,8 @@ export class BoardFrame {
 
   private stopWatching() {
     this.win.clearTimeout(this.handshake);
-    this.resume?.disconnect();
-    this.iframe.ownerDocument.removeEventListener("visibilitychange",this.checkHandshake);
+    this.stopResume?.();
+    this.stopResume = undefined;
   }
 
   private endHandshake() {
@@ -306,7 +312,7 @@ export class BoardFrame {
       case "vault-menu":{
         const {x,y}=msg,rect=this.iframe.getBoundingClientRect();
         if(Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x<=rect.width&&y<=rect.height)
-          opts.onMenu?.(rect.left+x,rect.top+y+4);
+          opts.onMenu?.(rect.left+x,rect.top+y+4,isId(msg.noteId)?msg.noteId:undefined);
         break;
       }
       case "website": {
@@ -364,7 +370,10 @@ export class BoardFrame {
     if (pending) {
       this.pending.delete(id);
       this.win.clearTimeout(pending.timer);
-      if (!this.pending.size) this.detach?.disconnect();
+      if (!this.pending.size) {
+        this.detach?.disconnect();
+        this.detach = undefined;
+      }
     }
     return pending;
   }
@@ -432,12 +441,21 @@ export class BoardFrame {
       this.pending.set(id, {resolve, reject, timer, saved});
       // A tab can be detached between the save request and its response.
       // Reject immediately so the owner can use its last captured revision.
-      this.detach ??= new MutationObserver(() => {
-        if (!this.iframe.isConnected||this.connectedWindow!==this.iframe.contentWindow)
-          for (const key of this.pending.keys()) this.take(key)?.reject(new Error("画板已关闭。"));
-      });
-      this.detach.observe(this.iframe.ownerDocument.body, {childList:true, subtree:true});
-      this.send({type:"snapshot", id, flush, savedRevision:saved?.revision});
+      try {
+        if (!this.detach) {
+          this.detach = new this.win.MutationObserver(() => {
+            if (!this.iframe.isConnected||this.connectedWindow!==this.iframe.contentWindow)
+              for (const key of this.pending.keys()) this.take(key)?.reject(new Error("画板已关闭。"));
+          });
+          this.detach.observe(this.iframe.ownerDocument.body, {childList:true, subtree:true});
+        }
+        this.send({type:"snapshot", id, flush, savedRevision:saved?.revision});
+      } catch (error) {
+        // A synchronous port/observer failure must also release the pending
+        // archive and body observer, without waiting for the one-minute timer.
+        this.take(id);
+        reject(error);
+      }
     });
   }
 
@@ -452,6 +470,7 @@ export class BoardFrame {
   }
   preference(change:PreferenceChange) { this.send(change); }
   theme(dark:boolean,theme?:ThemePreference) {
+    if(this.options.dark===dark&&this.options.theme===theme)return;
     this.options.dark = dark;
     this.options.theme=theme;
     this.send({type:"theme", dark, theme});

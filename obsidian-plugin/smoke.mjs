@@ -22,7 +22,9 @@ const vault = join(base, "TestVault");
 const config = join(vault, ".obsidian");
 const plugin = "map-it-out";
 const example = "Book-Swap.mgcanvas";
-const performanceTest = process.argv.includes("--perf") ? await import("./performance.mjs") : null;
+const stress = process.argv.includes("--stress");
+const performanceTest = stress ? await import("./switch-stress.mjs") :
+  process.argv.includes("--perf") ? await import("./performance.mjs") : null;
 const community = process.argv.includes("--community");
 const mobile = process.argv.includes("--mobile");
 async function setup() {
@@ -62,7 +64,8 @@ async function waitFor(fn, timeout = 15000) {
 // Use only a disposable profile and vault. Never attach to a running instance.
 await setup();
 let browser, page;
-const child = spawn(executable, ["--user-data-dir=" + profile, "--remote-debugging-port=0", "--disable-gpu","--no-update"], {
+const child = spawn(executable, ["--user-data-dir=" + profile, "--remote-debugging-port=0",
+  ...(stress&&!process.argv.includes("--software")?[]:["--disable-gpu"]),"--no-update"], {
   env:{...process.env, APPDATA:join(base, "Roaming"), LOCALAPPDATA:join(base, "Local"), XDG_CONFIG_HOME:join(base, "Roaming")},
   windowsHide:true, stdio:"ignore",
 });
