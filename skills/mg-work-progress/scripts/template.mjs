@@ -11,7 +11,7 @@ function line(text, limit) {
   return text.trim();
 }
 
-export function template(id, {title, now, rows, feedback}, x = 0, y = 0) {
+export function template(id, {title, now, rows, feedback, choice}, x = 0, y = 0) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 8) throw Error("请汇总为 1–8 条主线");
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== 3 || typeof row[1] !== "string" || !Object.hasOwn(states,row[1]))
@@ -19,7 +19,8 @@ export function template(id, {title, now, rows, feedback}, x = 0, y = 0) {
   }
   const total = rows.filter(row => row[1] !== "取消").length;
   const done = rows.filter(row => row[1] === "完成").length;
-  const height = 244 + rows.length * 64;
+  const footer = 244 + rows.length * 64;
+  const height = footer + (choice ? 84 : 0);
   const objects = [{kind:"section", id, title:"AI 进度 · " + line(title, 28), description:"",
     color:"slate", transparent:true, at:{x,y}, width:1080, height, rotation:0}];
 
@@ -48,8 +49,43 @@ export function template(id, {title, now, rows, feedback}, x = 0, y = 0) {
     box("dot"+i, 934,t+25,8,8,accent,"",16,foreground,"left",500,4);
     box("state"+i, 956,t+6,90,46,surface,state,16,accent,"center",600);
   });
-  box("rule", 39,height-75,1002,1,"#383A40");
-  box("hint", 30,height-65,88,46,background,"反馈",16,muted);
-  box("feedback", 132,height-65,915,46,background,line(feedback,50),16,foreground);
+  box("rule", 39,footer-75,1002,1,"#383A40");
+  box("hint", 30,footer-65,88,46,background,choice?"单选":"反馈",16,muted);
+  box("feedback", 132,footer-65,915,46,background,line(feedback,50),16,foreground);
   return objects;
+}
+
+// Control creation uses the workbench's native operation, separate from ordinary shapes.
+export function choiceControls(frame, {choice,rows}) {
+  if (!choice) return [];
+  const row = rows.findIndex(r=>r[1]==="待确认");
+  if (row<0 || rows.filter(r=>r[1]==="待确认").length!==1 ||
+      !Array.isArray(choice) || choice.length<2 || choice.length>3)
+    throw Error("单选需要一条待确认任务和 2–3 个选项");
+  const options = choice.map(s=>line(s,choice.length===2?18:12));
+  if (new Set(options).size!==options.length || options.some(s=>s.includes("、")))
+    throw Error("选项不能重名或含顿号");
+  return controlsForRow(frame, row, rows[row][0], options);
+}
+
+export function controlsForRow(frame, row, label, options) {
+  const {id,at:{x,y},height} = frame;
+  const ref = suffix=>({id:id+"."+suffix});
+  const base = {op:"control",y:y+height-90,height:64};
+  return [
+    {...base,...ref("pick"),x:x+36,width:790,label,config:{
+      version:1,kind:"radio",options,settings:{layout:"row",variant:"cards",hideLabel:true}}},
+    {...base,...ref("submit"),x:x+846,width:198,label:"确认选择",config:{
+      version:2,kind:"button",command:"script",
+      aliases:{pick:ref("pick"),answer:ref("detail"+row),badge:ref("state"+row),
+        light:ref("dot"+row),message:ref("feedback")},
+      script:[
+        'require(pick.value != "", "请先选择一个方案")',
+        'content.set(answer, pick.value)',
+        'content.set(badge, "已确认")',
+        'style.set(badge, "color", "#77D9AF")',
+        'style.set(light, "fill", "#77D9AF")',
+        'content.set(message, concat("已确认 · ", pick.value, "。如需改选，请重新选择并确认。"))',
+      ].join("\n")}},
+  ];
 }

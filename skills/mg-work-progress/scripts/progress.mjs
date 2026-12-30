@@ -2,7 +2,7 @@ import {createHash, randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {isDeepStrictEqual} from "node:util";
-import {template} from "./template.mjs";
+import {choiceControls, controlsForRow, template} from "./template.mjs";
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0,20);
 const belongs = (id, area) => id === area || id.startsWith(area+".");
@@ -59,6 +59,30 @@ async function inspect(call, status, area) {
   return {objects,stamp};
 }
 
+function decision(objects, area) {
+  const pick = objects.get(area+".pick"), submit = objects.get(area+".submit");
+  if (!pick && !submit) return;
+  const refs = submit?.interaction?.aliases;
+  const row = Array.from({length:8},(_,i)=>i).find(i=>refs?.badge?.id===area+".state"+i);
+  if (row===undefined || pick?.interaction?.kind!=="radio" || submit?.interaction?.kind!=="button" ||
+      refs?.pick?.id!==pick.id || refs.answer?.id!==area+".detail"+row || !objects.has(area))
+    throw Error("进度区的单选控件已变化");
+  const {options,value} = pick.interaction;
+  const expected = controlsForRow(objects.get(area),row,pick.label,options);
+  if (!Array.isArray(options) || !expected.every(op=>matchesControl(objects.get(op.id),op)))
+    throw Error("单选配置或按钮脚本已被修改，请先核对");
+  const saved = objects.get(refs.answer.id)?.label;
+  const confirmed = objects.get(refs.badge.id)?.label==="已确认" && options.includes(saved);
+  return {label:pick.label,options,selected:value||null,confirmed:confirmed?saved:null};
+}
+
+function matchesControl(item, op) {
+  if (!item) return false;
+  const {value,...config} = item.interaction;
+  return item.label===op.label && item.width===op.width && item.height===op.height &&
+    item.at.x===op.x && item.at.y===op.y && isDeepStrictEqual(config,op.config);
+}
+
 // 'call' is the live canvas tool transport. No disk edits, view changes or global undo.
 export async function progress(call, key, input) {
   if (typeof key !== "string" || !/^[a-zA-Z0-9_-]{8,48}$/.test(key)) throw Error("请为本次对话提供唯一短码");
@@ -69,9 +93,12 @@ export async function progress(call, key, input) {
   if (input && input.board !== board.id) throw Error("活动画板已切换");
   const {objects,stamp} = await inspect(call,status,area);
   const frame = objects.get(area);
-  if (!input) return {board,area,stamp,at:frame?.at,labels:[...objects.values()].map(o=>o.label||o.title).filter(Boolean)};
+  const choice = decision(objects,area);
+  if (!input) return {board,area,stamp,at:frame?.at,choice,labels:[...objects.values()].map(o=>o.label||o.title).filter(Boolean)};
   if (input.stamp !== stamp || (objects.size && frame?.kind !== "section"))
     throw Error("修订或进度区已改变，请核对用户修改和撤销");
+  if ((choice || input.data.choice) && !status.programmingEnabled)
+    throw Error("当前窗口未开启原型设计，请在聊天中确认");
   const size = template(area,input.data)[0];
   let at = frame?.at;
   if (!frame || size.height > frame.height) {
@@ -81,9 +108,23 @@ export async function progress(call, key, input) {
     at = freeSpace(page.viewport.bounds,obstacles,size,at);
   }
   const target = template(area,input.data,at.x,at.y);
+  const controls = choiceControls(target[0],input.data);
   const ids = new Set(target.map(o=>o.id));
-  if ([...objects.keys()].some(id=>!ids.has(id))) throw Error("保留原有任务行，移出范围请标为取消");
   const operations = [];
+  if (choice) {
+    ids.add(area+".pick");
+    ids.add(area+".submit");
+    if (controls.length) {
+      if (choice.confirmed || !controls.every(op=>matchesControl(objects.get(op.id),op)))
+        throw Error("请先核对并处理原单选问题，不覆盖已确认的选择");
+    } else {
+      const resolved = input.data.rows.some(([name,state,detail])=>name===choice.label &&
+        (state==="取消" || (state==="完成" && choice.confirmed && detail.includes(choice.confirmed))));
+      if (!resolved) throw Error("请保留单选控件，或在对应行记录已确认的选项");
+      operations.push({op:"remove",id:area+".submit"},{op:"remove",id:area+".pick"});
+    }
+  }
+  if ([...objects.keys()].some(id=>!ids.has(id))) throw Error("保留原有任务行，移出范围请标为取消");
   for (const value of target) {
     const old = objects.get(value.id);
     if (!old) {
@@ -94,17 +135,24 @@ export async function progress(call, key, input) {
     const fields = Object.fromEntries(Object.entries(value).filter(([k,v])=>!isDeepStrictEqual(v,old[k])));
     if (Object.keys(fields).length) operations.push({op:"update",id:value.id,fields});
   }
+  if (!choice) for (const op of controls) {
+    operations.push(op);
+    ids.add(op.id);
+  }
   if (!operations.length) return {area,at,stamp,changed:false};
   if (status.canRedo) throw Error("画板还有可重做的操作，暂停同步以保留重做历史");
   const plan = await call("canvas_plan",{baseRevision,operations,retain:true,brief:true,minFontPx:0,
-    ...(frame && target.length === objects.size ? {ids:[...ids]} : {})});
+    ...(frame && ids.size === objects.size ? {ids:[...ids]} : {})});
   const {after} = plan;
-  if (plan.boardId !== board.id || plan.revision !== baseRevision || !plan.planId || plan.removed ||
+  if (plan.boardId !== board.id || plan.revision !== baseRevision || !plan.planId ||
+      plan.removed !== operations.filter(op=>op.op==="remove").length ||
       after.incomplete || after.truncated || after.issues.some(issue=>issue.ids.some(id=>ids.has(id))))
     throw Error("预演不完整或发现排版问题，未写入");
   const edit = await call("canvas_edit",{baseRevision,operationId:randomUUID(),planId:plan.planId,brief:true,label:"更新对话进度"});
   const result = await inspect(call,{board,revision:edit.appliedRevision},area);
-  if (target.some(o=>!isDeepStrictEqual(o,result.objects.get(o.id)))) throw Error("回读与预期不同，先检查进度区");
+  if (target.some(o=>!isDeepStrictEqual(o,result.objects.get(o.id))) ||
+      result.objects.size!==target.length+controls.length ||
+      controls.some(op=>!matchesControl(result.objects.get(op.id),op))) throw Error("回读与预期不同，先检查进度区");
   return {area,at,stamp:result.stamp,changed:true,revision:edit.appliedRevision,dirty:edit.dirty};
 }
 

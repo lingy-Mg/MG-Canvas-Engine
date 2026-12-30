@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createCanvasTools} from "../app/canvas-tool-host.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {planBoardOperations} from "../features/board-commands.ts";
+import {checkProgram} from "../features/interaction-ai.ts";
+import {lookup} from "../features/interaction-edits.ts";
+import {planCommands} from "../features/interaction-planner.ts";
+import {decodeProject,encodeProject} from "../platform/project.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -111,4 +116,44 @@ test("a new row never grows the area across a neighboring note",async()=>{
   const before = b.editor.doc;
   await assert.rejects(b.write(first.stamp,{...data,rows:[...data.rows,["新分支","待办","等确认"]]}),/空间不足/);
   assert.equal(b.editor.doc,before);
+});
+
+test("radio selection is tentative until the user confirms, persists, and can be revised",async()=>{
+  const b=workbench(), e=b.editor;
+  const pending={...data,choice:["保留字号并分页","缩小字号放一页"],rows:[...data.rows,["版式","待确认","请选择"]]};
+  const first=await b.write(b.revision());
+  const panel=await b.write(first.stamp,pending);
+  const pick=panel.area+".pick", submit=panel.area+".submit";
+  const read=()=>progress(b.call,main,undefined);
+  const select=(input:string)=>b.edit([{op:"triggerInteraction",id:pick,input}]);
+  function click(){
+    const c=e.doc.objects[submit].interaction!;
+    const {program,inputs}=checkProgram(c,lookup(e.doc));
+    const plan=planCommands(e.doc,submit,c,program,()=>true,(prior,ops)=>planBoardOperations(e,prior,ops),{inputs,automatic:false});
+    assert.ok(e.commitEdit(plan.tx,e.generation));
+  }
+  assert.equal((await read()).choice?.selected,null);
+  assert.throws(click,/请先选择/);
+  await select(pending.choice[0]);
+  await select(pending.choice[1]);
+  const draft=await read();
+  assert.equal(draft.choice?.selected,pending.choice[1]);
+  assert.equal(draft.choice?.confirmed,null);
+  await assert.rejects(b.write(draft.stamp,{...data,rows:pending.rows}),/保留单选/);
+  await assert.rejects(b.write(panel.stamp,pending),/已改变/);
+  await b.write(draft.stamp,{...pending,now:"其他分支继续工作"});
+  assert.equal((await read()).choice?.selected,pending.choice[1]);
+  click();
+  assert.equal((await read()).choice?.confirmed,pending.choice[1]);
+  await select(pending.choice[0]);
+  assert.equal((await read()).choice?.confirmed,pending.choice[1]);
+  click();
+  const accepted=await read();
+  assert.equal(accepted.choice?.confirmed,pending.choice[0]);
+  const reopened=decodeProject(encodeProject(e.doc,new AssetVault([]))).document;
+  assert.equal(reopened.objects[pick].interaction?.value,pending.choice[0]);
+  assert.deepEqual(reopened.objects[submit].interaction,e.doc.objects[submit].interaction);
+  await assert.rejects(b.write(accepted.stamp,{...data,rows:[...data.rows,["版式","完成",pending.choice[1]]]}),/保留单选/);
+  await b.write(accepted.stamp,{...data,rows:[...data.rows,["版式","完成",pending.choice[0]]]});
+  assert.ok(!e.doc.objects[pick] && !e.doc.objects[submit]);
 });
