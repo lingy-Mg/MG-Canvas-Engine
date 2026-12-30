@@ -1,0 +1,4 @@
+interface:
+  display_name: "图个明白 · 对话进度"
+  short_description: "在当前画板为每次对话留出进度区，跟踪分支、验证和待答问题"
+  default_prompt: "用 $mg-work-progress 在当前画板跟踪这次任务，随工作进展更新。"

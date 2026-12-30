@@ -138,6 +138,8 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 ## 反馈与参与
 
+在本仓库里协助开发的 AI 会按[对话进度技能](skills/mg-work-progress/SKILL.md)在当前图个明白画板的空白处显示工作计划、进行中的任务和待确认问题。每个对话有自己的区域。可在聊天中要求暂停同步，未连接工作台时用聊天简图。详见[对话进度区](docs/AI-Development.md#对话进度区)。
+
 遇到安装或画图问题，可提交应用版本、系统、复现步骤和可公开的最小示例。参与开发前可先查看项目开发指南与架构说明。[GitHub Issues](https://github.com/lingy-Mg/MG-Canvas-Engine/issues) · [开发指南](AGENTS.md)
 
 ## 使用与架构
