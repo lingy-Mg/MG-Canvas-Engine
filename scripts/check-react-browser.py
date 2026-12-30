@@ -6,7 +6,7 @@ from io import BytesIO
 import json
 import os
 import re
-from workspace_browser_controls import export_action, history_action, mind_action, open_mind_layout, professional_context
+from workspace_browser_controls import check_canvas_targets, export_action, history_action, mind_action, open_mind_layout, professional_context
 from pathlib import Path
 import struct
 import subprocess
@@ -920,8 +920,7 @@ def verify_canvas_zoom(page):
     expect(canvas).to_be_focused()
     expect(ratio).to_have_text("100%")
     box = bar.bounding_box()
-    wide = page.viewport_size["width"] >= 880 and page.locator("#canvas-controls > #board-find").count() > 0
-    assert box["width"] <= (160 if wide else 140) and box["height"] == (40 if wide else 32), box
+    assert box["width"] == 177 and box["height"] == 38, box
     larger.click()
     expect(canvas).to_be_focused()
     page.keyboard.press("Control+0")
@@ -3283,7 +3282,7 @@ def verify_windows_announcement(page):
     expect(panel).to_be_hidden()
 
 
-def verify_bottom_corners(page, touch=False):
+def verify_bottom_corners(page, size=38):
     width = page.viewport_size["width"]
     dock = page.locator("#main-tools").bounding_box()
     boxes = []
@@ -3293,7 +3292,7 @@ def verify_bottom_corners(page, touch=False):
         assert (box is not None) == (width >= threshold), (width, name, box)
         if box:
             if name != "main-tools":
-                assert box["height"] == (44 if touch else 38), (width, name, box)
+                assert box["height"] == size, (width, name, box)
             boxes.append(box)
     assert len({b["y"] + b["height"] / 2 for b in boxes}) == 1, (width, boxes)
     assert all(a["x"] + a["width"] + 4 <= b["x"] for a, b in zip(boxes, boxes[1:])), (width, boxes)
@@ -3301,7 +3300,7 @@ def verify_bottom_corners(page, touch=False):
     if width < 924:
         assert abs(dock["x"] * 2 + dock["width"] - width) < 1, (width, dock)
     else:
-        assert boxes[0]["x"] + boxes[0]["width"] + 8 == boxes[1]["x"]
+        assert boxes[0]["x"] + boxes[0]["width"] + max(8, 44 - size) == boxes[1]["x"]
     return dock
 
 
@@ -3583,7 +3582,7 @@ def verify_native_shell(page):
         find = page.locator("#board-find").bounding_box()
         if find:
             buttons.insert(1, find)
-        assert all(b["height"] == (40 if size["width"] >= 880 else 32) for b in buttons), (size, buttons)
+        assert all(b["height"] == 38 for b in buttons), (size, buttons)
         for left, right in zip(buttons, buttons[1:]):
             assert left["y"] == right["y"] and left["x"] + left["width"] + 8 == right["x"], (size, buttons)
         if size["width"] <= 400:
@@ -6671,14 +6670,14 @@ def verify_windows_touch_controls(context, url):
     topic.fill("触控布局")
     topic.press("Enter")
     expect(page.locator(".mind-view-switch")).to_be_visible()
-    for width in (1280, 1221, 1121, 901, 800, 631, 560, 503, 502, 480, 452, 430, 400, 360, 320):
+    for width in (1280, 1221, 1121, 901, 880, 879, 800, 631, 560, 503, 502, 480, 452, 430, 400, 360, 320, 280):
         page.set_viewport_size({"width": width, "height": 720})
         check_tool_spacing(page)
-        verify_bottom_corners(page, touch=True)
-        for selector in ("#canvas-navigation", "#board-find", "#toggle-mind-properties"):
-            assert page.locator(selector).bounding_box()["height"] == 44, (width, selector)
-        assert page.locator("#canvas-navigation button").evaluate_all(
-            "buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)")
+        verify_bottom_corners(page)
+        expect(page.locator("#board-find")).to_be_visible()
+        expect(page.locator("#toggle-mind-properties")).to_be_visible()
+        expect(page.locator("#canvas-navigation button")).to_have_count(4)
+        check_canvas_targets(page, 38)
     page.close()
 
 

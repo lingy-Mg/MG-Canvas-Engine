@@ -113,9 +113,30 @@ button:disabled{cursor:default;opacity:.45}
 }
 @media(max-height:480px){.brand-diagram{display:none}}
 #workspace{
-  --dock-bottom:max(var(--space),env(safe-area-inset-bottom));--dock-height:60px;
+  --dock-bottom:max(var(--space),env(safe-area-inset-bottom));--dock-height:var(--mobile-dock-height,60px);
+  --corner-size:38px;--corner-icon:18px;
+  --corner-outset:calc((44px - var(--corner-size)) / 2);
+  --corner-gap:max(8px,2 * var(--corner-outset));
   display:grid;grid-template-areas:"header" "viewport";grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
   height:100vh;height:100dvh;isolation:isolate
+}
+/* Android keeps its compact controls with a connected mouse. Touch support
+   alone on a desktop computer must not change the workbench dimensions. */
+#workspace[data-android]{
+  --corner-size:34px;--corner-icon:16px;--toolbar-padding:2px;
+  --mobile-dock-height:50px;--mobile-dock-icon:22px;--mobile-dock-target:44px
+}
+#workspace[data-phone]{--corner-size:30px;--corner-icon:15px;--mobile-dock-height:46px;--mobile-dock-icon:20px}
+@media(pointer:coarse){
+  #workspace:not([data-windows],[data-mac],[data-android]){
+    --corner-size:34px;--corner-icon:16px;--toolbar-padding:2px;
+    --mobile-dock-height:50px;--mobile-dock-icon:22px;--mobile-dock-target:44px
+  }
+}
+@media(pointer:coarse) and (max-width:720px),(pointer:coarse) and (max-height:500px){
+  #workspace:not([data-windows],[data-mac],[data-android]){
+    --corner-size:30px;--corner-icon:15px;--mobile-dock-height:46px;--mobile-dock-icon:20px
+  }
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
 /* An Obsidian pane has no title bar. Keep the floating tools clear of panels
@@ -620,22 +641,48 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 .canvas-zoom-bar .ui-icon{width:16px;height:16px;stroke-width:1.9}
 .canvas-zoom-bar #fit .ui-icon{stroke-width:1.65}
 /* The readout can be detached from the bar in a custom layout. Keep its slot stable. */
-#zoom-reset{width:46px;padding-inline:0;color:var(--head)}
+#zoom-reset{width:var(--zoom-read-width,46px);padding-inline:0;color:var(--head)}
 #zoom-read{font-size:12px;line-height:1;font-variant-numeric:tabular-nums}
 .canvas-zoom-bar .workspace-command:disabled{background:transparent}
 .canvas-zoom-bar .workspace-command:enabled:active,.canvas-zoom-bar #zoom-reset:is(:hover,:focus-visible){
   background:var(--soft);color:var(--accent-ink)
 }
 @media(any-pointer:coarse){
-  #canvas-controls{--zoom-height:44px;--zoom-width:44px;--zoom-padding:0px}
+  #canvas-controls{--zoom-height:44px;--zoom-width:44px;--zoom-padding:0px;--zoom-read-width:54px}
   .canvas-zoom-bar .ui-icon{width:18px;height:18px}
-  .canvas-zoom-bar #zoom-reset{min-width:54px}
 }
 @media(forced-colors:active){
   .canvas-zoom-bar{outline:1px solid ButtonText}
   .canvas-zoom-bar .workspace-command:disabled{color:GrayText;opacity:1}
 }
 /* html-viewer:end */
+.windows-workspace #canvas-controls{
+  --zoom-height:var(--corner-size);--zoom-width:44px;--zoom-padding:0px;--zoom-read-width:46px;
+  gap:var(--corner-gap)
+}
+.windows-workspace .canvas-zoom-bar #fit{margin-inline-start:calc(-1 * var(--corner-outset))}
+.windows-workspace .canvas-zoom-bar #zoom-in{margin-inline-end:calc(-1 * var(--corner-outset))}
+.windows-workspace #canvas-controls .ui-icon{width:var(--corner-icon);height:var(--corner-icon)}
+@media(max-width:300px){
+  .windows-workspace #canvas-controls{inset-inline:8px}
+  .windows-workspace .canvas-zoom::before{margin-inline:0}
+}
+@media(max-width:279px){
+  .windows-workspace #canvas-controls{--zoom-width:clamp(30px,100vw / 3 - 50px,44px)}
+}
+/* Each single button owns the extra space in the gap. Grouped buttons
+   already have 44px columns, so their hit areas grow only vertically. */
+@media(any-pointer:coarse){
+  .windows-workspace #canvas-controls button,
+  :is(#desktop-history,#phone-history,#selection-actions) button{position:relative}
+  .windows-workspace #canvas-controls button::after,
+  :is(#desktop-history,#phone-history,#selection-actions) button::after,
+  #viewport>:is(#desktop-announcement-toggle,#desktop-theme-toggle)::after{
+    content:"";position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+    width:44px;height:44px
+  }
+  .windows-workspace #canvas-navigation button::after{width:100%}
+}
 .header-disclosure{position:relative}
 .header-disclosure>summary{list-style:none}
 .header-disclosure>summary::-webkit-details-marker{display:none}
@@ -1282,9 +1329,10 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 #selection-actions button:hover,#selection-actions button:focus-visible{background:var(--hover)}
 #selection-actions #selection-unlock{color:var(--accent-ink);background:var(--soft)}
 #selection-actions .ui-icon{width:17px;height:17px}
-@media(pointer:coarse),(max-width:760px){
-  #selection-actions button{width:42px;height:42px}
-  #selection-actions .ui-icon{width:20px;height:20px}
+@media(any-pointer:coarse){
+  #selection-actions:not([hidden]){padding:1px}
+  #selection-actions button{width:44px;height:calc(var(--corner-size) - 4px)}
+  #selection-actions .ui-icon{width:var(--corner-icon);height:var(--corner-icon)}
 }
 .table-controls,.table-cell-editor{position:absolute;z-index:1}
 .table-controls{pointer-events:none;--table-accent:var(--focus)}
@@ -1395,16 +1443,18 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
   scrollbar-width:none
 }
 .tool-strip.main-tools{
-  bottom:var(--dock-bottom);height:var(--dock-height)
+  /* Keep a full touch target between the rail's two 1px borders. */
+  --dock-padding:calc((var(--mobile-dock-height,56px) - 46px) / 2);
+  bottom:var(--dock-bottom);height:var(--dock-height);padding-block:min(var(--toolbar-padding),var(--dock-padding))
 }
 .dock-group{display:flex;align-items:center;gap:2px}
 .dock-navigation{padding-inline-end:var(--toolbar-gap);border-inline-end:1px solid var(--line)}
 .dock-history{padding-inline-start:var(--toolbar-gap);border-inline-start:1px solid var(--line)}
 #toggle-creation{display:none}
 /* The creation sheet holds only the buttons that no longer fit in the rail. */
-#workspace:where([data-compact-tools]):not([data-mode=lite]){--dock-height:58px}
+#workspace:where([data-compact-tools]):not([data-mode=lite]){--dock-height:var(--mobile-dock-height,58px)}
 [data-compact-tools] .tool-strip.main-tools{overflow:visible}
-:where([data-compact-tools]) .main-tools .tool{width:44px;height:48px}
+:where([data-compact-tools]) .main-tools .tool{width:44px;height:var(--mobile-dock-target,48px)}
 [data-compact-tools] #toggle-creation{
   display:flex;width:auto;align-items:center;gap:5px;padding:0 8px;font-size:12px
 }
@@ -1689,7 +1739,7 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 #placement-preview[data-kind=ink]{box-shadow:0 0 0 1px var(--canvas),0 0 0 2px var(--secondary)}
 .tool{min-height:40px;padding:5px 10px;flex:none;color:var(--secondary);font-size:12px;font-weight:500}
 .main-tools .tool{
-  position:relative;display:grid;place-items:center;width:48px;height:50px;
+  position:relative;display:grid;place-items:center;width:48px;height:var(--mobile-dock-target,50px);
   padding:0 0 8px;color:var(--text);background:transparent;border-radius:var(--toolbar-control-radius)
 }
 .main-tools .tool>svg{width:26px;height:26px;stroke-width:1.7}
@@ -1856,8 +1906,8 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
     --below-second-row:calc(var(--below-tools) + 44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap))
   }
 }
-/* Touch navigation keeps Find visible, adding a 44px target and an 8px gap. */
-@media(max-width:400px),(max-width:502px) and (any-pointer:coarse){
+/* Fit the view switch beside navigation, including the unbound Find button. */
+@media(max-width:480px){
   #workspace #mind-tools #mind-create-layout{gap:2px;padding-inline:4px}
   #mind-create-layout>span{display:none}
   #workspace #mind-tools #mind-create-layout:lang(zh){
@@ -1875,7 +1925,7 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
   .windows-workspace #viewport #mind-workbench:not([data-open]) .mind-view-switch button{min-width:44px;padding-inline:0;white-space:normal;line-height:1.1}
 }
 /* When even the compact view switch cannot share the zoom row, reserve its own row. */
-@media(max-width:350px),(max-width:502px) and (any-pointer:coarse){
+@media(max-width:440px){
   #workspace.windows-workspace:not([data-mode=lite]):has(#mind-tools:not([hidden])):has(#mind-workbench:not([hidden],[data-open])){
     --mind-row:calc(44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap));
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap) + var(--mind-row))
@@ -2507,9 +2557,9 @@ details.font-picker>summary{
   --phone-left:calc(var(--phone-safe-left) + 12px);--phone-right:calc(var(--phone-safe-right) + 12px);
   --phone-center:calc(50% + (var(--phone-safe-left) - var(--phone-safe-right)) / 2);
   --phone-bottom:calc(var(--phone-safe-bottom) + 8px);
-  --dock-height:64px;--dock-bottom:var(--phone-bottom);
+  --dock-bottom:var(--phone-bottom);
   --rail-start:52px;--rail-end:0px;
-  --phone-canvas-top:calc(var(--phone-safe-top) + 10px);--phone-canvas-clearance:56px;
+  --phone-canvas-top:calc(var(--phone-safe-top) + 10px);--phone-canvas-clearance:52px;
   grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)
 }
 .android-workspace[data-phone] #phone-canvas-safe-area{
@@ -2521,22 +2571,24 @@ details.font-picker>summary{
 }
 .android-workspace[data-phone] #main-tools{
   --rail-offset:calc((var(--rail-start) - var(--rail-end)) / 2);
-  display:flex;justify-content:center;gap:2px;width:min(480px,100%);
+  /* Up to four shortcuts, Add and the optional navigation tools. The available
+     width still determines how many 44px targets PhoneQuickTools can fit. */
+  --rail-shortcuts:4;--rail-navigation:0;
+  display:flex;justify-content:center;gap:2px;width:calc(10px + (1 + var(--rail-shortcuts) + var(--rail-navigation)) * 50px);
   left:calc(var(--phone-center) + var(--rail-offset));
   max-width:calc(100% - var(--phone-left) - var(--phone-right) - var(--rail-start) - var(--rail-end));
-  padding:5px;border-radius:19px;overflow:visible
+  padding:var(--dock-padding) 5px;border-radius:14px;overflow:visible
 }
 .android-workspace[data-phone] #main-tools>:is(.dock-navigation,.phone-quick-tools){display:contents}
 .android-workspace[data-phone] #main-tools>.dock-history{display:none}
 .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
-  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:44px;height:52px;
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:2px;width:auto;min-width:44px;height:44px;
   padding:2px;border-radius:13px;font-size:11px;line-height:14px
 }
 .android-workspace #main-tools .tool>span{
   position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:nowrap
 }
 .android-workspace #main-tools .tool>svg{width:18px;height:18px}
-.android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool)>svg{width:21px;height:21px}
 .android-workspace #main-tools .dock-key,.android-workspace[data-phone] #shape-palette .dock-key{display:none}
 .android-workspace[data-phone] #shape-palette .tool{
   display:flex;flex-direction:column;gap:3px;min-width:44px;padding:0 4px;font-size:11px;line-height:14px
@@ -2570,29 +2622,29 @@ details.font-picker>summary{
   box-shadow:var(--toolbar-shadow);pointer-events:auto
 }
 .phone-canvas-bar .phone-menu-open{
-  min-width:44px;max-width:min(100%,190px);width:max-content;height:48px;padding:0;justify-self:start;
+  min-width:44px;max-width:min(100%,170px);width:max-content;height:44px;padding:0;justify-self:start;
   justify-content:flex-start;gap:0;text-align:start
 }
 .phone-canvas-bar .phone-menu-open:hover{background:var(--hover)}
-.phone-canvas-bar .phone-menu-open .ui-icon{width:20px;height:20px;margin-inline:11px}
+.phone-canvas-bar .phone-menu-open .ui-icon{width:17px;height:17px;margin-inline:10px}
 .phone-board-context{
   min-width:0;max-width:140px;padding-inline:9px 11px;border-inline-start:1px solid var(--line);line-height:1.3
 }
 .phone-board-context>*{display:block;overflow:hidden;text-overflow:ellipsis}
-.phone-board-context strong{color:var(--head);font-size:14px}
+.phone-board-context strong{color:var(--head);font-size:13px}
 .phone-board-save{position:relative;padding-inline-start:10px;color:var(--muted);font-size:10px;font-weight:500}
 .phone-board-save::before{
   content:"";position:absolute;inset-inline-start:0;inset-block-start:.45em;width:5px;height:5px;border-radius:50%;background:currentColor
 }
 
-.phone-canvas-controls{display:flex;align-items:center;flex:none}
+.phone-canvas-controls{display:flex;align-items:center;flex:none;height:var(--corner-size)}
 .phone-canvas-controls .workspace-command{
-  flex:0 0 44px;width:44px;height:44px;padding:0;border-radius:9px
+  flex:0 0 44px;width:44px;height:100%;padding:0;border-radius:9px
 }
-.phone-canvas-controls .ui-icon{width:17px;height:17px}
+.phone-canvas-controls .ui-icon{width:var(--corner-icon);height:var(--corner-icon)}
 #phone-history .workspace-command:last-child{position:relative}
 #phone-history .workspace-command:last-child::before{
-  content:"";position:absolute;inset-block:11px;inset-inline-start:-1px;border-inline-start:1px solid var(--line)
+  content:"";position:absolute;inset-block:7px;inset-inline-start:-1px;border-inline-start:1px solid var(--line)
 }
 .android-workspace[data-phone] #phone-history{
   display:flex;position:absolute;z-index:4;inset-inline-end:var(--phone-right);
@@ -2603,7 +2655,7 @@ details.font-picker>summary{
 @media(max-width:390px){
   #workspace[data-phone][data-mode=lite] #viewport,
   #workspace[data-phone] #viewport:has(#phone-history:not([hidden])){
-    --rail-start:0px;--rail-end:0px;--dock-bottom:calc(var(--phone-bottom) + 54px)
+    --rail-start:0px;--rail-end:0px;--dock-bottom:calc(var(--phone-bottom) + var(--corner-size) + var(--corner-gap))
   }
 }
 .android-workspace[data-phone] #viewport :is(#canvas-notice,.flow-help){
@@ -3265,17 +3317,17 @@ details.font-picker>summary{
 /* Windows workspace. Keep the document, selection commands and creation tools in stable regions. */
 :root:has(.windows-workspace){--toolbar-control-height:32px}
 .windows-workspace{
-  --corner-size:38px;--corner-gap:8px;--corner-padding:3px;
-  --corner-inset:var(--space);--history-button:calc(var(--corner-size) - 2 * var(--corner-padding));--history-gap:2px;
+  --corner-inset:var(--space);--history-button:44px;--history-gap:2px;
   --corner-bottom:calc(var(--dock-bottom) + (var(--dock-height) - var(--corner-size)) / 2);
-  --navigation-reserve:214px;
+  --navigation-reserve:232px;
   --tool-row:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px);
   --below-tools:calc(var(--space) + var(--tool-row) + var(--canvas-popup-gap));
   --above-dock:max(calc(var(--dock-bottom) + var(--dock-height) + 8px),calc(var(--corner-bottom) + var(--corner-size) + 8px))
 }
-/* A mouse can be the primary pointer on a touchscreen laptop. Navigation still has 44 px targets. */
-@media(any-pointer:coarse){
-  .windows-workspace{--navigation-reserve:302px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
+/* Without a shortcut, Find remains visible even with a mouse. */
+.windows-workspace:has(#canvas-controls>#board-find:not([aria-keyshortcuts])){--navigation-reserve:278px}
+@media(pointer:coarse){
+  .windows-workspace{--navigation-reserve:278px}
 }
 .windows-workspace .desktop-toolbar .workspace-command{font-weight:500}
 .desktop-toolbar-project{justify-content:center;gap:10px;container:project-title / inline-size}
@@ -3334,23 +3386,22 @@ details.font-picker>summary{
   display:grid;place-items:center;width:var(--corner-size,var(--announcement-size));height:var(--corner-size,var(--announcement-size));padding:0;border-radius:var(--toolbar-radius);
   background:var(--surface);border:1px solid var(--line);box-shadow:var(--toolbar-shadow);color:var(--secondary)
 }
-.windows-workspace #canvas-controls{gap:var(--corner-gap)}
 .canvas-panel-toggle{display:flex;flex:none}
 #canvas-controls>.canvas-panel-toggle{--corner-size:var(--zoom-height);--toolbar-radius:10px}
 #canvas-controls>.canvas-panel-toggle>button{min-width:var(--corner-size)}
 .windows-workspace #desktop-history{
-  display:flex;align-items:center;height:var(--corner-size);padding:var(--corner-padding);gap:var(--history-gap);
+  display:flex;align-items:center;height:var(--corner-size);gap:var(--history-gap);
   border-radius:var(--toolbar-radius);background:var(--surface);
   box-shadow:inset 0 0 0 1px var(--line),var(--toolbar-shadow)
 }
 .windows-workspace #desktop-history .workspace-command{
-  height:100%;border:0;border-radius:calc(var(--toolbar-radius) - var(--corner-padding));
+  height:100%;border:0;border-radius:var(--toolbar-radius);
   min-width:var(--history-button);padding-inline:5px
 }
 .windows-workspace #desktop-history .workspace-command:enabled:hover{background:var(--hover);color:var(--head)}
 .windows-workspace #desktop-history .workspace-command:disabled{background:transparent;color:var(--secondary);cursor:default}
-.windows-workspace :is(#desktop-theme-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon{width:18px;height:18px;stroke-width:1.75}
-#desktop-announcement-toggle .ui-icon{width:20px;height:20px;stroke-width:1.75}
+.windows-workspace :is(#desktop-theme-toggle,#desktop-history,.canvas-panel-toggle) .ui-icon,
+#desktop-announcement-toggle .ui-icon{width:var(--corner-icon);height:var(--corner-icon);stroke-width:1.75}
 .windows-workspace :is(#desktop-theme-toggle,.canvas-panel-toggle>button):enabled:is(:hover,:focus-visible),
 #desktop-announcement-toggle:is(:hover,:focus-visible){background:var(--well);color:var(--head)}
 .windows-workspace .canvas-panel-toggle>button[aria-expanded=true],
@@ -3361,7 +3412,7 @@ details.font-picker>summary{
    Personalized layouts have their own overflow menus. */
 .windows-workspace[data-mode=pro]:not([data-android],[data-layout-active]) #main-tools{
   --dock-end:calc(2 * var(--corner-inset) + var(--corner-size));
-  --history-width:calc(2 * (var(--history-button) + var(--corner-padding)) + var(--history-gap));
+  --history-width:calc(2 * var(--history-button) + var(--history-gap));
   --dock-start:calc(var(--dock-end) + var(--corner-gap) + var(--history-width));
   max-width:calc(100% - var(--dock-start) - var(--dock-end));
   transform:translateX(max(-50%,var(--dock-start) - 50vw))
@@ -3376,12 +3427,8 @@ details.font-picker>summary{
 }
 /* Lite keeps its announcement button above the tools on narrow windows. */
 @media(max-width:440px),(max-width:520px) and (any-pointer:coarse){
-  .windows-workspace:where([data-mode=lite]){--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap));--corner-size:34px}
+  .windows-workspace:where([data-mode=lite]){--corner-bottom:calc(var(--dock-bottom) + var(--dock-height) + var(--corner-gap))}
   .windows-workspace[data-mode=lite] :is(#shape-palette,#sticky-palette){bottom:var(--above-dock)}
-}
-@media(any-pointer:coarse){
-  .windows-workspace{--corner-size:44px;--corner-padding:0px}
-  #viewport{--announcement-size:44px}
 }
 #desktop-announcement{
   --panel-bottom:var(--above-dock,max(calc(var(--dock-bottom) + var(--dock-height) + 8px),calc(var(--announcement-bottom) + var(--announcement-size) + 8px)));
@@ -4118,11 +4165,11 @@ details.font-picker>summary{
   .windows-workspace #desktop-property-scopes button{min-width:max-content}
   .windows-workspace #mind-panel-fields{padding-block:6px;scroll-padding-block:4px}
 }
-@media(max-width:350px){
+@media(max-width:440px){
   .windows-workspace #mind-workbench:not([data-open]) .mind-view-switch{width:142px;padding-inline:2px;gap:0}
   .windows-workspace .mind-view-switch button{min-width:44px;padding-inline:0}
 }
-@media(max-width:400px),(max-width:502px) and (any-pointer:coarse){
+@media(max-width:480px){
   .windows-workspace #mind-workbench:not([data-open]){top:var(--below-tools)}
   .windows-workspace:has(#mind-workbench:not([hidden],[data-open])){
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))
@@ -4163,10 +4210,12 @@ details.font-picker>summary{
 #main-tools:not([data-creation-count="0"]) #customize-dock::before{
   content:"";position:absolute;inset-inline-start:-2px;top:12px;bottom:12px;width:1px;background:var(--line)
 }
-.android-workspace[data-phone] #main-tools[data-creation-count="0"]{width:204px}
-.android-workspace[data-phone] #main-tools[data-creation-count="1"]{width:244px}
-.android-workspace[data-phone] #main-tools[data-creation-count="2"]{width:294px}
-.android-workspace[data-phone] #main-tools[data-creation-count="3"]{width:352px}
+.android-workspace[data-phone] #main-tools[data-creation-count="0"]{--rail-shortcuts:0}
+.android-workspace[data-phone] #main-tools[data-creation-count="1"]{--rail-shortcuts:1}
+.android-workspace[data-phone] #main-tools[data-creation-count="2"]{--rail-shortcuts:2}
+.android-workspace[data-phone] #main-tools[data-creation-count="3"]{--rail-shortcuts:3}
+.android-workspace[data-phone]:not([data-navigation-tools]) #main-tools:has(#tool-select[aria-pressed=false],#tool-multi[aria-pressed=true]){--rail-navigation:1}
+.android-workspace[data-phone][data-navigation-tools] #main-tools{--rail-navigation:2}
 @media(max-width:380px){
   #workspace:not(.windows-workspace,.android-workspace) #main-tools{
     --toolbar-gap:0px;max-width:100%;padding-inline:2px
@@ -4197,7 +4246,7 @@ details.font-picker>summary{
 }
 /* Keep the touch targets clear of the corner buttons as the dock narrows. */
 @media(any-pointer:coarse) and (min-width:924px){
-  .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(6px,(100vw - 900px) / 4,var(--space))}
+  .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(8px,(100vw - 900px) / 4,var(--space))}
 }
 @media(any-pointer:coarse) and (max-width:923px){
   .windows-workspace[data-mode=pro]:not([data-android]){--corner-inset:clamp(8px,(100vw - 804px) / 4,var(--space))}
@@ -4901,15 +4950,18 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   #ink-custom,#shape-line,#shape-arrow,#flow-help){display:none!important}
 #workspace[data-mode=lite]:is(:not([data-android]),[data-phone]) #tool-multi{display:none!important}
 #workspace[data-mode=lite] #main-tools{display:flex;width:max-content;align-items:center;justify-content:center;
-  height:60px;gap:3px;padding:5px;overflow:visible;max-width:calc(100% - 8px)}
-#workspace[data-phone][data-mode=lite] #main-tools{left:calc(var(--phone-center) + var(--rail-offset))}
+  height:var(--dock-height);gap:3px;padding:var(--dock-padding) 5px;overflow:visible;max-width:calc(100% - 8px)}
+#workspace[data-phone][data-mode=lite] #main-tools{
+  left:calc(var(--phone-center) + var(--rail-offset));
+  max-width:calc(100% - var(--phone-safe-left) - var(--phone-safe-right) - 8px - var(--rail-start) - var(--rail-end))
+}
 #workspace[data-mode=lite] #main-tools #creation-tools{
   display:flex;position:static;gap:2px;align-items:center;transform:none;max-width:none;max-height:none;
   overflow:visible;width:auto;height:auto;padding:0;border:none;background:none;box-shadow:none
 }
 #workspace[data-mode=lite] #main-tools #tool-sticky{order:-1}
 #workspace[data-mode=lite] #main-tools .tool{
-  flex:none;width:clamp(44px,9vw,54px);min-width:0;min-height:44px;height:48px;font-size:12px;
+  flex:none;width:var(--mobile-dock-target,clamp(44px,9vw,54px));min-width:0;min-height:44px;height:var(--mobile-dock-target,48px);font-size:12px;
   display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;padding:2px;border-radius:9px
 }
 #workspace[data-mode=lite] #main-tools .tool[data-omitted],
@@ -4941,7 +4993,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
   #workspace[data-mode=lite] #mind-tools:has([data-menu=mind-density]) .tool>span{position:absolute;clip-path:inset(50%);width:1px;height:1px}
   #workspace[data-mode=lite] #mind-tools .dock-key{display:none}
   #workspace[data-mode=lite] #main-tools :is(.tool,.tool>span){font-size:11px}
-  #workspace[data-mode=lite] #main-tools .tool{width:clamp(40px,14vw,46px)}
+  #workspace[data-mode=lite] #main-tools .tool{width:var(--mobile-dock-target,clamp(40px,14vw,46px))}
   #workspace[data-mode=lite] #main-tools .tool>span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 }
 

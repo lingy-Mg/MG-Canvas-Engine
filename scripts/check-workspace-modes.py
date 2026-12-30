@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
-from workspace_browser_controls import professional_context, toolbar_action
+from workspace_browser_controls import check_canvas_targets, professional_context, toolbar_action
 
 checks = importlib.import_module("check-react-browser")
 clipboard = importlib.import_module("check-react-clipboard")
@@ -122,7 +122,7 @@ def check_bottom_bar(browser):
                     for name in low[:steps.index(width) + 1]:
                         expect(menu.locator("#" + name)).to_be_in_viewport()
                     page.keyboard.press("Escape")
-                rail = checks.verify_bottom_corners(page, touch)
+                rail = checks.verify_bottom_corners(page, (30 if width <= 720 else 34) if touch else 38)
                 assert dock.evaluate("e => e.scrollWidth === e.clientWidth && e.scrollHeight === e.clientHeight")
                 if touch:
                     assert dock.locator("button.tool:visible").evaluate_all("""buttons => buttons.every(b => {
@@ -1083,6 +1083,56 @@ def check_desktop_board(browser, context, url):
     page.close()
 
 
+def check_canvas_sizes(playwright):
+    # A mouse can be primary on a laptop whose touchscreen remains available.
+    # has_touch=True alone would emulate only the tablet case.
+    for mode in ("mouse", "hybrid", "touch"):
+        hybrid, touch = mode == "hybrid", mode == "touch"
+        args = ["--blink-settings=availablePointerTypes=6,primaryPointerType=4"] if hybrid else []
+        with playwright.chromium.launch(channel="chrome", args=args) as browser, professional_context(
+                browser, has_touch=touch, reduced_motion="reduce", offline=True) as context:
+            if mode == "mouse":
+                context.add_init_script("""localStorage.setItem("mg-canvas:shortcuts:v1", '{"board-find":[]}')""")
+            page = context.new_page()
+            page.goto(checks.preview_file().as_uri())
+            bar = page.locator("#canvas-navigation")
+            expect(bar).to_be_visible()
+            assert page.evaluate("matchMedia('(any-pointer:coarse)').matches") == (touch or hybrid)
+            assert page.evaluate("matchMedia('(pointer:fine)').matches") == (not touch)
+            if mode == "mouse":
+                page.locator("#tool-mind").click()
+                page.locator("#canvas").click(position={"x": 480, "y": 320})
+                topic = page.get_by_role("textbox", name="脑图主题内容")
+                topic.fill("查找常驻")
+                topic.press("Enter")
+                expect(page.locator(".mind-view-switch")).to_be_visible()
+            for width, height in ((1024, 768), (880, 768), (879, 768), (721, 768), (720, 768), (844, 390),
+                                  (481, 720), (480, 720), (441, 720), (440, 720), (390, 844), (320, 700),
+                                  (280, 640), (1024, 768)):
+                page.set_viewport_size({"width": width, "height": height})
+                size, dock_height, bar_width = (38, 56, 177)
+                if touch:
+                    size, dock_height, bar_width = (30, 46, 169) if width <= 720 or height <= 500 else (34, 50, 173)
+                checks.check_tool_spacing(page)
+                if hybrid or touch:
+                    check_canvas_targets(page, size)
+                expect(page.locator("#board-find")).to_be_visible(visible=not hybrid)
+                expect(page.locator("#main-tools")).to_have_css("height", f"{dock_height}px")
+                expect(bar).to_have_css("height", f"{size}px")
+                assert bar.bounding_box()["width"] <= bar_width
+            if hybrid:
+                page.keyboard.press("Control+f")
+            else:
+                page.locator("#board-find").click()
+            expect(page.locator("#board-find")).to_be_visible()
+            expect(page.locator("#board-search-input")).to_be_visible()
+            expect(bar).to_have_css("height", f"{size}px")
+            page.keyboard.press("Escape")
+            page.locator("#zoom-reset").click()
+            page.locator("#zoom-in").click()
+            expect(page.locator("#zoom-read")).to_have_text("125%")
+
+
 def run(browser, desktop):
     errors = []
     with browser.new_context(viewport={"width": 1200, "height": 760}, locale="zh-CN", offline=not desktop,
@@ -1130,6 +1180,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         if "--desktop" not in sys.argv:
+            check_canvas_sizes(playwright)
             check_bottom_bar(browser)
             check_dock_interactions(browser)
             check_dock_styles(browser)

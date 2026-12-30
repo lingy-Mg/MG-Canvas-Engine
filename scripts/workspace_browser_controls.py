@@ -5,6 +5,30 @@ import re
 import subprocess
 
 
+def check_canvas_targets(page, size):
+    """Measure visible surfaces and probe the transparent edges of touch buttons."""
+    errors = page.evaluate("""size => {
+        const errors = [];
+        const surfaces = '#canvas-navigation,#canvas-controls > #board-find,#toggle-mind-properties,' +
+            '#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,#phone-history,#selection-actions';
+        for (const el of document.querySelectorAll(surfaces)) {
+            if (!el.checkVisibility()) continue;
+            if (el.offsetHeight !== size) errors.push([el.id, el.offsetHeight, size]);
+            const buttons = el.matches("button") ? [el] : el.querySelectorAll("button");
+            for (const b of buttons) {
+                if (!b.checkVisibility()) continue;
+                const r = b.getBoundingClientRect();
+                for (const [dx,dy] of [[0,0],[0,21],[0,-21],[21,0],[-21,0]]) {
+                    const hit = document.elementFromPoint(r.left+r.width/2+dx, r.top+r.height/2+dy);
+                    if (!b.contains(hit)) errors.push([b.id || b.title, dx, dy, hit?.id]);
+                }
+            }
+        }
+        return errors;
+    }""", size)
+    assert not errors, (page.viewport_size, errors)
+
+
 def professional_context(browser, **options):
     """Exercise the full editor in an isolated profile with an explicit mode preference."""
     options.setdefault("locale", "zh-CN")

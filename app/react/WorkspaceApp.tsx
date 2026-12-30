@@ -112,7 +112,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
     <div id="workspace" data-web-guest={webGuest||undefined} data-mode={mode} data-phone={phone||undefined} data-android={android||undefined} data-mac={mac||undefined}
-      className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
+      data-windows={windows||undefined} className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
       {desktop&&<DesktopWorkspaceChrome cli={source.kind==="cli"} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
       {!android&&!obsidian&&<ZenToolbar desktop={desktop}/>}
       {(windows||mac||offline)&&<DesktopOnboarding/>}

@@ -1,7 +1,7 @@
 /* The editing rail, including commands projected into the desktop layout.
    Menus and secondary controls keep their own labels and hit geometry. */
 #workspace:has(#main-tools[data-icons-only][data-no-keys]):not([data-phone]){
-  --dock-height:56px
+  --dock-height:var(--mobile-dock-height,56px)
 }
 #workspace #main-tools[data-icons-only][data-no-keys],
 #workspace[data-layout-labels=false][data-layout-keys=false] #layout-center{
@@ -13,7 +13,7 @@
 }
 #workspace[data-layout-labels=false][data-layout-keys=false] #layout-center{--button-size:44px;padding:5px}
 #workspace #main-tools[data-icons-only][data-no-keys]{
-  height:var(--dock-height);padding-block:5px;gap:2px
+  height:var(--dock-height);padding-block:var(--dock-padding);gap:2px
 }
 #workspace:not([data-phone]) #main-tools[data-icons-only][data-no-keys]{padding-inline:5px}
 #workspace #main-tools[data-icons-only][data-no-keys] .tool:not(#creation-tools[data-open] .tool){
@@ -21,18 +21,24 @@
   gap:0;padding:0;line-height:1;position:relative
 }
 #workspace:not([data-phone]) #main-tools[data-icons-only][data-no-keys] .tool:not(#creation-tools[data-open] .tool){
-  width:clamp(44px,3.45vw,48px);min-width:0
+  width:var(--mobile-dock-target,clamp(44px,3.45vw,48px));min-width:0
 }
 #workspace[data-mode=lite] #main-tools[data-icons-only][data-no-keys] .tool{
-  width:clamp(40px,13.5vw,48px);min-width:0
+  width:var(--mobile-dock-target,clamp(40px,13.5vw,48px));min-width:0
 }
 #workspace #main-tools[data-icons-only] .tool:not(#creation-tools[data-open] .tool)>span{
-  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+  position:absolute;grid-row:auto;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
 }
 #workspace #main-tools[data-no-keys] .dock-key{display:none}
 #workspace #main-tools[data-icons-only][data-no-keys] .tool:not(#creation-tools[data-open] .tool)>svg,
 #workspace[data-layout-labels=false][data-layout-keys=false] #layout-center .tool:not(.layout-overflow .tool)>svg{
-  margin:0;width:26px;height:26px;stroke-width:2.1;flex:none;pointer-events:none
+  margin:0;width:var(--mobile-dock-icon,26px);height:var(--mobile-dock-icon,26px);stroke-width:2.1;flex:none;pointer-events:none
+}
+/* On the smallest phones spend the spare width on the six touch targets. */
+@media(max-width:310px){
+  #workspace[data-mode=lite] #main-tools.tool-strip.main-tools{gap:0;padding-inline:2px}
+  #workspace[data-mode=lite] #main-tools :is(.dock-navigation,#creation-tools){display:contents}
+  #workspace[data-mode=lite] #main-tools .tool{flex-shrink:1}
 }
 #workspace :is(#main-tools,#layout-center) .tool{user-select:none;-webkit-touch-callout:none}
 [data-dock-style=classic] .dock-symbol{--dock-accent:currentColor}

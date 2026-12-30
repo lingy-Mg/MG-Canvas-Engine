@@ -10,6 +10,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from shared_workspace_browser import install_share_bus
+from workspace_browser_controls import check_canvas_targets
 from project_test_utils import project_payload
 from node_editing_browser import canvas_tool, check_node_editing
 
@@ -684,6 +685,23 @@ def check_phone_calendar(page):
     expect(panel).to_be_hidden()
 
 
+def check_dock_size(page, phone, *, classic=False):
+    dock = page.locator("#main-tools")
+    expect(dock).to_have_css("height", "46px" if phone else "50px")
+    # Keep the compact icons inside finger-sized targets, including in the
+    # labelled layout and while returning from the phone keyboard layout.
+    assert dock.evaluate("""(rail, iconSize) => {
+        const r = rail.getBoundingClientRect();
+        const buttons = [...rail.querySelectorAll("button.tool")].filter(b => b.offsetWidth);
+        return buttons.length && rail.scrollHeight === rail.clientHeight && buttons.every(button => {
+            const b = button.getBoundingClientRect();
+            const icon = button.querySelector(":scope > svg.dock-symbol")?.getBoundingClientRect();
+            return b.width >= 44 && b.height === 44 && b.top >= r.top && b.bottom <= r.bottom &&
+                b.left >= r.left && b.right <= r.right + 0.1 && icon?.width === iconSize && icon.height === iconSize;
+        });
+    }""", 20 if phone or classic else 22), page.viewport_size
+
+
 def check_tablet_selection(page, width, height):
     x, y = add_input_node(page, "tablet-selection")
     multi = page.locator("#tool-multi")
@@ -701,8 +719,10 @@ def check_tablet_selection(page, width, height):
     page.set_viewport_size({"width": 390, "height": height})
     expect(page.locator("#phone-menu-open")).to_be_visible()
     expect(page.locator(".desktop-toolbar")).to_be_hidden()
+    check_dock_size(page, True)
     page.set_viewport_size({"width": width, "height": height})
     expect(multi).to_be_visible()
+    check_dock_size(page, False)
     assert canvas.evaluate("el => el === document.querySelector('#canvas')")
     after = canvas_tool(page)
     assert after["revision"] == before["revision"] and after["selection"] == before["selection"]
@@ -1405,6 +1425,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         expect(page.locator("#project-title")).to_have_text("未命名")
         expect(page.locator("#workspace")).to_have_attribute("data-mode", "lite")
         expect(page.locator("#main-tools button:visible")).to_have_count(6 if phone else 7)
+        check_dock_size(page, phone)
         history = page.locator("#phone-history" if phone else "#desktop-history")
         expect(history).to_be_hidden()
         expect(page.locator("#canvas-navigation, #phone-zoom")).to_have_count(0)
@@ -1412,6 +1433,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             check_tablet_selection(page, width, height)
         announcement = page.locator("#desktop-announcement-toggle")
         expect(announcement).to_be_in_viewport(ratio=1)
+        check_canvas_targets(page, 30 if phone else 34)
         def quick_settings():
             if page.locator("#phone-menu-open").is_visible():
                 page.locator("#phone-menu-open").tap()
@@ -1419,7 +1441,8 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             else:
                 page.locator("#desktop-settings-open").tap()
             expect(page.locator("#quick-settings")).to_be_visible()
-            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(5)
+            expect(page.locator("#quick-settings [data-setting]:visible")).to_have_count(6)
+            expect(page.locator("#quick-settings [data-setting=motion]")).to_be_visible()
             expect(page.locator("#quick-settings #delete-connected-lines")).to_be_checked()
             expect(page.locator("#quick-settings #theme-system")).to_be_checked()
 
@@ -1458,6 +1481,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         expect(page.locator("#tool-select use")).to_have_attribute("href", "#glyph-pointer")
         expect(page.locator("#tool-select > span")).to_have_css("clip-path", "none")
         expect(page.locator("#main-tools .dock-key:visible")).to_have_count(0)
+        check_dock_size(page, phone, classic=True)
         page.locator("#dock-style-icons").tap()
         expect(page.locator("#tool-select use")).to_have_attribute("href", "#dock-pointer")
         sounds = page.locator("#canvas-sounds")
@@ -1566,20 +1590,17 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
             expect(visible_tools).to_have_count(count)
-            rail = dock.bounding_box()
-            assert rail["height"] == (64 if phone else 56)
+            check_dock_size(page, phone)
+            if phone:
+                assert dock.bounding_box()["width"] <= 10 + count * 52
             for control in visible_tools.all():
-                bounds = control.bounding_box()
-                assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
-                assert rail["x"] <= bounds["x"] and bounds["x"] + bounds["width"] <= rail["x"] + rail["width"] + 0.1
                 assert control.evaluate("""button => {
                     const {left,top,width,height}=button.getBoundingClientRect();
                     return button.contains(document.elementFromPoint(left+width/2,top+height/2));
                 }"""), control
                 assert control.evaluate("""button => {
-                    const icon = button.querySelector(":scope > svg.ui-icon.dock-symbol");
                     const label = button.querySelector(":scope > span");
-                    return icon && icon.getBoundingClientRect().width >= 21 && label?.textContent.trim() &&
+                    return label?.textContent.trim() &&
                         getComputedStyle(label).clipPath === "inset(50%)" && !button.querySelector("kbd")?.getClientRects().length;
                 }"""), control
 
@@ -1610,7 +1631,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             menu_open = page.locator("#viewport #phone-menu-open")
             menu_bounds = menu_open.bounding_box()
             assert menu_bounds["x"] == insets["left"] + 12 and menu_bounds["y"] == insets["top"] + 10
-            assert menu_bounds["width"] >= 44 and menu_bounds["height"] >= 44
+            assert menu_bounds["width"] >= 44 and menu_bounds["height"] == 44
             board_context = menu_open.locator(".phone-board-context")
             if width <= 300:
                 expect(board_context).to_be_hidden()
@@ -1805,6 +1826,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
         # The optional controls stay on the bottom edge, including after a resize.
         def check_bottom():
             rail = dock.bounding_box()
+            check_canvas_targets(page, 30 if phone else 34)
             for control in (announcement, history):
                 box = control.bounding_box()
                 edge = height - insets["bottom"] - 8 if phone else rail["y"] + rail["height"]
@@ -1831,7 +1853,7 @@ def check(browser, width, height, pen_only=False, gestures=False, calendar=False
             page.reload()
             check_dock(all_tools)
             page.locator("#tool-multi").tap()
-            for resized, count in ((900, 14), (1024, 16), (721, 11)):
+            for resized, count in ((900, 15), (1024, 16), (721, 11)):
                 page.set_viewport_size({"width": resized, "height": height})
                 check_dock(count)
                 check_bottom()

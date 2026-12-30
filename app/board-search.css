@@ -12,13 +12,8 @@
   #canvas-controls>#board-find[aria-keyshortcuts][aria-expanded=false]{display:none}
 }
 @media(min-width:880px) and (pointer:fine){
-  #canvas-controls:has(>#board-find){--zoom-height:40px;--zoom-width:32px;gap:8px}
-  #canvas-controls:has(>#board-find)>.canvas-zoom-bar{border-radius:12px}
-  #canvas-controls:has(>#board-find)>.canvas-panel-toggle{align-self:center}
-  #canvas-controls>#board-find{display:inline-flex;width:auto;padding-inline:10px;gap:6px;align-items:center;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
-  #canvas-controls>#board-find .ui-icon{width:18px;height:18px;stroke-width:1.8}
-  :is(#canvas-controls,#layout-topRight,#layout-topLeft)>#board-find :is(.find-trigger-label,kbd){display:inline;white-space:nowrap}
-  :is(#canvas-controls,#layout-topRight,#layout-topLeft)>#board-find kbd{background:none;color:var(--muted);padding:0;border:0;font:12px system-ui}
+  :is(#layout-topRight,#layout-topLeft)>#board-find :is(.find-trigger-label,kbd){display:inline;white-space:nowrap}
+  :is(#layout-topRight,#layout-topLeft)>#board-find kbd{background:none;color:var(--muted);padding:0;border:0;font:12px system-ui}
   #workspace :is(#layout-topRight,#layout-topLeft)>#board-find{width:auto;padding-inline:10px;gap:6px}
   #workspace [data-layout-zone]>#board-find[aria-expanded=true]{background:var(--soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--focus)}
 }
