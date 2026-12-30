@@ -18,6 +18,8 @@ export const idleShare=(autoMap:boolean):ShareView=>({mode:"idle",people:[],auto
 const icons={
   people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
   link:"M10 14l4-4 M8.5 10l-3.3 3.3a4 4 0 1 0 5.5 5.5l3.3-3.3 M10 8.5l3.3-3.3a4 4 0 1 1 5.5 5.5L15.5 14",
+  globe:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M3 12h18 M12 3c-5 5-5 13 0 18 5-5 5-13 0-18",
+  device:"M5 4h14q2 0 2 2v10H3V6q0-2 2-2 M2 20h20",
   send:"M12 15V3m-5 5 5-5 5 5 M5 12H3v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6h-2",
   router:"M3 13h18v7H3z M6.5 16.5h.2 M10 16.5h.2 M12 10h.01 M8.5 7.2a5.5 5.5 0 0 1 7 0 M5.5 4.5a10 10 0 0 1 13 0",
   forward:"M3 7h17m-4-4 4 4-4 4 M21 17H4m4 4-4-4 4-4",
@@ -39,8 +41,16 @@ function Icon({name}:{name:keyof typeof icons}){
 }
 
 function Privacy({active=false}:{active?:boolean}){
-  return <div className="share-privacy"><Icon name="info"/><div>{tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}{active?tr("仅限可信成员。停止共享即失效。"):
-      tr("可能包含内网、IPv6 和公网地址。成员可保存整张画板的副本，含附件和隐藏图层。")}{tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。")}{tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div></div>;
+  const visibility=tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。");
+  const http=tr("网页通过 HTTP 加载，请仅在可信网络使用。");
+  if(active)return <details className="share-safety">
+    <summary><Icon name="shield"/>{tr("链接含真实 IP 和临时密钥，仅发给信任的人。")}<Icon name="arrow"/></summary>
+    <div>{tr("停止共享后，邀请链接立即失效。")}{visibility}{http}</div>
+  </details>;
+  return <div className="share-privacy"><Icon name="shield"/><div>
+    {tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}
+    {tr("可能包含内网、IPv6 和公网地址。成员可保存整张画板的副本，含附件和隐藏图层。")}{visibility}{http}
+  </div></div>;
 }
 
 function SharePermission({state}:{state:ShareView}){
@@ -153,42 +163,79 @@ function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(
   </>;
 }
 
-function InviteRow({state,web=false}:{state:ShareView;web?:boolean}){
+function InviteRow({state,web=false,hidden}:{state:ShareView;web?:boolean;hidden:boolean}){
+  const ui=useWorkspace();
   const link=invitationLink(state,web),copied=!!link&&state.copiedLink===link;
   const input=web?"share-web-link":"share-link",addresses=web?webAddresses(state):[];
   const label=web?tr("网页邀请"):tr("客户端邀请");
-  return <div className="share-invitation">
-    <div className="share-link-title"><label htmlFor={input}>{label}</label>
-      {web&&<span>{state.info?.localOnly?tr("仅限本机浏览器"):tr("浏览器打开，无需安装")}</span>}
+  return <div className="share-invitation" aria-hidden={hidden}>
+    <div className="share-link-title">
+      <span>{web?(state.info?.localOnly?tr("仅限本机浏览器"):tr("仅在可信网络打开 · HTTP")):tr("在图个明白中打开，自动尝试多个地址")}</span>
       {addresses.length>1&&<Control as="select" id="share-web-address" aria-label={tr("网页访问地址")}
         value={addresses.find(address=>address===state.webAddress)??addresses[0]}>
         {addresses.map(address=><option key={address}>{address}</option>)}
       </Control>}
     </div>
     <div className="share-link-row">
-      <input id={input} type="text" readOnly value={link??""} spellCheck={false}
+      <Icon name="link"/>
+      <input id={input} aria-label={label} type="text" readOnly value={link??""} spellCheck={false}
         placeholder={state.manual?tr("请先应用外网地址"):!web||state.mapping?.state==="starting"||state.mapping?.state==="stopping"?tr("正在更新邀请…"):tr("暂无可用的网页地址")} onFocus={e=>e.currentTarget.select()}/>
-      <Control as="button" type="button" id={web?"share-web-copy":"share-copy"} aria-live="polite" aria-label={web?tr("复制网页邀请"):tr("复制客户端邀请")}
-        disabled={!link} className={web?"button primary":"button"}>
+      <Control as="button" type="button" id={web?"share-web-copy":"share-copy"} aria-live="polite" aria-label={copied?tr("已复制"):web?tr("复制网页邀请"):tr("复制客户端邀请")}
+        disabled={!link} className="button primary" data-copied={copied||undefined}>
         <Icon name={copied?"check":"copy"}/>{copied?tr("已复制"):tr("复制链接")}
       </Control>
     </div>
+    {link&&state.manualCopyLink===link&&<div role="status" className="share-message">
+      {ui.android?tr("请长按选中的链接进行复制。"):ui.mac?tr("请按 ⌘C 复制选中的链接。"):tr("请按 Ctrl+C 复制选中的链接。")}
+    </div>}
   </div>;
+}
+
+function Invitations({state,view}:{state:ShareView;view:ViewState<ShareView>}){
+  const {info}=state;
+  if(!info||info.localOnly&&!info.webToken)return null;
+  const both=!!info.webToken&&!info.localOnly;
+  const client=!info.webToken||both&&!!state.clientInvite;
+  const choose=(clientInvite:boolean)=>view.set({...view.read(),clientInvite,manualCopyLink:undefined});
+  return <>
+    {both?<div className="share-tabs" role="group" aria-label={tr("邀请链接")}>
+      <button type="button" id="share-web-tab" aria-pressed={!client} onClick={()=>choose(false)}>
+        <Icon name="globe"/>{tr("网页邀请")}
+      </button>
+      <button type="button" id="share-client-tab" aria-pressed={client} onClick={()=>choose(true)}>
+        <Icon name="device"/>{tr("客户端邀请")}
+      </button>
+    </div>:<strong>{client?tr("客户端邀请"):tr("网页邀请")}</strong>}
+    <div className="share-invites">
+      {info.webToken&&<InviteRow state={state} web hidden={client}/>}
+      {!info.localOnly&&<InviteRow state={state} hidden={!client}/>}
+    </div>
+    {!info.localOnly&&<Privacy active/>}
+  </>;
+}
+
+function Addresses({info,open=false}:{info:NonNullable<ShareView["info"]>;open?:boolean}){
+  return <details className="share-addresses" open={open}>
+    <summary><Icon name="link"/>{tr("端口 ")}{info.port} · {info.ips.length}{tr(" 个网络地址")}<Icon name="arrow"/></summary>
+    {info.ips.map(ip=><code key={ip}>{ip}</code>)}
+  </details>;
 }
 
 function HostSettings({state}:{state:ShareView}){
   const {info,manual,mapping}=state;
   const [expanded,setExpanded]=useState(!!manual);
   if(!info)return null;
-  if(info.localOnly)return info.webToken?<InviteRow state={state} web/>:null;
+  if(info.localOnly)return <Addresses info={info}/>;
+  const mapped=mapping?.state==="active";
   return <>
-    {info.webToken&&<InviteRow state={state} web/>}
-    <InviteRow state={state}/>
-    <ConnectionStatus state={state}/>
-    <Privacy active/>
+    {!mapped&&<ConnectionStatus state={state}/>}
     <details className="share-settings" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
-      <summary><Icon name="router"/>{tr("连接设置")}<span>{manual?"frp":mapping?.state==="active"?tr("自动映射"):"TCP"} · {info.port}</span><Icon name="arrow"/></summary>
+      <summary><Icon name="router"/>{tr("连接设置")}
+        <span data-mapped={mapped||undefined}>{manual?"frp":mapped?mapping.protocol+tr(" 已映射"):"TCP"} · {info.port}</span><Icon name="arrow"/>
+      </summary>
+      {mapped&&<ConnectionStatus state={state}/>}
       <NetworkSettings state={state}/>
+      <Addresses info={info}/>
     </details>
   </>;
 }
@@ -204,10 +251,7 @@ function ShareStatus({state}:{state:ShareView}){
     {invitation&&info?.external&&<div className="share-external">{tr("外网 TCP ")}<code>{info.external.ip}:{info.external.port}</code></div>}
     {invitation&&info?.forward&&<div className="share-external">{tr("优先连接 ")}<code>{info.forward.address}</code>{tr("。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。")}</div>}
     {ui.webGuest&&invitation&&<div className="share-external"><code>{location.host}</code> · {tr("网页通过 HTTP 加载，请仅在可信网络使用。")}</div>}
-    {info&&!review&&!ui.webGuest&&<details className="share-addresses" open={invitation}>
-      <summary><Icon name="link"/>{tr("端口 ")}{info.port} · {info.ips.length}{tr(" 个网络地址")}<Icon name="arrow"/></summary>
-      {info.ips.map(ip=><code key={ip}>{ip}</code>)}
-    </details>}
+    {info&&mode!=="host"&&!review&&!ui.webGuest&&<Addresses info={info} open={invitation}/>}
   </>;
 }
 
@@ -241,9 +285,10 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     onClose={e=>{
       if(review||(ui.android||ui.webGuest)&&(invitation||joining))ui.dispatch("share-stop","click",e.nativeEvent);
       if(mode==="idle")switchPage(false);
+      if(view.read().manualCopyLink)view.set({...view.read(),manualCopyLink:undefined});
     }}>
     <div className="workspace-dialog-heading">
-      <div className="share-avatar"><Icon name="people"/></div>
+      <div className="share-avatar" data-live={host||guest||undefined}><Icon name="people"/></div>
       <div className="share-title"><h2 id="share-heading">{heading}</h2>
         {!invitation&&!joining&&!review&&<div dir="auto" title={title}>{title||tr("当前画板")}</div>}
       </div>
@@ -251,9 +296,10 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     </div>
     {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
-    {host&&<><SharePermission state={state}/><HostSettings state={state}/></>}
+    {host&&<><Invitations state={state} view={view}/><SharePermission state={state}/></>}
     <ShareStatus state={state}/>
     {(host||guest)&&<ShareMembers state={state}/>}
+    {host&&<HostSettings state={state}/>}
     {message&&<div role="status" className="share-message">{message}</div>}
     {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
       {state.replaceBoard&&<p className="share-replace">{tr("加入成功后，当前画板会保存在应用内，可从最近画板重新打开。")}</p>}
@@ -264,7 +310,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {(review||joining||host||guest)&&<div className="workspace-dialog-actions">
       {cancel}
       {review?<Control as="button" type="button" id="share-continue" className="button primary">{tr("继续加入")}</Control>:
-        !joining&&<button type="button" className="button" onClick={close}>{tr("返回画板")}</button>}
+        !joining&&<button type="button" className="button share-return" onClick={close}>{tr("返回画板")}</button>}
     </div>}
   </dialog>;
 }
@@ -291,7 +337,12 @@ export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:Control
   flushSync(refresh);
   const unsubscribe=view.subscribe(refresh);
   const stopLanguage=subscribeLanguage(()=>view.set({...view.read()}));
-  return {view,pointers,screens,dispose(){stopLanguage();unsubscribe();ui.shareButton.set({caption:tr("共享")});}};
+  // A roster copy can fail while the other invitation is selected in the dialog.
+  function selectInvite(web:boolean,link:string){
+    flushSync(()=>view.set({...view.read(),clientInvite:!web,manualCopyLink:link,copiedLink:undefined}));
+    document.querySelector<HTMLInputElement>(web?"#share-web-link":"#share-link")?.select();
+  }
+  return {view,pointers,screens,selectInvite,dispose(){stopLanguage();unsubscribe();ui.shareButton.set({caption:tr("共享")});}};
 }
 
 type RosterProps={screens:ViewState<Screens>;viewport:HTMLElement;control:ControlView;settings:()=>void};

@@ -34,8 +34,8 @@ type Report={state:"active";external:External;protocol:string;link:string}
   |{state:"failed";message:string}|{state:"off";warning?:string};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"review"|"host"|"guest";
-  versionWarning?:string;replaceBoard?:boolean;webAddress?:string;readOnly?:boolean;
-  people:Member[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
+  versionWarning?:string;replaceBoard?:boolean;webAddress?:string;clientInvite?:boolean;readOnly?:boolean;
+  people:Member[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;manualCopyLink?:string;
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
 };
@@ -67,7 +67,7 @@ const command=<T=void>(kind:string,args:object={})=>invoke<T>("desktop_share",{a
 
 export function attachSharing(hooks:Hooks){
   const {ui,editor,signal,canvas,webJoin}=hooks;
-  const {view,pointers,screens,dispose}=mountSharing(ui,hooks.viewport,control,()=>show());
+  const {view,pointers,screens,selectInvite,dispose}=mountSharing(ui,hooks.viewport,control,()=>show());
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
   let pendingRevision=editor.history.revision;
@@ -642,7 +642,7 @@ export function attachSharing(hooks:Hooks){
   ui.on("share-address","change",event=>{
     if(view.read().manual)display({manual:{address:(event.target as HTMLInputElement).value},message:undefined,webAddress:undefined});
   });
-  ui.on("share-web-address","change",event=>display({webAddress:(event.target as HTMLSelectElement).value,message:undefined}));
+  ui.on("share-web-address","change",event=>display({webAddress:(event.target as HTMLSelectElement).value,message:undefined,manualCopyLink:undefined}));
   ui.on("share-forward-apply","click",()=>{if(room)void applyForward(room);});
   ui.on("share-add-local","click",async()=>{
     const r=room;
@@ -682,14 +682,13 @@ export function attachSharing(hooks:Hooks){
     try{
       await hooks.copyLink(link);
       if(invitationLink(view.read(),web)!==link)return;
-      display({copiedLink:link,message:undefined});
+      display({copiedLink:link,manualCopyLink:undefined,message:undefined});
       clearTimeout(copyTimer);
       copyTimer=window.setTimeout(()=>display({copiedLink:undefined}),2000);
     }catch{
       if(invitationLink(view.read(),web)!==link)return;
       show();
-      dialog.querySelector<HTMLInputElement>(web?"#share-web-link":"#share-link")?.select();
-      display({copiedLink:undefined,message:ui.android?tr("请长按选中的链接进行复制。"):ui.mac?tr("请按 ⌘C 复制选中的链接。"):tr("请按 Ctrl+C 复制选中的链接。")});
+      selectInvite(web,link);
     }
   }
   ui.on("share-copy","click",()=>void copy(false));
