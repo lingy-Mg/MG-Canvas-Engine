@@ -88,6 +88,14 @@ MCP 本身无需 Node 或 Python。客户端通过同一 macOS 用户的本机 U
 - `canvas_edit` 在 `operations` 和 `planId` 中二选一。旧版没有 `retain` 时传原数组。`brief:true` 只回传收据和变更数量，省略逐项结果。需要自动 ID、表格实际高度时用完整回执，引用对象时优先指定稳定 ID。
 - `canvas_audit` 和 `canvas_plan` 的 `brief:true` 省去问题边界和重复提示，保留问题类型、对象、单元格和分页信息。核对 `incomplete`、`truncated` 和新旧问题集合，不能只看总数。`canvas_snapshot` 会等待对象移动和缩放过渡结束，仍然捕获 GIF 当前帧。画面未就绪时返回 `BUSY`。
 
+## 只读一个区域
+
+已知一组对象的命名规则时，用 `{"idPrefix":"progress.session1.","detail":"bounds"}` 按区分大小写的 ID 前缀筛选，不搜索标签。也可与 `sectionId` 取交集。指定这两个过滤条件之一或使用 `bounds` 时，响应省去全局选区和屏幕文字测量。
+
+`canvas_read {"detail":"status"}` 返回 `regionRead:true` 时，传原生区域 ID 即可按当前坐标读取，视口外也可用。例如 `{"sectionId":"frame","detail":"bounds","limit":20}`。每个对象只返回 `id` 和世界坐标 `bounds`。换成 `summary` 查看摘要，换成 `full` 读取详情。可加 `kind`、`query`，续页沿用 `baseRevision` 和 `nextOffset`。也可以去掉 `sectionId`，改用 `ids` 精读已知对象。
+
+只包含完全落在内容区的可见对象，排除标题栏、框自身、跨边和隐藏对象。它按位置筛选，无法判定任务归属。不要与 `ids`、选区或视口范围混用。区域不存在或不可见时返回 `NOT_FOUND`。仅需避让时可单独用 `detail:"bounds"`，状态中的 `hasHidden` 表示工作台有隐藏对象。当前版本 `canvas_plan.ids` 也能指定本批 `create` 或 `control` 新建的对象，预演后仍检查与周边对象的碰撞。
+
 ## 画板程序与通用素材
 
 `canvas_read` 的 `detail:"status"` 返回本机工作台开关 `programmingEnabled`。为 `false` 时，素材的项目库管理、静态插入和普通画布编辑继续可用。实时程序编辑、执行、联动和动画采样会返回 `UNSUPPORTED`。请尊重该设置，不要自动开启或切换到磁盘执行。旧后端可能缺少此字段。

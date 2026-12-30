@@ -3,6 +3,7 @@ import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
+import {sectionContains,sectionContent} from "../features/sections.ts";
 import {cellAppearance,rangeBox,rangeEdges,withinTable} from "../features/table.ts";
 import {boxBounds,screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
@@ -88,9 +89,15 @@ function read(h:Hooks,args:Args,live:Live){
     }));
     return {...status,board:{id:doc.id,title:h.boardTitle?.(),objectCount:doc.order.length},blockingReasons:live.blockers(),
       selection:{count:selected.length,ids:selected.slice(0,10),focusedTopic:h.focusedTopic?.()??null},
-      zoom:e.camera.zoom,programmingEnabled:e.programmingEnabled,...(schemas?{schemas}:{})};
+      zoom:e.camera.zoom,programmingEnabled:e.programmingEnabled,regionRead:true,hasHidden:e.hiddenIds.size>0,
+      ...(schemas?{schemas}:{})};
   }
   if(args.detail==="status")return statusPage();
+  if(args.sectionId!==undefined&&(args.ids||args.scope&&args.scope!=="board"))
+    reject("INVALID","sectionId requires board scope without ids");
+  const local=args.sectionId!==undefined||args.idPrefix!==undefined||args.detail==="bounds";
+  if(local&&args.detail!==undefined&&args.detail!=="summary"&&args.detail!=="full"&&args.detail!=="bounds")
+    reject("INVALID","sectionId and idPrefix require summary, full or bounds");
   if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
   if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
     reject("INVALID","fields and trace require detail:runtime");
@@ -121,7 +128,12 @@ function read(h:Hooks,args:Args,live:Live){
   }
   if(["map","branch","depth","includeIds"].some(key=>Object.hasOwn(args,key)))reject("INVALID","Use detail:outline for outline options");
   let pool:readonly string[]|undefined,view:ReturnType<typeof viewport>|undefined;
-  if(args.ids!==undefined){
+  if(typeof args.sectionId==="string"){
+    const section=objectById(doc,args.sectionId);
+    if(section?.kind!=="section"||e.isHidden(section.id))reject("NOT_FOUND","Expected a visible section");
+    const area=sectionContent(section);
+    pool=scene.query(area).filter(g=>g.id!==section.id&&sectionContains(area,g.bounds)).map(g=>g.id);
+  }else if(args.ids!==undefined){
     if(args.scope&&args.scope!=="board")reject("INVALID","Use ids or a selection/viewport scope");
     pool=args.ids as string[];
   }else if(args.scope==="selection")pool=selected;
@@ -140,6 +152,8 @@ function read(h:Hooks,args:Args,live:Live){
     if(args.kind==="taskLink"||args.kind==="ganttTask"||args.kind==="topic"||args.kind==="cell"||args.kind==="group"||args.kind==="interaction"||args.kind==="binding")reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
     pool??=doc.order;
     if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+    const prefix=args.idPrefix;
+    if(typeof prefix==="string")pool=pool.filter(id=>id.startsWith(prefix));
     view??=viewport(h);
     const query=(args.query as string|undefined)?.toLowerCase();
     if(query||args.kind)pool=pool.filter(id=>{
@@ -148,11 +162,14 @@ function read(h:Hooks,args:Args,live:Live){
     const full=args.detail==="full",offset=(args.offset as number|undefined)??0,limit=Math.min((args.limit as number|undefined)??20,full?10:100);
     const page=pool.slice(offset,offset+limit);
     const objects=page.map(id=>{
+      if(args.detail==="bounds")return {id,bounds:scene.group(id)?.bounds};
       const item=doc.objects[id],common={id,kind:item.kind,locked:e.isLocked(id),hidden:e.isHidden(id),group:flowGroupOf(doc,id)??null,bounds:scene.group(id)?.bounds};
       if(full)return {...common,object:item};
       return {...common,label:title(item).slice(0,160),...(item.kind==="connector"?{from:item.from,to:item.to}:{}),
         ...("at" in item?{at:item.at}:{}),...("width" in item?{width:item.width,height:item.height}:{})};
     });
+    if(local)return {...status,board:{id:doc.id,objectCount:doc.order.length},blockingReasons:live.blockers(),
+      viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects};
     const topics=[];let topicCount=0;
     for(const [mapId,topicIds] of e.selectedTopics){
       topicCount+=topicIds.size;
@@ -226,7 +243,9 @@ function plan(h:Hooks,args:Args,retain:(ops:readonly CanvasEdit[])=>string){
   }
   if(repairIds&&args.ids)reject("INVALID","Use repairIds alone to select repair targets");
   const options={...args as ReviewOptions,...(repairIds?{ids:repairIds}:{})};
-  const before=auditCanvas(h.editor,h.scene,options);
+  // A focused review may include IDs first created by this very batch.
+  const pending=new Set(supplied?.flatMap(op=>op.op==="create"?[op.value.id]:op.op==="control"?[op.id]:[]));
+  const before=auditCanvas(h.editor,h.scene,{...options,ids:options.ids?.filter(id=>!pending.has(id)||objectById(h.editor.doc,id))});
   const suggested=repairIds?proposeRepairs(h.editor,h.scene,repairIds,before):undefined;
   const operations=suggested?.operations??supplied!;
   const summarize=(audit:ReturnType<typeof auditCanvas>)=>args.brief?briefReview(audit):audit;

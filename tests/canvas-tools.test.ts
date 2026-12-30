@@ -44,6 +44,37 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("section reads page only visible content inside the frame and can omit all labels",async()=>{
+  const b=board();
+  const frame={kind:"section",id:"frame",title:"进度",description:"",at:{x:0,y:0},
+    width:800,height:600,rotation:0,color:"slate"};
+  await b.call("canvas_edit",batch(b.revision(),"section",[{op:"create",value:frame},
+    node("inside",80,100),node("next",80,240),node("hidden",80,380),
+    node("header",320,12),node("crossing",795,130),node("outside",900,100)]));
+  b.editor.setLayerVisibility(["hidden"],false);
+  const status=await b.call("canvas_read",{detail:"status"});
+  assert.equal(status.regionRead,true);
+  assert.equal(status.hasHidden,true);
+  const args={sectionId:"frame",baseRevision:status.revision,limit:1,detail:"bounds"};
+  const first=await b.call("canvas_read",args);
+  assert.equal(first.total,2);
+  assert.deepEqual(Object.keys(rows(first.objects)[0]).sort(),["bounds","id"]);
+  assert.equal(first.screenText,undefined);
+  assert.equal(first.selection,undefined);
+  const prefix=await b.call("canvas_read",{...args,idPrefix:"ne"});
+  assert.deepEqual(rows(prefix.objects).map(o=>o.id),["next"]);
+  assert.equal((await b.call("canvas_read",{...args,idPrefix:"side"})).total,0);
+  const next=await b.call("canvas_read",{...args,offset:first.nextOffset});
+  assert.deepEqual([...rows(first.objects),...rows(next.objects)].map(o=>o.id).sort(),["inside","next"]);
+  assert.equal(next.nextOffset,null);
+  const match=await b.call("canvas_read",{...args,query:"inside",detail:"full"});
+  assert.equal(record(rows(match.objects)[0],"object").label,"inside");
+  await b.call("canvas_read",{...args,sectionId:"inside"},"NOT_FOUND");
+  await b.call("canvas_read",{...args,ids:["outside"]},"INVALID");
+  await b.call("canvas_read",{...args,scope:"viewport"},"INVALID");
+  await b.call("canvas_read",{...args,detail:"context"},"INVALID");
+});
+
 test("a read-only member can inspect and navigate but cannot edit or undo through live tools",async()=>{
   const b=board();
   await b.call("canvas_edit",batch(b.revision(),"before",[node("a")]));

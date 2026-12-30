@@ -28,6 +28,8 @@ Windows 的[钉到桌面](Editing.md#windows-钉到桌面)由本机界面管理�
 
 连接共享画板的成员窗口时，用 `canvas_read {"detail":"status"}` 检查权限。返回 `readOnly:true` 表示发起人已开启[只读共享](Collaboration.md#只读共享)。可继续读取和定位，编辑及撤销重做会被拒绝。恢复读写后先重读当前画板和修订。
 
+大画板按 ID 取详情。实时工作台返回 `regionRead:true` 时还可用 `canvas_read {"sectionId":"frame","detail":"bounds"}` [只读一个区域](Desktop-MCP.md#只读一个区域)。这两个参数仅适用于实时工具。
+
 在 Windows 或 Mac 工作台的专业模式中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
 ## Python 与原生 CLI

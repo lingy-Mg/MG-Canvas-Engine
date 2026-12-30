@@ -4,6 +4,8 @@
 
 先查所用构建。磁盘用 `mgcanvas.py tools --op 操作名` 查看 `details.required`、`optional`、`example` 和限制。旧构建可能只列字段。实时用 `tools/list` 查操作名与参数简表，`canvas_read {"detail":"status","ops":["table"]}` 按需查完整 Schema。下表列出当前源码的能力。操作不存在时，改用明确支持它的后端、独立副本或工作台入口。不要在原件上试写。
 
+实时大板先用 `canvas_read` 的 `detail:"status"`。若有 `regionRead:true`，可传 `{"sectionId":"区域ID","detail":"bounds","limit":20}` 获取框内可见对象的 ID 和边界。只按需要取详情，见[实时读取](desktop.md)。
+
 ## 选择入口
 
 | 任务 | 磁盘文件 | 打开的 Windows 窗口 |

@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createCanvasTools} from "../app/canvas-tool-host.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {planBoardOperations} from "../features/board-commands.ts";
-import {checkProgram} from "../features/interaction-ai.ts";
-import {lookup} from "../features/interaction-edits.ts";
-import {planCommands} from "../features/interaction-planner.ts";
+import {shapePreset} from "../features/flow.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
-import {progress} from "../skills/mg-work-progress/scripts/progress.mjs";
+import {progress,waitForChoice} from "../skills/mg-work-progress/scripts/progress.mjs";
 
 const main = "session-1", other = "session-2";
 const data = {title:"长标题导出",now:"正在对比两种缩放比例",feedback:"等打印分支通过后交付",
   rows:[["复现","完成","已复现"],["修复","复验","第 2 轮"],["打印","进行中","对照分页"]]};
 
-function workbench(){
-  const editor = new EditorSession({schemaVersion:1,id:"qa",theme:"paper",objects:{},assets:{},order:[]},
+function workbench(count=0){
+  const order=Array.from({length:count},(_,i)=>"outer"+i);
+  const objects=Object.fromEntries(order.map((id,i)=>[id,{...shapePreset("process",
+    {x:2500+(i%100)*300,y:900+Math.floor(i/100)*120},id),label:"其他区域的资料"}]));
+  const editor = new EditorSession({schemaVersion:1,id:"qa",theme:"paper",objects,assets:{},order},
     {offset:{x:0,y:0},zoom:1});
   const vault = new AssetVault([]),scene = new SceneProjection(editor.doc);
   editor.listen(change=>{scene.update(editor.doc,change);scene.setHidden(editor.hiddenIds);});
@@ -126,14 +126,9 @@ test("radio selection is tentative until the user confirms, persists, and can be
   const pick=panel.area+".pick", submit=panel.area+".submit";
   const read=()=>progress(b.call,main,undefined);
   const select=(input:string)=>b.edit([{op:"triggerInteraction",id:pick,input}]);
-  function click(){
-    const c=e.doc.objects[submit].interaction!;
-    const {program,inputs}=checkProgram(c,lookup(e.doc));
-    const plan=planCommands(e.doc,submit,c,program,()=>true,(prior,ops)=>planBoardOperations(e,prior,ops),{inputs,automatic:false});
-    assert.ok(e.commitEdit(plan.tx,e.generation));
-  }
+  const click=()=>b.edit([{op:"triggerInteraction",id:submit}]);
   assert.equal((await read()).choice?.selected,null);
-  assert.throws(click,/请先选择/);
+  await assert.rejects(click(),/未启用/);
   await select(pending.choice[0]);
   await select(pending.choice[1]);
   const draft=await read();
@@ -143,11 +138,11 @@ test("radio selection is tentative until the user confirms, persists, and can be
   await assert.rejects(b.write(panel.stamp,pending),/已改变/);
   await b.write(draft.stamp,{...pending,now:"其他分支继续工作"});
   assert.equal((await read()).choice?.selected,pending.choice[1]);
-  click();
+  await click();
   assert.equal((await read()).choice?.confirmed,pending.choice[1]);
   await select(pending.choice[0]);
-  assert.equal((await read()).choice?.confirmed,pending.choice[1]);
-  click();
+  assert.equal((await read()).choice?.confirmed,null);
+  await click();
   const accepted=await read();
   assert.equal(accepted.choice?.confirmed,pending.choice[0]);
   const reopened=decodeProject(encodeProject(e.doc,new AssetVault([]))).document;
@@ -156,4 +151,82 @@ test("radio selection is tentative until the user confirms, persists, and can be
   await assert.rejects(b.write(accepted.stamp,{...data,rows:[...data.rows,["版式","完成",pending.choice[1]]]}),/保留单选/);
   await b.write(accepted.stamp,{...data,rows:[...data.rows,["版式","完成",pending.choice[0]]]});
   assert.ok(!e.doc.objects[pick] && !e.doc.objects[submit]);
+});
+
+test("dragging the whole section leaves its pending question live, moving one card does not",async()=>{
+  const b=workbench(), e=b.editor;
+  const pending={...data,choice:["合并","拆分"],impacts:["生成一份文件","生成两份文件"],
+    rows:[["交付方式","待确认","请选择"],...data.rows]};
+  const panel=await b.write(b.revision(),pending);
+  const {x,y}=panel.at;
+  e.select(panel.area);
+  e.down(1,"mouse",{x:x+12,y:y+10},panel.area,false);
+  e.move(1,{x:x+2012,y:y+90},false,true);
+  e.up(1,{x:x+2012,y:y+90},undefined,false,true);
+  const moved=await progress(b.call,main,undefined);
+  assert.deepEqual(moved.at,{x:x+2000,y:y+80});
+  assert.equal(moved.stamp,panel.stamp);
+  assert.equal(moved.choice?.ticket,panel.choice?.ticket);
+  const stage=await b.write(panel.stamp,{...pending,now:"等待你的确认"});
+  assert.deepEqual(stage.at,moved.at);
+  const ticket=stage.choice!.ticket;
+  let probes=0;
+  const poll=async(name:string,args:Record<string,unknown>)=>{
+    assert.equal(name,"canvas_read");
+    if (args.detail==="status"){
+      if (++probes===2) await b.edit([{op:"triggerInteraction",id:panel.area+".pick",input:"拆分"}]);
+      if (probes===4) await b.edit([{op:"triggerInteraction",id:panel.area+".submit"}]);
+    } else if (probes<4) assert.equal((args.ids as string[]).length,5);
+    return b.call(name,args);
+  };
+  const result=await waitForChoice(poll,main,"qa",ticket,{seconds:3,interval:1});
+  assert.equal(probes,4);
+  assert.equal(result.confirmed,"拆分");
+  assert.equal(result.index,1);
+  assert.equal((await progress(b.call,main,undefined)).stamp,result.stamp);
+  await b.edit([{op:"update",id:panel.area+".task0",fields:{at:{x,y}}}]);
+  await assert.rejects(waitForChoice(b.call,main,"qa",ticket),/已变化/);
+  await assert.rejects(b.write(result.stamp!,pending),/已改变/);
+  await assert.rejects(waitForChoice(b.call,main,"other",ticket),/权限已变化/);
+});
+
+test("three choices fit a short panel and waiting times out without accepting a draft",async()=>{
+  const b=workbench();
+  const pending={...data,rows:[["交付","待确认","请选择"]],choice:["合并","拆分","暂存"],impacts:["一个文件","两份文件","稍后交付"]};
+  const panel=await b.write(b.revision(),pending);
+  await b.edit([{op:"triggerInteraction",id:panel.area+".pick",input:"暂存"}]);
+  const status=await progress(b.call,main,undefined);
+  assert.ok(status.labels?.includes("稍后交付"));
+  const result=await waitForChoice(b.call,main,"qa",panel.choice!.ticket,{seconds:1});
+  assert.equal(result.event,"timeout");
+  assert.equal(result.confirmed,undefined);
+});
+
+test("a large board keeps placement local and returns only this panel to the assistant",async t=>{
+  const measure=async(count:number)=>{
+    const b=workbench(count);
+    let fullPages=0;
+    const distinct=new Set<string>();
+    const call=async(name:string,args:Record<string,unknown>)=>{
+      if (name==="canvas_read" && args.detail!=="status") {
+        assert.ok(args.ids || args.scope==="viewport" || args.idPrefix==="progress."+main);
+        if (args.detail==="full"){
+          assert.ok((args.ids as string[]).every(id=>id.startsWith("progress."+main)));
+          for(const id of args.ids as string[]) distinct.add(id);
+          fullPages++;
+        }
+      }
+      return b.call(name,args);
+    };
+    const first=await progress(call,main,{board:"qa",stamp:b.revision(),data});
+    await progress(call,main,{board:"qa",stamp:first.stamp,data:{...data,now:"复验中"}});
+    const report=JSON.stringify(await progress(call,main,undefined));
+    assert.ok(!report.includes("其他区域的资料"));
+    return {bytes:Buffer.byteLength(report),fullPages,objects:distinct.size};
+  };
+  const small=await measure(0), large=await measure(10000);
+  t.diagnostic(JSON.stringify({small,large}));
+  assert.equal(small.fullPages,large.fullPages);
+  assert.equal(large.objects,28);
+  assert.ok(large.bytes<small.bytes+10);
 });

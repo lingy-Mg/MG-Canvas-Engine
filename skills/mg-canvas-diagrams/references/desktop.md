@@ -57,6 +57,10 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 
 ## 精确读取和局部编辑
 
+实时工作台支持 `regionRead` 时可用 `idPrefix` 过滤 ID（区分大小写，不搜索标签），也能与 `sectionId` 一起用。这两种筛选和 `bounds` 不返回全局选区或屏幕文字测量。
+
+大板优先按已知 ID 取详情。状态有 `regionRead:true` 时，实时 `canvas_read {"sectionId":"frame","detail":"bounds","limit":20}` 按框内可见对象分页，只列 ID 与边界。按需换成 `summary` 或 `full`。不包含框自身、标题区、跨边及隐藏对象，不与 `ids`、选区或视口合用。避让可单独用 `detail:"bounds"`。同一修订续页，用 `nextOffset` 作下次的 `offset`。实时 `canvas_plan.ids` 可包括本批 `create` 或 `control` 将建的对象。
+
 要总览当前窗口，使用 `canvas_read {"detail":"outline"}`。点名某支时加 `map` 和 `branch`，准备编辑时加 `includeIds:true`。确认返回的画板和修订后再写入。旧工作台的 Schema 若缺少 `outline`，可导出已确认修订的临时快照并用[磁盘工具](project.md)读分支。实时编辑以目标窗口当前修订为准。
 
 支持 `detail:"context"` 的版本返回 `mgcanvas-context/1`，可通过 `ids`、`kind`、`query` 搜索正文、主题（含折叠分支）和普通表格单元格。主题条目 `id` 是脑图 ID，`topicId` 是主题 ID，并带 `parentId`、`depth` 和从零开始的 `position`；单元格 `row`、`col` 也从零开始。带 `textTruncated` 的条目是摘录，完整对象用 `detail:"full"` 加 `ids` 读取，数据在 `objects[].object` 中，每页最多 10 个。继续翻页时保留原查询，传入 `nextOffset` 与上一页 `revision` 作为 `baseRevision`。

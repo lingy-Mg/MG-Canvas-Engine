@@ -253,7 +253,9 @@ export const diskAuditSchema=schemaObject({...auditFields,detail:{const:"audit"}
 const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
 const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
 export const statusReadSchema=schemaObject({...canvasReadSchema.properties,
-  detail:choice("summary","full","context","outline","status","runtime"),
+  detail:choice("summary","full","context","outline","status","runtime","bounds"),
+  sectionId:{...stableId,description:"Read visible objects entirely inside this section, excluding its header. For summary, full or bounds. Do not combine with ids or a different scope."},
+  idPrefix:{...stableId,description:"Filter summary, full or bounds by case-sensitive ID prefix without searching labels. Bounds returns only IDs and world bounds per object."},
   fields:{type:"array",items:{type:"string",pattern:"^[a-zA-Z][a-zA-Z0-9_]{0,47}$"},minItems:1,maxItems:32,uniqueItems:true,
     description:"With detail:runtime, return only these state keys. Missing keys are omitted."},
   trace:{type:"boolean",description:"With detail:runtime, omit for recent event summaries. False omits history. True includes source and saved-field locations if available, without old/new values."},
@@ -288,7 +290,7 @@ export const canvasToolDefinitions=[
     inputSchema:schemaObject({...revision,ids,offset:index,limit:{type:"integer",minimum:1,maximum:100}}),annotations:{readOnlyHint:true}},
   {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Text overflow and collisions first. Page with nextOffset and baseRevision. Confirm visually. Optionally include media and group summaries.",
     inputSchema:schemaObject({...auditFields,brief,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
-  {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
+  {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Focus ids may include objects created by create or control in this batch. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
     inputSchema:schemaObject({...revision,...reviewFields,brief,
       trialsOnly:{type:"boolean",description:"Run 1–8 previewScript operations with no layout audits or retention. Returns scriptTrials. Use with baseRevision and operations only."},
       retain:{type:"boolean",description:"Keep this batch for 5 minutes. Use the returned planId in canvas_edit to avoid repeating operations."},operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
