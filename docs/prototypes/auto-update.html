@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' file:; connect-src 'none'">
+<title>软件更新 · 图个明白交互原型</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{
+  color-scheme:light;--bg:#f5f5f6;--dot:#d9d9de;--ink:#171614;--text:#4c4844;--muted:#69645f;
+  --surface:#fff;--well:#f5f4f2;--hover:#eeecea;--line:#e2dfdc;--brand:#ff6000;--soft:#ffebdd;
+  --accent:#923500;--focus:#b54200;--success:#28704c;--error:#b02940;--edge:#25180912;
+  --sky:#ffe2c9;--cloud:white;--stroke:#de752b;--shadow:0 18px 50px -14px #4c311725,0 3px 10px #36261009;
+}
+:root.dark{
+  color-scheme:dark;--bg:#121214;--dot:#303034;--ink:#fffdfa;--text:#d5d2ce;--muted:#b5b0ab;
+  --surface:#222120;--well:#302f2e;--hover:#3b3938;--line:#454340;--soft:#43291c;
+  --accent:#ffb487;--focus:#ff914d;--success:#87cfa3;--error:#ff99a4;--edge:#ffffff1f;
+  --sky:#67381d;--cloud:#ffc39333;--stroke:#ffa560;--shadow:0 18px 50px -14px #0008,0 3px 10px #0004;
+}
+body{
+  margin:0;color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;
+  background:radial-gradient(var(--dot) .92px,transparent 1px) center / 22px 22px var(--bg);
+  min-height:100dvh;display:grid;grid-template-rows:auto 1fr auto;
+}
+button{font:inherit;color:inherit;cursor:pointer;border:none;border-radius:10px;padding:0 14px;height:40px;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:550;
+  background:transparent;transition:background-color .14s,transform .14s}
+button:hover{background:var(--hover)}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+button:disabled{pointer-events:none;opacity:.65}
+.primary{background:var(--brand);color:#171614;font-weight:650}
+.primary:hover{background:#ff792f}
+.secondary{background:var(--well)}
+button.icon{width:36px;height:36px;padding:0;border-radius:50%;color:var(--text)}
+.icon svg,button svg,.mark svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+header,nav,.row,.actions,.info{display:flex;align-items:center}
+header{padding:18px 24px;gap:10px}
+header strong{font-size:16px;letter-spacing:.04em}
+header span{font-size:13px;color:var(--muted);padding-left:14px;margin-left:4px;border-left:1px solid var(--line)}
+header #theme{margin-left:auto}
+.dark .moon,:root:not(.dark) .sun{display:none}
+main{display:grid;place-items:center;padding:12px 16px;min-width:0}
+.panel{width:min(420px,100%);border-radius:20px;position:relative;background:var(--surface);padding:26px;
+  border:1px solid var(--edge);box-shadow:var(--shadow);overflow:hidden;animation:enter .24s cubic-bezier(.2,.8,.2,1)}
+.panel:focus{outline:none}
+.close{position:absolute;top:12px;right:12px;z-index:1}
+h1,h2,p{margin:0}
+h1{font-size:23px;font-weight:690;line-height:1.4}
+h2{font-size:19px;font-weight:650;line-height:1.45}
+p{color:var(--text);line-height:1.75;text-wrap:pretty}
+small{font-size:12px;line-height:1.6;color:var(--muted)}
+.actions{gap:12px;margin-top:24px}
+.actions button{flex:1;height:42px;padding:0 6px}
+.center{text-align:center}
+.center p{margin:10px auto 0;text-wrap:balance}
+.scene{margin:-26px -26px 6px;background:radial-gradient(ellipse at 50% 12%,var(--sky),transparent 75%)}
+.scene svg{display:block;width:100%;height:158px;overflow:visible}
+.plane{animation:lift .55s cubic-bezier(.16,.88,.3,1)}
+.trail{animation:draw .55s ease-out}
+.mark{margin:4px auto 18px;width:58px;height:58px;border-radius:18px;
+  background:var(--soft);color:var(--accent);display:grid;place-items:center}
+.mark svg{width:28px;height:28px}
+.checked{color:var(--success)}
+.mark.checked{background:color-mix(in srgb,var(--success) 11%,transparent)}
+.status{margin:23px 0 0;padding:18px;border-radius:14px;background:var(--well)}
+.row{justify-content:space-between;gap:12px}
+.row strong{font-size:15px}
+.info{gap:12px;min-height:46px}
+.info img{width:40px;height:40px}
+.value{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap;font-size:13px}
+#detail{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.65}
+#detail.error{color:var(--error)}
+.meter{height:26px;display:grid;align-items:center}
+.track{height:5px;border-radius:4px;background:var(--line);overflow:hidden}
+#fill{background:var(--brand);height:100%;transform-origin:left;transition:transform .15s linear}
+.status button{width:100%;height:36px}
+.status .secondary{background:var(--surface)}
+.status .secondary:hover{box-shadow:inset 0 0 0 1px var(--line)}
+.option{margin:20px 2px 0;gap:16px}
+.option small{display:block;margin-top:3px}
+#toggle{padding:0;flex:none;width:44px;height:44px}
+#toggle:hover{background:none}
+#toggle span{display:flex;width:42px;height:24px;padding:3px;border-radius:12px;background:var(--muted);transition:background .2s}
+#toggle span:before{content:"";width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;transition:transform .2s}
+#toggle[aria-checked=true] span{background:var(--brand)}
+#toggle[aria-checked=true] span:before{transform:translateX(18px);background:#171614}
+#workspace{display:grid;place-items:center;width:min(100%,600px);gap:36px;animation:enter .2s ease-out}
+.board{display:block;width:100%;font:600 15px system-ui,"Microsoft YaHei",sans-serif;fill:var(--ink)}
+#chip,nav{background:var(--surface);box-shadow:0 6px 24px #29272310,0 1px 3px #29272307;border:1px solid var(--edge)}
+#chip{gap:9px;padding:0 16px;border-radius:14px;height:44px;font-size:13px}
+#chip:hover{background:var(--well)}
+#chip svg:first-child{color:var(--accent)}
+footer{display:grid;justify-items:center;padding:12px 10px 18px;gap:10px}
+nav{gap:3px;padding:5px;border-radius:16px}
+nav button{font-size:13px;font-weight:500;color:var(--text);height:36px;padding:0 13px}
+nav button[aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
+nav button svg{width:17px;height:17px}
+.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@keyframes enter{from{opacity:0;transform:translateY(6px) scale(.985)}}
+@keyframes lift{from{transform:translate(-24px,14px);opacity:0}}
+@keyframes draw{from{stroke-dashoffset:48;opacity:0}}
+@media(max-width:600px){
+  header{padding:8px 14px;gap:6px}
+  header span{font-size:12px}
+  nav{width:min(100%,390px);gap:1px}
+  nav button{flex:1;display:grid;justify-items:center;gap:2px;font-size:12px;height:52px;padding:4px 0}
+  .panel{padding:22px}
+  .scene{margin:-22px -22px 5px}
+  .scene svg{height:128px}
+  h1{font-size:21px}
+  .center p{font-size:13px}
+}
+@media(max-height:570px){
+  header{padding:4px 12px}
+  main{padding-block:5px}
+  footer{padding-block:6px;gap:4px}
+  .scene svg{height:80px}
+  .mark{width:40px;height:40px;border-radius:12px;margin:0 auto 8px}
+  .actions,.option,.status{margin-top:13px}
+  .status{padding:12px}
+  nav button{display:flex;height:34px}
+  nav button svg{display:none}
+}
+@media(max-height:480px){
+  #prefs{padding:12px 18px}
+  .status{margin-top:8px;padding:8px 12px}
+  .meter{height:16px}
+  .option{margin-top:8px}
+  #detail{margin-top:3px}
+  .close{top:6px;right:6px}
+}
+@media(max-height:450px) and (pointer:coarse){
+  header span{font-size:0}
+  header span:before{content:"离线演示";font-size:12px}
+  footer small{display:none}
+  .scene svg{height:68px}
+}
+@media(pointer:coarse){button.icon,nav button,.actions button,.status button{min-height:44px}button.icon{width:44px}}
+@media(prefers-reduced-motion:reduce){*,:before{animation:none!important;transition:none!important}}
+@media(forced-colors:active){button{border:1px solid ButtonText}#toggle[aria-checked=true],nav button[aria-current]{outline:2px solid Highlight}}
+</style>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14A9.1 9.1 0 0 1 10 3a9.1 9.1 0 1 0 11 11Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+  <symbol id="i-cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18Zm0 0L11 13"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3v.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+</svg>
+<header>
+  <img src="../../app/brand-icon.png" width="30" height="30" alt="">
+  <strong>图个明白</strong><span>软件更新</span>
+  <button class="icon" id="theme" aria-label="切换深浅主题" title="切换深浅主题"><svg aria-hidden="true"><use class="moon" href="#i-moon"/><use class="sun" href="#i-sun"/></svg></button>
+  <button class="icon" id="settings" aria-label="打开更新设置" title="打开更新设置"><svg aria-hidden="true"><use href="#i-sliders"/></svg></button>
+</header>
+<main>
+  <section id="intro" class="panel center" role="dialog" aria-labelledby="question" aria-describedby="scope" tabindex="-1">
+    <button class="close icon" aria-label="关闭提示，保持自动更新关闭"><svg aria-hidden="true"><use href="#i-cross"/></svg></button>
+    <div class="scene" aria-hidden="true">
+      <svg viewBox="0 0 420 158" fill="none">
+        <defs>
+          <linearGradient id="wing" x2=".15" y2="1"><stop stop-color="#ffad4c"/><stop offset="1" stop-color="#ff6200"/></linearGradient>
+          <linearGradient id="fold" x2="1" y2=".15"><stop stop-color="#ef5000"/><stop offset="1" stop-color="#ff922b"/></linearGradient>
+        </defs>
+        <g fill="var(--cloud)">
+          <path d="M84 76a12 12 0 0 1 12-13 19 19 0 0 1 36 4 9 9 0 0 1 10 9Z"/>
+          <path d="M274 107a9 9 0 0 1 10-10 15 15 0 0 1 29 1 9 9 0 0 1 11 9Z"/>
+        </g>
+        <path class="trail" d="M37 108c47 30 122 26 121-5-.4-21-39-9-15 15 14 14 39 5 54-11"
+          stroke="var(--stroke)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 6"/>
+        <path d="M174 36v12m-6-6h12m129 19v8m-4-4h8m-51 61v8m-4-4h8" stroke="#ff8b29" stroke-width="2.3" stroke-linecap="round"/>
+        <g class="plane">
+          <path d="m174 76 95-40-65 54-29-9q-6-2-1-5Z" fill="url(#wing)"/>
+          <path d="m204 90 65-54-55 78c-2 3-5 2-5-1Z" fill="#bd3f03"/>
+          <path d="m210 115 5-25 54-54-44 62Z" fill="#ffb464"/>
+          <path d="m215 90 54-54-15 72q-1 6-6 3Z" fill="url(#fold)"/>
+          <path d="m204 90 65-54-54 54-5 25Z" fill="#ffddaa"/>
+          <path d="m174 76 95-40-65 54" stroke="#ffad4c" stroke-linejoin="round" stroke-width="1.2"/>
+        </g>
+      </svg>
+    </div>
+    <h1 id="question">开启自动更新？</h1>
+    <p id="scope">图个明白会从 GitHub 检查并下载新版本。<br>安装前会先询问你，可随时在设置中关闭。</p>
+    <div class="actions"><button class="secondary" id="decline">保持关闭</button><button class="primary" id="accept">开启自动更新</button></div>
+  </section>
+  <section id="prefs" class="panel" role="dialog" aria-labelledby="prefTitle" tabindex="-1" hidden>
+    <button class="close icon" aria-label="收起更新设置"><svg aria-hidden="true"><use href="#i-cross"/></svg></button>
+    <div class="info"><img src="../../app/brand-icon.png" alt=""><div><h2 id="prefTitle">软件更新</h2><small id="current"></small></div></div>
+    <div class="status">
+      <div class="row"><strong id="state"></strong><span class="value" id="value"></span></div>
+      <p id="detail"></p>
+      <div class="meter"><div class="track" role="progressbar" aria-label="下载进度" hidden><div id="fill"></div></div></div>
+      <button id="action" class="primary"></button>
+    </div>
+    <div class="row option">
+      <div><strong id="autoLabel">自动更新</strong><small id="autoDetail">自动检查并下载，安装前询问。</small></div>
+      <button id="toggle" role="switch" aria-labelledby="autoLabel" aria-describedby="autoDetail" aria-checked="false"><span></span></button>
+    </div>
+  </section>
+  <section id="confirm" class="panel center" role="dialog" aria-labelledby="installTitle" aria-describedby="safety" tabindex="-1" hidden>
+    <button class="close icon" aria-label="稍后安装"><svg aria-hidden="true"><use href="#i-cross"/></svg></button>
+    <div class="mark"><svg aria-hidden="true"><use href="#i-refresh"/></svg></div>
+    <h1 id="installTitle">现在重启并更新？</h1>
+    <p id="safety"></p>
+    <div class="actions"><button class="secondary" id="later"></button><button class="primary" id="install"></button></div>
+  </section>
+  <section id="workspace" aria-label="画板示意" hidden>
+    <svg class="board" aria-hidden="true" viewBox="0 0 520 214">
+      <path d="M206 107C293 107 244 31 320 31M206 107H335M206 107C293 107 244 183 320 183" stroke="var(--muted)" opacity=".5" fill="none" stroke-width="2"/>
+      <g stroke="var(--line)" fill="var(--surface)">
+        <rect x="320" y="9" width="130" height="44" rx="12"/><rect x="335" y="85" width="130" height="44" rx="12"/><rect x="320" y="161" width="130" height="44" rx="12"/>
+      </g>
+      <g text-anchor="middle">
+        <rect x="54" y="77" width="152" height="60" rx="16" fill="var(--soft)"/>
+        <text x="130" y="114" font-size="19" fill="var(--accent)">周末骑行</text>
+        <text x="385" y="37">湖边绿道</text><text x="400" y="113">集合时间</text><text x="385" y="189">随身装备</text>
+      </g>
+    </svg>
+    <button id="chip"><svg aria-hidden="true"><use href="#i-down"/></svg><span></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+  </section>
+  <div role="status" class="sr" id="announce"></div>
+</main>
+<footer>
+  <nav aria-label="演示场景">
+    <button data-scene="first"><svg aria-hidden="true"><use href="#i-plane"/></svg>首次启动</button>
+    <button data-scene="settings"><svg aria-hidden="true"><use href="#i-sliders"/></svg>更新设置</button>
+    <button data-scene="download"><svg aria-hidden="true"><use href="#i-down"/></svg>下载进度</button>
+    <button data-scene="install"><svg aria-hidden="true"><use href="#i-refresh"/></svg>安装确认</button>
+    <button data-scene="error"><svg aria-hidden="true"><use href="#i-warn"/></svg>异常重试</button>
+  </nav>
+  <small>离线交互原型 · 版本为示例，不会联网或安装软件</small>
+</footer>
+<script src="auto-update.js"></script>
+</body>
+</html>
