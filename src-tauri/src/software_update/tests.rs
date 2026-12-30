@@ -1,6 +1,31 @@
 use super::*;
 use std::fs;
 
+#[path = "../../update_channel.rs"]
+mod channel;
+
+#[test]
+fn local_packages_and_release_tags_trust_the_same_public_channel() {
+    use channel::{select, Build::*};
+    let key = channel::public_key();
+    let repo = "lingy-Mg/MG-Canvas-Engine";
+    assert!(transfer::valid_key(key));
+    assert_eq!(select(true, false, "", "", "").unwrap(), LocalTest);
+    assert_eq!(select(true, false, "", "", key).unwrap(), LocalTest);
+    assert_eq!(select(true, true, repo, "tag", key).unwrap(), Public);
+    assert_eq!(select(false, false, "", "", key).unwrap(), Disabled);
+    assert_eq!(select(true, true, repo, "branch", "").unwrap(), Disabled);
+    assert_eq!(select(true, true, repo, "tag", "").unwrap(), Disabled);
+    assert!(select(true, true, repo, "branch", key).is_err());
+    assert!(select(true, true, "other/fork", "tag", key).is_err());
+    assert!(select(true, true, repo, "tag", "other").is_err());
+    assert!(select(true, false, "", "", "other").is_err());
+    let (_root, state) = installed(true);
+    let status = serde_json::to_value(state.snapshot(1)).unwrap();
+    assert_eq!(status["testBuild"], cfg!(mg_local_test_build));
+    assert_eq!(status["enabled"], false);
+}
+
 fn installed(fresh: bool) -> (tempfile::TempDir, State) {
     let root = tempfile::tempdir().unwrap();
     let store = Store {

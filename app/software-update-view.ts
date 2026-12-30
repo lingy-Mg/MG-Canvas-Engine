@@ -2,6 +2,16 @@ import type {SoftwareUpdateStatus as Status} from "./desktop-bridge.ts";
 import type {UpdatePlatform} from "./desktop-software-update.ts";
 import {tr} from "./i18n.ts";
 
+export function currentBuild({testBuild,current}:Status){
+  return (testBuild?tr("本机测试版 {version}"):tr("当前版本 {version}")).replace("{version}",current);
+}
+
+export function updateScope({testBuild,enabled}:Status){
+  if(testBuild)return enabled?tr("只下载版本号更高的 GitHub 正式版，安装前询问。"):
+    tr("已关闭。可手动更新到版本号更高的 GitHub 正式版。");
+  return enabled?tr("从 GitHub 检查并下载，安装前询问。"):tr("已关闭。仍可手动检查和下载。");
+}
+
 export function transferProgress({received,size}:Status){
   const mb=(bytes:number)=>(bytes/1_000_000).toFixed(1);
   const total=size&&size>0?mb(size)+" MB":undefined;
@@ -36,7 +46,7 @@ export function updateError(code:string|undefined,total?:string,platform:UpdateP
 }
 
 export function updateDisplay(status:Status,warning?:string,platform:UpdatePlatform="windows"){
-  const {phase,enabled,current,version,error}=status,{total,amount}=transferProgress(status);
+  const {phase,enabled,current,version,error,testBuild}=status,{total,amount}=transferProgress(status);
   if((warning??error)==="preferences"&&!enabled)
     return {title:tr("自动更新已关闭"),detail:updateError("preferences"),label:tr("重新保存关闭设置"),action:"disable"} as const;
   const name=(title:string)=>title.replace("{version}",version??"");
@@ -46,7 +56,7 @@ export function updateDisplay(status:Status,warning?:string,platform:UpdatePlatf
       tr("仅本次连接 GitHub，不会开启自动更新。"),label:tr("检查更新"),action:"check"} as const;
     case "checking":return {title:tr("正在检查更新…"),detail:tr("正在连接 GitHub"),label:tr("取消检查"),action:"cancel"} as const;
     case "cancelled":return {title:tr("检查已取消"),detail:tr("稍后可手动检查更新。"),label:check,action:"check"} as const;
-    case "available":return {title:name(tr("发现新版本 {version}")),detail:total?
+    case "available":return {title:name(testBuild?tr("发现正式版 {version}"):tr("发现新版本 {version}")),detail:total?
       tr("安装包 {size}，下载完成后可选择安装时间。").replace("{size}",total):tr("下载完成后可选择安装时间。"),
       label:tr("下载更新"),action:"download"} as const;
     case "downloading":return {title:name(tr("正在下载 {version}")),detail:amount+tr(" · 可收起窗口继续编辑"),
@@ -54,9 +64,10 @@ export function updateDisplay(status:Status,warning?:string,platform:UpdatePlatf
     case "verifying":return {title:tr("正在验证安装包…"),detail:tr("正在核对签名和版本。"),label:tr("取消更新"),action:"cancel"} as const;
     case "ready":return {title:name(tr("{version} 已就绪")),detail:tr("安装包已通过验证。你可以稍后再安装。"),
       label:error==="permission"?tr("重试安装"):tr("查看并安装"),action:"confirm"} as const;
-    case "latest":return {title:tr("已是最新版本"),detail:tr("当前版本 {version}").replace("{version}",current),
+    case "latest":return {title:testBuild?tr("暂无版本号更高的正式版"):tr("已是最新版本"),detail:tr("当前版本 {version}").replace("{version}",current),
       label:tr("再次检查"),action:"check"} as const;
-    case "error":return {title:tr("更新未完成"),detail:updateError(error,total,platform),label:check,action:"check"} as const;
+    case "error":return {title:tr("更新未完成"),detail:testBuild&&error==="unavailable"?
+      tr("GitHub 暂未提供可用的正式版更新清单，请稍后重试。"):updateError(error,total,platform),label:check,action:"check"} as const;
     case "preparing":return {title:tr("正在准备更新…"),detail:tr("仍在等待保存完成"),label:"",action:undefined} as const;
   }
 }

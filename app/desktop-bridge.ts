@@ -296,7 +296,7 @@ export const desktopProjectPreferences=(change?:DesktopPreferenceChange,recovery
 export type SoftwareUpdateAction="status"|"notes"|"prompt"|"shown"|"enable"|"disable"|"tick"|"check"|"download"|"cancel"|"later"|"review"|"install";
 export type ReleaseNotes=Readonly<{version:string;title:string;changes:readonly string[]}>;
 export type SoftwareUpdateStatus=Readonly<{
-  supported:boolean;enabled:boolean;prompt:boolean;updated?:boolean;current:string;
+  supported:boolean;testBuild:boolean;enabled:boolean;prompt:boolean;updated?:boolean;current:string;
   notesId?:string;notes?:ReleaseNotes;
   phase:"idle"|"checking"|"cancelled"|"available"|"downloading"|"verifying"|"ready"|"latest"|"error"|"preparing";
   version?:string;size?:number;received:number;error?:string;later?:string;windows:number;revision:number;dirty?:number;

@@ -16,10 +16,7 @@ const UNINSTALL: &str =
 #[cfg(windows)]
 const MARKER: &str = r"Software\app.mgcanvas.desktop\Updates";
 pub(super) const CURRENT: &str = env!("CARGO_PKG_VERSION");
-pub(super) const KEY: &str = match option_env!("MGCANVAS_UPDATE_PUBKEY") {
-    Some(value) => value,
-    None => "",
-};
+pub(super) const KEY: &str = env!("MGCANVAS_BUILD_UPDATE_KEY");
 
 // The installer owns this session-local handle while replacing installed files.
 #[cfg(windows)]

@@ -69,6 +69,8 @@ enum Phase {
 #[derive(Serialize)]
 pub(crate) struct Snapshot {
     supported: bool,
+    #[serde(rename = "testBuild")]
+    test_build: bool,
     enabled: bool,
     phase: Phase,
     current: &'static str,
@@ -165,6 +167,7 @@ impl State {
     fn snapshot(&self, windows: usize) -> Snapshot {
         Snapshot {
             supported: self.store.is_some(),
+            test_build: cfg!(mg_local_test_build),
             current: CURRENT,
             enabled: self.prefs.enabled,
             phase: self.phase,

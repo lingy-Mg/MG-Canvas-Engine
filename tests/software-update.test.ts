@@ -4,11 +4,11 @@ import {setImmediate} from "node:timers/promises";
 import type {SoftwareUpdateStatus as Status,SoftwareUpdateAction as Action} from "../app/desktop-bridge.ts";
 import {createSoftwareUpdates} from "../app/desktop-software-update.ts";
 import {groupNotes,installedNotes} from "../app/software-update-notes.ts";
-import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../app/software-update-view.ts";
+import {currentBuild,showReadyNotice,transferProgress,updateDisplay,updateError,updateScope} from "../app/software-update-view.ts";
 import {settingsFor,quickSettingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {applyLanguage} from "../app/i18n.ts";
 
-const base:Status={supported:true,enabled:false,phase:"idle",current:"0.9.2",windows:1,prompt:false,received:0,revision:1};
+const base:Status={supported:true,testBuild:false,enabled:false,phase:"idle",current:"0.9.2",windows:1,prompt:false,received:0,revision:1};
 function fixture(t:TestContext,respond:(action:Action)=>Status|Promise<Status>){
   const lifetime=new AbortController(),calls:Action[]=[];
   const win=Object.assign(new EventTarget(),{__MGCANVAS_MINIMIZED__:false});
@@ -44,6 +44,30 @@ test("only supported native platforms offer update settings in both Lite and Pro
         }
       }
     }
+  }
+});
+
+test("local test builds use the public stable channel without changing the opt-in or release UI",t=>{
+  t.after(()=>applyLanguage("zh-CN"));
+  const local={...base,testBuild:true};
+  for(const language of ["zh-CN","en"] as const){
+    applyLanguage(language);
+    const english=language==="en";
+    assert.equal(currentBuild(local),english?"Local test build 0.9.2":"本机测试版 0.9.2");
+    assert.equal(currentBuild(base),english?"Current version 0.9.2":"当前版本 0.9.2");
+    for(const enabled of [false,true]){
+      assert.match(updateScope({...local,enabled}),english?/newer stable releases from GitHub/:/版本号更高的 GitHub 正式版/);
+      assert.doesNotMatch(updateScope({...base,enabled}),/正式版|stable releases/);
+    }
+    assert.equal(updateDisplay(local).action,"check");
+    assert.equal(updateDisplay({...local,phase:"latest"}).title,english?"No newer stable release":"暂无版本号更高的正式版");
+    assert.equal(updateDisplay({...base,phase:"latest"}).title,english?"You’re up to date":"已是最新版本");
+    const missing=updateDisplay({...local,phase:"error",error:"unavailable"});
+    assert.match(missing.detail,english?/Stable release information/:/正式版更新清单/);
+    assert.equal(missing.action,"check");
+    const found=updateDisplay({...local,phase:"available",version:"0.9.3"});
+    assert.match(found.title,english?/Stable release 0\.9\.3/:/正式版 0\.9\.3/);
+    assert.equal(found.action,"download");
   }
 });
 

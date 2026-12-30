@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {openDesktopLink,openNativeStickyLink,type SoftwareUpdateStatus} from "../desktop-bridge.ts";
 import {softwareUpdates as updates,type UpdatePanel} from "../desktop-software-update.ts";
-import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../software-update-view.ts";
+import {currentBuild,showReadyNotice,transferProgress,updateDisplay,updateError,updateScope} from "../software-update-view.ts";
 import {tr} from "../i18n.ts";
 import links from "../desktop-links.json" with {type:"json"};
 import {BrandMark} from "./BrandMark.tsx";
@@ -32,11 +32,12 @@ function Flight(){
   </svg>;
 }
 
-function Offer(){
+function Offer({testBuild}:{testBuild:boolean}){
   return <>
     <Flight/>
     <h2 id="update-title" tabIndex={-1}>{tr("开启自动更新？")}</h2>
-    <p id="update-description">{tr("图个明白会从 GitHub 检查并下载新版本。")}<br/>
+    <p id="update-description">{testBuild?tr("本机测试版只会检查并下载版本号更高的 GitHub 正式版。"):
+      tr("图个明白会从 GitHub 检查并下载新版本。")}<br/>
       {tr("安装前会先询问你，可随时在设置中关闭。")}</p>
     <div className="update-actions">
       <button className="button" type="button" onClick={updates.dismiss}>{tr("保持关闭")}</button>
@@ -77,14 +78,14 @@ function Confirm({status,save}:{status:SoftwareUpdateStatus;save:boolean}){
   </>;
 }
 
-function Recap({version}:{version:string}){
+function Recap({status}:{status:SoftwareUpdateStatus}){
   return <>
     <div className="recap-heading">
       <Flight/>
       <h2 id="update-title" tabIndex={-1}>{tr("新功能回顾")}</h2>
-      <small>{tr("当前版本 {version}").replace("{version}",version)}</small>
+      <small>{currentBuild(status)}</small>
     </div>
-    <UpdateNotes key={version} version={version} installed/>
+    <UpdateNotes key={status.current} version={status.current} installed/>
     <div className="update-actions">
       <button type="button" className="button" onClick={updates.settings}>{tr("软件更新")}</button>
       <button type="button" className="button primary recap-done" onClick={updates.dismiss}>{tr("返回画板")}</button>
@@ -101,7 +102,7 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
   const [linkError,setLinkError]=useState(false);
   const {title,detail,label,action}=updateDisplay(status,warning,platform);
   const {percent,total,amount}=transferProgress(status);
-  const {phase,current,enabled,error}=status;
+  const {phase,enabled,error}=status;
   const downloading=phase==="downloading";
   const issue=warning??error;
   const target=targetVersion(status);
@@ -110,7 +111,7 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
       <BrandMark/>
       <div><h2 id="update-title" tabIndex={-1} aria-live="polite">{target?title:tr("软件更新")}</h2>
         <div className="update-version">
-          <small>{tr("当前版本 {version}").replace("{version}",current)}</small>
+          <small>{currentBuild(status)}</small>
           <button type="button" className="flat update-recap" onClick={updates.recap}>
             <HeaderGlyph name="history"/>{tr("回顾新功能")}
           </button>
@@ -140,8 +141,7 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
     </div>
     <button type="button" className="view-snap" role="switch" aria-checked={enabled} aria-disabled={!!pending}
       aria-label={tr("自动更新")} aria-describedby="update-scope" onClick={()=>void updates.choose(enabled?"disable":"enable")}>
-      <span>{tr("自动更新")}<small id="update-scope">{enabled?tr("从 GitHub 检查并下载，安装前询问。"):
-        tr("已关闭。仍可手动检查和下载。")}</small></span>
+      <span>{tr("自动更新")}<small id="update-scope">{updateScope(status)}</small></span>
       <span className="view-switch" aria-hidden="true"/>
     </button>
   </>;
@@ -173,8 +173,8 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePa
         panel==="recap"?tr("关闭"):tr("收起更新设置")}>
       <HeaderGlyph name="close"/>
     </button>
-    {panel==="intro"?<Offer/>:panel==="settings"?<UpdateSettings status={status}/>:panel==="recap"?
-      <Recap version={status.current}/>:<Confirm key={panel} status={status} save={panel==="save"}/>}
+    {panel==="intro"?<Offer testBuild={status.testBuild}/>:panel==="settings"?<UpdateSettings status={status}/>:panel==="recap"?
+      <Recap status={status}/>:<Confirm key={panel} status={status} save={panel==="save"}/>}
   </dialog>;
 }
 

@@ -74,7 +74,18 @@ rustup target add x86_64-linux-android
 npm run android:build:emulator
 ```
 
-两条命令都启用 Release 优化，使用本机 Android 调试证书签名。构建结束时会打印 APK 路径。可用 `adb install -r <APK 路径>` 安装。覆盖旧版需要签名一致，签名不同时请先在旧版导出重要画板，卸载会移除应用内数据。
+两条命令都启用 Release 优化。默认使用本机调试证书签名，适合日常试用。调试签名与 GitHub 正式 APK 无法互相覆盖，应用会隐藏软件更新入口。更换签名前请先导出重要画板，卸载会移除应用内数据。
+
+要让本机测试包后续可更新到 GitHub 正式版，在可信构建机的当前会话中提供原有 Android 正式签名库，再运行上面的命令。通过安全的凭据管理工具注入以下环境变量，避免将密码写进命令历史或仓库。
+
+| 变量 | 用途 |
+| --- | --- |
+| `ANDROID_KEYSTORE_PATH` | 仓库外正式签名库的绝对路径 |
+| `ANDROID_KEY_ALIAS` | 与 GitHub 正式 APK 相同的密钥别名 |
+| `ANDROID_KEYSTORE_PASSWORD` | 签名库密码 |
+| `ANDROID_KEY_PASSWORD` | 密钥密码，与签名库密码相同时可省略 |
+
+构建脚本先比对[公开证书指纹](../src-tauri/android-release.sha256)，再构建并检查包名、版本、架构和原生库中内置的更新公钥，签名后再次验签。配置不完整或证书不匹配会停止。使用打印出的已签名 APK 路径执行 `adb install -r <APK 路径>`。该过程无需 GitHub 更新私钥。
 
 | 设备 | 相对于 `src-tauri/gen/android/app/build/outputs/apk/` 的文件 |
 | --- | --- |

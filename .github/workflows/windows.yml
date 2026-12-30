@@ -18,6 +18,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       commit: ${{ steps.version.outputs.commit }}
       public-key: ${{ steps.version.outputs.public-key }}
+      android-cert: ${{ steps.version.outputs.android-cert }}
     steps:
       - uses: actions/checkout@v6
         if: github.ref_type == 'tag'
@@ -53,6 +54,12 @@ jobs:
             if ($key -cnotmatch '\Auntrusted comment: [^\r\n]+\r?\nRW[A-Za-z0-9+/]{54}\r?\n?\z') {
               throw 'Expected the single-line contents of the Tauri .pub file.'
             }
+            if ($env:MGCANVAS_UPDATE_PUBKEY -cne (Get-Content -LiteralPath src-tauri/updater.pub -Raw).Trim()) {
+              throw 'The GitHub updater key differs from the client trust key.'
+            }
+            $fingerprint = (Get-Content -LiteralPath src-tauri/android-release.sha256 -Raw).Trim()
+            if ($fingerprint -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Invalid Android certificate digest.' }
+            "android-cert=$fingerprint" >> $env:GITHUB_OUTPUT
             "public-key=$env:MGCANVAS_UPDATE_PUBKEY" >> $env:GITHUB_OUTPUT
           }
           $commit = git rev-parse HEAD
@@ -232,6 +239,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.release-info.outputs.version }}
+          ANDROID_RELEASE_CERT: ${{ needs.release-info.outputs.android-cert }}
           ANDROID_KEYSTORE_BASE64: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEY_ALIAS || '' }}
@@ -260,7 +268,14 @@ jobs:
             apksigner sign --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
               --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
               --v4-signing-enabled false --out "$name" "../unsigned-$arch.apk"
-            apksigner verify --verbose --print-certs "$name"
+            report=$(apksigner verify --verbose --print-certs "$name")
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              cert=$(awk '/certificate SHA-256 digest:/ {print $NF}' <<< "$report")
+              [[ "$ANDROID_RELEASE_CERT" =~ ^[0-9a-f]{64}$ && "$cert" == "$ANDROID_RELEASE_CERT" ]] || {
+                echo "::error::Android signing certificate differs from the one trusted by installed clients."
+                exit 1
+              }
+            fi
             sha256sum "$name" > "$name.sha256"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

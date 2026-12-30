@@ -72,9 +72,10 @@ ANDROID_HOST = android.IPC + """{
 UPDATE_HOST = """{
   const mode = location.search.slice(1);
   const local = mode === "mac" || mode === "android";
+  const testBuild = mode.startsWith("test-build");
   const calls = window.updateCalls = [];
   const state = window.updateState = {
-    supported: mode !== "unsupported", prompt: local || ["manual","accept"].includes(mode),
+    supported: mode !== "unsupported", testBuild, prompt: testBuild || local || ["manual","accept"].includes(mode),
     updated: mode === "recap", enabled: false,
     phase: "idle", current: "0.9.2", received: 0, windows: 1, revision: 1
   };
@@ -538,9 +539,45 @@ def local_handoff(page, platform):
         assert canvas_status(page)["board"]["objectCount"] == 1
 
 
+def test_build(page, english):
+    panel = page.locator("#software-update")
+    label = "Local test build" if english else "本机测试版"
+    channel = "newer stable releases from GitHub" if english else "版本号更高的 GitHub 正式版"
+    suffix = "-en" if english else ""
+    expect(panel).to_have_attribute("data-panel", "intro")
+    expect(panel).to_contain_text(channel)
+    expect(panel.locator(".update-actions button")).to_have_count(2)
+    expect(panel.locator(".primary")).to_be_in_viewport(ratio=1)
+    notes_snapshot(page, "test-first" + suffix)
+    page.keyboard.press("Escape")
+    settings(page)
+    expect(panel.locator(".update-version")).to_contain_text(label + " 0.9.2")
+    expect(panel.locator("#update-scope")).to_contain_text(channel)
+    expect(panel.get_by_role("switch")).not_to_be_checked()
+    expect(panel.locator("select")).to_have_count(0)
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt", "shown", "disable"]
+    notes_snapshot(page, "test-settings" + suffix)
+    action = panel.locator(".update-status button").first
+    action.click()
+    page.evaluate("publishUpdate({phase:'latest'})")
+    expect(panel).to_contain_text("No newer stable release" if english else "暂无版本号更高的正式版")
+    action.click()
+    page.evaluate("publishUpdate({phase:'error',error:'unavailable'})")
+    expect(panel).to_contain_text("Stable release information" if english else "正式版更新清单")
+    expect(panel.locator(".update-status .flat")).to_be_visible()
+    notes_snapshot(page, "test-unavailable" + suffix)
+    panel.get_by_role("switch").click()
+    expect(panel.get_by_role("switch")).to_be_checked()
+    expect(panel.locator("#update-scope")).to_contain_text(channel)
+    page.evaluate("publishUpdate({phase:'ready',error:undefined,version:'0.9.3'})")
+    expect(action).to_have_text("Review and install" if english else "查看并安装")
+    expect(action).to_be_in_viewport(ratio=1)
+    assert not page.evaluate("updateCalls.includes('install')")
+
+
 def verify(browser, url, route, scenario):
-    compact = scenario == "accept"
-    dark = scenario in ("notes-dark", "android")
+    compact = scenario in ("accept", "test-build-en")
+    dark = scenario in ("notes-dark", "android", "test-build-en")
     viewport = {"width": 400, "height": 420} if compact else {"width": 1220, "height": 780}
     options = {}
     if scenario == "android":
@@ -563,7 +600,9 @@ def verify(browser, url, route, scenario):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url + "?" + scenario)
         page.wait_for_function("()=>updateCalls.includes('status')")
-        if scenario in ("mac", "android"):
+        if scenario.startswith("test-build"):
+            test_build(page, compact)
+        elif scenario in ("mac", "android"):
             local_handoff(page, scenario)
         elif scenario in ("notes", "notes-dark"):
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark" if dark else "light")
@@ -602,7 +641,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            for case in ("android", "mac", "notes", "notes-dark", "recap", "manual", "accept", "unsupported"):
+            for case in ("test-build", "test-build-en", "android", "mac", "notes", "notes-dark", "recap",
+                         "manual", "accept", "unsupported"):
                 verify(browser, address, route, case)
         finally:
             browser.close()

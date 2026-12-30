@@ -34,6 +34,7 @@
     "bench:commit": "node --expose-gc scripts/bench-commit.ts",
     "desktop:assets": "node scripts/build.mjs --desktop",
     "desktop:build": "cargo build --config src-tauri/windows/release.toml --manifest-path src-tauri/thumbnail/Cargo.toml --release --target x86_64-pc-windows-msvc --locked && tauri build --config src-tauri/windows/thumbnail.json --target x86_64-pc-windows-msvc --features windows-cli --bundles nsis -- --locked --config windows/release.toml",
+    "postdesktop:build": "node scripts/check-update-key.mjs src-tauri/target/x86_64-pc-windows-msvc/release/mg-canvas-desktop.exe",
     "check:desktop": "node scripts/check-desktop.mjs && python scripts/check-workspace-modes.py --desktop && python scripts/check-react-browser.py --desktop && python scripts/check-desktop-layout.py && python scripts/check-desktop-panels.py",
     "tauri": "tauri",
     "android:build": "node scripts/build-android.mjs aarch64",

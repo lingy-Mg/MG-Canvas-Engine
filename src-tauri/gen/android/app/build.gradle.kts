@@ -12,6 +12,8 @@ val cargoManifest = providers.fileContents(layout.projectDirectory.file("../../.
 val packageSection = cargoManifest.substringAfter("[package]").substringBefore("[")
 val appVersion = Regex("""(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"""").find(packageSection)
     ?.groupValues?.get(1) ?: error("Expected a Cargo package version X.Y.Z")
+val updateSigner = providers.fileContents(layout.projectDirectory.file("../../../android-release.sha256")).asText.get().trim()
+require(Regex("[0-9a-f]{64}").matches(updateSigner)) { "Invalid Android update certificate fingerprint" }
 
 android {
     compileSdk = 37
@@ -19,6 +21,7 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "app.mgcanvas.desktop"
+        buildConfigField("String", "UPDATE_SIGNER_SHA256", "\"$updateSigner\"")
         minSdk = 28
         targetSdk = 37
         val (major, minor, patch) = appVersion.split('.').map { it.toInt() }

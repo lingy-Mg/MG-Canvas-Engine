@@ -18,6 +18,17 @@ class AndroidUpdatesTest {
     assertFalse(AndroidUpdates.fresh(123L, 124L))
   }
 
+  @Test fun onlyPublicReleaseSignerAndSupportedPackageCanReceiveUpdates() {
+    val release = installed.copy(id = "app.mgcanvas.desktop", signers = setOf(BuildConfig.UPDATE_SIGNER_SHA256))
+    assertTrue(AndroidUpdates.compatible(release, "arm64"))
+    assertTrue(AndroidUpdates.compatible(release, "x86_64"))
+    assertFalse(AndroidUpdates.compatible(release, "universal"))
+    assertFalse(AndroidUpdates.compatible(release.copy(id = "app.mgcanvas.desktop.qa"), "arm64"))
+    for (signers in listOf(emptySet(), setOf("debug"), release.signers + "debug")) {
+      assertFalse(AndroidUpdates.compatible(release.copy(signers = signers), "arm64"))
+    }
+  }
+
   @Test fun acceptsOnlyReleaseFileNamesForThisBuild() {
     assertEquals(UpdateTarget("0.9.4", 9004, "x86_64"), target)
     assertEquals(UpdateTarget("2099.999.999", 2_099_999_999, "arm64-v8a"),

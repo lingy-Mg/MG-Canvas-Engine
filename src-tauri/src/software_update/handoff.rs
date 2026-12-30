@@ -19,23 +19,24 @@ pub(super) async fn request(
             return Err("busy".into());
         }
         let initialized = updates.0.lock().unwrap().initialized;
-        if !initialized {
+        if !initialized && transfer::valid_key(KEY) {
             let dir = app
                 .path()
                 .app_local_data_dir()
                 .map_err(|_| "preferences")?
                 .join("files");
-            let fresh = if transfer::valid_key(KEY) {
-                let info: serde_json::Value = app
-                    .state::<PluginHandle<tauri::Wry>>()
-                    .run_mobile_plugin_async("updateInfo", serde_json::json!({}))
-                    .await
-                    .map_err(|_| "preferences")?;
-                info["fresh"].as_bool().unwrap_or(false)
+            let info: serde_json::Value = app
+                .state::<PluginHandle<tauri::Wry>>()
+                .run_mobile_plugin_async("updateInfo", serde_json::json!({}))
+                .await
+                .map_err(|_| "preferences")?;
+            if info["compatible"] == true {
+                updates.initialize_portable(dir, Some(info["fresh"] == true));
             } else {
-                false
-            };
-            updates.initialize_portable(dir, Some(fresh));
+                // Android cannot replace a debug-signed APK with the public one.
+                // Leave the updater unsupported without touching consent or files.
+                updates.0.lock().unwrap().initialized = true;
+            }
         }
     }
     #[cfg(target_os = "macos")]

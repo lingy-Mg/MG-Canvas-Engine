@@ -23,7 +23,9 @@ macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/mac
 | `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY` | 加密的私钥文件内容 |
 | `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥密码 |
 
-`release-info` 作业先核对版本、归档公告和提交是否属于 `main`。只有正式仓库通过检查的标签构建才注入公钥。三端检出同一提交，分别检查 Windows 主程序、Android 两种架构的原生库和 macOS 通用应用中的两个架构是否都包含同一公钥。本地与分支构建无需配置。
+**本机测试包可接收 GitHub 正式版。** 本机 Release 构建从 [updater.pub](../src-tauri/updater.pub) 内置公开验签密钥，无需配置更新私钥或仓库变量。若显式设置 `MGCANVAS_UPDATE_PUBKEY`，必须与此文件一致。Windows 用 `npm run desktop:build` 打包后自动检查主程序，安装后才启用更新入口。macOS 使用通用应用。Android 还需沿用[正式应用签名](Android.md#构建与安装)。调试构建、Windows 便携版和普通 GitHub 分支产物不提供更新。
+
+`release-info` 作业先核对版本、归档公告和提交是否属于 `main`。正式仓库标签构建核对仓库变量与源码中的公钥后才传给三端。三端检出同一提交，分别检查 Windows 主程序、Android 两种架构的原生库和 macOS 通用应用中的两个架构是否都包含同一公钥。分支构建反向检查产物没有内置该公钥。
 
 三端沿用 `windows-updater` 环境。独立的 `sign-updates` 作业按产物 ID 取回验收通过的 NSIS 安装包、已完成 Android 应用签名的两个 APK 和最终 DMG，逐一复核摘要。该作业不检出源码，仅在签名步骤读取更新私钥和密码。更新 Tauri CLI 时同步核对工作流内两份 npm 包的版本及 SHA-512 与 `package-lock.json` 一致。
 
@@ -33,7 +35,7 @@ macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/mac
 
 缺少配置、校验失败、任一安装包超过 256 MiB 或最终清单超过 64 KiB 时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
 
-首次升级由用户手动安装支持更新的正式版。后续换钥须先用旧钥签发兼容新公钥的过渡版。若丢失原私钥，只能引导仍信任旧钥的用户手动安装新版本。
+未内置公钥的旧包需要先手动安装一次支持更新的版本。测试包和正式版都只接收版本号更高的正式版。例如测试包为 `0.9.4` 时，发布 `0.9.4` 不会触发下载，`0.9.5` 才会。正式发布前需核对已交付的测试包版本号。后续换钥须先用旧钥签发兼容新公钥的过渡版，同步维护源码公钥和仓库变量。若丢失原私钥，只能引导仍信任旧钥的用户手动安装新版本。
 
 ## Android 签名配置
 
@@ -57,7 +59,7 @@ gh secret set ANDROID_KEY_ALIAS --body map-it-out --repo $repo
 gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 ```
 
-本地试用按[安卓构建与安装](Android.md#构建与安装)操作。正式构建直接调用 Tauri 的 `--split-per-abi`，由独立作业使用 [apksigner](https://developer.android.com/tools/apksigner) 为两个未签名 APK 签名。密钥缺失或任一包签名失败会中止整次发布。补齐配置后可重跑失败作业。
+本地试用按[安卓构建与安装](Android.md#构建与安装)操作。正式构建直接调用 Tauri 的 `--split-per-abi`，由独立作业使用 [apksigner](https://developer.android.com/tools/apksigner) 为两个未签名 APK 签名。两个 APK 的唯一签名证书都须匹配 [android-release.sha256](../src-tauri/android-release.sha256)，该指纹从已核对文件摘要的 GitHub v0.2.52 正式 APK 提取。密钥缺失、签名失败或证书不同会中止发布。
 
 如需提前试跑，在 Actions 中选择「Windows, Android & macOS → Run workflow」，选择分支。可下载 `android-apks` 和 `macos-universal` 产物。前者包含两个单架构安装包及各自的校验文件。分支试跑使用一次性 Android 测试签名，不能覆盖安装正式版，也不会创建 Release。不要分发中间产物 `android-unsigned`。在标签上手动运行会按正式流程发布。
 

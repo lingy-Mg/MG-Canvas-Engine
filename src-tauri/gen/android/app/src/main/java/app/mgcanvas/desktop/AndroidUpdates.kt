@@ -14,6 +14,7 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
@@ -59,11 +60,16 @@ internal data class UpdateTarget(val version: String, val code: Long, val abi: S
 internal object AndroidUpdates {
   fun fresh(firstInstall: Long, lastUpdate: Long) = firstInstall > 0 && firstInstall == lastUpdate
 
-  fun fresh(context: Context): Boolean = try {
-    val info = context.packageManager.getPackageInfo(context.packageName, 0)
-    fresh(info.firstInstallTime, info.lastUpdateTime)
+  fun compatible(apk: ApkIdentity, flavor: String): Boolean =
+    apk.id == "app.mgcanvas.desktop" && (flavor == "x86_64" || flavor == "arm64") &&
+      apk.signers.singleOrNull() == BuildConfig.UPDATE_SIGNER_SHA256
+
+  fun info(context: Context): JSObject = try {
+    val installed = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    JSObject().put("fresh", fresh(installed.firstInstallTime, installed.lastUpdateTime))
+      .put("compatible", compatible(installed.identity(), BuildConfig.FLAVOR))
   } catch (_: Exception) {
-    false
+    JSObject().put("fresh", false).put("compatible", false)
   }
 
   private fun PackageInfo.identity(): ApkIdentity {
@@ -74,16 +80,19 @@ internal object AndroidUpdates {
       signing.hasMultipleSigners() -> signing.apkContentsSigners.orEmpty().toList()
       else -> listOfNotNull(signing.signingCertificateHistory?.lastOrNull())
     }
-    return ApkIdentity(packageName, versionName, longVersionCode, certs.map { it.toCharsString() }.toSet())
+    val digest = MessageDigest.getInstance("SHA-256")
+    return ApkIdentity(packageName, versionName, longVersionCode,
+      certs.map { digest.digest(it.toByteArray()).toHexString() }.toSet())
   }
 
   fun verify(context: Context, apk: File, target: UpdateTarget): String? {
     if (apk.canonicalFile != apk || !apk.isFile) return "invalid"
     val pm = context.packageManager
     val flags = PackageManager.GET_SIGNING_CERTIFICATES
-    val installed = pm.getPackageInfo(context.packageName, flags)
+    val installed = pm.getPackageInfo(context.packageName, flags).identity()
+    if (!compatible(installed, BuildConfig.FLAVOR)) return "signature"
     val archive = pm.getPackageArchiveInfo(apk.path, flags) ?: return "invalid"
-    target.validate(installed.identity(), archive.identity())?.let { return it }
+    target.validate(installed, archive.identity())?.let { return it }
     ZipFile(apk).use {
       val library = it.getEntry("lib/${target.abi}/libmg_canvas_desktop.so")
       if (library == null || library.size <= 0) return "invalid"

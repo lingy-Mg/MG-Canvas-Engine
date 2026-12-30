@@ -80,12 +80,15 @@ test("only the Windows installer requests the mgcanvas CLI binary and size profi
   assert.doesNotMatch(mac, /windows-cli|windows\/release\.toml/);
 });
 
-test("only official tags embed the same updater key across builds and the isolated signer uses the locked CLI", () => {
+test("CI embeds the pinned key only for verified release tags and the isolated signer uses the locked CLI", () => {
   const [build, jobs] = workflow.split("\n  sign-updates:\n");
   const [sign, publish] = jobs.split("\n  publish:\n");
   assert.match(build, /MGCANVAS_UPDATE_PUBKEY: .*github\.repository == 'lingy-Mg\/MG-Canvas-Engine' && github\.ref_type == 'tag' && vars\.MGCANVAS_UPDATE_PUBKEY/);
   assert.match(build, /git merge-base --is-ancestor HEAD refs\/remotes\/origin\/main[\s\S]+node scripts\/publish\.mjs --check-version \$version[\s\S]+"public-key=\$env:MGCANVAS_UPDATE_PUBKEY"/);
   assert.match(build, /throw 'Configure the repository variable MGCANVAS_UPDATE_PUBKEY/);
+  assert.ok(build.includes("$env:MGCANVAS_UPDATE_PUBKEY -cne (Get-Content -LiteralPath src-tauri/updater.pub -Raw).Trim()"));
+  assert.ok(build.includes("Get-Content -LiteralPath src-tauri/android-release.sha256 -Raw"));
+  assert.ok(build.includes("ANDROID_RELEASE_CERT: ${{ needs.release-info.outputs.android-cert }}"));
   for (const job of ["verify", "android", "macos"]) {
     const step = build.split("\n  "+job+":\n")[1].split(/\n  [\w-]+:\n/)[0];
     assert.match(step, /needs: release-info/);
@@ -119,19 +122,48 @@ test("only official tags embed the same updater key across builds and the isolat
   assert.match(publish, /minisign -V -H -Q /);
 });
 
-test("the native binary must contain the official updater key on release tags only", () => {
+test("local packages and official tags must embed the pinned key and branch builds must omit it", () => {
   const script = fileURLToPath(new URL("../scripts/check-update-key.mjs", import.meta.url));
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+  assert.match(scripts["postdesktop:build"], /^node scripts\/check-update-key\.mjs .*mg-canvas-desktop\.exe$/);
+  const pinned = readFileSync(new URL("../src-tauri/updater.pub", import.meta.url), "utf8").trim();
   const repo = "lingy-Mg/MG-Canvas-Engine";
-  const check = (key: string, ref = "tag", repository = repo) => spawnSync(process.execPath, [script, "-"], {
-    encoding:"utf8", input:Buffer.from("\0embedded-key\0"),
-    env:{...process.env, GITHUB_REF_TYPE:ref, GITHUB_REPOSITORY:repository, MGCANVAS_UPDATE_PUBKEY:key}
+  const check = (embedded: string, key = "", ref = "", repository = ref ? repo : "") => spawnSync(process.execPath, [script, "-"], {
+    encoding:"utf8", input:Buffer.from("\0" + embedded + "\0"),
+    env:{...process.env, GITHUB_ACTIONS:ref ? "true" : "", GITHUB_REF_TYPE:ref, GITHUB_REPOSITORY:repository, MGCANVAS_UPDATE_PUBKEY:key}
   });
-  assert.equal(check("embedded-key").status, 0);
+  assert.equal(check(pinned).status, 0);
+  assert.equal(check(pinned, pinned).status, 0);
   assert.notEqual(check("").status, 0);
-  assert.notEqual(check("wrong-key").status, 0);
-  assert.notEqual(check("embedded-key", "branch").status, 0);
-  assert.notEqual(check("embedded-key", "tag", "other/fork").status, 0);
-  assert.equal(check("", "branch").status, 0);
+  assert.notEqual(check(pinned, "wrong-key").status, 0);
+  assert.equal(check(pinned, pinned, "tag").status, 0);
+  assert.notEqual(check("", pinned, "tag").status, 0);
+  assert.notEqual(check(pinned, "", "tag").status, 0);
+  assert.notEqual(check("wrong-key", "wrong-key", "tag").status, 0);
+  assert.notEqual(check(pinned, "", "branch").status, 0);
+  assert.notEqual(check("", pinned, "branch").status, 0);
+  assert.notEqual(check(pinned, pinned, "tag", "other/fork").status, 0);
+  assert.equal(check("", "", "branch").status, 0);
+  assert.equal(check("", "", "tag", "other/fork").status, 0);
+});
+
+test("Android release signing checks the sole APK signer against the certificate trusted by clients", {skip: !existsSync(bash)}, () => {
+  const pin = readFileSync(new URL("../src-tauri/android-release.sha256", import.meta.url), "utf8").trim();
+  assert.match(pin, /^[a-f0-9]{64}$/);
+  const snippet = workflow.match(/report=\$\(apksigner verify[^]*?(?=\s+sha256sum "\$name")/)?.[0];
+  assert.ok(snippet);
+  const check = (report: string, ref = "tag", code = 0) => spawnSync(bash, ["-e", "-s"], {
+    encoding:"utf8",
+    input:'apksigner() { echo "$TEST_REPORT"; return "$TEST_CODE"; }\n' + snippet + "\n",
+    env:{...process.env, TEST_REPORT:report, TEST_CODE:String(code), ANDROID_RELEASE_CERT:pin, GITHUB_REF_TYPE:ref}
+  });
+  const signer = "V3.0 Signer #1 certificate SHA-256 digest: " + pin;
+  assert.equal(check(signer).status, 0);
+  assert.notEqual(check(signer, "tag", 1).status, 0);
+  assert.notEqual(check("").status, 0);
+  assert.notEqual(check(signer + "\n" + signer).status, 0);
+  assert.notEqual(check(signer.replace(pin, "0".repeat(64))).status, 0);
+  assert.equal(check("test signer", "branch").status, 0);
 });
 
 test("the updater signs exactly one current archive entry with bounded plain text", () => {

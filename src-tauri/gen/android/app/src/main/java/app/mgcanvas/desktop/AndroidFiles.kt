@@ -104,7 +104,7 @@ class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) 
 
   @Command
   fun updateInfo(invoke: Invoke) {
-    invoke.resolve(JSObject().put("fresh", AndroidUpdates.fresh(activity)))
+    invoke.resolve(AndroidUpdates.info(activity))
   }
 
   @Command
