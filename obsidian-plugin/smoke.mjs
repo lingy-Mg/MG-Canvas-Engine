@@ -205,6 +205,7 @@ async function checkBoards(page) {
   await page.waitForFunction(() => window.app.commands.commands["map-it-out:new-board"] !== undefined);
   if (await page.locator(".modal-title").filter({hasText:"CLI"}).count()) await page.keyboard.press("Escape");
   if (performanceTest) return performanceTest.measure({page,open,frame,example,community});
+  if (process.argv.includes("--switches")) return (await import("./switch-smoke.mjs")).checkSwitches({page,open,frame,example,shape,count,waitFor});
   if (process.argv.includes("--embeds")) return checkEmbeds(page);
   if (process.argv.includes("--media")) return checkCanvasMedia(page,command,count);
   if (process.argv.includes("--index")) return checkIndexNotes({page,command,waitFor,read});
@@ -340,7 +341,8 @@ async function checkBoards(page) {
   });
   await page.locator(".markdown-reading-view .mg-board-preview iframe").waitFor();
   await preview.locator(".board-surface").waitFor();
-  await page.locator(".mg-board-open:visible").click();
+  // Explicitly request a second editor for the conflict check below.
+  await page.locator(".mg-board-open:visible").click({modifiers:["Control"]});
   await loaded();
   console.log("Reading view and reopen passed");
   await shape(210,190);
@@ -705,7 +707,7 @@ async function checkBoards(page) {
       await window.app.plugins.enablePlugin(id);
     },plugin);
   }
-  // Hold the final handshake and advance only the host's one-minute startup timer.
+  // Hold the final handshake and advance only the host's slow startup hint.
   const hold=await page.addInitScript(()=>{
     if(window.parent===window)return;
     const post=MessagePort.prototype.postMessage;
@@ -716,7 +718,7 @@ async function checkBoards(page) {
   });
   await page.evaluate(()=>{
     const original=window.setTimeout;
-    window.setTimeout=(fn,ms,...args)=>original(fn,ms===60000?1:ms,...args);
+    window.setTimeout=(fn,ms,...args)=>original(fn,ms===8000?1:ms,...args);
     window.restoreTimers=()=>{window.setTimeout=original;};
   });
   await open("Plan.mgcanvas");

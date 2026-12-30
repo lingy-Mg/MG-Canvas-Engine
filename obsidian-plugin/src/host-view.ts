@@ -13,7 +13,9 @@ import {copyObjectLink,showOutgoing} from "./board-actions.ts";
 import {LiveNotes} from "./live-notes.ts";
 import {LiveReader} from "./live-reader.ts";
 
-export const BOARD_VIEW = "mgcanvas-board";
+import {BOARD_VIEW} from "./open-board.ts";
+export {BOARD_VIEW};
+const recentLoads=new WeakMap<WorkspaceLeaf,number>();
 // Learn only from a completed startup. Never persist an environment-specific
 // workaround in the vault or carry it into another window.
 const compatibilityWindows = new WeakSet<Document>();
@@ -64,6 +66,10 @@ class BoardSession {
       workbench: plugin.workbench,
       compatibility: !reconnect,
       onMissingConnection: reconnect,
+      onInterrupted:()=>{
+        release();
+        if(!this.closing&&!this.recovering)void view.reconnect(this);
+      },
       title: file.basename, dark: view.dark(), preview: false,
       rescueIssues,
       mode: plugin.settings.mode,
@@ -134,6 +140,10 @@ class BoardSession {
     this.unbind = bindNoteDrop(plugin, this.frame, file);
     this.notes = new LiveNotes(plugin,this.frame,file);
     this.reader = new LiveReader(plugin,this.frame);
+  }
+
+  canReveal(file:TFile){
+    return !this.closing&&!this.recovering&&!this.stale&&!this.frame.disposed&&this.storage.target===file;
   }
 
   private async restoreCopy(data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[]){
@@ -232,7 +242,7 @@ class BoardSession {
       const snapshot = await snapshots.read(flush,this.storage.savedBytes).catch(error => {
         // A detached iframe cannot answer. The last archive still goes through
         // the same conflict check, never through an unconditional write.
-        if (this.closing && snapshots.cached) return snapshots.cached;
+        if (this.closing && snapshots.currentBackup) return snapshots.currentBackup;
         throw error;
       });
       if(this.recovering)return false;
@@ -298,6 +308,8 @@ export class BoardView extends FileView {
   private targetId?:string;
   private cancelStartup?: () => void;
   private version = 0;
+  private requested?:TFile;
+  private interrupts:number[]=[];
 
   constructor(leaf: WorkspaceLeaf, plugin: MapItOut) {
     super(leaf);
@@ -389,11 +401,47 @@ export class BoardView extends FileView {
   }
 
   async onLoadFile(file: TFile) {
-    await this.loadBoard(file, !compatibilityWindows.has(this.panel.ownerDocument));
+    if(this.requested===file&&!this.session?.frame.disposed)return;
+    this.interrupts=[];
+    // Do not delay the first open or switching back to a mounted tab.
+    // During rapid file navigation, wait for the selection to settle before
+    // reading another archive and parsing the entire editor in a new iframe.
+    const now=performance.now(),last=recentLoads.get(this.leaf);
+    recentLoads.set(this.leaf,now);
+    await this.loadBoard(file,!compatibilityWindows.has(this.panel.ownerDocument),last!==undefined&&now-last<600);
   }
 
-  private async loadBoard(file: TFile, mayReconnect: boolean) {
+  canReveal(file:TFile){
+    return this.requested===file&&this.file===file&&(!this.session||this.session.canReveal(file));
+  }
+
+  async reconnect(session:BoardSession){
+    const version=this.version,file=this.requested;
+    if(!file||this.session!==session||file!==session.storage.original)return;
+    this.status("正在重新连接画板…");
+    // Destroying the lost channel rejects captures immediately. Wait for any
+    // write in flight, including its conflict checks, before reopening.
+    await session.close();
+    if(version!==this.version||this.session!==session)return;
+    const target=session.storage.target;
+    try{
+      if(target!==file){
+        await this.leaf.openFile(target);
+        return;
+      }
+      const now=performance.now();
+      this.interrupts=this.interrupts.filter(time=>now-time<10000);
+      if(this.interrupts.length>=3)throw new Error("画板窗口多次断开，已暂停自动重连");
+      this.interrupts.push(now);
+      await this.loadBoard(file,!compatibilityWindows.has(this.panel.ownerDocument),true);
+    }catch(error){
+      if(this.version===version)this.status(describe(error),true,"重试",()=>void this.reload());
+    }
+  }
+
+  private async loadBoard(file: TFile, mayReconnect: boolean, defer=false) {
     const version = ++this.version;
+    this.requested=file;
     this.cancelStartup?.();
     await this.session?.close();
     if (this.version !== version) return;
@@ -401,7 +449,11 @@ export class BoardView extends FileView {
     this.panel.empty();
     this.status(mayReconnect ? "正在载入画板…" : "正在切换到兼容连接…");
     // Obsidian may wait for onLoadFile before making a leaf visible.
-    this.startWhenVisible(file, version, mayReconnect);
+    if(!defer)return this.startWhenVisible(file, version, mayReconnect);
+    const timer=setTimeout(()=>{
+      if(this.version===version)this.startWhenVisible(file,version,mayReconnect);
+    },140);
+    this.cancelStartup=()=>clearTimeout(timer);
   }
 
   private startWhenVisible(file: TFile, version: number, mayReconnect: boolean) {
@@ -459,6 +511,7 @@ export class BoardView extends FileView {
         clearTimeout(slowRead);
         release();
         if (this.version === version){
+          this.requested=undefined;
           this.status("无法打开画板 · " + describe(error), true, "重试", () => void this.reload());
           this.offerVersions(file);
         }
@@ -467,7 +520,10 @@ export class BoardView extends FileView {
     this.cancelStartup = () => { clearTimeout(slowRead); unwatch(); cancel(); };
   }
 
-  async reload() { if (this.file) await this.onLoadFile(this.file); }
+  async reload() {
+    this.interrupts=[];
+    if (this.file) await this.loadBoard(this.file,!compatibilityWindows.has(this.panel.ownerDocument));
+  }
   async onRename(file: TFile) {
     await super.onRename(file);
     this.session?.rename(file);
@@ -507,6 +563,7 @@ export class BoardView extends FileView {
 
   async disposeBoard() {
     this.targetId=undefined;
+    this.requested=undefined;
     const version = ++this.version;
     this.cancelStartup?.();
     this.cancelStartup = undefined;
@@ -514,7 +571,10 @@ export class BoardView extends FileView {
     if (this.version === version) this.session = undefined;
   }
 
-  async onUnloadFile(_file: TFile) { await this.disposeBoard(); }
+  async onUnloadFile(file: TFile) {
+    if(this.requested&&this.requested!==file)return;
+    await this.disposeBoard();
+  }
   protected async onClose() {
     await this.disposeBoard();
   }

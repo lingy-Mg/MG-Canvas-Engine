@@ -1,16 +1,12 @@
 import {Modal, Notice, type Plugin, TFile} from "obsidian";
 import type {BoardMatch,BoardReference} from "../../platform/obsidian/board-links.ts";
 import {BoardSearchScope} from "./backlinks-query.ts";
+import {openBoard} from "./open-board.ts";
 
 export type BoardReader = (file:TFile, source?:ArrayBuffer, query?:string) => Promise<readonly (BoardReference|BoardMatch)[]>;
 
-export function openSource(plugin:Plugin, file:TFile, id?:string) {
-  if (plugin.app.vault.getFileByPath(file.path)!==file) {
-    new Notice("画板已被删除或替换，请重新查找。");
-    return;
-  }
-  const state=id ? {eState:{subpath:"#^"+id}} : undefined;
-  void plugin.app.workspace.getLeaf("tab").openFile(file,state).catch(error=>new Notice(String(error)));
+export function openSource(plugin:Plugin, file:TFile, id?:string,newTab=false) {
+  void openBoard(plugin.app,file,id?"#^"+id:undefined,newTab).catch(error=>new Notice(String(error)));
 }
 
 /** Searches are scoped to this dialog. Each edit cancels older results and
@@ -74,7 +70,7 @@ export function registerBoardSearch(plugin:Plugin, read:BoardReader) {
           const button=list.createEl("button",{type:"button"});
           button.createSpan({text:match.text});
           button.createSpan({text:board.path,cls:"mgc-search-path"});
-          button.onclick=()=>{ modal.close(); openSource(plugin,board,match.id); };
+          button.onclick=event=>{ modal.close(); openSource(plugin,board,match.id,event.ctrlKey||event.metaKey); };
           if (++count===100) break;
         }
         if (count===100) break;
@@ -89,7 +85,7 @@ export function registerBoardSearch(plugin:Plugin, read:BoardReader) {
       const first=list.querySelector("button");
       if (!first || (event.key!=="Enter" && event.key!=="ArrowDown")) return;
       event.preventDefault();
-      if (event.key==="Enter") first.click();
+      if (event.key==="Enter") first.dispatchEvent(new MouseEvent("click",{ctrlKey:event.ctrlKey,metaKey:event.metaKey}));
       else first.focus();
     };
     list.onkeydown=event=>{

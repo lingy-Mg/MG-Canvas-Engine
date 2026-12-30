@@ -431,8 +431,12 @@ test("Obsidian close keeps the last complete archive if the pane detaches during
   snapshots.change(1);
   snapshots.stop();
   await assert.rejects(snapshots.read(true), /closed/);
+  assert.equal(snapshots.currentBackup,snapshots.cached);
   assert.equal(decode(snapshots.cached!.data), "latest");
   assert.equal(snapshots.dirty, true);
+  snapshots.change(2);
+  assert.equal(snapshots.currentBackup,undefined);
+  assert.equal(decode(snapshots.cached!.data),"latest");
 });
 
 for(const pending of [false,true])test("Obsidian re-encodes "+(pending?"in-flight":"completed")+" prefetch after a slow write",async()=>{
@@ -450,9 +454,11 @@ for(const pending of [false,true])test("Obsidian re-encodes "+(pending?"in-fligh
   snapshots.saved(first.revision);
   baseline=first.revision;
   if(!pending)assert.equal(decode(snapshots.cached!.data),"2 after 0");
+  assert.equal(snapshots.currentBackup,undefined);
   const committed=snapshots.read(false);
   if(pending)finish();
   assert.equal(decode((await speculative).data),"2 after 0");
   assert.equal(decode((await committed).data),"2 after 1");
+  assert.equal(snapshots.currentBackup,await committed);
   snapshots.stop();
 });

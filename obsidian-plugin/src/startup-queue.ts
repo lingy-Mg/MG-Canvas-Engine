@@ -1,6 +1,6 @@
 // One new workbench per paint, at most two waiting for their first render.
 // The lease limits the startup burst only. An editor that takes longer can
-// still finish, and its own one-minute progress/retry UI remains in charge.
+// still finish, and its own progress/retry UI remains in charge.
 export class StartupQueue {
   private readonly nextFrame: NextFrame;
   private readonly waiting = new Set<Task>();

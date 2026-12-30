@@ -3,6 +3,7 @@ import {blankBoard} from "../../platform/project-format.ts";
 import {isId} from "../../core/id.ts";
 import {createBoard} from "./storage.ts";
 import {noteTarget} from "./notes-model.ts";
+import {openBoard} from "./open-board.ts";
 
 export function registerNoteCommands(plugin:Plugin){
   const {workspace,vault,fileManager}=plugin.app;
@@ -50,7 +51,7 @@ export function registerNoteCommands(plugin:Plugin){
       (object!==undefined&&!isId(object)))return;
     const board=vault.getFileByPath(file);
     if(board?.extension!=="mgcanvas"){new Notice("在当前库中找不到画板。");return;}
-    void workspace.getLeaf("tab").openFile(board,object?{eState:{subpath:"#^"+object}}:undefined)
+    void openBoard(plugin.app,board,object?"#^"+object:undefined,params.newtab==="true"||params.newtab==="1")
       .catch(error=>new Notice(String(error)));
   });
 }

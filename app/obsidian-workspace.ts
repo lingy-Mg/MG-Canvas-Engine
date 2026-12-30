@@ -19,7 +19,8 @@ import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {isProjectArchive,readProjectVersion} from "../platform/project-archive.ts";
 import {readProjectNames,type ProjectPackage} from "../platform/project.ts";
 import {showVersions} from "./version-dialog.ts";
-import {projectDownload,readProjectForOpen} from "./project-transfer.ts";
+import {projectDownload} from "./project-transfer.ts";
+import {readObsidianBoard} from "./obsidian-board-input.ts";
 
 type Load=Extract<ToBoard,{type:"load"}>;
 type Actions={
@@ -153,7 +154,11 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
   const bytes=new Uint8Array(data),archive=isProjectArchive(bytes);
   // Only a repair made while decoding these bytes protects the current target.
   // A report sent by the host belongs to an already verified, editable copy.
-  const {rescueIssues,...decoded}=await readProjectForOpen(bytes,new AbortController().signal,undefined,true);
+  const loading=new AbortController();
+  const abort=()=>loading.abort();
+  globalThis.window?.addEventListener("pagehide",abort,{once:true});
+  const {rescueIssues,...decoded}=await readObsidianBoard(bytes,loading.signal)
+    .finally(()=>globalThis.window?.removeEventListener("pagehide",abort));
   let recovered=rescueIssues!==undefined||decoded.recoveredVersion!==undefined;
   const display=!preview&&!recovered?rescueReport(report):undefined;
   let initial=display?{...decoded,rescueIssues:display}:decoded;
@@ -211,7 +216,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           if(signal.aborted||displayMessage(msg)||msg.type!=="preview-update"||reading)return;
           reading=true;
           try{
-            const {rescueIssues,...project}=await readProjectForOpen(new Uint8Array(msg.data),signal,undefined,true);
+            const {rescueIssues,...project}=await readObsidianBoard(new Uint8Array(msg.data),signal);
             if(signal.aborted)return;
             if(!actions.replacePreview)throw new Error("预览已失效，请重新打开。");
             actions.replacePreview(project);

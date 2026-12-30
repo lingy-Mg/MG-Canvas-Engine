@@ -13,6 +13,7 @@ interface Options {
   workbench: Workbench;
   compatibility?: boolean;
   onMissingConnection?: () => void;
+  onInterrupted?: () => void;
   dark: boolean;
   preview: boolean;
   objectId?: string;
@@ -47,6 +48,7 @@ export class BoardFrame {
   readonly iframe: HTMLIFrameElement;
   private readonly win: Window;
   private port?: MessagePort;
+  private connectedWindow?: Window;
   private offered?: MessagePort;
   private url?: string;
   private serial = 0;
@@ -79,8 +81,9 @@ export class BoardFrame {
     this.startup = this.win.setTimeout(() => {
       this.slow=true;
       this.progress(this.phase);
-    }, 60000);
+    }, 8000);
     if (!options.compatibility) this.win.addEventListener("message", this.connect);
+    frame.addEventListener("load",this.checkDocument);
     container.appendChild(frame);
     this.initial = data;
     options.workbench.acquire().then(html => {
@@ -159,6 +162,23 @@ export class BoardFrame {
   }
 
   private initial?: ArrayBuffer;
+  // A tab move can recreate the document without replacing the iframe element.
+  // Never pass the file to a second, unverified document. A new session will
+  // create its own sandbox after the previous save queue has settled.
+  private checkDocument=()=>{
+    if(this.closed||!this.iframe.isConnected)return;
+    if(this.iframe.ownerDocument.defaultView!==this.win||
+       this.port&&(this.options.compatibility||this.connectedWindow!==this.iframe.contentWindow))this.interrupt();
+  };
+
+  private interrupt(){
+    if(this.closed)return;
+    this.destroy();
+    this.options.onInterrupted?.();
+  }
+
+  get disposed(){return this.closed;}
+
   private progress(phase:string) {
     this.phase=phase;
     if(this.slow&&!this.closed&&!this.loaded) {
@@ -171,6 +191,11 @@ export class BoardFrame {
   // from this opaque-origin frame. Never route requests by filename.
   private connect = (event: MessageEvent) => {
     if (this.closed || !event.source || event.source !== this.iframe.contentWindow) return;
+    if (this.port && (event.data?.type==="mg-boot" || event.data?.type==="mg-connect")) {
+      for(const port of event.ports)port.close();
+      this.interrupt();
+      return;
+    }
     if (event.data?.type === "mg-boot" && !this.port) this.progress("启动编辑器脚本");
     if (event.data?.type === "mg-connect" && event.ports.length === 1 && !this.port) this.attach(event.ports[0]);
     else this.service(event);
@@ -194,6 +219,7 @@ export class BoardFrame {
   }
 
   private attach(port: MessagePort) {
+    this.connectedWindow=this.iframe.contentWindow??undefined;
     this.port = port;
     this.progress("等待编辑器就绪");
     port.onmessage = event => {
@@ -351,11 +377,12 @@ export class BoardFrame {
 
   // Reuse a mounted read-only surface. No editable pane accepts replacement
   // bytes, and an interrupted refresh always restarts with a fresh frame.
-  refreshPreview(data:ArrayBuffer,title:string,ready:()=>void,failed:(message:string)=>void) {
+  refreshPreview(data:ArrayBuffer,title:string,ready:()=>void,failed:(message:string)=>void,interrupted:()=>void) {
     if(!this.options.preview||!this.loaded||this.closed||!this.port)return false;
     this.loaded=false;
     this.iframe.title=title;
     this.options.onReady=ready;
+    this.options.onInterrupted=interrupted;
     this.options.onError=this.options.onStartupIssue=failed;
     this.phase="更新预览";
     this.startup=this.win.setTimeout(()=>this.fail("读取画板超时"),60000);
@@ -394,7 +421,8 @@ export class BoardFrame {
   }
 
   snapshot(flush = false, saved?:BoardSnapshot): Promise<BoardSnapshot> {
-    if (!this.loaded || this.closed || this.options.preview || !this.iframe.isConnected)
+    if (!this.loaded || this.closed || this.options.preview || !this.iframe.isConnected ||
+        this.connectedWindow!==this.iframe.contentWindow)
       return Promise.reject(new Error("画板编辑器未连接。"));
     return new Promise((resolve, reject) => {
       const id = ++this.serial;
@@ -405,7 +433,7 @@ export class BoardFrame {
       // A tab can be detached between the save request and its response.
       // Reject immediately so the owner can use its last captured revision.
       this.detach ??= new MutationObserver(() => {
-        if (!this.iframe.isConnected)
+        if (!this.iframe.isConnected||this.connectedWindow!==this.iframe.contentWindow)
           for (const key of this.pending.keys()) this.take(key)?.reject(new Error("画板已关闭。"));
       });
       this.detach.observe(this.iframe.ownerDocument.body, {childList:true, subtree:true});
@@ -465,6 +493,8 @@ export class BoardFrame {
     this.initial = undefined;
     this.win.clearTimeout(this.startup);
     this.win.removeEventListener("message", this.connect);
+    this.iframe.removeEventListener("load",this.checkDocument);
+    this.connectedWindow=undefined;
     for (const id of this.pending.keys()) this.take(id)?.reject(new Error("画板已关闭。"));
     for (const cancel of this.queries) cancel();
     this.port?.close();

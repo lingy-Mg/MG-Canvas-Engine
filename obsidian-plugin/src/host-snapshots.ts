@@ -23,6 +23,9 @@ export class BoardSnapshots {
 
   get dirty() { return this.current !== this.durable; }
   get cached() { return this.latest; }
+  get currentBackup() {
+    return this.latestBase===this.baseline && this.latest?.revision===this.current ? this.latest : undefined;
+  }
 
   change(revision: number) {
     this.current = revision;

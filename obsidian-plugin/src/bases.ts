@@ -2,6 +2,7 @@ import {BasesView,Modal,Notice,NullValue,setIcon,type QueryController,type TFile
 import type MapItOut from "./main.ts";
 import {boardBasePageSize,boardBasePath,boardBaseRows,boardBaseTemplate,boardBaseType} from "./bases-model.ts";
 import {mountPreview} from "./notes-preview.ts";
+import {openBoard} from "./open-board.ts";
 
 type Card={
   file:string; title:string; source:string; board?:string;
@@ -46,14 +47,15 @@ export function registerBoardBases(plugin:MapItOut):boolean {
       modal.open();
     }
 
-    private action(path:string,index=false,preview=false) {
+    private action(path:string,action:"board"|"index"|"preview",newTab=false) {
       const file=vault.getFileByPath(path);
-      if (!file || file.extension!==(index?"md":"mgcanvas")) {
+      if (!file || file.extension!==(action==="index"?"md":"mgcanvas")) {
         new Notice("文件已移动或删除，请刷新数据库。");
         return;
       }
-      if (preview) this.showPreview(file);
-      else void workspace.getLeaf("tab").openFile(file).catch(error=>new Notice(String(error)));
+      if (action==="preview") this.showPreview(file);
+      else void (action==="index"?workspace.getLeaf("tab").openFile(file):openBoard(plugin.app,file,undefined,newTab))
+        .catch(error=>new Notice(String(error)));
     }
 
     private card(parent:HTMLElement,{file,title,source,board,fields}:Card) {
@@ -61,7 +63,7 @@ export function registerBoardBases(plugin:MapItOut):boolean {
       const card=parent.createEl("article",{cls:"mgc-base-card",attr:{"data-path":file}});
       const main=card.createEl("button",{type:"button",cls:"mgc-base-main"});
       main.title=board?"打开画板 · "+board:"打开索引笔记 · "+file;
-      main.onclick=()=>this.action(board??file,!board);
+      main.onclick=event=>this.action(board??file,board?"board":"index",event.ctrlKey||event.metaKey);
       const kind=main.createSpan("mgc-base-kind");
       setIcon(kind.createSpan(),index?"file-text":"layout-dashboard");
       kind.createSpan({text:index?"索引笔记":"画板"});
@@ -74,8 +76,8 @@ export function registerBoardBases(plugin:MapItOut):boolean {
       }
       if (!board) return;
       const actions=card.createDiv("mgc-base-actions");
-      actions.createEl("button",{type:"button",text:"预览画板"}).onclick=()=>this.action(board,false,true);
-      if (index) actions.createEl("button",{type:"button",text:"打开索引笔记"}).onclick=()=>this.action(file,true);
+      actions.createEl("button",{type:"button",text:"预览画板"}).onclick=()=>this.action(board,"preview");
+      if (index) actions.createEl("button",{type:"button",text:"打开索引笔记"}).onclick=()=>this.action(file,"index");
     }
 
     onDataUpdated() {

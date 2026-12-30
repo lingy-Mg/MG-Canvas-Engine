@@ -29,9 +29,9 @@ function boardButtons(plugin: Plugin, host: HTMLElement, boards: Sources, modal?
       const text=board.path+(ids.length>1?" · 对象 "+(column+1)+"/"+ids.length:"");
       const button=list.createEl("button",{text,type:"button"});
       if (id) button.title="定位到 "+board.path+"#^"+id;
-      button.onclick=()=>{
+      button.onclick=event=>{
         modal?.close();
-        openSource(plugin,board,id);
+        openSource(plugin,board,id,event.ctrlKey||event.metaKey);
       };
       if (++column>=ids.length) { column=0; row++; }
     }

@@ -2,6 +2,7 @@ import {ViewPlugin} from "@codemirror/view";
 import {editorInfoField, MarkdownRenderChild, Notice, type TFile} from "obsidian";
 import type MapItOut from "./main.ts";
 import {BoardFrame} from "./frame.ts";
+import {openBoard} from "./open-board.ts";
 import {watchPreview} from "./preview-pool.ts";
 import {boardEmbedSize,boardEmbedTarget} from "./preview-model.ts";
 
@@ -17,7 +18,6 @@ function sizePreview(container:HTMLElement,embed:HTMLElement) {
 // Reading view and Live Preview own different DOM trees, but share the same
 // read-only viewer. Never keep a workbench alive for every embed in a long note.
 export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objectId}:Preview) {
-  const {workspace}=plugin.app;
   const doc=container.ownerDocument;
   const surface=doc.createElement("span"), button=doc.createElement("button");
   container.className="mg-board-embed";
@@ -31,10 +31,10 @@ export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objec
   status.className="mgc-status is-warning";
   status.setAttribute("role","status");
   container.append(surface,button,status);
-  const dark=()=>doc.body.classList.contains("theme-dark");
-  const open=()=>void workspace.getLeaf("tab").openFile(file,subpath?{eState:{subpath}}:undefined)
+  const dark=()=>container.ownerDocument.body.classList.contains("theme-dark");
+  const open=(newTab=false)=>void openBoard(plugin.app,file,subpath,newTab)
     .catch(error=>new Notice(String(error)));
-  button.onclick=event=>{event.stopPropagation();open();};
+  button.onclick=event=>{event.stopPropagation();open(event.ctrlKey||event.metaKey);};
   let frame:BoardFrame|undefined;
   const dispose=watchPreview(plugin,container,file,{
     clear(){
@@ -45,22 +45,25 @@ export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objec
     },
     theme:()=>frame?.theme(dark()),
     error(message,again){
-      const retry=doc.createElement("button");
+      const retry=container.ownerDocument.createElement("button");
       retry.type="button";
       retry.textContent="重试";
       retry.onclick=event=>{event.stopPropagation();again();};
       status.replaceChildren(message,retry);
     },
-    start(data,ready,fail){
+    start(data,ready,issue,interrupted){
       const title=file.basename+subpath;
       const shown=()=>{status.replaceChildren();ready();};
-      if(frame?.refreshPreview(data,title,shown,fail))return;
+      if(frame?.refreshPreview(data,title,shown,issue,interrupted))return;
       frame?.destroy();
       frame=new BoardFrame(surface,data,{
         workbench:plugin.workbench,
         title, dark:dark(), preview:true, objectId,
-        onOpen:open, onError:fail, onStartupIssue:fail,
-        onReady:shown,
+        onOpen:()=>open(), onError:issue,
+        // BoardFrame destroys itself before reporting a fatal startup
+        // error. A live frame may only be slow in a hidden tab.
+        onStartupIssue:message=>issue(message,frame&&!frame.disposed),
+        onReady:shown, onInterrupted:interrupted,
       });
     },
   });

@@ -3,14 +3,14 @@ import {StartupQueue} from "./startup-queue.ts";
 import {boardStamp,readBoard} from "./storage.ts";
 
 type Receiver={
-  start(data:ArrayBuffer,ready:()=>void,failed:(message:string)=>void):void;
+  start(data:ArrayBuffer,ready:()=>void,issue:(message:string,stillLoading?:boolean)=>void,interrupted:()=>void):void;
   error(message:string,retry:()=>void):void;
   clear():void;
   theme():void;
 };
 type Watch={
   intersecting:boolean;
-  visible(show:boolean):void;
+  visible(show:boolean,hiddenTab:boolean):void;
   refresh():void;
   theme():void;
 };
@@ -24,22 +24,32 @@ type Source={
 };
 
 const maxCachedBytes=8*1024*1024;
+const hiddenBudget={limit:3,delay:30000};
+const scrollBudget={limit:2,delay:1000};
 const pools=new WeakMap<Plugin,WeakMap<Document,PreviewPool>>();
 
 // Reading mode, Live Preview, and Bases share one set of listeners per
 // window. Preview startup slots are separate from editable board tabs.
 export function watchPreview(plugin:Plugin,element:HTMLElement,file:TFile,receiver:Receiver) {
-  const doc=element.ownerDocument;
   let windows=pools.get(plugin);
   if(!windows)pools.set(plugin,windows=new WeakMap());
-  let pool=windows.get(doc);
-  if(!pool)windows.set(doc,pool=new PreviewPool(plugin,doc,()=>windows.delete(doc)));
-  return pool.watch(element,file,receiver);
+  let dispose:(()=>void)|undefined;
+  const attach=()=>{
+    dispose?.();
+    const doc=element.ownerDocument;
+    let pool=windows.get(doc);
+    if(!pool)windows.set(doc,pool=new PreviewPool(plugin,doc,()=>windows.delete(doc)));
+    dispose=pool.watch(element,file,receiver,attach);
+  };
+  attach();
+  return ()=>dispose?.();
 }
 
 class PreviewPool {
   private readonly files=new Map<TFile,Source>();
   private readonly elements=new Map<HTMLElement,Watch>();
+  private readonly hidden=new Set<()=>void>();
+  private readonly scrolled=new Set<()=>void>();
   private readonly vault:Plugin["app"]["vault"];
   private readonly doc:Document;
   private readonly observer:IntersectionObserver;
@@ -57,11 +67,15 @@ class PreviewPool {
         const watch=this.elements.get(entry.target as HTMLElement);
         if(!watch)continue;
         watch.intersecting=entry.isIntersecting;
-        watch.visible(!doc.hidden&&watch.intersecting);
+        // Obsidian hides inactive leaves with display:none. Scrolling a
+        // preview offscreen keeps its layout box. Use the observer snapshot
+        // rather than forcing layout for every embed on a tab switch.
+        const box=entry.boundingClientRect;
+        watch.visible(!doc.hidden&&watch.intersecting,doc.hidden||(box.width===0&&box.height===0));
       }
     },{rootMargin:"150px"});
     const visibility=()=>{
-      for(const watch of this.elements.values())if(watch.intersecting)watch.visible(!doc.hidden);
+      for(const watch of this.elements.values())if(watch.intersecting)watch.visible(!doc.hidden,doc.hidden);
     };
     doc.addEventListener("visibilitychange",visibility);
     const change=vault.on("modify",file=>{
@@ -131,52 +145,81 @@ class PreviewPool {
     }
   }
 
-  watch(element:HTMLElement,file:TFile,receiver:Receiver){
+  watch(element:HTMLElement,file:TFile,receiver:Receiver,moveWindow:()=>void){
     const source:Source=this.files.get(file)??{version:0,watches:new Set()};
     this.files.set(file,source);
-    let shown=false,ready=false,started=-1,revision=0;
+    let shown=false,started=-1,revision=0;
+    let frame:"none"|"loading"|"ready"="none";
     let cancel:(()=>void)|undefined,idle:ReturnType<typeof setTimeout>|undefined;
-    const stop=(keepFrame=false)=>{
+    const resume=()=>{
       clearTimeout(idle);
+      this.hidden.delete(stop);
+      this.scrolled.delete(stop);
+    };
+    const stop=(keepFrame=false)=>{
+      resume();
       if(started<0)return;
       revision++;
       started=-1;
-      ready=false;
+      frame="none";
       cancel?.();
       cancel=undefined;
       if(!keepFrame)receiver.clear();
     };
+    const park=(hiddenTab:boolean)=>{
+      if(!element.isConnected||frame==="none"||(!hiddenTab&&frame==="loading")){stop();return;}
+      // A mounted preview can still finish in the background, but must
+      // not delay the next visible note. Releasing a lease is idempotent.
+      cancel?.();
+      const pool=hiddenTab?this.hidden:this.scrolled;
+      const budget=hiddenTab?hiddenBudget:scrollBudget;
+      pool.add(stop);
+      idle=setTimeout(stop,budget.delay);
+      if(pool.size>budget.limit)pool.values().next().value?.();
+    };
     const start=()=>{
-      stop(ready);
+      stop(frame==="ready");
       const current=revision;
       started=source.version;
       cancel=this.queue.enqueue(()=>shown&&element.isConnected&&!this.doc.hidden?1:0,async release=>{
         started=source.version;
-        const fail=(text:string)=>{
+        const fail=(text:string,stillLoading=false)=>{
           release();
           if(current!==revision)return;
-          if(!ready)receiver.clear();
+          if(!stillLoading&&frame!=="ready"){
+            frame="none";
+            if(!shown){stop();return;}
+            receiver.clear();
+          }
           receiver.error(text,()=>{if(shown&&current===revision)start();});
         };
         try{
           const data=await this.read(file,source,()=>current!==revision);
           if(!data||current!==revision||started!==source.version||!element.isConnected){release();return;}
+          frame="loading";
           receiver.start(data,()=>{
             release();
-            if(current===revision)ready=true;
-          },fail);
+            if(current===revision)frame="ready";
+          },fail,()=>{
+            if(current!==revision)return;
+            if(element.ownerDocument!==this.doc){moveWindow();return;}
+            stop();
+            // A moved iframe loses its document even if the embed is still
+            // in view. Ask for a fresh intersection before starting again.
+            shown=watch.intersecting=false;
+            this.observer.unobserve(element);
+            this.observer.observe(element);
+          });
         }catch(error){fail("无法预览画板 · "+String(error));}
       });
     };
     const watch:Watch={
       intersecting:false,
-      visible:show=>{
+      visible:(show,hiddenTab)=>{
         if(shown===show)return;
         shown=show;
-        clearTimeout(idle);
-        if(show)watch.refresh();
-        else if(ready)idle=setTimeout(stop,1000);
-        else stop();
+        if(show){resume();watch.refresh();}
+        else park(hiddenTab);
       },
       refresh:()=>{if(shown&&started!==source.version)start();},
       theme:receiver.theme,

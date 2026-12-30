@@ -5,6 +5,7 @@ import {canOpenInVault, droppedTargets, exportPath, isVaultDrag, noteExcerpt, no
 import {vaultRelativeTarget} from "../../platform/obsidian/board-links.ts";
 import {insertVaultFiles, type DropItem} from "./notes-insert.ts";
 import {readNoteMedia} from "./note-media.ts";
+import {openBoard} from "./open-board.ts";
 import type MapItOut from "./main.ts";
 export {registerNotes} from "./notes-preview.ts";
 
@@ -31,7 +32,7 @@ export async function openNote(plugin:Plugin, board:TFile, link:string) {
   if(!target)throw new Error("在当前库中找不到链接的文件");
   if(!canOpenInVault(target.file.extension))throw new Error("此文件类型不能在 Obsidian 内打开");
   if(target.file.extension==="mgcanvas")
-    return plugin.app.workspace.getLeaf("tab").openFile(target.file,{eState:{subpath:target.subpath}});
+    return openBoard(plugin.app,target.file,target.subpath);
   await plugin.app.workspace.openLinkText(target.file.path+target.subpath,board.path,"tab");
 }
 
