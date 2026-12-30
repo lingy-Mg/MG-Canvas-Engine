@@ -276,15 +276,46 @@ export function desktopPins(host:Host){
       if(active(p)){forget(p);await focusIfHidden();}
     });
   }
+  function resize(p:Pin,m:NonNullable<Pin["size"]>){
+    if(!(m.width>0&&m.height>0&&m.ratio>0))return;
+    clearTimeout(p.timeout);p.size=m;p.dirty=true;
+    if(m.action==="ready"){p.draft=undefined;p.drawn=0;config(p);}
+    if(!p.spec.collapsed)(renderer??=pinRenderer(host,pins)).request();
+  }
+  function edit(p:Pin,m:PinRequest){
+    const {region}=p.spec;
+    if(!host.ready()||p.spec.passThrough||p.spec.collapsed)throw new Error(tr("请先在原画板完成当前操作。"));
+    if(m.action==="save"){
+      if(!p.draft)throw changed();
+      p.draft.save(m.text);p.draft=undefined;send(p,{kind:"saved"});return;
+    }
+    if(m.action==="undo"||m.action==="redo"){editor[m.action]();return;}
+    if(m.action==="draw"){
+      pinDraw(editor,m.tool==="erase"?host.query(pinBounds(region)):[],region,p.zoom,host.brush(),m);
+      p.drawn=m.sequence;
+      p.dirty=true;renderer?.request();return;
+    }
+    if(!("point" in m))return;
+    const current=host.query(pinBounds(region));
+    if(!("frame" in m)||m.frame!==p.frame||!samePinScene(p.scene,current))throw changed();
+    const at=(pt:Point)=>pinPoint(region,pt);
+    if(m.action==="locate"){
+      const box=hitDetail(current,at(m.point),3/p.zoom,p.zoom)?.group.bounds;
+      if(box)send(p,{kind:"outline",request:m.request,rect:{
+        x:(box.min.x-region.x)/region.width,y:(box.min.y-region.y)/region.height,
+        width:(box.max.x-box.min.x)/region.width,height:(box.max.y-box.min.y)/region.height,
+      }});
+    }else if(m.action==="move")pinMove(editor,current,at(m.point),at(m.to),p.zoom);
+    else if(m.action==="tap")pinTap(editor,current,at(m.point),p.zoom);
+    else{
+      p.draft=pinDraft(editor,host.vault(),m.action==="note"?[]:current,region,at(m.point),p.zoom);
+      send(p,{kind:"edit",text:p.draft.text});
+    }
+  }
   async function receive(p:Pin,m:PinRequest){
     const {id,region}=p.spec;
     switch(m.action){
-      case "ready":case "resize":
-        if(!(m.width>0&&m.height>0&&m.ratio>0))return;
-        clearTimeout(p.timeout);p.size=m;p.dirty=true;
-        if(m.action==="ready"){p.draft=undefined;p.drawn=0;config(p);}
-        if(!p.spec.collapsed)(renderer??=pinRenderer(host,pins)).request();
-        return;
+      case "ready":case "resize":return resize(p,m);
       case "geometry":return p.spec.mode==="edge"?undefined:change(p,s=>s,true);
       case "previewDrag":case "dropDrag":case "cancelDrag":
         return enqueue(async()=>{
@@ -317,33 +348,7 @@ export function desktopPins(host:Host){
         return;
       case "cancel":p.draft=undefined;return;
     }
-    if(!host.ready()||p.spec.passThrough||p.spec.collapsed)throw new Error(tr("请先在原画板完成当前操作。"));
-    if(m.action==="save"){
-      if(!p.draft)throw changed();
-      p.draft.save(m.text);p.draft=undefined;send(p,{kind:"saved"});return;
-    }
-    if(m.action==="undo"||m.action==="redo"){editor[m.action]();return;}
-    if(m.action==="draw"){
-      pinDraw(editor,m.tool==="erase"?host.query(pinBounds(region)):[],region,p.zoom,host.brush(),m);
-      p.drawn=m.sequence;
-      p.dirty=true;renderer?.request();return;
-    }
-    if(!("point" in m))return;
-    const current=host.query(pinBounds(region));
-    if(m.frame!==p.frame||!samePinScene(p.scene,current))throw changed();
-    const at=(pt:Point)=>pinPoint(region,pt);
-    if(m.action==="locate"){
-      const box=hitDetail(current,at(m.point),3/p.zoom,p.zoom)?.group.bounds;
-      if(box)send(p,{kind:"outline",request:m.request,rect:{
-        x:(box.min.x-region.x)/region.width,y:(box.min.y-region.y)/region.height,
-        width:(box.max.x-box.min.x)/region.width,height:(box.max.y-box.min.y)/region.height,
-      }});
-    }else if(m.action==="move")pinMove(editor,current,at(m.point),at(m.to),p.zoom);
-    else if(m.action==="tap")pinTap(editor,current,at(m.point),p.zoom);
-    else{
-      p.draft=pinDraft(editor,host.vault(),m.action==="note"?[]:current,region,at(m.point),p.zoom);
-      send(p,{kind:"edit",text:p.draft.text});
-    }
+    edit(p,m);
   }
   function create(region:PinRegion,mode:PinMode,side?:PinSide,display?:string){
     const token=epoch;

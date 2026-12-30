@@ -18,8 +18,8 @@
 | 工作台 | 60 | 62 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
 | 部分 | 4 | 4 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
 | 待补 | 2 | 2 | 尚无直接等价操作，按使用场景决定补领域命令或工作台请求 |
-| 手动 | 73 | 77 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
-| 合计 | 310 | 319 | `desktop` 310、`web` 305、`native` 297、`android` 302 个 ID |
+| 手动 | 75 | 79 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
+| 合计 | 312 | 321 | `desktop` 312、`web` 306、`native` 298、`android` 303 个 ID |
 
 同一个动作在不同平台可以有不同 ID，多个预设也可共用一条脚本命令。表中数量仅用于定位和检查遗漏，不能当成功能完成率或自动化通过率。这里核对了源码注册项。属性面板、菜单专有操作、手势和平台文件对话框还需单独核对。建议先检查表格编辑、连线、脑图属性、甘特图和资源管理，再覆盖其他面板。
 
@@ -32,6 +32,8 @@
 | 工作台 | `undo redo copy paste copy-board-markdown download-attachment` | `history.*`、`clipboard.*` 以及 `attachment.save`，单独确认。剪贴板使用当前选区。 |
 | 工作台 | `project-open project-export-editable project-export-markdown project-export-png project-export-html import-markdown mind-import-file project-export desktop-share` | 用 `board.request` 请求导入、导出或打开共享面板，平台决定是否可用。 |
 | 手动 | `project-print` | 用户在打印预览中选择范围、样式和页面，再打开系统打印对话框。 |
+| 手动 | `board-find` | 用户在画板或当前分组内查找、定位结果并返回原视图。 |
+| 手动 | `desktop-always-on-top` | 用户切换 Windows 主窗口的始终置顶状态。 |
 | 工作台 | `fit zoom-in zoom-out zoom-reset tool-select tool-hand tool-connect tool-mind tool-document tool-sticky tool-table tool-section tool-path tool-ink tool-image` | 视图与工具入口。切换工具后仍需用户操作。 |
 | 脚本 | `shape-process shape-decision shape-triangle add-node add-text add-section` | `shape.create` 的三种形状、`text.create`、`section.create`，按给定世界坐标创建。 |
 | 工作台 | `tool-text tool-element-notes board-notes` | 分别用 `tool.text`、`notes.selection`、`notes.panel`。`note.set` 可以直接写支持备注的目标。 |

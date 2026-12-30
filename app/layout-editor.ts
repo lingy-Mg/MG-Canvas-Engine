@@ -602,40 +602,25 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     const line=before?.getBoundingClientRect().left??order.at(-1)?.getBoundingClientRect().right??rect.left+rect.width/2;
     return {zone,key,before:before?.dataset.layoutId,left:Math.min(rect.right-2,Math.max(rect.left+2,line)),rect};
   }
-  function move(e:PointerEvent){
-    if(!drag||e.pointerId!==drag.pointer){
-      if(e.target instanceof Element&&workspace.contains(e.target)&&!e.target.closest(".desktop-window-controls"))e.stopImmediatePropagation();
-      return;
+  function activateDrag(current:Drag,x:number,y:number){
+    if(Math.hypot(x-current.x,y-current.y)<5)return false;
+    try{dialog.setPointerCapture(current.pointer);}catch{stopDrag();return false;}
+    current.active=true;
+    const {target}=current;
+    if(target.kind==="dialog")return true;
+    hidePopup(moreMenu);
+    dialog.setAttribute("data-dragging","");
+    ghost.textContent=target.kind==="panel"?panelNames[target.panel]:items.get(target.id)!.label;
+    document.body.append(ghost);
+    if(organize.hidden&&target.kind==="item"&&target.id!=="settings"&&zoneOf(draft,target.id)&&!draft.hidden.includes(target.id)){
+      dialog.append(hide);
     }
-    const {target}=drag,x=e.clientX,y=e.clientY;
-    e.stopImmediatePropagation();
-    if(!drag.active){
-      if(Math.hypot(x-drag.x,y-drag.y)<5)return;
-      try{dialog.setPointerCapture(drag.pointer);}catch{stopDrag();return;}
-      drag.active=true;
-      if(target.kind!=="dialog"){
-        hidePopup(moreMenu);
-        dialog.setAttribute("data-dragging","");
-        ghost.textContent=target.kind==="panel"?panelNames[target.panel]:items.get(target.id)!.label;
-        document.body.append(ghost);
-      }
-      if(organize.hidden&&target.kind==="item"&&target.id!=="settings"&&zoneOf(draft,target.id)&&!draft.hidden.includes(target.id)){
-        dialog.append(hide);
-      }
-    }
-    if(target.kind==="dialog"){
-      shift(target.left+x-drag.x,target.top+y-drag.y);return;
-    }
-    ghost.style.left=Math.max(4,Math.min(innerWidth-ghost.offsetWidth-4,x+14))+"px";
-    ghost.style.top=Math.max(4,Math.min(innerHeight-ghost.offsetHeight-4,y+14))+"px";
-    if(target.kind==="panel"){
-      side.dataset.side=x<innerWidth/2?"left":"right";
-      side.textContent=x<innerWidth/2?t("停靠到左侧","Dock left"):t("停靠到右侧","Dock right");
-      document.body.append(side);return;
-    }
+    return true;
+  }
+  function markToolDrop(id:string,x:number,y:number){
     hide.toggleAttribute("data-over",document.elementFromPoint(x,y)===hide);
-    const destination=!organize.hidden&&organizer.hit(target.id,x,y);
-    const over=destination?undefined:insertion(x,y,target.id);
+    const destination=!organize.hidden&&organizer.hit(id,x,y);
+    const over=destination?undefined:insertion(x,y,id);
     for(const el of workspace.querySelectorAll("[data-layout-over]"))if(el!==over?.zone)el.removeAttribute("data-layout-over");
     if(!over){marker.remove();return;}
     over.zone.setAttribute("data-layout-over","");
@@ -644,6 +629,27 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(over.zone.scrollWidth>over.zone.clientWidth)over.zone.scrollLeft+=x<rect.left+18?-10:x>rect.right-18?10:0;
     Object.assign(marker.style,{top:rect.top+3+"px",left:over.left-1+"px",height:rect.height-6+"px"});
     document.body.append(marker);
+  }
+  function move(e:PointerEvent){
+    if(!drag||e.pointerId!==drag.pointer){
+      if(e.target instanceof Element&&workspace.contains(e.target)&&!e.target.closest(".desktop-window-controls"))e.stopImmediatePropagation();
+      return;
+    }
+    const {target}=drag,x=e.clientX,y=e.clientY;
+    e.stopImmediatePropagation();
+    if(!drag.active&&!activateDrag(drag,x,y))return;
+    if(target.kind==="dialog"){
+      shift(target.left+x-drag.x,target.top+y-drag.y);return;
+    }
+    ghost.style.left=Math.max(4,Math.min(innerWidth-ghost.offsetWidth-4,x+14))+"px";
+    ghost.style.top=Math.max(4,Math.min(innerHeight-ghost.offsetHeight-4,y+14))+"px";
+    if(target.kind==="panel"){
+      const left=x<innerWidth/2;
+      side.dataset.side=left?"left":"right";
+      side.textContent=left?t("停靠到左侧","Dock left"):t("停靠到右侧","Dock right");
+      document.body.append(side);return;
+    }
+    markToolDrop(target.id,x,y);
   }
   function pickTool(e:PointerEvent,id:string){
     if(e.target instanceof Node&&workspace.contains(e.target)){

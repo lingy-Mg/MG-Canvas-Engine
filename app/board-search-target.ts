@@ -196,6 +196,24 @@ function ganttTarget(hit:SearchHit,item:Item<"gantt">){
   const column=ganttColumns.find(c=>c.field===hit.field);
   return frame(bounds,column?[local(item,column.x*sx,y,(column.right-column.x)*sx,h)]:[]);
 }
+
+function inCalendarCell(p:Primitive,cell:Box):p is Part<"box"|"text">{
+  if(p.kind!=="box"&&p.kind!=="text")return false;
+  const {x,y}=p.kind==="box"?p.box.at:p.at;
+  return x>=cell.at.x&&x<cell.at.x+cell.width&&y>=cell.at.y&&y<cell.at.y+cell.height;
+}
+
+// Note hits address the full day string. The painted caption omits the color
+// marker but keeps the checkmark, and blank lines still occupy source offsets.
+function calendarNoteMarks(hit:SearchHit,p:Part<"text">,entries:string,row:number){
+  const lines=entries.split("\n"),line=lines[row];
+  if(line===undefined)return;
+  const note=calendarNote(line),source=(note.done?"✓ ":"")+note.text;
+  let offset=line.length-source.length;
+  for(let i=0;i<row;i++)offset+=lines[i].length+1;
+  return captionMarks(hit,p,source,offset).highlights;
+}
+
 function calendarTarget(hit:SearchHit,item:Item<"calendar">,group:DrawGroup,zoom:number){
   if(!hit.day||!hit.day.startsWith(item.month))return {...frame(group.bounds),fallback:"month" as const};
   const cell=calendarCell(item,hit.day);
@@ -207,9 +225,7 @@ function calendarTarget(hit:SearchHit,item:Item<"calendar">,group:DrawGroup,zoom
   // Repeated text and empty lines are distinct even on the same date.
   let index=0,strip:Box|undefined,dayMarks:readonly Rect[]=[];
   for(const p of group.calendar?.(zoom)??[]){
-    if(p.kind!=="box"&&p.kind!=="text")continue;
-    const {x,y}=p.kind==="box"?p.box.at:p.at;
-    if(x<cell.at.x||x>=cell.at.x+cell.width||y<cell.at.y||y>=cell.at.y+cell.height)continue;
+    if(!inCalendarCell(p,cell))continue;
     if(p.kind==="box"){
       if((p.calendarTone==="tag"||p.calendarTone==="done")&&index++===row)strip=p.box;
     }else if(p.calendarDate&&hit.field==="date"){
@@ -218,16 +234,10 @@ function calendarTarget(hit:SearchHit,item:Item<"calendar">,group:DrawGroup,zoom
       return hit.field==="holiday"?captionMarks(hit,p,item.holidays?.[hit.day]):frame(boxBounds(cell),dayMarks);
     }else if(strip&&row!==undefined&&p.align==="left"){
       if(hit.field!=="text")return frame(boxBounds(strip),dayMarks);
-      let offset=0,source=tasks[row]?.text;
-      if(hit.row!==undefined){
-        const lines=item.entries[hit.day].split("\n"),line=lines[hit.row];
-        if(line===undefined)return;
-        const note=calendarNote(line);
-        source=(note.done?"✓ ":"")+note.text;
-        offset=line.length-source.length;
-        for(let i=0;i<hit.row;i++)offset+=lines[i].length+1;
-      }
-      return frame(boxBounds(strip),captionMarks(hit,p,source,offset).highlights);
+      const marks=hit.row===undefined?captionMarks(hit,p,tasks[row]?.text).highlights:
+        calendarNoteMarks(hit,p,item.entries[hit.day],hit.row);
+      if(!marks)return;
+      return frame(boxBounds(strip),marks);
     }
   }
   return {...frame(boxBounds(cell),dayMarks),fallback:"day" as const};

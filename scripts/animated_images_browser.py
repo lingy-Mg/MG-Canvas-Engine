@@ -219,6 +219,7 @@ def verify_startup_media(context, url, *, file_view=False):
 def verify_desktop_animation(page, invoke):
     data = fixtures()
     meter(page)
+    page.emulate_media(reduced_motion="reduce")
     page.evaluate("""data => {
       const bridge=window.__TAURI_INTERNALS__,invoke=bridge.invoke;
       bridge.invoke=(cmd,args,options)=>{
@@ -237,13 +238,24 @@ def verify_desktop_animation(page, invoke):
     nav.locator('[data-workbench-command="paste"]').click()
     panel = page.locator("#mind-quick-panel")
     toggle = page.locator(".animation-toggle")
+    # A reduced-motion workspace shows the poster until autoplay is allowed.
+    expect(toggle).to_have_accessible_name("播放动图")
+    frozen(page)
+    page.emulate_media(reduced_motion="no-preference")
     expect(toggle).to_have_accessible_name("暂停动图")
+    playing(page)
     page.locator("#canvas").press("Control+c")
     page.wait_for_function("!!window.originalImage")
     assert page.evaluate("originalImage") == ["image/gif", data["animatedGif"]]
+    if not panel.is_visible():
+        page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
     panel.get_by_role("button", name="暂停动图").click()
     expect(toggle).to_have_accessible_name("播放动图")
     frozen(page)
+    # Reducing motion must not prevent explicit play or restart commands.
+    page.emulate_media(reduced_motion="reduce")
+    expect(page.locator("html")).to_have_attribute("data-reduce-motion", "")
     toggle.click()
     expect(panel.get_by_role("button", name="暂停动图")).to_be_visible()
     playing(page)

@@ -155,6 +155,31 @@ test("page resolution follows demand and upgrades in place without exposing unfi
   pages.clear();assert.equal(budget.pixels,0);
 });
 
+test("appended motion batches share one cold photo allocation until the next frame",t=>{
+  const created=surfaces(t),pool=new PhotoPreviews(),first=bitmap(800).image,second=bitmap(800).image;
+  pool.track(first);pool.track(second);
+  const copies:CanvasImageSource[]=[];
+  const context=new Proxy({drawImage:(source:CanvasImageSource)=>copies.push(source)},
+    {get:(target,key)=>Reflect.get(target,key)??(()=>{})});
+  const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{motionPreview:true,background:"none"});
+  view.size(800,480,2);
+  function batch(source:ImageBitmap,append:boolean){
+    const box={at:{x:10,y:20},width:80,height:80,rotation:0};
+    const group:DrawGroup={id:"photo",items:[{kind:"image",assetId:"photo",box}],picks:[],bounds:{min:box.at,max:{x:90,y:100}}};
+    view.draw([group],{offset:{x:0,y:0},zoom:.5},[],undefined,()=>source,
+      undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,{append});
+    return copies.pop();
+  }
+  const initial=batch(first,false);
+  assert.equal(created.length,1);assert.equal(initial,created[0]);
+  assert.equal(batch(second,true),second);assert.equal(created.length,1);
+  const next=batch(second,false);
+  assert.equal(created.length,2);assert.equal(next,created[1]);
+  assert.equal(batch(first,true),initial);
+  assert.equal(pool.pixels,2*100*100);
+  pool.release(first);pool.release(second);assert.equal(pool.pixels,0);
+});
+
 test("photo upgrades and text compete for resident pixels without flushing usable tiles",t=>{
   const created=surfaces(t),cards=new CardTiles(new PreviewBudget(40_000)),{budget}=cards;
   const pool=new PhotoPreviews(budget),pass=new PhotoPass(budget),source=bitmap(800).image;

@@ -330,6 +330,20 @@ export function attachSharing(hooks:Hooks){
     r.inbox.push({peer,message,size,
       prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
   }
+  function peerReady(r:Room,peer:number,message:Message,stream:ShareStream){
+    if(room!==r||!r.host||!r.streams.has(peer))return;
+    if(message.fileScroll===1)r.files.enable(peer,stream,r.host.document);
+    const warning=versionWarning(r.version,message.version,tr("成员 ")+peer);
+    const views=message.views===1,name=views?shareName(message.name):undefined;
+    roster(r,view.read().people.map(p=>p.id===peer?{...p,views,name,versionWarning:warning}:p));
+    if(warning&&!dialog.open)notify(warning);
+    // The initial snapshot may have taken seconds. Seed the latest positions,
+    // never the ones that were current when encoding started.
+    for(const [member,track] of r.pointers)if(!r.streams.get(member)?.realtime){
+      void sendPreview(r,member,encodePointer(member,track.target));
+    }
+    r.lastPointer=undefined;schedulePointer();
+  }
   async function receive(r:Room,peer:number,message:Message,stream:ShareStream,size=stream.receivedLength){
     if(r.web&&peer===0&&message.kind==="preferences"){
       ui.preferences.receive(message.values);
@@ -337,19 +351,8 @@ export function attachSharing(hooks:Hooks){
     }
     if(!r.host&&!r.guest)return welcome(r,peer,message,stream);
     if(message.kind==="ready"&&r.host&&stream.realtime){
-      // The initial snapshot may have taken seconds. Seed the latest positions,
-      // never the ones that were current when encoding started.
       await command("ready",{id:r.id,peer});
-      if(room!==r||!r.streams.has(peer))return;
-      if(message.fileScroll===1)r.files.enable(peer,stream,r.host.document);
-      const warning=versionWarning(r.version,message.version,tr("成员 ")+peer);
-      const views=message.views===1,name=views?shareName(message.name):undefined;
-      roster(r,view.read().people.map(p=>p.id===peer?{...p,views,name,versionWarning:warning}:p));
-      if(warning&&!dialog.open)notify(warning);
-      for(const [member,track] of r.pointers)if(!r.streams.get(member)?.realtime){
-        void sendPreview(r,member,encodePointer(member,track.target));
-      }
-      r.lastPointer=undefined;schedulePointer();return;
+      return peerReady(r,peer,message,stream);
     }
     if(message.kind==="fileScroll"){
       if(r.files.enabled(peer)){

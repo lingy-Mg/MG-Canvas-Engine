@@ -1856,7 +1856,8 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
     --below-second-row:calc(var(--below-tools) + 44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap))
   }
 }
-@media(max-width:400px),(max-width:450px) and (any-pointer:coarse){
+/* Touch navigation keeps Find visible, adding a 44px target and an 8px gap. */
+@media(max-width:400px),(max-width:502px) and (any-pointer:coarse){
   #workspace #mind-tools #mind-create-layout{gap:2px;padding-inline:4px}
   #mind-create-layout>span{display:none}
   #workspace #mind-tools #mind-create-layout:lang(zh){
@@ -1874,7 +1875,7 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
   .windows-workspace #viewport #mind-workbench:not([data-open]) .mind-view-switch button{min-width:44px;padding-inline:0;white-space:normal;line-height:1.1}
 }
 /* When even the compact view switch cannot share the zoom row, reserve its own row. */
-@media(max-width:350px),(max-width:450px) and (any-pointer:coarse){
+@media(max-width:350px),(max-width:502px) and (any-pointer:coarse){
   #workspace.windows-workspace:not([data-mode=lite]):has(#mind-tools:not([hidden])):has(#mind-workbench:not([hidden],[data-open])){
     --mind-row:calc(44px + 2 * var(--toolbar-padding) + 2px + var(--canvas-popup-gap));
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap) + var(--mind-row))
@@ -3274,7 +3275,7 @@ details.font-picker>summary{
 }
 /* A mouse can be the primary pointer on a touchscreen laptop. Navigation still has 44 px targets. */
 @media(any-pointer:coarse){
-  .windows-workspace{--navigation-reserve:250px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
+  .windows-workspace{--navigation-reserve:302px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
 }
 .windows-workspace .desktop-toolbar .workspace-command{font-weight:500}
 .desktop-toolbar-project{justify-content:center;gap:10px;container:project-title / inline-size}
@@ -4121,7 +4122,7 @@ details.font-picker>summary{
   .windows-workspace #mind-workbench:not([data-open]) .mind-view-switch{width:142px;padding-inline:2px;gap:0}
   .windows-workspace .mind-view-switch button{min-width:44px;padding-inline:0}
 }
-@media(max-width:400px),(max-width:450px) and (any-pointer:coarse){
+@media(max-width:400px),(max-width:502px) and (any-pointer:coarse){
   .windows-workspace #mind-workbench:not([data-open]){top:var(--below-tools)}
   .windows-workspace:has(#mind-workbench:not([hidden],[data-open])){
     --below-second-row:calc(var(--below-tools) + var(--tool-row) + var(--canvas-popup-gap))

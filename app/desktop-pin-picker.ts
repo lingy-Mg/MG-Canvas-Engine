@@ -1,6 +1,6 @@
 import {clientToScreen,screenToWorld,worldToScreen,type Camera,type Point,type Rect} from "../core/geometry.ts";
 import {adjustCrop,cropHandles,span,type CropAction} from "../features/print-crop.ts";
-import type {PinDisplay,PinMode,PinRegion,PinSide,PinSpec} from "./desktop-pin-types.ts";
+import {defaultPinSide,type PinDisplay,type PinMode,type PinRegion,type PinSide,type PinSpec} from "./desktop-pin-types.ts";
 import {tr} from "./i18n.ts";
 
 type Options={
@@ -209,7 +209,7 @@ export function desktopPinPicker(options:Options){
     selected.classList.toggle("primary",!!selection&&useSelection);
     draw.classList.toggle("primary",!selection||!useSelection);
     type Placement=Pick<PinSpec,"side"|"display">;
-    const draft:Placement={side:"right"};
+    const draft:Placement={side:defaultPinSide};
     let screens:PinDisplay[]|undefined,loading:Promise<PinDisplay[]>|undefined;
     function edgeControls(group:HTMLElement,settings:Placement|PinSpec,change:(value:Placement)=>void){
       group.innerHTML=`<label>${tr("显示器")}<select data-action="display"></select></label>
@@ -221,7 +221,7 @@ export function desktopPinPicker(options:Options){
       const [display,side]=group.querySelectorAll("select");
       const map=group.querySelector<HTMLElement>(".pin-display-map")!;
       let highlight=()=>{};
-      side.value=settings.side??"right";
+      side.value=settings.side??defaultPinSide;
       side.onchange=()=>{highlight();change({side:side.value as PinSide});};
       function selectDisplay(){highlight();change({display:display.value||undefined});}
       display.onchange=selectDisplay;

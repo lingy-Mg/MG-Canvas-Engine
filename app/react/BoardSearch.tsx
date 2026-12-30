@@ -213,19 +213,25 @@ function SearchResults({view,hits,current,collapsed,pick}:ResultsProps){
   </div>;
 }
 
+function useSearchCursor(scan:ReturnType<typeof useMatches>,filter:SearchKind|""){
+  const hits=filter?scan.byKind.get(filter)??[]:scan.all,count=hits.length;
+  const [choice,choose]=useState<{scan:typeof scan;cursor:number|"end"}>({scan,cursor:-1});
+  const select=(cursor:number|"end")=>choose({scan,cursor});
+  // Up on a partial first page must reach the last match in document order.
+  const cursor=choice.scan!==scan?-1:choice.cursor==="end"?(scan.done?count-1:-1):choice.cursor;
+  const current=cursor>=count?-1:cursor,active=hits[current],first=active??hits[0];
+  return {hits,count,current,active,first,select};
+}
+
 function SearchPanel({view}:{view:BoardSearchView}){
   const ui=useWorkspace(),panel=useRef<HTMLElement>(null),input=useRef<HTMLInputElement>(null);
   const composing=useRef(false),ended=useRef(-Infinity);
   const [query,setQuery]=useState(""),[filter,setFilter]=useState<SearchKind|"">("");
   const [exact,setExact]=useState(false),[dates,setDates]=useState(false);
   const shortNumber=/(?:^|\s)\d{1,3}(?:\s|$)/u.test(query);
-  const scan=useMatches(view,query,exact,shortNumber&&dates),hits=filter?scan.byKind.get(filter)??[]:scan.all;
-  const total=scan.all.length,count=hits.length;
-  const [choice,choose]=useState<{scan:typeof scan;cursor:number|"end"}>({scan,cursor:-1}),[compact,collapse]=useState(false);
-  const select=(cursor:number|"end")=>choose({scan,cursor});
-  // Up on a partial first page must reach the last match in document order.
-  const cursor=choice.scan!==scan?-1:choice.cursor==="end"?(scan.done?count-1:-1):choice.cursor;
-  const current=cursor>=count?-1:cursor,active=hits[current],first=active??hits[0];
+  const scan=useMatches(view,query,exact,shortNumber&&dates);
+  const {hits,count,current,active,first,select}=useSearchCursor(scan,filter);
+  const [compact,collapse]=useState(false);
   const collapsed=compact&&!!active;
   const selectOnOpen=useRef(true);
   useSearchPlacement(panel,view);
@@ -290,8 +296,20 @@ function SearchPanel({view}:{view:BoardSearchView}){
     }else return;
     event.preventDefault();event.stopPropagation();
   }
-  const status=active?(current+1)+" / "+count:!scan.done?tr("已找到 {n} 处").replace("{n}",String(count)):
-    query.trim()?tr("找到 {n} 处").replace("{n}",String(count)):"";
+  function status(){
+    if(active)return (current+1)+" / "+count;
+    if(!scan.done)return tr("已找到 {n} 处").replace("{n}",String(count));
+    return query.trim()?tr("找到 {n} 处").replace("{n}",String(count)):"";
+  }
+  function emptyMessage(){
+    if(!query.trim())return tr("可查找正文、备注、任务、日期或附件名");
+    if(!scan.done)return tr("正在查找…");
+    const total=scan.all.length;
+    if(total)return <><strong>{tr("此类型中没有找到")}</strong><button type="button" onClick={()=>update(query,"")}>
+      {tr("查看全部 {n} 处").replace("{n}",String(total))}</button></>;
+    return <><strong>{view.grouped?tr("当前分组中没有找到"):tr("当前画板中没有找到")}</strong>
+      {shortNumber&&!dates?tr("短数字默认跳过日期，点「包含日期」可一起查找"):exact?tr("试试关闭精确匹配"):tr("试试更短的关键词")}</>;
+  }
   const heading=view.grouped?tr("查找当前分组"):tr("查找画板");
   const fallback=first&&view.fallback?.(first);
   const explanation=fallback&&<small className="find-fallback" role="status">{explanations[fallback]}</small>;
@@ -330,7 +348,7 @@ function SearchPanel({view}:{view:BoardSearchView}){
       </select>
       {shortNumber&&!collapsed&&<button id="board-search-dates" type="button" className="find-option"
         aria-pressed={dates} onClick={()=>option(()=>setDates(!dates))}>{tr("包含日期")}</button>}
-      <span id="board-search-status" role="status">{status}
+      <span id="board-search-status" role="status">{status()}
         {active&&<span className="find-sr"> · {describe(active,view.locked(active.id))}</span>}
       </span>
       <button type="button" id="board-search-prev" aria-label={tr("上一个结果")} title={tr("上一个结果")+" (↑)"}
@@ -339,13 +357,7 @@ function SearchPanel({view}:{view:BoardSearchView}){
         disabled={count<2} onClick={()=>step(1,true)}><HeaderGlyph name="chevron"/></button>
     </div>
     {!!count?<SearchResults key={filter+" "+exact+" "+dates+" "+query} view={view} hits={hits} current={current} collapsed={collapsed} pick={pick}/>:
-      <div className="find-empty" role="status">
-        {!query.trim()?tr("可查找正文、备注、任务、日期或附件名"):!scan.done?tr("正在查找…"):total?
-          <><strong>{tr("此类型中没有找到")}</strong><button type="button" onClick={()=>update(query,"")}>
-            {tr("查看全部 {n} 处").replace("{n}",String(total))}</button></>:
-          <><strong>{view.grouped?tr("当前分组中没有找到"):tr("当前画板中没有找到")}</strong>
-            {shortNumber&&!dates?tr("短数字默认跳过日期，点「包含日期」可一起查找"):exact?tr("试试关闭精确匹配"):tr("试试更短的关键词")}</>}
-      </div>}
+      <div className="find-empty" role="status">{emptyMessage()}</div>}
     {collapsed&&<div className="find-summary"><Excerpt hit={active}/>{explanation}</div>}
     <div className="find-actions">
       {collapsed?<button type="button" id="board-search-expand" onClick={()=>collapse(false)}>{tr("返回列表")}</button>:

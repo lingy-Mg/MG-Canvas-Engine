@@ -75,6 +75,19 @@ test("section reads page only visible content inside the frame and can omit all 
   await b.call("canvas_read",{...args,detail:"context"},"INVALID");
 });
 
+test("read revision and scope checks run before querying active programs",async()=>{
+  let requests=0;
+  const b=board(undefined,()=>{requests++;return [];});
+  const args={detail:"runtime",idPrefix:"progress."};
+  await b.call("canvas_read",{...args,baseRevision:"old"},"STALE");
+  await b.call("canvas_read",args,"INVALID");
+  await b.call("canvas_read",{detail:"runtime",sectionId:"missing"},"INVALID");
+  await b.call("canvas_read",{detail:"runtime",ops:["create"]},"INVALID");
+  assert.equal(requests,0);
+  await b.call("canvas_read",{detail:"runtime",baseRevision:b.revision()});
+  assert.equal(requests,1);
+});
+
 test("a read-only member can inspect and navigate but cannot edit or undo through live tools",async()=>{
   const b=board();
   await b.call("canvas_edit",batch(b.revision(),"before",[node("a")]));

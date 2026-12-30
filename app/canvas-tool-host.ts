@@ -9,7 +9,7 @@ import {boxBounds,screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
 import {readBoardContext} from "../features/board-context.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
-import type {ContextQuery} from "../features/board-context.ts";
+import type {ContextKind,ContextQuery} from "../features/board-context.ts";
 import {applyCanvasEdits} from "../features/canvas-tool-edits.ts";
 import type {CanvasEdit} from "../features/canvas-tool-edits.ts";
 import type {AssetVault} from "../features/image-assets.ts";
@@ -76,6 +76,24 @@ function screenText(groups:readonly DrawGroup[],zoom:number){
     return max?[{id:group.id,minFontPx:px(min),maxFontPx:px(max)}]:[];
   });
 }
+const contextOnlyKinds:readonly Exclude<ContextKind,BoardObject["kind"]>[]=[
+  "taskLink","ganttTask","topic","cell","group","interaction","binding"
+];
+
+// Status has its own options. Validate other reads before touching the scene or
+// querying a running program. A local page also omits the board-wide selection.
+function validateReadOptions(args:Args){
+  if(args.sectionId!==undefined&&(args.ids||args.scope&&args.scope!=="board"))
+    reject("INVALID","sectionId requires board scope without ids");
+  const local=args.sectionId!==undefined||args.idPrefix!==undefined||args.detail==="bounds";
+  if(local&&args.detail!==undefined&&args.detail!=="summary"&&args.detail!=="full"&&args.detail!=="bounds")
+    reject("INVALID","sectionId and idPrefix require summary, full or bounds");
+  if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
+  if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
+    reject("INVALID","fields and trace require detail:runtime");
+  return local;
+}
+
 function read(h:Hooks,args:Args,live:Live){
   const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
   if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
@@ -93,14 +111,7 @@ function read(h:Hooks,args:Args,live:Live){
       ...(schemas?{schemas}:{})};
   }
   if(args.detail==="status")return statusPage();
-  if(args.sectionId!==undefined&&(args.ids||args.scope&&args.scope!=="board"))
-    reject("INVALID","sectionId requires board scope without ids");
-  const local=args.sectionId!==undefined||args.idPrefix!==undefined||args.detail==="bounds";
-  if(local&&args.detail!==undefined&&args.detail!=="summary"&&args.detail!=="full"&&args.detail!=="bounds")
-    reject("INVALID","sectionId and idPrefix require summary, full or bounds");
-  if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
-  if(args.detail!=="runtime"&&(args.fields!==undefined||args.trace!==undefined))
-    reject("INVALID","fields and trace require detail:runtime");
+  const local=validateReadOptions(args);
   function runtimePage(){
     if(Object.keys(args).some(k=>!["detail","ids","offset","limit","baseRevision","fields","trace"].includes(k)))
       reject("INVALID","runtime takes only owner ids, offset, limit, baseRevision, fields and trace");
@@ -149,7 +160,8 @@ function read(h:Hooks,args:Args,live:Live){
   if(args.detail==="context")return contextPage();
   return objectPage(pool,view);
   function objectPage(pool:readonly string[]|undefined,view:ReturnType<typeof viewport>|undefined){
-    if(args.kind==="taskLink"||args.kind==="ganttTask"||args.kind==="topic"||args.kind==="cell"||args.kind==="group"||args.kind==="interaction"||args.kind==="binding")reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
+    if(contextOnlyKinds.some(kind=>kind===args.kind))
+      reject("INVALID","Use detail:context to read topics, cells, groups, bindings or interactions");
     pool??=doc.order;
     if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
     const prefix=args.idPrefix;

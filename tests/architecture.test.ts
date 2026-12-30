@@ -4,11 +4,11 @@ import {test} from "node:test";
 import {build} from "esbuild";
 
 test("production modules are reachable, have no static import cycles and keep core independent",async()=>{
-  // Workers and export pages are bundled separately. Follow dynamic imports
+  // Workers, pin windows and export pages are bundled separately. Follow dynamic imports
   // for reachability, but only static imports participate in initialization.
   const {metafile:{inputs}}=await build({
     entryPoints:[
-      "app/main.tsx","app/html-viewer.ts","app/desktop-png.ts","app/png-download.ts",
+      "app/main.tsx","app/html-viewer.ts","app/desktop-png.ts","app/png-download.ts","app/desktop-pin-window.ts",
       "app/interaction-worker.ts","platform/project-worker.ts","platform/psd-worker.ts",
       "obsidian-plugin/src/main.ts","obsidian-plugin/convert-worker.ts",
       "scripts/mgcanvas.mjs","scripts/mgcanvas-mcp.mjs",

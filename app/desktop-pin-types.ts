@@ -2,6 +2,7 @@ import type {Point} from "../core/geometry.ts";
 
 export type PinMode="top"|"desk"|"edge";
 export type PinSide="left"|"right"|"top"|"bottom";
+export const defaultPinSide:PinSide="right";
 export type PinDisplay={id:string;name:string;primary:boolean;current?:boolean;x:number;y:number;width:number;height:number};
 export type PinSample=Point&{pressure:number;time:number};
 export type PinRegion={x:number;y:number;width:number;height:number};

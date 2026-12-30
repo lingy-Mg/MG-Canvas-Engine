@@ -457,6 +457,9 @@ def verify_element_notes(context, url):
     assert objects()["wire"]["note"] == wire_note
 
     page.set_viewport_size({"width": 360, "height": 640})
+    # Wait for the compact dock to move Notes into the toolbox after resize.
+    expect(page.locator("#creation-tools #tool-element-notes")).to_be_attached()
+    page.locator("#toggle-creation").click()
     tool.click()
     expect(field).to_have_value(wire_note)
     assert inline.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
@@ -4988,7 +4991,7 @@ def verify_flow_properties(page, invoke):
 def check_tool_spacing(page):
     page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     boxes = page.evaluate("""() => [...document.querySelectorAll(
-        '#canvas-navigation,#mind-workbench:not([data-open]),#text-format-bar,#mind-tools,#ink-tools,#path-tools,' +
+        '#canvas-navigation,#board-find,#mind-workbench:not([data-open]),#text-format-bar,#mind-tools,#ink-tools,#path-tools,' +
         '#mind-quick-panel,#main-tools,#desktop-theme-toggle,#desktop-announcement-toggle,#desktop-history,#toggle-mind-properties,' +
         '#flow-help,.card-editor'
     )].filter(e => e.checkVisibility()).map(e => {
@@ -6668,11 +6671,11 @@ def verify_windows_touch_controls(context, url):
     topic.fill("触控布局")
     topic.press("Enter")
     expect(page.locator(".mind-view-switch")).to_be_visible()
-    for width in (1280, 1221, 1121, 901, 800, 631, 560, 452, 430, 400, 360, 320):
+    for width in (1280, 1221, 1121, 901, 800, 631, 560, 503, 502, 480, 452, 430, 400, 360, 320):
         page.set_viewport_size({"width": width, "height": 720})
         check_tool_spacing(page)
         verify_bottom_corners(page, touch=True)
-        for selector in ("#canvas-navigation", "#toggle-mind-properties"):
+        for selector in ("#canvas-navigation", "#board-find", "#toggle-mind-properties"):
             assert page.locator(selector).bounding_box()["height"] == 44, (width, selector)
         assert page.locator("#canvas-navigation button").evaluate_all(
             "buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)")

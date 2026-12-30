@@ -170,6 +170,11 @@ function traceSegment(c:CanvasRenderingContext2D,s:PathSegment,map:(p:Point)=>Po
 type Painted<K extends PaintedItem["kind"]>=Extract<PaintedItem,{kind:K}>;
 type Placement=ReturnType<typeof topicPlacement>;
 type Transform=NonNullable<Placement>["origin"]["transform"];
+type DrawPass={
+  summary?:SummaryDecor;measurements?:MeasurementSpace;isolation?:{bounds?:Rect;opacity:(id:string)=>number};
+  calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;
+  outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene;
+};
 
 export class CanvasView {
   private canvas:HTMLCanvasElement|OffscreenCanvas;
@@ -288,12 +293,8 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{summary?:SummaryDecor;measurements?:MeasurementSpace;isolation?:{bounds?:Rect;opacity:(id:string)=>number};calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
-    const summary=typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?undefined:reuse?.summary;
-    const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
-    const paper=this.paper,bg=this.backgroundColor,texture=this.surface?.texture;
-    const tone=this.surface?.color&&surfaceTone(bg,texture);
-    const autoInk=tone&&paintWithContrast(paper?.ink??palette.ink,tone);
+  private beginPass({zoom:z,offset:o}:Camera,reuse?:DrawPass){
+    const r=this.ratio;
     this.cardCharacters=0;
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
@@ -304,10 +305,21 @@ export class CanvasView {
       if(this.zooming||this.motionPreview)this.labels.beginZoomFrame();
       this.cardTiles?.thumbnails.begin();
     }
-    const detailScale=this.overviewDetail?z:Infinity;
     // Quantize the tolerance so pan and nearby wheel positions reuse the same samples.
     const inkScale=this.motionPreview?z:this.pixelsPerUnit;
     this.inkStep=this.overviewDetail&&inkScale<1?2**Math.floor(Math.log2(.8/inkScale)):0;
+    return this.overviewDetail?z:Infinity;
+  }
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect & {directional?:boolean;rule?:MarqueeRule},bitmap?:BitmapLookup,
+    editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean;nodeEditing?:boolean},flow?:FlowDecor,mind?:MindDecor,
+    resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly SnapGuide[],
+    motion?:ReadonlyMap<string,MotionPaint>,reuse?:DrawPass) {
+    const summary=typeof __PAINT_ONLY__!=="undefined"&&__PAINT_ONLY__?undefined:reuse?.summary;
+    const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
+    const paper=this.paper,bg=this.backgroundColor,texture=this.surface?.texture;
+    const tone=this.surface?.color&&surfaceTone(bg,texture);
+    const autoInk=tone&&paintWithContrast(paper?.ink??palette.ink,tone);
+    const detailScale=this.beginPass(camera,reuse);
     c.setTransform(r,0,0,r,0,0);
     const damage=reuse?.damage;
     if(damage){

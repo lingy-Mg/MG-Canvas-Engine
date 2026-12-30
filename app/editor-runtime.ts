@@ -6856,10 +6856,20 @@ listen(document,"focusin",event=>{
 },true);
 // Keyboard and accessibility activation can click a control without a pointerdown.
 listen(document,"click",event=>{if(event.detail===0&&finishOutsideNote(event))finishForControl(event);},true);
+function inOutlineEditor(target:EventTarget|null){
+  return outlineEditor.active&&target instanceof Node&&outlineEditor.root.contains(target);
+}
+function inBoardSearch(target:EventTarget|null){
+  return target instanceof Element&&!!target.closest("#board-search");
+}
+// Outside the canvas plain keys (including Enter and Space) belong to the focused control.
+function isWorkspaceAccelerator(event:KeyboardEvent){
+  return event.ctrlKey||event.metaKey||event.altKey||/^F\d+$/.test(event.key);
+}
 listen(document,"wheel",event=>{
   if(event.target===canvas||textOverlay.inComposition||isCanvasNavigation(event.target)||
     event.target instanceof Element&&event.target.closest("#desktop-more-menu"))return;
-  if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
+  if(inOutlineEditor(event.target))return;
   if(!(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target))))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
 listen(root,"wheel",event=>{
@@ -6886,26 +6896,29 @@ listen(document,"keydown",event=>{
   if(handlePrint())return;
   if(ignoreControlShortcut())return;
   const command=shortcuts().match(event);
-  if(boardFind?.active&&command==="save"&&event.target instanceof Element&&event.target.closest("#board-search")){
+  if(boardFind?.active&&command==="save"&&inBoardSearch(event.target)){
     event.preventDefault();event.stopPropagation();
     if(!event.repeat)void save();
     return;
   }
   if(!command||lite()&&!liteCommand(command))return;
-  if(handleControlEdit(command))return;
-  if(command!=="save"&&(!desktop||!desktopFileKeys.has(command)))return;
-  if(event.target instanceof Element&&event.target.closest("dialog:not(#desktop-file-center)"))return;
-  const outline=inOutlineEditor();
-  function inOutlineEditor(){return outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);}
-  if(ignoreShortcut(event.target)&&(!textOverlay.active&&!outline||shortcuts().changed(command)&&!/^F\d+$/.test(event.key)))return;
-  if(command==="save"&&!textOverlay.active&&!outline&&(!desktop||keyboardLayer(event.target)))return;
-  event.preventDefault();event.stopPropagation();if(event.repeat)return;
-  if(textOverlay.active&&command==="save"){
-    textOverlay.finishOutside(null);
-    if(outline)outlineEditor.focus();else canvas.focus({preventScroll:true});
+  if(!handleControlEdit(command))handleFileShortcut(command);
+
+  function handleFileShortcut(command:string){
+    const saveCommand=command==="save";
+    if(!saveCommand&&(!desktop||!desktopFileKeys.has(command)))return;
+    if(event.target instanceof Element&&event.target.closest("dialog:not(#desktop-file-center)"))return;
+    const outline=inOutlineEditor(event.target),editing=textOverlay.active||outline;
+    if(ignoreShortcut(event.target)&&(!editing||shortcuts().changed(command)&&!/^F\d+$/.test(event.key)))return;
+    if(saveCommand&&!editing&&(!desktop||keyboardLayer(event.target)))return;
+    event.preventDefault();event.stopPropagation();if(event.repeat)return;
+    if(textOverlay.active&&saveCommand){
+      textOverlay.finishOutside(null);
+      if(outline)outlineEditor.focus();else canvas.focus({preventScroll:true});
+    }
+    if(desktop)ui.dispatch("workbench-command-"+(command==="desktop-open"?"open-project":command),"click",event);
+    else void save();
   }
-  if(desktop)ui.dispatch("workbench-command-"+(command==="desktop-open"?"open-project":command),"click",event);
-  else void save();
 
   function handlePrint():boolean{
     if(ui.printSource.read()||ui.shortcutDialog.read())return true;
@@ -6924,7 +6937,7 @@ listen(document,"keydown",event=>{
   function ignoreControlShortcut():boolean{
     if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||ui.dockDialog.read()||notesDialog.open||ui.pngSource.read()||
       ganttDialog.open||timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return true;
-    if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
+    if(!isWorkspaceAccelerator(event)&&
       !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return true;
     return false;
   }
@@ -7400,25 +7413,27 @@ function selectionShortcut(action:string,event:KeyboardEvent){
 }
 const nativeClipboardKeys:Record<string,string>={c:"copy",x:"cut",v:"paste"};
 let panCode="";
-listen(document,"keydown",event=>{
-  // A handler can consume a key while leaving the native browser action intact.
-  const onCanvas=event.target===canvas;
+function handleBoardSearchKey(event:KeyboardEvent,onCanvas:boolean){
   if(boardFind?.active){
-    if(event.defaultPrevented||event.isComposing||event.keyCode===229||
-      event.target instanceof Element&&event.target.closest("#board-search"))return;
+    // The search field owns text input and composition, including native actions.
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||inBoardSearch(event.target))return true;
     if(event.key==="Escape"){event.preventDefault();boardFind.cancel();}
     else if(shortcuts().match(event)==="board-find"){event.preventDefault();boardFind.open();}
     else if(onCanvas)event.preventDefault();
-    return;
+    return true;
   }
-  if(onCanvas&&ui.boardSearchReturn.read()){
-    if(event.key==="Enter"&&event.repeat){event.preventDefault();return;}
-    if(!["Control","Shift","Alt","Meta","Tab"].includes(event.key))boardFind?.dismiss();
-  }
+  if(!onCanvas||!ui.boardSearchReturn.read())return false;
+  if(event.key==="Enter"&&event.repeat){event.preventDefault();return true;}
+  if(!["Control","Shift","Alt","Meta","Tab"].includes(event.key))boardFind?.dismiss();
+  return false;
+}
+listen(document,"keydown",event=>{
+  // A handler can consume a key while leaving the native browser action intact.
+  const onCanvas=event.target===canvas;
+  if(handleBoardSearchKey(event,onCanvas))return;
   if(ignoreEditorKey()||handleCanvasInput()||handleFocusedControl())return;
-  const inOutline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
+  const inOutline=inOutlineEditor(event.target);
   const action=shortcuts().match(event,onCanvas?keyboardScope():inOutline?keyScope.outline:keyScope.canvas);
-  if(webJoin&&action&&webGuestBlocked(action)){event.preventDefault();return;}
   if(handleWorkspaceKey()||handleZenAndInspector())return;
   const row=onCanvas?undefined:keyboardLayer(event.target);
   if(guardEditingScope())return;
@@ -7501,6 +7516,7 @@ listen(document,"keydown",event=>{
   }
 
   function handleWorkspaceKey():boolean{
+    if(webJoin&&action&&webGuestBlocked(action)){event.preventDefault();return true;}
     if(action==="board-find"&&!inOutline&&!outlineEditor.active){
       event.preventDefault();
       if(!event.repeat)boardFind?.open();
@@ -7510,18 +7526,14 @@ listen(document,"keydown",event=>{
       if(onCanvas){event.preventDefault();if(!event.repeat)proHint();}
       return true;
     }
-    if(action==="fullscreen"||action==="zen-mode"||action==="desktop-always-on-top"||action==="shortcut-settings"){
-      // A toolbar button still owns Enter and Space. Allow function keys and
-      // modified shortcuts there without stealing text, menu or dialog input.
-      if(!onCanvas&&!inOutline&&!(event.ctrlKey||event.metaKey||event.altKey||/^F\d+$/.test(event.key)))return true;
-      if(document.querySelector("dialog[open]")||action!=="zen-mode"&&openHeaderPopover()||action==="fullscreen"&&!toggleFullscreen)return true;
-      event.preventDefault();
-      if(event.repeat||lockControlsBusy()||closingDesktop)return true;
-      if(action==="shortcut-settings")ui.shortcutDialog.set(true);
-      else controlShortcut(action,event);
-      return true;
-    }
-    return false;
+    if(!action||!["fullscreen","zen-mode","desktop-always-on-top","shortcut-settings"].includes(action))return false;
+    if(!onCanvas&&!inOutline&&!isWorkspaceAccelerator(event))return true;
+    if(document.querySelector("dialog[open]")||action!=="zen-mode"&&openHeaderPopover()||action==="fullscreen"&&!toggleFullscreen)return true;
+    event.preventDefault();
+    if(event.repeat||lockControlsBusy()||closingDesktop)return true;
+    if(action==="shortcut-settings")ui.shortcutDialog.set(true);
+    else controlShortcut(action,event);
+    return true;
   }
 
   function handleZenAndInspector():boolean{
@@ -12373,55 +12385,58 @@ async function requestDesktopClose(quitting=false,locking=false){
     if(!finishCanvasForClose())return;
     desktopSettings.close();workspace.inert=true;
     if(locking)workspace.classList.add("securing-board");
-    const askSlow=(signal:AbortSignal)=>chooseDialog(required<HTMLDialogElement>("desktop-close-wait"),abortOnEither(signal,lifetime.signal));
-    let keepNote=false;
-    const result=await prepareDesktopClose(async signal=>{
-      const pending=desktopSaveTask;
-      await projectSettingsTask;
-      if(pending&&!await pending)return desktopSaveError?"failed":"cancel";
-      await desktopAutosave!.waitForWrite();
-      if(signal.aborted||lifetime.signal.aborted)return "cancel";
-      checkpointClocks();
-      readDesktopCloseMode();
-      if(localNote()){
-        if(!await desktopAutosave!.flush())return "failed";
-        keepNote=true;
-        return "ready";
-      }
-      if(hasPendingDesktopView()||desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
-        if(!desktopFileId&&(chooseFirstPath||readDesktopCloseMode()==="choose"))return "choose";
-        if(desktopDiskState||desktopChanged&&desktopSaveError)return "failed";
-        const guarded=protectingEmpty();
-        return await saveToProjectFile(undefined,{closeSignal:signal})?"ready":guarded&&!desktopSaveError?"cancel":"failed";
-      }
-      if(desktopDiskState==="deleted")return "ready";
-      return await desktopAutosave!.flush()?"ready":"failed";
-    },askSlow,()=>clearDialogActive);
-    if(result==="cancel"||lifetime.signal.aborted)return;
-    if(locking&&result!=="ready"){showCanvasNotice(tr("未能锁定画板，请先保存修改。"));return;}
-    let keepDraft=keepNote||result==="force";
-    if(result==="choose"||result==="failed"){
-      const dialog=required<HTMLDialogElement>(result==="choose"?"desktop-close-unsaved":"desktop-close-failed");
-      const choice=await chooseDialog(dialog,lifetime.signal);
-      if(choice==="save"){
-        const saved=await prepareDesktopClose(async signal=>await saveToProjectFile("choose",{closeSignal:signal})?"ready":"cancel",askSlow);
-        if(saved==="cancel"||lifetime.signal.aborted)return;
-        keepDraft=saved==="force";
-      }else if(choice!=="discard")return;
-    }
-    // Forced close must not wait for another IPC behind the stalled save.
-    if(desktopFiles&&!keepDraft)await rememberDesktop(currentView());
-    if(!quitting&&!locking&&result==="ready"&&pins?.list().length){
-      // Area pins retain a hidden owner. Give Tauri a top-level window to
-      // hide so its normal window styles cannot overwrite an Explorer child.
-      if(embedding?.embedded)await embedding.detachForHide();
-      if(await pins.hide())return true;
-    }
-    await closeDesktopProject(keepDraft);
-    desktopAutosave!.reset();
-    return true;
+    return await saveAndCloseDesktop(quitting,locking);
   }catch(error){savedHint=tr("无法关闭窗口 · ")+String(error);}
   finally{closingDesktop=false;workspace.classList.remove("securing-board");workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
+}
+async function saveAndCloseDesktop(quitting:boolean,locking:boolean){
+  const askSlow=(signal:AbortSignal)=>chooseDialog(required<HTMLDialogElement>("desktop-close-wait"),abortOnEither(signal,lifetime.signal));
+  let keepNote=false;
+  const result=await prepareDesktopClose(async signal=>{
+    const pending=desktopSaveTask;
+    await projectSettingsTask;
+    if(pending&&!await pending)return desktopSaveError?"failed":"cancel";
+    await desktopAutosave!.waitForWrite();
+    if(signal.aborted||lifetime.signal.aborted)return "cancel";
+    checkpointClocks();
+    readDesktopCloseMode();
+    if(localNote()){
+      if(!await desktopAutosave!.flush())return "failed";
+      keepNote=true;
+      return "ready";
+    }
+    if(hasPendingDesktopView()||desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
+      if(!desktopFileId&&(chooseFirstPath||readDesktopCloseMode()==="choose"))return "choose";
+      if(desktopDiskState||desktopChanged&&desktopSaveError)return "failed";
+      const guarded=protectingEmpty();
+      return await saveToProjectFile(undefined,{closeSignal:signal})?"ready":guarded&&!desktopSaveError?"cancel":"failed";
+    }
+    if(desktopDiskState==="deleted")return "ready";
+    return await desktopAutosave!.flush()?"ready":"failed";
+  },askSlow,()=>clearDialogActive);
+  if(result==="cancel"||lifetime.signal.aborted)return;
+  if(locking&&result!=="ready"){showCanvasNotice(tr("未能锁定画板，请先保存修改。"));return;}
+  let keepDraft=keepNote||result==="force";
+  if(result==="choose"||result==="failed"){
+    const dialog=required<HTMLDialogElement>(result==="choose"?"desktop-close-unsaved":"desktop-close-failed");
+    const choice=await chooseDialog(dialog,lifetime.signal);
+    if(choice==="save"){
+      const saved=await prepareDesktopClose(async signal=>await saveToProjectFile("choose",{closeSignal:signal})?"ready":"cancel",askSlow);
+      if(saved==="cancel"||lifetime.signal.aborted)return;
+      keepDraft=saved==="force";
+    }else if(choice!=="discard")return;
+  }
+  // Forced close must not wait for another IPC behind the stalled save.
+  if(desktopFiles&&!keepDraft)await rememberDesktop(currentView());
+  if(!quitting&&!locking&&result==="ready"&&pins?.list().length){
+    // Area pins retain a hidden owner. Give Tauri a top-level window to
+    // hide so its normal window styles cannot overwrite an Explorer child.
+    if(embedding?.embedded)await embedding.detachForHide();
+    if(await pins.hide())return true;
+  }
+  await closeDesktopProject(keepDraft);
+  desktopAutosave!.reset();
+  return true;
 }
 const nativeProjectPicker=root.querySelector<HTMLDialogElement>("#native-project-picker");
 ui.on("project-open","click",()=>{
@@ -12857,12 +12872,17 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }catch(error){return importFailure(error);}
   finally{cleanUpImport();}
 }
-const boardDownloads=new BoardDownloads(webJoin?async()=>null:android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
-  mac?async(file,name)=>{
+const boardDownloads=createBoardDownloads();
+function createBoardDownloads(){
+  if(webJoin)return new BoardDownloads(async()=>null);
+  if(android)return new BoardDownloads((file,name)=>saveAndroidFile(file,name,lifetime.signal));
+  if(!mac)return new BoardDownloads();
+  return new BoardDownloads(async(file,name)=>{
     if(!desktopEncrypted)return saveMacFile(file,name,lifetime.signal);
     if(!desktopFileId||!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return null;
     return saveMacFile(file,name,lifetime.signal,desktopFileId);
-  }:undefined);
+  });
+}
 function sourceLabel(item:AttachmentObject){
   const path=externalFiles.path(item);
   const ref=path?referenceTo(path,externalFiles.target):item.reference;
@@ -13661,17 +13681,25 @@ function bindWorkbenchCommands(){
     const fileActions=new Set(["open-project","android-pick","save","desktop-save-as","board-security","board-versions","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
       "desktop-pins","project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
     const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","desktop-share","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
+    function workbenchCommandBlocked(action:string):boolean{
+      if(webJoin&&webGuestBlocked(action))return true;
+      if(securityBusy||document.querySelector("dialog.board-security[open]"))return true;
+      if(ui.pngSource.read()||root.querySelector("#mind-timeline-dialog[open]"))return true;
+      if(!actions.has(action)||reopening||closingDesktop)return true;
+      return desktop&&!!root.querySelector("dialog[open]:not(#desktop-file-center)");
+    }
+    function workbenchControlId(action:string){
+      if(action==="open-project")return desktopFiles?"desktop-open":"project-open";
+      if(action==="reopen-local")return mac?"desktop-legacy-open":"open";
+      return action;
+    }
     function runWorkbenchCommand(action:string,event?:Event){
-      if(webJoin&&webGuestBlocked(action))return;
-      if(securityBusy||document.querySelector("dialog.board-security[open]"))return;
-      if(ui.pngSource.read()||root.querySelector("#mind-timeline-dialog[open]"))return;
-      if(!actions.has(action)||reopening||closingDesktop)return;
-      if(desktop&&root.querySelector("dialog[open]:not(#desktop-file-center)"))return;
+      if(workbenchCommandBlocked(action))return;
       if(fileActions.has(action)&&!(desktopFiles&&action==="open-project")){
         textOverlay.finishOutside(null);
         if(textOverlay.active)return;
       }
-      const id=action==="open-project"?(desktopFiles?"desktop-open":"project-open"):action==="reopen-local"?(mac?"desktop-legacy-open":"open"):action;
+      const id=workbenchControlId(action);
       if(ui.control(id).read().disabled)return;
       desktopFileCenter?.close();
       if(action==="window-close"){if(desktopFiles)void requestDesktopClose();return;}

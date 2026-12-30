@@ -5,6 +5,7 @@ import type {BindCanvasViewport} from "./CanvasViewport.tsx";
 import {imageFileTypes} from "../picture-target.ts";
 import {startEditor} from "../editor-runtime.ts";
 import type {WorkspaceSource} from "../workspace-source.ts";
+import type {WorkspaceMode} from "../workspace-mode.ts";
 import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {QuickSettings} from "./QuickSettings.tsx";
@@ -88,11 +89,20 @@ function workspacePlatform(source:WorkspaceSource){
   const desktop=windows||mac||!native&&!obsidian;
   return {native,android,obsidian,webGuest,offline,windows,mac,desktop};
 }
+type WorkspacePlatform=ReturnType<typeof workspacePlatform>;
+
+function WorkspaceAnnouncement({platform}:{platform:WorkspacePlatform}){
+  const {obsidian,windows,native,android}=platform;
+  if(obsidian?.preview)return null;
+  return <CanvasAnnouncement embedded={!!obsidian}
+    openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>;
+}
 
 export function WorkspaceApp({source}:{source:WorkspaceSource}){
   // Refresh labels without remounting the viewport, editor or text inputs.
   useSyncExternalStore(subscribeLanguage,language);
-  const {native,android,obsidian,webGuest,offline,windows,mac,desktop}=workspacePlatform(source);
+  const platform=workspacePlatform(source);
+  const {native,android,obsidian,webGuest,offline,windows,mac,desktop}=platform;
   const [ui]=useState(()=>{
     const state=new WorkspaceUI(offline?"offline":windows?"desktop":mac?"mac":native?"native":android?"android":"web",webGuest);
     if(obsidian)state.mode.set(obsidian.mode);
@@ -109,8 +119,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {!native&&<LayersPanel/>}
       <CanvasViewport bind={bind}>
         <NativeCanvasControls phone={phone} floatingSettings={!desktop} obsidian={obsidian?.menu}/>
-        {!obsidian?.preview&&<CanvasAnnouncement embedded={!!obsidian}
-          openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>}
+        <WorkspaceAnnouncement platform={platform}/>
         {desktop&&<DesktopHistory/>}
         {desktop&&!webGuest&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
@@ -153,6 +162,13 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <BoardSearch/>
       </CanvasViewport>
     </div>
+    <WorkspaceOverlays platform={platform} mode={mode}/>
+  </WorkspaceContext.Provider>;
+}
+
+function WorkspaceOverlays({platform,mode}:{platform:WorkspacePlatform;mode:WorkspaceMode}){
+  const {native,android,obsidian,webGuest,offline,windows,mac}=platform;
+  return <>
     <Control as="input" id="image-picker" type="file" accept={imageFileTypes} hidden/>
     <Control as="input" id="tier-image-picker" type="file" accept={imageFileTypes} multiple hidden/>
     <Control as="input" id="project-picker" type="file" accept={android?undefined:mode==="lite"?".mgcanvas,application/json":".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
@@ -166,5 +182,5 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     {android&&<PhoneCommandSheet/>}
     {!webGuest&&<><DockDialog/><ShortcutDialog/><PressureDialog/><LatexDialog/></>}
     {!webGuest&&!obsidian&&(windows||mac||android)&&<SoftwareUpdate/>}
-  </WorkspaceContext.Provider>;
+  </>;
 }

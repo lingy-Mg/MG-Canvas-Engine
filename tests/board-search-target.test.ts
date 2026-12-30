@@ -113,6 +113,24 @@ test("calendar holidays, repeated colored notes, and off-month results have dist
   inside(dayTarget.highlights[0],dayTarget.bounds);
 });
 
+test("a calendar note after a blank line follows the visible strip across zoom levels",()=>{
+  const day="2026-12-05",item={...createCalendar({x:3,y:10},"2026-12"),
+    entries:{"2026-12-04":"复核",[day]:"初稿\n\n✓ 🔵 复核"}};
+  const doc=single(item),group=lazy(new SceneProjection(doc).group(item.id)!);
+  const hit=query(doc,"复核").find(h=>h.day===day)!;
+  assert.equal(hit.row,2);
+  const cell=boxBounds(calendarCell(item,day)!);
+  const compact=boardSearchTarget(hit,doc,group,1)!;
+  assert.equal(compact.fallback,"day");
+  assert.deepEqual(compact.bounds,cell);
+  const expanded=boardSearchTarget(hit,doc,group,2)!;
+  inside(expanded.bounds,cell);
+  assert.equal(expanded.highlights.length,1);
+  const [mark]=expanded.highlights;
+  inside(mark,expanded.bounds);
+  assert.equal(calendarDayView(item,day,{x:(mark.min.x+mark.max.x)/2,y:(mark.min.y+mark.max.y)/2},2),hit.row);
+});
+
 test("a long plain text and styled Markdown locate the actual match, including repeated spans",()=>{
   const doc=single({kind:"text",id:"t",at:{x:25,y:10},width:180,height:50,rotation:0,
     text:"说明\r\n\n".repeat(60)+"🚩预算 预算",fontSize:16,color:"#64748b",align:"left"});

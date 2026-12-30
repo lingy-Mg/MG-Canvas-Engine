@@ -1,6 +1,7 @@
 import {webGuestBlocked} from "../web-guest.ts";
 import {Children,cloneElement,createContext,createElement,isValidElement,useContext,useState,useSyncExternalStore} from "react";
 import type {ElementType,ReactElement,ReactNode,HTMLAttributes} from "react";
+import type {Binding} from "../shortcuts.ts";
 import type {WorkspaceUI,ViewState} from "./workspace-ui.ts";
 
 export const WorkspaceContext=createContext<WorkspaceUI|null>(null);
@@ -30,6 +31,15 @@ function StripContents({hidden,children}:{hidden:boolean;children:ReactNode}){
   return mounted?children:null;
 }
 type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;deferChildren?:boolean;dock?:boolean;[name:string]:unknown};
+function applyShortcut(props:Record<string,unknown>,binding:Binding,caption:string|undefined,children:ReactNode){
+  let label=props.title??caption??props["aria-label"];
+  if(label==null){
+    const span=Children.toArray(children).find(child=>isValidElement(child)&&child.type==="span") as ReactElement<{children?:ReactNode}>|undefined;
+    label=span?.props.children??children;
+  }
+  if(typeof label==="string")props.title=label+"（"+binding.label+"）";
+  props["aria-keyshortcuts"]=binding.keys;
+}
 /** Session commands run from React events. Each control subscribes only to its own presentation. */
 export function Control({as:Tag="div",id,children,className,deferChildren,dock,...initial}:Props){
   const ui=useWorkspace(),{caption,selected,shortcut,...state}=useView(ui.control(id));
@@ -50,10 +60,7 @@ export function Control({as:Tag="div",id,children,className,deferChildren,dock,.
   }
   const detail=props.title??props["data-dock-hint"];
   if(Tag==="button"&&binding&&shortcut!==false){
-    const span=Children.toArray(children).find(child=>isValidElement(child)&&child.type==="span") as ReactElement<{children?:ReactNode}>|undefined;
-    const label=props.title??caption??props["aria-label"]??span?.props.children??children;
-    if(typeof label==="string")props.title=label+"（"+binding.label+"）";
-    props["aria-keyshortcuts"]=binding.keys;
+    applyShortcut(props,binding,caption,children);
     if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(binding.id)))
       content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
   }

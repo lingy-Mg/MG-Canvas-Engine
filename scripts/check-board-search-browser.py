@@ -119,12 +119,20 @@ def desktop(page):
     page.keyboard.press("Control+s")
     expect(field).to_be_focused()
     page.wait_for_function("async () => !(await mgCanvasTools.callTool('canvas_read', {detail:'status'})).structuredContent.dirty")
-    page.keyboard.press("Enter")
+    page.keyboard.down("Enter")
     settle(page)
     expect(trigger).to_be_hidden()
     selected = canvas_status(page)
     assert selected["selection"]["focusedTopic"] == {"mapId": "booking-map", "topicId": "dup-same"}
     assert not selected["canUndo"] and not selected["dirty"]
+    # Holding Enter across the focus change must not edit the topic or dismiss Return.
+    expect(page.locator("#canvas")).to_be_focused()
+    page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    page.keyboard.press("Control")
+    expect(page.locator("#canvas")).to_be_focused()
+    expect(page.locator("#board-search-return")).to_be_visible()
+    assert canvas_status(page)["selection"] == selected["selection"]
     page.locator("#board-search-return button").first.click()
     assert canvas_status(page)["selection"]["count"] == 0
     search(page, "CAFÉ")

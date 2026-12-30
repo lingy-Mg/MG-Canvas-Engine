@@ -56,6 +56,44 @@ export function searchMarks(layer:HTMLCanvasElement){
       if(a.x>width||a.y>height||b.x<0||b.y<0)return;
       return {x:a.x,y:a.y,w:Math.max(2,b.x-a.x),h:Math.max(2,b.y-a.y)};
     }
+    function markCurrent(entry:SearchHit,part:BoardSearchTarget,r:ScreenBox){
+      const {x,y,w,h}=r,owner=part.owner;
+      const parent=owner&&screen(boxBounds(owner));
+      // One solid perimeter belongs to the object, regardless of how many
+      // paragraphs, rows or labels matched inside it.
+      if(owner&&parent){
+        const ow=owner.width*camera.zoom,oh=owner.height*camera.zoom;
+        ctx.save();ctx.translate(parent.x+parent.w/2,parent.y+parent.h/2);ctx.rotate(owner.rotation);
+        ctx.beginPath();ctx.roundRect(-ow/2-5,-oh/2-5,ow+10,oh+10,Math.min(11,ow/4,oh/4));
+        ctx.strokeStyle="rgba(255,138,69,.18)";ctx.lineWidth=9;ctx.stroke();
+        ctx.strokeStyle=light;ctx.lineWidth=5;ctx.stroke();
+        ctx.strokeStyle=forced?focus:dark?"#ff9e66":"#ee600b";ctx.lineWidth=2.25;ctx.stroke();ctx.restore();
+      }
+      if(position&&room)placePin(entry,part,r,parent??r,position,room,camera,visible);
+      const inset=entry.kind==="cell"||entry.kind==="gantt"||entry.kind==="calendar";
+      if(inset||!owner||!part.highlights.length&&parent&&(parent.w>w+10||parent.h>h+10)){
+        const width=part.outline?part.outline.width*camera.zoom:w,height=part.outline?part.outline.height*camera.zoom:h;
+        const gap=inset&&Math.min(width,height)>10?-2:4;
+        ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(part.outline?.rotation??0);
+        ctx.beginPath();ctx.roundRect(-width/2-gap,-height/2-gap,width+gap*2,height+gap*2,Math.min(7,width/5,height/5));
+        ctx.strokeStyle="rgba(255,138,69,.23)";ctx.lineWidth=9;ctx.stroke();
+        ctx.strokeStyle=light;ctx.lineWidth=5;ctx.stroke();
+        ctx.strokeStyle=focus;ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.stroke();ctx.restore();
+      }
+    }
+    function markHighlights(highlights:readonly Rect[],current:boolean){
+      for(const rect of highlights){
+        const m=screen(rect);if(!m)continue;
+        ctx.fillStyle=current?"rgba(255,163,25,.32)":last.length>8?"rgba(255,195,80,.16)":"rgba(255,185,62,.23)";
+        if(current){
+          ctx.beginPath();ctx.roundRect(m.x-1,m.y-1,m.w+2,m.h+2,3);ctx.fill();
+          ctx.strokeStyle=forced?focus:"#fa8126";ctx.lineWidth=1.25;ctx.stroke();
+        }else ctx.fillRect(m.x,m.y,m.w,m.h);
+        if(current||forced){
+          ctx.fillStyle=focus;ctx.fillRect(m.x,m.y+m.h-1,Math.max(4,m.w),2);
+        }
+      }
+    }
     function mark(entry:SearchHit,current:boolean){
       const part=target(entry);
       if(!part)return;
@@ -72,46 +110,10 @@ export function searchMarks(layer:HTMLCanvasElement){
         return part.foldedBy;
       }
       const r=screen(part.bounds);if(!r)return;
-      const inset=entry.kind==="cell"||entry.kind==="gantt"||entry.kind==="calendar";
-      const {x,y,w,h}=r;
-      if(current){
-        const owner=part.owner;
-        const parent=owner&&screen(boxBounds(owner));
-        // One solid perimeter belongs to the object, regardless of how many
-        // paragraphs, rows or labels matched inside it.
-        if(owner&&parent){
-          const ow=owner.width*camera.zoom,oh=owner.height*camera.zoom;
-          ctx.save();ctx.translate(parent.x+parent.w/2,parent.y+parent.h/2);ctx.rotate(owner.rotation);
-          ctx.beginPath();ctx.roundRect(-ow/2-5,-oh/2-5,ow+10,oh+10,Math.min(11,ow/4,oh/4));
-          ctx.strokeStyle="rgba(255,138,69,.18)";ctx.lineWidth=9;ctx.stroke();
-          ctx.strokeStyle=light;ctx.lineWidth=5;ctx.stroke();
-          ctx.strokeStyle=forced?focus:dark?"#ff9e66":"#ee600b";ctx.lineWidth=2.25;ctx.stroke();ctx.restore();
-        }
-        if(position&&room)placePin(entry,part,r,parent??r,position,room,camera,visible);
-        if(inset||!owner||!part.highlights.length&&parent&&(parent.w>w+10||parent.h>h+10)){
-          const width=part.outline?part.outline.width*camera.zoom:w,height=part.outline?part.outline.height*camera.zoom:h;
-          const gap=inset&&Math.min(width,height)>10?-2:4;
-          ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(part.outline?.rotation??0);
-          ctx.beginPath();ctx.roundRect(-width/2-gap,-height/2-gap,width+gap*2,height+gap*2,Math.min(7,width/5,height/5));
-          ctx.strokeStyle="rgba(255,138,69,.23)";ctx.lineWidth=9;ctx.stroke();
-          ctx.strokeStyle=light;ctx.lineWidth=5;ctx.stroke();
-          ctx.strokeStyle=focus;ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.stroke();ctx.restore();
-        }
-      }
-      if(part.highlights.length){
-        for(const rect of part.highlights){
-          const m=screen(rect);if(!m)continue;
-          ctx.fillStyle=current?"rgba(255,163,25,.32)":last.length>8?"rgba(255,195,80,.16)":"rgba(255,185,62,.23)";
-          if(current){
-            ctx.beginPath();ctx.roundRect(m.x-1,m.y-1,m.w+2,m.h+2,3);ctx.fill();
-            ctx.strokeStyle=forced?focus:"#fa8126";ctx.lineWidth=1.25;ctx.stroke();
-          }else ctx.fillRect(m.x,m.y,m.w,m.h);
-          if(current||forced){
-            ctx.fillStyle=focus;ctx.fillRect(m.x,m.y+m.h-1,Math.max(4,m.w),2);
-          }
-        }
-      }else if(!current&&!hit&&last.length<=6){
-        ctx.strokeStyle=soft;ctx.lineWidth=1.25;ctx.strokeRect(x,y,w,h);
+      if(current)markCurrent(entry,part,r);
+      if(part.highlights.length)markHighlights(part.highlights,current);
+      else if(!current&&!hit&&last.length<=6){
+        ctx.strokeStyle=soft;ctx.lineWidth=1.25;ctx.strokeRect(r.x,r.y,r.w,r.h);
       }
     }
     // Limit layout work even if the entire board or a single enormous table is visible.

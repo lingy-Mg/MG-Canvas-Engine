@@ -351,6 +351,15 @@ export class ObjectAvoidance{
     return this.viewport?.min.x!==viewport?.min.x||this.viewport?.min.y!==viewport?.min.y||
       this.viewport?.max.x!==viewport?.max.x||this.viewport?.max.y!==viewport?.max.y;
   }
+  private updateGoal(raw:MovePreview,drag:EditorSession["dragTranslation"],viewport?:Rect){
+    const row=drag&&this.contactRow(drag);
+    // Leave the previous input and goal paired until the contact row is ready.
+    if(row&&!row.ready(performance.now()+1))return false;
+    this.raw=raw;this.viewport=viewport;
+    const solved=row&&drag&&row.accepts(drag.delta)?this.rowPreview(row,drag.delta,raw.objects,viewport):this.resolve(raw.objects);
+    this.goal=typeof solved==="string"?new Map():solved;
+    return true;
+  }
   /** Sample the entire chain with a shared time step. When pressure is
    * removed, old neighbors ease back to their original document positions. */
   preview(raw:MovePreview,now:number,animate:boolean,viewport?:Rect):MovePreview{
@@ -369,15 +378,9 @@ export class ObjectAvoidance{
       this.shown=new Map();
       return this.rendered={ids:raw.ids,objects:this.shown};
     }
-    if(raw!==this.raw||movedView){
-      const row=drag&&this.contactRow(drag);
-      if(row&&!row.ready(performance.now()+1)){
-        this.animating=true;this.waiting=raw;
-        return this.rendered??={ids:raw.ids,objects:new Map()};
-      }
-      this.raw=raw;this.viewport=viewport;
-      const solved=row&&drag&&row.accepts(drag.delta)?this.rowPreview(row,drag.delta,raw.objects,viewport):this.resolve(raw.objects);
-      this.goal=typeof solved==="string"?new Map():solved;
+    if((raw!==this.raw||movedView)&&!this.updateGoal(raw,drag,viewport)){
+      this.animating=true;this.waiting=raw;
+      return this.rendered??={ids:raw.ids,objects:new Map()};
     }
     const goal=this.goal!;
     this.animating=false;

@@ -1,4 +1,4 @@
-import type {PinMode,PinRequest,PinResponse,PinSample,PinSide} from "./desktop-pin-types.ts";
+import {defaultPinSide,type PinMode,type PinRequest,type PinResponse,type PinSample,type PinSide} from "./desktop-pin-types.ts";
 import {bindMotionPreference} from "./motion-preference.ts";
 
 bindMotionPreference();
@@ -73,7 +73,7 @@ function mount(channel:BroadcastChannel){
     tab.setAttribute("aria-label",tabName);
     if(drag&&(previous?.mode!==pin.mode||previous.collapsed!==pin.collapsed||!pin.collapsed&&pin.passThrough))finishDrag(true);
     tab.hidden=!pin.collapsed;area.hidden=pin.collapsed;
-    collapse.dataset.side=side.value=pin.side??"right";
+    collapse.dataset.side=side.value=pin.side??defaultPinSide;
     if(!drag?.moving){tab.dataset.side=side.value;tab.classList.remove("floating");}
     collapse.hidden=pin.mode!=="edge";
     collapse.title=label("收起到屏幕边缘","Collapse to screen edge");
@@ -233,7 +233,7 @@ function mount(channel:BroadcastChannel){
     if(d.target.hasPointerCapture(d.id))d.target.releasePointerCapture(d.id);
     if(!d.moving)return;
     if(cancelled||!event){
-      tab.dataset.side=config?.pin.side??"right";tab.classList.remove("floating");
+      tab.dataset.side=config?.pin.side??defaultPinSide;tab.classList.remove("floating");
       send({action:"cancelDrag"});
     }else send({action:"dropDrag",point:physical(event),grip:d.grip});
   }
@@ -270,6 +270,21 @@ function mount(channel:BroadcastChannel){
     if(!tab.hidden){menuAfterExpand=true;command("fold");return;}
     if(!menu.open&&!keys.open)openMenu();
   };
+  function canvasShortcut(e:KeyboardEvent,key:string){
+    if(key==="tab"&&!actions.hidden){
+      area.classList.add("keyboard");
+      if(!actions.contains(document.activeElement)){
+        e.preventDefault();(e.shiftKey?close:collapse.hidden?toggle:collapse).focus();
+      }
+      return;
+    }
+    if(e.ctrlKey&&(key==="z"||key==="y")){e.preventDefault();cancel();send({action:key==="y"||e.shiftKey?"redo":"undo"});return;}
+    if(e.altKey||e.metaKey||e.ctrlKey)return;
+    if(key==="escape"){
+      if(tool==="v"&&!gesture&&config?.pin.mode==="edge")command("fold");else select("v");
+    }else if(key==="?"||key==="f1"){e.preventDefault();keys.showModal();}
+    else if(Object.hasOwn(tools,key)){e.preventDefault();select(key as Tool);}
+  }
   window.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229)return;
     if(edit.open){
@@ -284,20 +299,7 @@ function mount(channel:BroadcastChannel){
       return;
     }
     if(key==="f4"&&!e.altKey){e.preventDefault();command("focus");return;}
-    if(!tab.hidden)return;
-    if(key==="tab"&&!actions.hidden){
-      area.classList.add("keyboard");
-      if(!actions.contains(document.activeElement)){
-        e.preventDefault();(e.shiftKey?close:collapse.hidden?toggle:collapse).focus();
-      }
-      return;
-    }
-    if(e.ctrlKey&&(key==="z"||key==="y")){e.preventDefault();cancel();send({action:key==="y"||e.shiftKey?"redo":"undo"});return;}
-    if(e.altKey||e.metaKey||e.ctrlKey)return;
-    if(key==="escape"){
-      if(tool==="v"&&!gesture&&config?.pin.mode==="edge")command("fold");else select("v");
-    }else if(key==="?"||key==="f1"){e.preventDefault();keys.showModal();}
-    else if(Object.hasOwn(tools,key)){e.preventDefault();select(key as Tool);}
+    if(tab.hidden)canvasShortcut(e,key);
   };
   function sample(e:MouseEvent,box:DOMRect):PinSample{
     const unit=(n:number)=>Math.min(1,Math.max(0,n));

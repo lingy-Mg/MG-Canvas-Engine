@@ -312,9 +312,25 @@ function ShareMembers({state}:{state:ShareView}){
   </section>;
 }
 
+function ShareHeading({state,close}:{state:ShareView;close:()=>void}){
+  const ui=useWorkspace(),title=useView(ui.control("project-title")).caption;
+  const {mode,info}=state;
+  const joining=mode==="invitation"||mode==="joining";
+  const heading=mode==="review"?tr("确认共享版本"):joining?tr("加入共享画板"):
+    mode==="host"?(info?.localOnly?tr("仅本机共享"):tr("正在共享此窗口")):
+    mode==="guest"?tr("正在协作"):tr("共享画板");
+  return <div className="workspace-dialog-heading">
+    <div className="share-avatar" data-live={mode==="host"||mode==="guest"||undefined}><Icon name="people"/></div>
+    <div className="share-title"><h2 id="share-heading">{heading}</h2>
+      {!joining&&mode!=="review"&&<div dir="auto" title={title}>{title||tr("当前画板")}</div>}
+    </div>
+    <button type="button" className="workspace-command" title={tr("关闭")} aria-label={tr("关闭共享面板")} onClick={close}><HeaderGlyph name="close"/></button>
+  </div>;
+}
+
 function ShareDialog({view}:{view:ViewState<ShareView>}){
-  const ui=useWorkspace(),state=useView(view),title=useView(ui.control("project-title")).caption;
-  const {mode,info,message}=state;
+  const ui=useWorkspace(),state=useView(view);
+  const {mode,message}=state;
   const [join,setJoin]=useState(false);
   const invitation=mode==="invitation",joining=mode==="joining",review=mode==="review",host=mode==="host",guest=mode==="guest";
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
@@ -322,7 +338,6 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     setJoin(next);
     if(view.read().message)view.set({...view.read(),message:undefined});
   };
-  const heading=review?tr("确认共享版本"):invitation||joining?tr("加入共享画板"):host?(info?.localOnly?tr("仅本机共享"):tr("正在共享此窗口")):guest?tr("正在协作"):tr("共享画板");
   const cancel=<Control as="button" type="button" id="share-stop" className="button">{host?tr("停止共享"):guest?tr("离开共享"):tr("取消")}</Control>;
   return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
     onClose={e=>{
@@ -330,13 +345,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
       if(mode==="idle")switchPage(false);
       if(view.read().manualCopyLink)view.set({...view.read(),manualCopyLink:undefined});
     }}>
-    <div className="workspace-dialog-heading">
-      <div className="share-avatar" data-live={host||guest||undefined}><Icon name="people"/></div>
-      <div className="share-title"><h2 id="share-heading">{heading}</h2>
-        {!invitation&&!joining&&!review&&<div dir="auto" title={title}>{title||tr("当前画板")}</div>}
-      </div>
-      <button type="button" className="workspace-command" title={tr("关闭")} aria-label={tr("关闭共享面板")} onClick={close}><HeaderGlyph name="close"/></button>
-    </div>
+    <ShareHeading state={state} close={close}/>
     {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} view={view} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
     {host&&<><Invitations state={state} view={view}/><SharePermission state={state}/></>}
