@@ -1,12 +1,29 @@
 """Exercise the staged Windows workbench in headless Chrome. All updater IPC stays in memory."""
 import importlib
+import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import canvas_status, toolbar_action
 
 checks = importlib.import_module("check-react-browser")
-OUT = Path(__file__).resolve().parents[1] / "dist/qa/auto-update"
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "dist/qa/auto-update"
+
+# Simulated release metadata, separate from the real, bundled release history.
+NOTES = {
+    "version": "0.9.3",
+    "title": "画板查找更方便，更新前后都能查看改动",
+    "changes": [
+        "【新增】下载前看改动，安装后可在设置里回顾。",
+        "【优化】按 Ctrl+F 查找便签、图形和脑图文字。",
+        "【修复】桌面图标重排后，固定小窗无法点击。",
+        "【新增】在「公告」里按版本号或关键词搜索更新记录。",
+        "【优化】成批拖动图片和笔迹更流畅，停下后恢复清晰显示。",
+        "【修复】仅保留桌面小窗时，双击快捷方式无法新建画板。",
+        "【安全】安装前复核签名和版本，异常时停止安装。",
+    ],
+}
 
 # The Windows queue, settings, document writes and editor are shared with the desktop
 # smoke test. Only the update service is simulated. Never run an installer here.
@@ -14,7 +31,8 @@ UPDATE_HOST = """{
   const mode = location.search.slice(1);
   const calls = window.updateCalls = [];
   const state = window.updateState = {
-    supported: mode !== "unsupported", prompt: mode !== "unsupported", enabled: false,
+    supported: mode !== "unsupported", prompt: ["manual","accept"].includes(mode),
+    updated: mode === "recap", enabled: false,
     phase: "idle", current: "0.9.2", received: 0, windows: 1, revision: 1
   };
   const set = patch => ({...Object.assign(state, patch, {revision:state.revision+1})});
@@ -30,13 +48,14 @@ UPDATE_HOST = """{
       calls.push(action);
       if(Object.keys(args).some(key=>!['action','confirmation'].includes(key)))throw Error("Unexpected update parameters");
       if(action === "status" || action === "tick")return Promise.resolve({...state});
+      if(action === "notes")return Promise.resolve({...state,notes:window.releaseNotes});
       if(action === "review")return desktopTest(['update-review',{}]).then(reply=>{
         if(!reply.ok)throw Error("Update review failed");
         return {...state,dirty:Number(reply.dirty)};
       });
       if(action === "prompt"){
-        const claimed = state.prompt;
-        return Promise.resolve({...set({prompt:false}),prompt:claimed});
+        const {prompt,updated} = state;
+        return Promise.resolve({...set({prompt:false,updated:false}),prompt,updated});
       }
       if(action === "shown"){
         window.offerMounted = !!document.querySelector('#software-update[open][data-panel=intro]');
@@ -68,6 +87,38 @@ UPDATE_HOST = """{
 def snapshot(page, name):
     page.mouse.move(4, 4)
     page.screenshot(path=OUT / f"workbench-{name}.png", animations="disabled")
+
+
+def notes_snapshot(page, name):
+    panel = page.locator("#software-update")
+    expect(panel).to_be_visible()
+    assert panel.evaluate("node=>node.scrollWidth<=node.clientWidth"), name
+    page.mouse.move(4, 4)
+    page.screenshot(path=OUT / f"notes-{name}.png", animations="disabled")
+    panel.screenshot(path=OUT / f"notes-{name}-card.png", animations="disabled")
+
+
+def open_notice(page, name, label):
+    button = page.locator("#update-notice button")
+    expect(button).to_contain_text(label)
+    page.mouse.move(4, 4)
+    clip = {"x": 0, "y": 0, "width": page.viewport_size["width"], "height": 158}
+    page.screenshot(path=OUT / f"notes-notice-{name}.png", clip=clip, animations="disabled")
+    button.click()
+
+
+def scroll_notes(page):
+    """Scroll just the release text using the keyboard, without moving dialog actions."""
+    scroller = page.locator("#software-update .notes-scroll")
+    assert scroller.evaluate("el=>el.scrollHeight>el.clientHeight")
+    expect(page.locator(".notes-scroll[data-more-below]")).to_be_visible()
+    scroller.press("End")
+    page.wait_for_function("""()=>{
+        const el=document.querySelector('#software-update .notes-scroll');
+        return el.scrollTop+el.clientHeight>=el.scrollHeight-1;
+    }""")
+    expect(page.locator(".notes-scroll[data-more-above]:not([data-more-below])")).to_be_visible()
+    return scroller
 
 
 def settings(page, pro=False):
@@ -127,6 +178,9 @@ def manual(page):
     action.click()
     page.evaluate("publishUpdate({phase:'available',version:'0.9.3',size:36000000})")
     expect(action).to_have_text("下载更新")
+    expect(panel.locator(".update-notes-fallback")).to_contain_text("暂无可显示的更新日志")
+    assert not page.evaluate("updateCalls.includes('notes')")
+    notes_snapshot(page, "fallback")
     assert page.evaluate("!updateCalls.includes('download')")
     action.click()
     expect(panel.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "40")
@@ -189,10 +243,118 @@ def manual(page):
     assert page.evaluate("updateCalls.filter(a=>a==='install').length") == 1
 
 
+def release_notes(page, dark):
+    settings(page)
+    panel = page.locator("#software-update")
+    notes = panel.locator(".update-notes")
+    expand = panel.locator(".notes-toggle")
+    panel.get_by_role("button", name="检查更新", exact=True).click()
+    if not dark:
+        expect(panel.locator(".update-status button").first).to_have_text("取消检查")
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+    page.evaluate("""notes=>{
+        window.releaseNotes=notes;
+        publishUpdate({phase:'available',version:notes.version,size:36000000,notesId:'abc'});
+    }""", NOTES)
+    if not dark:
+        expect(page.locator("#update-notice button")).to_contain_text("发现新版本 0.9.3")
+        assert not page.evaluate("updateCalls.includes('notes')")
+        open_notice(page, "available", "查看更新")
+    expect(notes).to_contain_text(NOTES["title"])
+    expect(expand).to_have_attribute("aria-expanded", "false")
+    expect(notes.locator(".note-kind")).to_have_text(["新增", "优化", "修复", "安全"])
+    expect(notes.locator("li")).to_have_count(4)
+    expect(notes.locator(".notes-scroll[data-more-below]")).to_have_count(0)
+    if not dark:
+        notes_snapshot(page, "available")
+    expand.click()
+    expect(expand).to_have_attribute("aria-expanded", "true")
+    expect(notes.locator("li")).to_have_count(len(NOTES["changes"]))
+    for change in NOTES["changes"]:
+        expect(notes).to_contain_text(change.split("】", 1)[1])
+    expand.click()
+    expect(expand).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["check", "notes"]
+    panel.get_by_role("button", name="下载更新", exact=True).click()
+    expect(notes).to_contain_text(NOTES["title"])
+    expand.click()
+    page.evaluate("publishUpdate({received:26280000})")
+    expect(panel.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "73")
+    expect(expand).to_have_attribute("aria-expanded", "true")
+    expect(notes.locator("li")).to_have_count(len(NOTES["changes"]))
+    if not dark:
+        notes_snapshot(page, "download")
+    else:
+        original = page.viewport_size
+        page.set_viewport_size({"width": 400, "height": 420})
+        scroll = scroll_notes(page)
+        position = scroll.evaluate("el=>el.scrollTop")
+        page.evaluate("publishUpdate({received:32400000})")
+        expect(panel.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "90")
+        assert scroll.evaluate("el=>el.scrollTop") == position
+        page.set_viewport_size(original)
+    expand.click()
+    page.evaluate("publishUpdate({phase:'ready',received:36000000})")
+    expect(notes).to_contain_text(NOTES["title"])
+    review = panel.get_by_role("button", name="查看并安装", exact=True)
+    expect(review).to_be_enabled()
+    assert page.evaluate("updateCalls.filter(a=>a==='notes').length") == 1
+    if dark:
+        notes_snapshot(page, "ready-dark")
+        panel.locator(".icon-button").click()
+        open_notice(page, "ready", "查看更新")
+        expect(panel).to_have_attribute("data-panel", "settings")
+        expect(notes).to_contain_text(NOTES["title"])
+        page.set_viewport_size({"width": 400, "height": 420})
+        notes_snapshot(page, "narrow-dark")
+        expand.click()
+        expect(expand).to_have_attribute("aria-expanded", "true")
+        expect(notes.locator("li")).to_have_count(len(NOTES["changes"]))
+        scroll_notes(page)
+        expect(review).to_be_in_viewport(ratio=1)
+    review.click()
+    expect(panel).to_have_attribute("data-panel", "confirm")
+    page.keyboard.press("Escape")
+    assert page.evaluate("updateCalls.filter(a=>a!=='status'&&a!=='notes')") == ["check", "download", "review", "later"]
+
+
+def recap(page):
+    bundled = json.loads((ROOT / "app/announcements.json").read_bytes())
+    installed = next(item for item in bundled["history"] if item["version"] == "0.9.2")
+    panel = page.locator('#software-update[data-panel="recap"]')
+    notice = page.locator("#update-notice button")
+    expect(notice).to_contain_text(installed["version"])
+    open_notice(page, "updated", "回顾新功能")
+    notes = panel.locator(".update-notes")
+    expect(notes).to_contain_text(installed["title"])
+    for change in installed["changes"]:
+        expect(notes).to_contain_text(change)
+    visible = panel.inner_text()
+    assert not any(change in visible for change in bundled["pending"])
+    assert NOTES["title"] not in visible
+    notes_snapshot(page, "recap")
+    panel.locator(".recap-done").click()
+    expect(panel).to_be_hidden()
+    expect(notice).to_be_hidden()
+    settings(page)
+    page.locator("#software-update .update-recap").click()
+    expect(notes).to_contain_text(installed["title"])
+    page.set_viewport_size({"width": 400, "height": 420})
+    notes_snapshot(page, "recap-narrow")
+    scroll_notes(page)
+    expect(panel.locator(".recap-done")).to_be_in_viewport(ratio=1)
+    panel.locator(".recap-done").click()
+    expect(panel).to_be_hidden()
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt"]
+
+
 def verify(browser, url, route, scenario):
     compact = scenario == "accept"
+    dark = scenario == "notes-dark"
     viewport = {"width": 400, "height": 420} if compact else {"width": 1220, "height": 780}
     with browser.new_context(locale="en-US" if compact else "zh-CN", viewport=viewport,
+                             color_scheme="dark" if dark else "light",
                              reduced_motion="reduce" if compact else "no-preference") as context:
         errors = []
         context.route("**/*", route)
@@ -203,7 +365,12 @@ def verify(browser, url, route, scenario):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url + "?" + scenario)
         page.wait_for_function("updateCalls.includes('status')")
-        if compact:
+        if scenario in ("notes", "notes-dark"):
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark" if dark else "light")
+            release_notes(page, dark)
+        elif scenario == "recap":
+            recap(page)
+        elif compact:
             panel = page.locator("#software-update")
             enable = panel.get_by_role("button", name="Turn on updates", exact=True)
             expect(enable).to_be_in_viewport(ratio=1)
@@ -235,8 +402,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            for case in ("manual", "accept", "unsupported"):
+            for case in ("notes", "notes-dark", "recap", "manual", "accept", "unsupported"):
                 verify(browser, address, route, case)
         finally:
             browser.close()
-    print("Windows update UI and two-phase save checks passed in Chrome with mocked native IPC.")
+    print("Windows update UI, release notes, recap and two-phase save checks passed with mocked native IPC.")

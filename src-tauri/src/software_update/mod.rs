@@ -25,6 +25,7 @@ use transfer::Candidate;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Action {
     Status,
+    Notes,
     Prompt,
     Shown,
     Enable,
@@ -73,6 +74,10 @@ pub(crate) struct Snapshot {
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<u64>,
+    #[serde(rename = "notesId", skip_serializing_if = "Option::is_none")]
+    notes_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notes: Option<transfer::Notes>,
     received: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -161,10 +166,16 @@ impl State {
             later: self.later.clone(),
             version: self.candidate.as_ref().map(|c| c.version.clone()),
             size: self.candidate.as_ref().map(|c| c.size),
+            notes_id: self.notes().map(|n| n.id.clone()),
+            notes: None,
             received: self.received,
             prompt: self.prompt(),
             updated: self.updated(),
         }
+    }
+
+    fn notes(&self) -> Option<&transfer::Notes> {
+        self.candidate.as_ref()?.notes.as_deref()
     }
 
     fn apply(&mut self, action: Action, now: u64) -> Result<Option<Work>, String> {
@@ -264,6 +275,13 @@ impl State {
         windows: usize,
         label: &str,
     ) -> (Snapshot, Option<(Work, Arc<AtomicBool>)>) {
+        // Transfer progress is broadcast to every workbench. Keep large notes
+        // out of that loop, including when a new editor opens mid-download.
+        if action == Action::Notes {
+            let mut result = self.snapshot(windows);
+            result.notes = self.notes().cloned();
+            return (result, None);
+        }
         if action == Action::Prompt {
             let mut result = self.snapshot(windows);
             if result.prompt {
@@ -366,7 +384,7 @@ impl Updates {
         if run.is_some()
             || !matches!(
                 action,
-                Action::Status | Action::Review | Action::Tick | Action::Prompt
+                Action::Status | Action::Notes | Action::Review | Action::Tick | Action::Prompt
             )
         {
             notify(app);
@@ -413,7 +431,7 @@ impl Updates {
     fn transfer(&self, app: &AppHandle, cancel: &AtomicBool, work: Work) -> Result<(), String> {
         let candidate = match work {
             Work::Check => {
-                let found = transfer::check(CURRENT, cancel)?;
+                let found = transfer::check(CURRENT, KEY, cancel)?;
                 let mut download = None;
                 self.complete(app, cancel, |state| {
                     state.candidate = found;

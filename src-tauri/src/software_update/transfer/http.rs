@@ -143,7 +143,7 @@ mod tests {
         });
         assert_eq!(result.unwrap_err(), "cancelled");
         assert_eq!(
-            super::super::check("1.0.0", &cancel).err().unwrap(),
+            super::super::check("1.0.0", "", &cancel).err().unwrap(),
             "cancelled"
         );
     }

@@ -3,6 +3,7 @@ import {test,type TestContext} from "node:test";
 import {setImmediate} from "node:timers/promises";
 import type {SoftwareUpdateStatus as Status,SoftwareUpdateAction as Action} from "../app/desktop-bridge.ts";
 import {createSoftwareUpdates} from "../app/desktop-software-update.ts";
+import {groupNotes,installedNotes} from "../app/software-update-notes.ts";
 import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../app/software-update-view.ts";
 import {settingsFor,quickSettingsFor,visibleSettings} from "../app/settings-catalog.ts";
 import {applyLanguage} from "../app/i18n.ts";
@@ -252,4 +253,75 @@ test("a different window deferring an update only hides the same version's notic
   state={...state,version:"0.9.4",revision:3};notify();await setImmediate();
   assert.ok(showReadyNotice(app.snapshot().status!));
   assert.deepEqual(calls,["status","status","status"]);
+});
+
+test("signed notes are read locally on demand and an old reply never belongs to a new package",async t=>{
+  const first={...base,phase:"available",version:"0.9.3",notesId:"a"} as const;
+  const entry={version:first.version,title:"更方便的搜索",changes:["可搜索画板文字。"]};
+  const delayed=Promise.withResolvers<Status>();
+  let current:Status=first;
+  let response:Status|Promise<Status>=delayed.promise;
+  const {app,calls,start,notify}=fixture(t,action=>action==="notes"?response:current);
+  start();await setImmediate();app.settings();
+  assert.equal(await app.notes("0.9.2","a"),undefined);
+  assert.deepEqual(calls,["status"]);
+  const pending=app.notes(first.version,"a");
+  current={...first,revision:2,notesId:"b"};
+  notify();await setImmediate();
+  delayed.resolve({...first,notes:entry});
+  assert.equal(await pending,undefined);
+  response={...current,notes:{...entry,version:"0.9.4"}};
+  assert.equal(await app.notes(first.version,"b"),undefined);
+  response={...current,notes:entry};
+  assert.deepEqual(await app.notes(first.version,"b"),entry);
+  assert.equal(app.snapshot().status?.enabled,false);
+  assert.ok(calls.every(action=>action==="status"||action==="notes"));
+});
+
+test("a background manual result links to its notes once and cancellation does not announce it again",async t=>{
+  let current=base;
+  const {app,start,notify}=fixture(t,()=>current);
+  start();await setImmediate();app.settings();
+  current={...base,phase:"checking",revision:2};
+  await app.choose("check");app.dismiss();
+  current={...base,phase:"available",version:"0.9.3",revision:3};
+  notify();await setImmediate();
+  assert.equal(app.snapshot().discovered,true);
+  app.settings();app.dismiss();
+  assert.ok(!app.snapshot().discovered);
+  current={...current,phase:"downloading",revision:4};
+  notify();await setImmediate();
+  current={...current,phase:"available",revision:5};
+  notify();await setImmediate();
+  assert.ok(!app.snapshot().discovered);
+});
+
+test("a success notice opens the exact installed archive even if a newer package is ready",async t=>{
+  const {app,start,calls}=fixture(t,action=>({...base,phase:"ready",version:"0.9.4",notesId:"target",updated:action!=="notes"}));
+  const archive=["0.9.4","0.9.2","0.9.1"].map(version=>({version,title:version,changes:["测试"]}));
+  start();await setImmediate();
+  assert.ok(app.snapshot().updated);
+  app.recap();
+  assert.equal(app.snapshot().panel,"recap");
+  assert.equal(app.snapshot().updated,false);
+  assert.equal(installedNotes(archive,app.snapshot().status!.current),archive[1]);
+  assert.equal(installedNotes(archive,"0.9.3"),undefined);
+  app.dismiss();app.settings();app.recap();
+  assert.equal(app.snapshot().panel,"recap");
+  assert.deepEqual(calls,["status","prompt"]);
+});
+
+test("release highlights span categories, prefer desktop changes and retain every original detail",()=>{
+  const list=["Obsidian 新增笔记库。","新增日志。可按版本搜索。","修复窗口闪烁。","【安全】核对来源。","【优化】打开大文件更快。","Mac 新增快捷键。"];
+  const {sections,more}=groupNotes(list);
+  assert.ok(more);
+  assert.deepEqual(sections.map(group=>group.kind),["new","improved","fixed","security"]);
+  assert.deepEqual(sections.flatMap(group=>group.highlights),["新增日志。","打开大文件更快。","修复窗口闪烁。","核对来源。"]);
+  assert.deepEqual(sections.flatMap(group=>group.all).sort(),list.map(line=>line.replace(/^【.+?】/,"")).sort());
+  assert.equal(groupNotes(["优化显示。","修复复制。"]).more,false);
+  const long="【新增】"+"🧡".repeat(220);
+  const result=groupNotes([long]);
+  assert.ok(result.more);
+  assert.equal(result.sections[0].highlights[0],"🧡".repeat(46)+"…");
+  assert.equal(result.sections[0].all[0],long.slice(4));
 });

@@ -7,13 +7,17 @@ mod windows;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tempfile::TempPath;
@@ -22,12 +26,36 @@ use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE
 const RELEASES: &str = "/lingy-Mg/MG-Canvas-Engine/releases";
 const MAX_MANIFEST: u64 = 64 * 1024;
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
+const MAX_NOTES: usize = 48 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Candidate {
     pub version: String,
     pub size: u64,
     signature: Signature,
+    pub notes: Option<Arc<Notes>>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Notes {
+    version: String,
+    title: String,
+    changes: Vec<String>,
+    #[serde(skip)]
+    pub id: String,
+}
+
+#[derive(Deserialize)]
+struct NotesEnvelope {
+    #[serde(rename = "releaseNotes")]
+    notes: SignedNotes,
+}
+
+#[derive(Deserialize)]
+struct SignedNotes {
+    body: String,
+    signature: String,
 }
 
 #[derive(Deserialize)]
@@ -91,7 +119,51 @@ pub(super) fn valid_key(key: &str) -> bool {
     public_key(key).is_ok()
 }
 
-fn parse(data: &[u8], current: &str) -> Result<Option<Candidate>, String> {
+fn valid_line(text: &str, limit: usize) -> bool {
+    !text.is_empty()
+        && text == text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        && text.chars().count() <= limit
+        && !text.chars().any(|c| c.is_control() || matches!(c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
+// Parse the optional envelope separately so even a malformed notes field never
+// disables an otherwise valid package. Authenticate the original UTF-8 bytes,
+// not a reserialized JSON object or an unsigned Release description.
+fn verified_notes(data: &[u8], version: &str, key: &str) -> Option<Notes> {
+    let envelope: NotesEnvelope = serde_json::from_slice(data).ok()?;
+    let SignedNotes { body, signature } = envelope.notes;
+    if body.len() > MAX_NOTES {
+        return None;
+    }
+    let signature = Signature::decode(&decode(&signature).ok()?).ok()?;
+    public_key(key)
+        .ok()?
+        .verify(body.as_bytes(), &signature, false)
+        .ok()?;
+    check_binding(
+        &signature,
+        &format!("Map-It-Out-{version}-notes.json"),
+        version,
+    )
+    .ok()?;
+    parse_notes(&body, version)
+}
+
+fn parse_notes(body: &str, version: &str) -> Option<Notes> {
+    let mut notes: Notes = serde_json::from_str(body).ok()?;
+    if notes.version != version
+        || !valid_line(&notes.title, 160)
+        || !(1..=100).contains(&notes.changes.len())
+        || !notes.changes.iter().all(|line| valid_line(line, 1024))
+    {
+        return None;
+    }
+    notes.id = format!("{:x}", Sha256::digest(body.as_bytes()));
+    Some(notes)
+}
+
+fn parse(data: &[u8], current: &str, key: &str) -> Result<Option<Candidate>, String> {
     let manifest: Manifest = serde_json::from_slice(data).map_err(|_| "invalid")?;
     let target = manifest.version;
     let asset = manifest.platforms.windows;
@@ -102,14 +174,22 @@ fn parse(data: &[u8], current: &str) -> Result<Option<Candidate>, String> {
         return Err("invalid".into());
     }
     let signature = Signature::decode(&decode(&asset.signature)?).map_err(|_| "signature")?;
-    Ok((next > version(current)?).then_some(Candidate {
+    if next <= version(current)? {
+        return Ok(None);
+    }
+    Ok(Some(Candidate {
+        notes: verified_notes(data, &target, key).map(Arc::new),
         version: target,
         size: asset.size,
         signature,
     }))
 }
 
-pub(super) fn check(current: &str, cancel: &AtomicBool) -> Result<Option<Candidate>, String> {
+pub(super) fn check(
+    current: &str,
+    key: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<Candidate>, String> {
     let mut bytes = Vec::new();
     http::fetch(
         format!("{RELEASES}/latest/download/latest.json"),
@@ -121,7 +201,7 @@ pub(super) fn check(current: &str, cancel: &AtomicBool) -> Result<Option<Candida
             Ok(())
         },
     )?;
-    parse(&bytes, current)
+    parse(&bytes, current, key)
 }
 
 fn directory() -> Result<PathBuf, String> {
@@ -228,10 +308,18 @@ fn verify_signature(mut file: impl Read, candidate: &Candidate, key: &str) -> Re
         verifier.update(&buf[..count]);
     }
     verifier.finalize().map_err(|_| "signature")?;
+    check_binding(
+        &candidate.signature,
+        &filename(&candidate.version),
+        &candidate.version,
+    )
+}
+
+fn check_binding(signature: &Signature, file: &str, version: &str) -> Result<(), String> {
     // The trusted comment is signed by Tauri signer sign --app-version.
-    let mut fields = candidate.signature.trusted_comment().split('\t');
-    let expected_file = format!("file:{}", filename(&candidate.version));
-    let expected_version = format!("version:{}", candidate.version);
+    let mut fields = signature.trusted_comment().split('\t');
+    let expected_file = format!("file:{file}");
+    let expected_version = format!("version:{version}");
     if !fields.next().is_some_and(|s| s.starts_with("timestamp:"))
         || fields.next() != Some(expected_file.as_str())
         || fields.next() != Some(expected_version.as_str())

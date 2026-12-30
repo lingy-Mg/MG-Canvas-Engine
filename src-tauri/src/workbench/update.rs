@@ -12,7 +12,10 @@ pub(super) async fn desktop_software_update(
     let app = webview.app_handle();
     let windows = app.state::<Workbenches>();
     let mut requested = action;
-    if !matches!(action, UpdateAction::Status | UpdateAction::Shown) {
+    if !matches!(
+        action,
+        UpdateAction::Status | UpdateAction::Notes | UpdateAction::Shown
+    ) {
         let foreground = app.state::<Standby>().phase() == Phase::Active
             && !window.hidden_for_pins.load(Ordering::Acquire)
             && !window.minimized.load(Ordering::Acquire)

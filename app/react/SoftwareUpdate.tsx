@@ -1,11 +1,12 @@
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {openDesktopLink,type SoftwareUpdateStatus} from "../desktop-bridge.ts";
-import {softwareUpdates as updates} from "../desktop-software-update.ts";
+import {softwareUpdates as updates,type UpdatePanel} from "../desktop-software-update.ts";
 import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../software-update-view.ts";
 import {tr} from "../i18n.ts";
 import links from "../desktop-links.json" with {type:"json"};
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {UpdateNotes} from "./UpdateNotes.tsx";
 
 function Flight(){
   return <svg className="update-flight" aria-hidden="true" viewBox="0 0 420 158" fill="none">
@@ -69,26 +70,55 @@ function Confirm({status,save}:{status:SoftwareUpdateStatus;save:boolean}){
   </>;
 }
 
+function Recap({version}:{version:string}){
+  return <>
+    <div className="recap-heading">
+      <Flight/>
+      <h2 id="update-title" tabIndex={-1}>{tr("新功能回顾")}</h2>
+      <small>{tr("当前版本 {version}").replace("{version}",version)}</small>
+    </div>
+    <UpdateNotes key={version} version={version} installed/>
+    <div className="update-actions">
+      <button type="button" className="button" onClick={updates.settings}>{tr("软件更新")}</button>
+      <button type="button" className="button primary recap-done" onClick={updates.dismiss}>{tr("返回画板")}</button>
+    </div>
+  </>;
+}
+
+function targetVersion({phase,version}:SoftwareUpdateStatus){
+  if(phase==="available"||phase==="downloading"||phase==="verifying"||phase==="ready")return version;
+}
+
 function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
   const {pending,warning}=updates.snapshot();
   const [linkError,setLinkError]=useState(false);
   const {title,detail,label,action}=updateDisplay(status,warning);
-  const {percent,total}=transferProgress(status);
+  const {percent,total,amount}=transferProgress(status);
   const {phase,current,enabled,error}=status;
   const downloading=phase==="downloading";
   const issue=warning??error;
+  const target=targetVersion(status);
   return <>
     <div className="update-heading">
       <BrandMark/>
-      <div><h2 id="update-title" tabIndex={-1}>{tr("软件更新")}</h2>
-        <small>{tr("当前版本 {version}").replace("{version}",current)}</small></div>
+      <div><h2 id="update-title" tabIndex={-1} aria-live="polite">{target?title:tr("软件更新")}</h2>
+        <div className="update-version">
+          <small>{tr("当前版本 {version}").replace("{version}",current)}</small>
+          <button type="button" className="flat update-recap" onClick={updates.recap}>
+            <HeaderGlyph name="history"/>{tr("回顾新功能")}
+          </button>
+        </div>
+      </div>
     </div>
+    {target&&<UpdateNotes key={target+"/"+status.notesId} version={target} id={status.notesId}/>}
     <div className="update-status" data-phase={phase}>
-      <div><strong role="status">{title}</strong>{downloading&&percent!==undefined&&<span>{percent}%</span>}</div>
-      <p>{detail}</p>
-      {downloading&&<div className="update-track" role="progressbar" aria-label={tr("下载进度")} aria-valuenow={percent}>
-        {percent!==undefined&&<div style={{transform:"scaleX("+percent/100+")"}}/>}
-      </div>}
+      {target?<div className="update-transfer">
+        {downloading?<><div><span>{amount}</span>{percent!==undefined&&<span>{percent}%</span>}</div>
+          <div className="update-track" role="progressbar" aria-label={tr("下载进度")} aria-valuenow={percent}>
+            {percent!==undefined&&<div style={{transform:"scaleX("+percent/100+")"}}/>}
+          </div></>:phase==="ready"?<span className="update-verified"><HeaderGlyph name="check"/>{tr("安装包已通过验证")}</span>:
+          <span>{phase==="available"&&total?tr("安装包 {size}").replace("{size}",total):detail}</span>}
+      </div>:<><div><strong role="status">{title}</strong></div><p>{detail}</p></>}
       {action!=="disable"&&(warning||error&&phase!=="error")&&<p role="alert">{updateError(issue,total)}</p>}
       {action&&<button className={"button"+(action==="cancel"||phase==="latest"?"":" primary")}
         aria-disabled={!!pending} type="button" onClick={()=>{
@@ -109,7 +139,7 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
   </>;
 }
 
-function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:"intro"|"settings"|"confirm"|"save"}){
+function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePanel}){
   const dialog=useRef<HTMLDialogElement>(null);
   useLayoutEffect(()=>{
     const node=dialog.current!;
@@ -117,11 +147,13 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:"intro"|
     return ()=>node.close();
   },[]);
   useLayoutEffect(()=>{
+    dialog.current!.scrollTop=0;
     dialog.current!.querySelector<HTMLElement>("#update-title")?.focus({preventScroll:true});
     if(panel==="intro"&&dialog.current?.open)void updates.shown();
   },[panel]);
   return <dialog ref={dialog} className="workspace-dialog" id="software-update" data-panel={panel}
-    aria-labelledby="update-title" aria-describedby={panel==="settings"?undefined:"update-description"}
+    data-release={panel==="settings"?targetVersion(status):undefined}
+    aria-labelledby="update-title" aria-describedby={panel==="settings"||panel==="recap"?undefined:"update-description"}
     onCancel={event=>{event.preventDefault();updates.dismiss();}}
     onKeyDown={event=>{
       if(event.nativeEvent.isComposing||event.keyCode===229)return;
@@ -129,15 +161,17 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:"intro"|
       event.stopPropagation();
     }}>
     <button type="button" className="icon-button" onClick={updates.dismiss}
-      aria-label={panel==="intro"?tr("保持关闭"):panel==="confirm"?tr("稍后再说"):panel==="save"?tr("取消更新"):tr("收起更新设置")}>
+      aria-label={panel==="intro"?tr("保持关闭"):panel==="confirm"?tr("稍后再说"):panel==="save"?tr("取消更新"):
+        panel==="recap"?tr("关闭"):tr("收起更新设置")}>
       <HeaderGlyph name="close"/>
     </button>
-    {panel==="intro"?<Offer/>:panel==="settings"?<UpdateSettings status={status}/>:<Confirm key={panel} status={status} save={panel==="save"}/>}
+    {panel==="intro"?<Offer/>:panel==="settings"?<UpdateSettings status={status}/>:panel==="recap"?
+      <Recap version={status.current}/>:<Confirm key={panel} status={status} save={panel==="save"}/>}
   </dialog>;
 }
 
 export function SoftwareUpdate(){
-  const {status,panel,updated,pending}=useSyncExternalStore(updates.subscribe,updates.snapshot);
+  const {status,panel,updated,discovered,pending}=useSyncExternalStore(updates.subscribe,updates.snapshot);
   if(!status)return null;
   if(panel)return <UpdateDialog status={status} panel={panel}/>;
   const {phase}=status;
@@ -146,14 +180,17 @@ export function SoftwareUpdate(){
   </div>;
   const ready=showReadyNotice(status)&&pending!=="later"&&pending!=="install";
   const problem=ready&&status.error==="busy"||status.error==="preferences"||status.error==="install";
-  if(!ready&&!problem&&!updated&&phase!=="downloading"&&phase!=="verifying")return null;
-  const title=problem?updateError(status.error):updated?tr("已更新至 {version}").replace("{version}",status.current):updateDisplay(status).title;
+  if(!ready&&!discovered&&!problem&&!updated&&phase!=="downloading"&&phase!=="verifying")return null;
+  const recap=updated&&!problem;
+  const title=problem?updateError(status.error):recap?tr("已更新至 {version}").replace("{version}",status.current):updateDisplay(status).title;
+  const link=recap?tr("回顾新功能"):!problem&&(ready||discovered)?tr("查看更新"):"";
   const {percent,amount}=transferProgress(status);
   return <div id="update-notice">
-    <button type="button" className="flat" onClick={updates.settings} aria-haspopup="dialog"
-      aria-label={title+tr("，打开更新设置")}>
-      <HeaderGlyph name={!problem&&(ready||updated)?"check":"rotate"}/>
-      <span>{title}{phase==="downloading"&&" · "+(percent===undefined?amount:percent+"%")}</span>
+    <button type="button" className="flat" onClick={recap?updates.recap:updates.settings} aria-haspopup="dialog"
+      aria-label={title+(link?" · "+link:tr("，打开更新设置"))}>
+      <HeaderGlyph name={!problem&&(ready||updated)?"check":discovered?"sparkles":"rotate"}/>
+      <span>{title}{!recap&&phase==="downloading"&&" · "+(percent===undefined?amount:percent+"%")}</span>
+      {link&&<span className="update-notice-link">{link}</span>}
       <HeaderGlyph name="chevron"/>
     </button>
     <span className="update-announcement" role="status">{title}</span>

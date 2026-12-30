@@ -90,6 +90,7 @@ jobs:
           if ($env:RELEASE_VERSION) {
             $name = "Map-It-Out-$env:RELEASE_VERSION-windows-x64-setup.exe"
             New-Item -ItemType Directory -Force dist/github-release | Out-Null
+            node scripts/announcements.mjs release-notes $env:RELEASE_VERSION
             Copy-Item $installers[0].FullName "dist/github-release/$name"
             $digest = (Get-FileHash -Algorithm SHA256 "dist/github-release/$name").Hash.ToLowerInvariant()
             "$digest  $name" | Set-Content -Encoding ascii "dist/github-release/$name.sha256"
@@ -326,6 +327,9 @@ jobs:
           digest=$(sha256sum "verified/$file" | cut -d' ' -f1)
           [[ -s "verified/$file" && "$digest  $file" == "$(tr -d '\r' < "verified/$file.sha256")" ]]
           cp "verified/$file" "$file"
+          notes="Map-It-Out-$VERSION-notes.json"
+          [[ -s "verified/$notes" && $(wc -c < "verified/$notes") -le 49152 ]]
+          cp "verified/$notes" "$notes"
           # Match package-lock.json without running npm or any lifecycle scripts.
           fetch_signer_package() {
             local name="$1" hash="$2" target="node_modules/@tauri-apps/$1"
@@ -336,7 +340,7 @@ jobs:
           }
           fetch_signer_package cli JI9bHfudSRJikGOrjbXEm6RjzzvmKuLc+JixB1NE8hNzQkNlCCIC3pTES3uypkR9lxHrsbxzcnSwhI2IxBQphw==
           fetch_signer_package cli-linux-x64-gnu tNzZSa79Z1nRpHxEpQ38lsAFpKlFlYvoXzjTV+lRRn/zSf3wrdUC3wnLcq2XEadchPu4ttK0zivhYzr+XGD19Q==
-      - name: Sign the Windows updater package
+      - name: Sign the Windows updater package and its release notes separately
         shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
@@ -344,12 +348,16 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           : "${TAURI_SIGNING_PRIVATE_KEY:?Missing Windows updater key}" "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing updater password}"
-          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" "Map-It-Out-$VERSION-windows-x64-setup.exe"
+          for file in "Map-It-Out-$VERSION-windows-x64-setup.exe" "Map-It-Out-$VERSION-notes.json"; do
+            node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" "$file" > /dev/null
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: artifact
         with:
           name: windows-updater-signature
-          path: Map-It-Out-${{ needs.verify.outputs.version }}-windows-x64-setup.exe.sig
+          path: |
+            Map-It-Out-${{ needs.verify.outputs.version }}-windows-x64-setup.exe.sig
+            Map-It-Out-${{ needs.verify.outputs.version }}-notes.json.sig
           overwrite: true
           if-no-files-found: error
 
@@ -402,27 +410,43 @@ jobs:
             assets+=("$file" "$file.sha256")
           done
           windows="Map-It-Out-$VERSION-windows-x64-setup.exe"
-          size=$(wc -c < "$windows")
-          # Keep the feed within the desktop client's package and signature limits.
-          signature=$(<"$windows.sig")
-          (( size <= 256 * 1024 * 1024 && ${#signature} <= 4096 ))
-          [[ -n "$MGCANVAS_UPDATE_PUBKEY" && "$signature" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
+          notes="Map-It-Out-$VERSION-notes.json"
+          [[ -n "$MGCANVAS_UPDATE_PUBKEY" && -s "$notes" && $(wc -c < "$notes") -le 49152 ]]
           printf '%s' "$MGCANVAS_UPDATE_PUBKEY" | base64 -d > updater.pub
-          printf '%s' "$signature" | base64 -d > updater.minisig
-          comment=$(minisign -V -H -Q -p updater.pub -x updater.minisig -m "$windows")
-          [[ "$comment" =~ ^timestamp:[0-9]+$'\t'"file:$windows"$'\t'"version:$VERSION"$ ]]
-          cat > latest.json <<EOF
-          {
-            "version": "$VERSION",
-            "platforms": {
-              "windows-x86_64": {
-                "url": "https://github.com/$GH_REPO/releases/download/$tag/$windows",
-                "size": $size,
-                "signature": "$signature"
-              }
-            }
+          for file in "$windows" "$notes"; do
+            signature=$(<"$file.sig")
+            [[ ${#signature} -le 4096 && "$signature" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
+            printf '%s' "$signature" | base64 -d > updater.minisig
+            comment=$(minisign -V -H -Q -p updater.pub -x updater.minisig -m "$file")
+            [[ "$comment" =~ ^timestamp:[0-9]+$'\t'"file:$file"$'\t'"version:$VERSION"$ ]]
+          done
+          # Read signed data directly from disk. Never interpolate release notes into shell code or logs.
+          node --input-type=module - "$VERSION" "$GH_REPO" "$windows" "$notes" <<'JS'
+          import {readFileSync, statSync, writeFileSync} from "node:fs";
+          const [version, repo, windows, notes] = process.argv.slice(2);
+          const signature = file => readFileSync(file + ".sig", "utf8").trim();
+          try {
+            const bytes = readFileSync(notes);
+            const body = bytes.toString("utf8");
+            const {version: archived, title, changes} = JSON.parse(body);
+            const line = (s, limit) => typeof s === "string" && s && s === s.trim() &&
+              Array.from(s).length <= limit && !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(s);
+            if (!line(title, 160) || !Array.isArray(changes) || changes.length < 1 || changes.length > 100 ||
+                !changes.every(s => line(s, 1024)) || new Set(changes).size !== changes.length) throw Error();
+            if (archived !== version || !bytes.equals(Buffer.from(JSON.stringify({version, title, changes})))) throw Error();
+            const size = statSync(windows).size;
+            const url = "https://github.com/" + repo + "/releases/download/v" + version + "/" + windows;
+            const manifest = JSON.stringify({
+              version, platforms: {"windows-x86_64": {url, size, signature: signature(windows)}},
+              releaseNotes: {body, signature: signature(notes)}
+            });
+            if (size > 256 * 1024 * 1024 || Buffer.byteLength(manifest) > 64 * 1024) throw Error();
+            writeFileSync("latest.json", manifest);
+          } catch {
+            console.error("::error::Invalid release notes or update manifest. Check version, format and size limits.");
+            process.exitCode = 1;
           }
-          EOF
+          JS
           assets+=(latest.json)
           existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [(.draft | tostring), .html_url] | @tsv")
           if [[ "$existing" == true$'\t'* ]]; then

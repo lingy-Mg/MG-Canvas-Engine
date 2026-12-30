@@ -2,14 +2,15 @@ import {desktopSoftwareUpdate,type SoftwareUpdateAction,type SoftwareUpdateStatu
 import {openPopover} from "./popovers.ts";
 import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 
-type Panel="intro"|"settings"|"confirm"|"save";
-type Choice=Exclude<SoftwareUpdateAction,"status"|"prompt"|"shown"|"tick"|"review">;
+export type UpdatePanel="intro"|"settings"|"confirm"|"save"|"recap";
+type Choice=Exclude<SoftwareUpdateAction,"status"|"notes"|"prompt"|"shown"|"tick"|"review">;
 type View=Readonly<{
   status?:SoftwareUpdateStatus;
-  panel?:Panel;
+  panel?:UpdatePanel;
   pending?:Choice;
   warning?:string;
   updated?:boolean;
+  discovered?:boolean;
   dirty?:number;
 }>;
 
@@ -29,7 +30,11 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     if(status.phase==="preparing"||panel==="intro"&&status.enabled)panel=undefined;
     if((panel==="confirm"||panel==="save")&&(status.phase!=="ready"||status.version!==view.status?.version||
       status.windows!==view.status?.windows))panel="settings";
-    publish({...view,status,panel});
+    // If a manual check finishes after the panel closed, leave a way back
+    // to the notes. Cancelling a download also returns to available.
+    const discovered=status.phase==="available"&&!panel&&
+      (view.status?.phase==="checking"||view.pending==="check"||view.discovered&&view.status?.version===status.version);
+    publish({...view,status,panel,discovered});
   }
   function start(signal:AbortSignal,canPrompt:()=>boolean){
     if(signal.aborted)return;
@@ -147,9 +152,20 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     },
     subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
     snapshot:()=>view,supported:()=>!!view.status,
+    async notes(version:string,id:string){
+      const signal=lifetime;
+      if(!signal||view.status?.version!==version||view.status.notesId!==id)return;
+      const reply=await request("notes");
+      if(!signal.aborted&&view.status?.version===version&&view.status.notesId===id&&
+        reply.version===version&&reply.notesId===id&&reply.notes?.version===version)return reply.notes;
+    },
+    recap(){
+      if(!view.status||view.pending||view.status.phase==="preparing")return;
+      publish({...view,panel:"recap",updated:false});
+    },
     settings(){
       if(!view.status||view.status.phase==="preparing")return;
-      publish({...view,panel:"settings",updated:false});
+      publish({...view,panel:"settings",updated:false,discovered:false});
     },
     async confirm(){
       const signal=lifetime,version=view.status?.version;

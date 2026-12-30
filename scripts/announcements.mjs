@@ -1,8 +1,20 @@
-import {readFileSync,writeFileSync} from "node:fs";
+import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 
 const file=new URL("../app/announcements.json",import.meta.url);
 const nonempty=value=>typeof value==="string"&&value.trim().length>0;
 const validChanges=items=>Array.isArray(items)&&items.every(nonempty)&&new Set(items).size===items.length;
+
+// The updater verifies these exact UTF-8 bytes before parsing or displaying them.
+function signedBody({version,title,changes}){
+  const line=(s,limit)=>s===s.trim()&&Array.from(s).length<=limit&&
+    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(s);
+  if(!line(title,160)||changes.length>100||!changes.every(s=>line(s,1024))){
+    throw new Error("更新日志需要单行纯文本，标题最多 160 字，正文最多 100 条，每条最多 1024 字");
+  }
+  const body=JSON.stringify({version,title,changes});
+  if(Buffer.byteLength(body)>48*1024)throw new Error("更新日志超过 48 KiB");
+  return body;
+}
 
 function versionNumber(version){
   if(typeof version!=="string"||!/^((0|[1-9]\d*)\.){2}(0|[1-9]\d*)$/.test(version)){
@@ -26,6 +38,7 @@ export function validateAnnouncements({pending,history},releaseVersion){
   if(releaseVersion!==undefined&&(pending.length||history[0].version!==releaseVersion)){
     throw new Error("请先将待发布公告归档到 "+releaseVersion+"，步骤见 docs/Releasing.md");
   }
+  if(releaseVersion!==undefined)return signedBody(history[0]);
 }
 
 export function editAnnouncements(data,action,text,version){
@@ -42,10 +55,22 @@ export function editAnnouncements(data,action,text,version){
 
 if(import.meta.main){
   const [action,text,...extra]=process.argv.slice(2);
-  if(extra.length||!["add","archive"].includes(action))throw new Error('用法：node scripts/announcements.mjs add "改动说明" 或 archive "版本标题"');
+  if(extra.length||!["add","archive","release-notes"].includes(action))throw new Error('用法：node scripts/announcements.mjs add "改动说明"、archive "版本标题" 或 release-notes X.Y.Z');
   const cargo=readFileSync(new URL("../src-tauri/Cargo.toml",import.meta.url),"utf8");
   const version=cargo.match(/^\[package\]\s*([^\[]*)/m)?.[1].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-  const next=editAnnouncements(JSON.parse(readFileSync(file,"utf8")),action,text,version);
+  const contents=readFileSync(file,"utf8");
+  let data;
+  try { data=JSON.parse(contents); }
+  catch { throw new Error("app/announcements.json 不是有效 JSON"); }
+  if(action==="release-notes"){
+    if(!version||version!==text)throw new Error("更新日志版本与 Cargo 不一致");
+    const body=validateAnnouncements(data,version);
+    const dir=new URL("../dist/github-release/",import.meta.url);
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(new URL("Map-It-Out-"+version+"-notes.json",dir),body,"utf8");
+    process.exit(0);
+  }
+  const next=editAnnouncements(data,action,text,version);
   // Keep each archived version on one line so a new release leaves older entries untouched.
   const pending=JSON.stringify(next.pending,null,2).replaceAll("\n","\n  ");
   const history=next.history.map(entry=>JSON.stringify(entry)).join(",\n    ");

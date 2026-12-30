@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,6 +85,7 @@ test("only the official tag build embeds the updater key and its isolated signer
   const [sign, publish] = jobs.split("\n  publish:\n");
   assert.match(build, /MGCANVAS_UPDATE_PUBKEY: .*github\.repository == 'lingy-Mg\/MG-Canvas-Engine' && github\.ref_type == 'tag' && steps\.version\.outputs\.version != '' && vars\.MGCANVAS_UPDATE_PUBKEY/);
   assert.match(build, /throw 'Configure the repository variable MGCANVAS_UPDATE_PUBKEY/);
+  assert.ok(build.includes("node scripts/announcements.mjs release-notes $env:RELEASE_VERSION"));
   assert.doesNotMatch(build + publish, /TAURI_SIGNING_PRIVATE/);
   assert.match(sign, /if: github\.ref_type == 'tag' && github\.repository == 'lingy-Mg\/MG-Canvas-Engine'/);
   assert.match(sign, /needs: verify\s+environment: windows-updater/);
@@ -98,22 +99,64 @@ test("only the official tag build embeds the updater key and its isolated signer
   }
   assert.match(sign, /openssl dgst -sha512/);
   assert.match(sign, /signer sign --app-version "\$VERSION"/);
+  assert.ok(sign.includes('for file in "Map-It-Out-$VERSION-windows-x64-setup.exe" "Map-It-Out-$VERSION-notes.json"'));
+  assert.match(sign, /-notes\.json\.sig/);
   assert.match(publish, /needs\.sign-windows\.outputs\.artifact/);
   assert.match(publish, /minisign -V -H -Q /);
 });
 
-test("release requires all four checksums and a Windows signature bound to the installer and version",
+test("the updater signs exactly one current archive entry with bounded plain text", () => {
+  const version="1.2.3";
+  const title="🎨".repeat(160), changes=["中".repeat(1024)];
+  const entry={version,title,changes};
+  const payload=(overrides={},pending:string[]=[])=>validateAnnouncements({
+    pending, history:[{...entry,...overrides},{version:"1.2.2",title:"旧版",changes:["历史内容"]}]
+  },version);
+  assert.equal(payload(),JSON.stringify(entry));
+  assert.throws(()=>payload({version:"1.2.4"}));
+  assert.throws(()=>payload({},["尚未归档"]));
+  assert.throws(()=>payload({title:title+"a"}));
+  assert.throws(()=>payload({changes:[changes[0]+"a"]}));
+  assert.throws(()=>payload({changes:[]}));
+  assert.throws(()=>payload({changes:Array.from({length:101},(_,i)=>String(i))}));
+  assert.throws(()=>payload({changes:Array.from({length:18},(_,i)=>"中".repeat(1000)+i)}),/48 KiB/);
+  for (const malformed of ["", " 前缀", "结尾 ", "段\n落", "换\u2028行", "双\u202e向", "控\u0080制", "代\ud800码"]) {
+    assert.throws(()=>payload({title:malformed}));
+    assert.throws(()=>payload({changes:[malformed]}));
+  }
+});
+
+test("release requires all four checksums and separate version-bound installer and notes signatures",
   {skip: !existsSync(bash)}, t => {
     const publish = workflow.split("\n  publish:\n")[1];
     assert.doesNotMatch(workflow, /^\s*sdkmanager\s/m, "Ubuntu runners do not put sdkmanager on PATH");
     assert.match(workflow, /ANDROID_NDK_HOME/);
     assert.match(publish, /needs: \[verify, sign-windows, sign-android, macos\]/);
     const script = publish.split("        run: |\n")[1].replace(/^          /gm, "");
-    const cwd = mkdtempSync(join(tmpdir(), "mg-release-"));
-    t.after(() => rmSync(cwd, {recursive:true, force:true}));
+    const root = mkdtempSync(join(tmpdir(), "mg-release-"));
+    t.after(() => rmSync(root, {recursive:true, force:true}));
+    const cwd = join(root, "dist", "github-release");
     const files = ["windows-x64-setup.exe", "android-arm64.apk", "android-x86_64.apk", "macos-universal.dmg"]
       .map(suffix => "Map-It-Out-1.2.3-" + suffix);
     const windows = files[0];
+    const notes = "Map-It-Out-1.2.3-notes.json";
+    const noteFile = join(cwd,notes);
+    const entry = {version:"1.2.3",title:"画板与更新 🎨",changes:[
+      "可以选择「稍后再说」。", '纯文本 $(touch injected) `echo hidden` "quoted" \\path ::notice::不可执行'
+    ]};
+    for (const dir of ["scripts","src-tauri","app"]) mkdirSync(join(root,dir));
+    copyFileSync(new URL("../scripts/announcements.mjs",import.meta.url),join(root,"scripts","announcements.mjs"));
+    writeFileSync(join(root,"src-tauri","Cargo.toml"),'[package]\nversion = "1.2.3"\n');
+    writeFileSync(join(root,"app","announcements.json"),JSON.stringify({pending:[],history:[entry]}));
+    const generate = (version: string) => spawnSync(process.execPath, ["scripts/announcements.mjs","release-notes",version], {
+      cwd:root, encoding:"utf8"
+    });
+    assert.notEqual(generate("1.2.2").status,0);
+    const generated = generate(entry.version);
+    assert.equal(generated.status,0,generated.stderr);
+    assert.equal(generated.stdout+generated.stderr,"");
+    const body = readFileSync(noteFile,"utf8");
+    assert.equal(body,JSON.stringify(entry));
     const cli = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
     const signer = (...args: string[]) => {
       const result = spawnSync(process.execPath, [cli, "signer", ...args], {
@@ -136,7 +179,7 @@ gh() { if [[ "$1" == release ]]; then printf '%s\\n' "$@"; fi; }
 # Git for Windows has no minisign. Verify both Tauri signatures with Node there.
 if ! command -v minisign >/dev/null; then
   minisign() {
-    [[ "$*" == "-V -H -Q -p updater.pub -x updater.minisig -m ${windows}" ]] || return 1
+    [[ "$*" == "-V -H -Q -p updater.pub -x updater.minisig -m $9" ]] || return 1
     node --input-type=module - "$9" <<'JS'
 import {readFileSync as read} from 'node:fs';
 import {createHash, createPublicKey, verify} from 'node:crypto';
@@ -162,6 +205,7 @@ ${script}`
       writeFileSync(join(cwd, file + ".sha256"), digest + "  " + file + (file.endsWith(".exe") ? "\r\n" : "\n"));
     };
     for (const file of files) writePackage(file);
+    signer("sign","--app-version","1.2.3",notes);
     assert.notEqual(run().status, 0, "missing signature");
     signer("sign", "--app-version", "1.2.2", windows);
     assert.notEqual(run().status, 0, "valid signature for an earlier version");
@@ -175,12 +219,32 @@ ${script}`
     writePackage(windows, "changed after signing");
     assert.notEqual(run().status, 0, "changed package with matching new checksum");
     writePackage(windows);
+    const notesSignature = readFileSync(noteFile+".sig","utf8").trim();
+    rmSync(noteFile+".sig");
+    assert.notEqual(run().status,0,"missing notes signature");
+    writeFileSync(noteFile+".sig",notesSignature);
+    writeFileSync(noteFile,body.replace("画板","篡改"));
+    assert.notEqual(run().status,0,"notes modified after signing");
+    const tooLarge = {...entry,changes:Array.from({length:20},(_,i)=>"\\".repeat(1000)+i)};
+    const heavyBody = validateAnnouncements({pending:[],history:[tooLarge]},entry.version)!;
+    assert.ok(Buffer.byteLength(heavyBody)<48*1024 && Buffer.byteLength(JSON.stringify(heavyBody))>64*1024);
+    for(const invalid of [JSON.stringify({...entry,version:"1.2.2"}),JSON.stringify({...entry,title:"双\u202e向"}),heavyBody]){
+      writeFileSync(noteFile,invalid);
+      signer("sign","--app-version","1.2.3",notes);
+      const fail=run();
+      assert.notEqual(fail.status,0,"reject signed notes with wrong version, unsafe text or an oversized manifest");
+      assert.doesNotMatch(fail.stdout+fail.stderr,/不可执行|画板与更新/);
+    }
+    writeFileSync(noteFile,body);
+    writeFileSync(noteFile+".sig",notesSignature);
     const success = run();
     assert.equal(success.status, 0, success.stderr + success.stdout);
+    assert.doesNotMatch(success.stdout+success.stderr,/不可执行|画板与更新/);
+    assert.equal(existsSync(join(cwd,"injected")),false);
     assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 5 + files.length * 2),
       ["release", "create", "v1.2.3", ...files.flatMap(file => [file, file + ".sha256"]), "latest.json", "--verify-tag"]);
     assert.deepEqual(JSON.parse(readFileSync(join(cwd, "latest.json"), "utf8")), {
-      version:"1.2.3", platforms:{"windows-x86_64":{
+      version:"1.2.3", releaseNotes:{body,signature:notesSignature}, platforms:{"windows-x86_64":{
         url:"https://github.com/lingy-Mg/MG-Canvas-Engine/releases/download/v1.2.3/" + windows,
         size:Buffer.byteLength(windows), signature:readFileSync(signaturePath, "utf8").trim()
       }}

@@ -25,7 +25,11 @@ macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/mac
 
 只有正式仓库通过标签、版本和 `main` 归属检查的 Windows 构建才注入公钥。本地与分支构建无需配置。独立的 `sign-windows` 作业按产物 ID 取回验收通过的 NSIS 包，复核摘要，仅在签名步骤读取私钥和密码。该作业不检出源码。更新 Tauri CLI 时同步核对工作流内两份 npm 包的版本及 SHA-512 与 `package-lock.json` 一致。
 
-签名时用 `--app-version X.Y.Z` 绑定版本。发布作业用 [Minisign](https://jedisct1.github.io/minisign/) 验证最终 EXE 及签名中的文件名与版本。随后按 [Tauri 静态清单格式](https://v2.tauri.app/plugin/updater/#static-json-file)写入 `version` 和 `platforms.windows-x86_64`，其中 `url` 指向同一标签的 Windows 安装包，`signature` 是完整 `.sig` 文本，`size` 是文件字节数。缺少配置或校验失败时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
+标签构建运行 `node scripts/announcements.mjs release-notes X.Y.Z`，只取[归档公告](#归档软件内公告)中与当前版本一致的首条记录，按 `version`、`title`、`changes` 的顺序生成 `Map-It-Out-X.Y.Z-notes.json`。文件使用 UTF-8 紧凑 JSON，无 BOM 和尾部换行。签名作业用同一密钥分别签署最终 EXE 和这份日志，两次都用 `--app-version X.Y.Z` 绑定版本。发布作业用 [Minisign](https://jedisct1.github.io/minisign/) 独立验证两份文件及签名中的文件名与版本。
+
+更新清单沿用 [Tauri 静态清单格式](https://v2.tauri.app/plugin/updater/#static-json-file)。`version` 与标签一致，`platforms.windows-x86_64` 中 `url` 指向同一标签的 Windows 安装包，`signature` 是安装包的完整 `.sig` 文本，`size` 是文件字节数。顶层新增 `releaseNotes`，`body` 是上一步签名的 JSON 原文字符串，`signature` 是日志独立的 `.sig` 文本。两者只随 `latest.json` 发布，Release 仍共九个附件。旧客户端可忽略新增字段。后续编辑 GitHub Release 正文不会改写已签名的日志。
+
+缺少配置、校验失败或最终清单超过 64 KiB 时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
 
 首次升级由用户手动安装支持更新的正式版。后续换钥须先用旧钥签发兼容新公钥的过渡版。若丢失原私钥，只能引导仍信任旧钥的用户手动安装新版本。
 
@@ -106,6 +110,10 @@ node scripts/publish.mjs --check-version X.Y.Z
 
 归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。修改公告或发布逻辑时，另跑 `node --test tests/publish.test.ts`。
 
+本次归档也会用于 Windows 安装前的更新提示。标题提炼最重要的变化，每条用一两句简体中文写清使用场景、入口或修复的现象，重要改动排在前面。标题最多 160 个 Unicode 码点，正文 1–100 条，每条最多 1024 个码点。均为非空单行纯文本，去掉首尾空白，不含控制字符或双向文本控制符。签名用的整条 JSON 记录最多 48 KiB。完整清单还需计入 JSON 再次转义和两份签名的大小。
+
+可在公告条目开头写 `【新增】`、`【优化】`、`【修复】` 或 `【安全】` 指定分类。更新面板把标记排成带图标的分类标签，未标注的历史条目按首句归类。建议第一句直接写出用户能做什么，把入口和操作细节放在后面。较长的日志优先展示适用于 Windows 的 3–4 条重点，展开后可读全部内容。
+
 ## 准备版本并发布
 
 1. 将待发功能和相应说明提交到公共工作副本的 `main`。确认 `origin` 指向正式仓库且远端有 `main` 分支。
@@ -123,7 +131,7 @@ node scripts/publish.mjs --check-version X.Y.Z
    gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine
    ```
 
-5. Release 可下载后，从[客户端入口](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest/download/latest.json)回读更新清单，核对版本、安装包链接、字节数及签名与本次发行一致，再按下节写入并核对公开发布说明。若更新异常，先将 Latest 指回上一可信正式版，修复后用更高版本发布。
+5. Release 可下载后，从[客户端入口](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest/download/latest.json)回读更新清单，核对版本、安装包链接、字节数、归档日志和两份签名与本次发行一致，再按下节写入并核对公开发布说明。若更新异常，先将 Latest 指回上一可信正式版，修复后用更高版本发布。
 
 发版命令原子推送 `main` 和新标签。相同版本已经发布时返回 Release 链接，已有同标签的运行在进行时返回运行链接，失败后可从指向同一提交的工作副本重跑命令。已有标签指向其他提交时，使用下一个版本。若 GitHub 上传中断留下草稿，维护者应先检查草稿及校验值，再决定发布草稿或清理草稿并重跑。
 
