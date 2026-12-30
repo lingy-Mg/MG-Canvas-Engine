@@ -289,7 +289,10 @@ function DesktopFileName(){
   const [original,edit]=useState<string>();
   if(original===undefined)return <button type="button" className="desktop-file-name" dir="auto"
     disabled={disabled} title={caption+tr(" · 点击重命名")} aria-label={tr("重命名文件，")+caption}
-    onClick={()=>edit(caption)}>{encrypted&&<span className="board-secure-label">{tr("已加密")}</span>}{caption}</button>;
+    onClick={()=>edit(caption)}>
+    {encrypted&&<span className="board-secure-label">{tr("已加密")}</span>}{caption}
+    <HeaderGlyph name="ink-pen"/>
+  </button>;
   return <input id="desktop-filename" className="desktop-file-name" aria-label={tr("文件名")} dir="auto"
     defaultValue={original} autoFocus autoComplete="off" spellCheck={false}
     onFocus={event=>event.currentTarget.select()}

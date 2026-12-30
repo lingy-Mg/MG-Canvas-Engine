@@ -242,16 +242,38 @@ html[data-desktop-embedded],html[data-desktop-embedded] :is(body,#root,#workspac
   color:var(--secondary);user-select:none;app-region:drag
 }
 .desktop-file-name{
-  app-region:no-drag;min-width:0;height:30px;padding:0 6px;border:1px solid transparent;border-radius:var(--radius-control);
+  app-region:no-drag;min-width:0;height:32px;padding:0 8px;border:1px solid transparent;border-radius:var(--radius-control);
   background:transparent;color:var(--head);font:inherit;font-weight:600;text-align:center
 }
 .desktop-file-name:not(input){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-span.desktop-file-name{line-height:28px}
+span.desktop-file-name{line-height:30px}
 button.desktop-file-name{cursor:text}
-button.desktop-file-name:enabled:hover{background:var(--hover)}
-input.desktop-file-name{width:280px;user-select:text;background:var(--surface);border-color:var(--brand)}
-@media(max-width:760px){
-  input.desktop-file-name{position:absolute;z-index:1;left:50%;transform:translateX(-50%);width:min(280px,90vw);box-shadow:var(--toolbar-shadow)}
+button.desktop-file-name .ui-icon{width:14px;height:14px;margin-inline-start:6px;vertical-align:-2px;color:var(--muted)}
+button.desktop-file-name:enabled:is(:hover,:focus-visible){background:var(--hover)}
+button.desktop-file-name:enabled:is(:hover,:focus-visible) .ui-icon{color:var(--accent-ink)}
+input.desktop-file-name{
+  width:clamp(180px,16vw,280px);padding-inline:10px;user-select:text;
+  background:var(--well);border-color:var(--line);caret-color:var(--focus)
+}
+input.desktop-file-name:focus{outline:1px solid var(--focus);outline-offset:-1px}
+input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%,var(--well));color:var(--head)}
+@media(forced-colors:active){
+  input.desktop-file-name:focus{outline:2px solid Highlight;outline-offset:-2px}
+  input.desktop-file-name::selection{background:Highlight;color:HighlightText}
+}
+@container project-title (max-width:210px){
+  .desktop-save-state{display:none}
+}
+/* If the menus leave too little room for the name, edit below the bar,
+   keeping the space on the right for canvas navigation. */
+@container project-title (max-width:96px){
+  button.desktop-file-name .ui-icon{display:none}
+  input.desktop-file-name{
+    --name-room:calc(100% - var(--navigation-reserve) - 3 * var(--space));
+    position:absolute;top:calc(100% + var(--space) + 1px);width:clamp(76px,var(--name-room),220px);
+    left:clamp(var(--space),50% - 110px,var(--space) + var(--name-room) - 220px);
+    box-shadow:var(--toolbar-shadow)
+  }
 }
 .desktop-window-controls{
   display:flex;align-self:stretch;flex:none;margin-inline-end:calc(-1 * var(--desktop-toolbar-inset))
@@ -3218,7 +3240,7 @@ details.font-picker>summary{
   .windows-workspace{--navigation-reserve:250px;--tool-row:calc(44px + 2 * var(--toolbar-padding) + 2px)}
 }
 .windows-workspace .desktop-toolbar .workspace-command{font-weight:500}
-.desktop-toolbar-project{justify-content:center;gap:3px}
+.desktop-toolbar-project{justify-content:center;gap:10px;container:project-title / inline-size}
 @media(min-width:1080px){
   /* Balance the wider file menu against the controls on the right. */
   .desktop-toolbar-project{padding-inline-end:66px}
@@ -3227,6 +3249,14 @@ details.font-picker>summary{
   html[data-board-host=app] #workspace[data-mode] .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:120px}
 }
 .desktop-save-state{font-size:12px;color:var(--muted);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.desktop-toolbar-project>.desktop-save-state:empty{display:none}
+.desktop-toolbar-project>.desktop-save-state{
+  padding:2px 9px;border-radius:12px;background:var(--well)
+}
+.desktop-toolbar-project>.desktop-save-state::before{
+  content:"";display:inline-block;width:5px;height:5px;margin-inline-end:6px;vertical-align:2px;
+  border-radius:50%;background:currentColor
+}
 .desktop-toolbar #desktop-share{gap:6px;margin-inline-end:4px;color:var(--accent-ink);background:var(--soft)}
 .desktop-toolbar #desktop-share:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
 .desktop-toolbar #desktop-share[data-active]{background:var(--brand);color:var(--on-brand)}

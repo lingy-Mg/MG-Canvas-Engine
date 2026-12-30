@@ -6291,10 +6291,31 @@ def verify_new_desktop_project(main, invoke):
     expect(another.locator("#project-title")).to_have_text("未命名")
     other = project_payload(invoke(another, "snapshot")["encoded"])
     assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
-    another.set_viewport_size({"width": 560, "height": 680})
+    another.set_viewport_size({"width": 1280, "height": 680})
     another.locator("button.desktop-file-name").click()
     field = another.locator("#desktop-filename")
-    expect(field).to_be_in_viewport()
+    expect(field).to_be_focused()
+    save_state = another.locator(".desktop-toolbar-project .desktop-save-state")
+    expect(save_state).to_be_visible()
+    expect(save_state).to_have_text("新建画板")
+    # The focus outline must stay clear of the save label and surrounding commands.
+    assert field.evaluate("""input => {
+        const css = getComputedStyle(input), box = input.getBoundingClientRect()
+        const width = parseFloat(css.outlineWidth)
+        const state = input.closest(".desktop-toolbar-project").querySelector(".desktop-save-state")
+        return width > 0 && width + parseFloat(css.outlineOffset) <= 0 && state.getBoundingClientRect().left - box.right >= 8
+    }""")
+    for width in (560, 415, 320):
+        another.set_viewport_size({"width": width, "height": 680})
+        expect(field).to_be_focused()
+        expect(field).to_be_in_viewport(ratio=1)
+        expect(save_state).to_be_hidden()
+        assert field.evaluate("""input => {
+            const box = input.getBoundingClientRect(), region = input.closest(".desktop-toolbar-project").getBoundingClientRect()
+            const inside = box.left >= region.left && box.right <= region.right
+            const below = box.top >= region.bottom && box.right < document.querySelector("#canvas-navigation").getBoundingClientRect().left
+            return box.width >= 76 && (inside || below)
+        }"""), width
     field.fill("空白画板")
     field.press("Enter")
     another.wait_for_function("() => desktopTestFiles.saves.length === 1")
