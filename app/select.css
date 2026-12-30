@@ -1,0 +1,44 @@
+/* Share the browser's top-layer picker across React and dynamically built forms.
+   Leave multi-row lists and older WebViews on their existing rendering path. */
+@supports (appearance:base-select) and selector(select::picker(select)){
+  :where(select:not([multiple],[size]:not([size="0"],[size="1"]))){
+    --select-appearance:base-select;
+    appearance:var(--select-appearance);
+    align-items:center;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:4px 8px;
+    &:enabled{cursor:pointer}
+    &::picker-icon{
+      content:"";display:var(--select-icon,block);flex:none;width:6px;height:6px;
+      margin-inline:auto 3px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+      transform:translateY(-1.5px) rotate(45deg)
+    }
+    &::picker(select){
+      appearance:base-select;position-try-order:normal;box-sizing:border-box;margin-block:5px;padding:4px;
+      max-height:min(320px,45dvh);max-width:min(32rem,calc(100vw - 16px));
+      border:1px solid var(--line);border-radius:11px;box-shadow:var(--toolbar-shadow);
+      background:var(--surface);color:var(--text);font:400 13px/1.45 var(--workspace-font,system-ui,sans-serif);
+      text-align:start;text-align-last:auto;white-space:normal;overflow:auto;overscroll-behavior:contain;
+      scrollbar-width:thin;touch-action:pan-y
+    }
+    & optgroup{font-size:12px;font-weight:600;color:var(--muted)}
+    & option{
+      min-height:34px;padding:6px 10px;gap:12px;border-radius:7px;
+      font-size:13px;font-weight:400;white-space:normal;overflow-wrap:anywhere;
+      color:var(--text);background:transparent
+    }
+    & option:enabled{cursor:pointer}
+    & option:enabled:not(:checked):is(:hover,:focus-visible){background:var(--hover)}
+    & option:checked{background:var(--soft);color:var(--accent-ink);font-weight:600}
+    & option::checkmark{
+      content:"";order:1;flex:none;width:6px;height:11px;margin-inline:auto 3px;
+      border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)
+    }
+    & option:disabled{color:var(--muted);cursor:default}
+    & option:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+    @media(pointer:coarse){& option{min-height:44px}}
+    @media(forced-colors:active){
+      & option:checked{outline:1px solid Highlight;outline-offset:-1px}
+      & option:focus-visible{outline:2px solid Highlight;outline-offset:-3px}
+    }
+  }
+}

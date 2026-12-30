@@ -2,6 +2,11 @@
 [hidden]{display:none!important}
 :root{font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--paper:#fff;--ink:#25282d;--hover:#edf0f4;--edge:#20283226;--hot:#c04c09;color:var(--ink);user-select:none}
 :root.dark{color-scheme:dark;--paper:#242629;--ink:#eceff3;--hover:#393b40;--edge:#fff2;--hot:#ff975b}
+#menu{
+  --surface:var(--paper);--text:var(--ink);--line:var(--edge);--focus:var(--hot);
+  --soft:light-dark(#ffebdd,#43291c);--accent-ink:light-dark(#923500,#ffb487);
+  --toolbar-shadow:0 4px 18px #10152126
+}
 body{margin:0;overflow:hidden;background:transparent}
 main,#tab{position:fixed;inset:0;display:grid;place-items:center;touch-action:none;overflow:hidden;background:var(--paper)}
 main:not(.clear){border-radius:12px}

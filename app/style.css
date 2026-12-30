@@ -1654,9 +1654,9 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 .day-swatch:hover{background:var(--hover)}
 .day-swatch:after{content:"";position:absolute;inset:0;margin:auto;width:11px;height:11px;
   background:var(--note-color);border-radius:50%;pointer-events:none}
-#calendar-editor .day-list select{appearance:none;font-size:13px;padding:0;cursor:pointer;min-height:34px;
+#calendar-editor .day-list select{appearance:var(--select-appearance,none);--select-icon:none;font-size:13px;padding:0;cursor:pointer;min-height:34px;
   color:transparent;background:transparent;border:none}
-.day-list option{color:var(--text);background:var(--surface)}
+@supports not (appearance:base-select){.day-list option{color:var(--text);background:var(--surface)}}
 @media(forced-colors:active){
   #calendar-editor .day-list select{appearance:auto;color:ButtonText}
   .day-swatch:after{display:none}
@@ -4638,7 +4638,7 @@ html:not([data-board-mode=preview]) #workspace[data-zen]{
 .gantt :is(.gantt-tools,.gantt-segments) button[aria-pressed=true]{background:var(--soft);color:var(--accent-ink);font-weight:630}
 .gantt-actions>i,.gantt-tools>i{width:1px;height:20px;background:var(--line);margin-inline:5px;flex:none}
 .gantt .gantt-actions select{width:65px}
-.gantt select option{background:var(--surface);color:var(--text)}
+@supports not (appearance:base-select){.gantt select option{background:var(--surface);color:var(--text)}}
 .gantt .gantt-stats .gantt-warning,.gantt .gantt-flag{background:color-mix(in srgb,var(--danger) 9%,var(--surface));color:var(--danger)}
 .gantt .gantt-flag{flex:none;display:grid;place-items:center;border-radius:6px;min-width:17px;font-size:11px;font-weight:700}
 .gantt-tools{min-height:60px;padding-block:8px;gap:8px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}

@@ -228,7 +228,8 @@ if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle cont
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-icon.png",brandMark);
-const inlineCss=workspaceFont+workspaceCss+"\n"+(await Promise.all(
+const selectCss=await readFile("app/select.css","utf8");
+const inlineCss=workspaceFont+workspaceCss+"\n"+selectCss+"\n"+(await Promise.all(
   ["desktop-layout","desktop-panels","tool-dock","onboarding","workspace-timer","settings","print","png-export","web-component","stickers","mind-inspector","board-search"].map(name=>readFile("app/"+name+".css","utf8"))
 )).join("\n");
 await writeFile("dist/app/style.css",inlineCss);
@@ -324,7 +325,7 @@ if(!process.argv.includes("--desktop")){
   // A pinned region needs no React tree, editor assets or native capabilities.
   await Promise.all([
     copyFile("app/desktop-pin.html",target+"/pin.html"),
-    copyFile("app/desktop-pin.css",target+"/app/pin.css"),
+    writeFile(target+"/app/pin.css",await readFile("app/desktop-pin.css","utf8")+"\n"+selectCss),
     build({entryPoints:["app/desktop-pin-window.ts"],outfile:target+"/app/pin.js",
       bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,charset:"utf8"}),
   ]);

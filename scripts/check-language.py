@@ -20,7 +20,17 @@ def settings(page):
 
 
 def switch(page, language):
-    settings(page).select_option(language)
+    select = settings(page)
+    select.click()
+    expect(select.locator("option:checked")).to_be_visible()
+    assert select.evaluate("""el => {
+        const menu = getComputedStyle(el, '::picker(select)');
+        const selected = getComputedStyle(el.selectedOptions[0]);
+        return menu.appearance === 'base-select' && getComputedStyle(el, '::picker-icon').display === 'none'
+            && menu.backgroundColor === getComputedStyle(el.closest('dialog')).backgroundColor
+            && selected.backgroundColor !== menu.backgroundColor && selected.fontWeight === '600';
+    }""")
+    select.locator(f'option[value="{language}"]').click()
     expect(page.locator("html")).to_have_attribute("lang", language)
     expect(page.locator("#workspace-language")).to_have_value(language)
     labels = ("Inline note", "Floating card") if language == "en" else ("无框旁注", "悬浮卡片")
@@ -144,7 +154,9 @@ def check(browser, url):
         select = settings(page)
         expect(select).to_have_value("en")
         assert page.locator(".settings-content").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-        select.select_option("zh-CN")
+        select.click()
+        expect(select.locator('option[value="zh-CN"]')).to_be_in_viewport(ratio=1)
+        select.locator('option[value="zh-CN"]').click()
         expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
         assert not errors, errors
 

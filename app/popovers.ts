@@ -39,6 +39,22 @@ export function showPopup(panel:HTMLElement,trigger?:HTMLElement|null){
   toggle(panel,true);
 }
 
+export function bindSelectPickers(){
+  if(!CSS.supports("selector(select:open)"))return;
+  // Unlike OS menus, customizable pickers dispatch DOM key events on the
+  // focused option (or on the select after clicking the picker's padding).
+  // Keep browser defaults, but don't also navigate/dismiss the parent panel.
+  window.addEventListener("keydown",event=>{
+    if(event.target instanceof Element&&event.target.closest("select:open"))event.stopPropagation();
+  },true);
+  // A group heading or disabled row shouldn't take focus from the active option.
+  window.addEventListener("pointerdown",event=>{
+    const target=event.target;
+    if((target instanceof HTMLOptGroupElement||target instanceof HTMLOptionElement&&target.matches(":disabled"))&&
+        target.closest("select:open"))event.preventDefault();
+  },true);
+}
+
 export function bindPopupFallback(root:HTMLElement){
   if(native)return;
   root.setAttribute("data-popup-fallback","");

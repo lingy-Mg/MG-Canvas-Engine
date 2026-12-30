@@ -74,10 +74,12 @@
     border:solid var(--mi-quiet);border-width:0 1.5px 1.5px 0;transform:translateY(-65%) rotate(45deg)
   }
   & #mind-panel-fields .mi-fields select{
-    appearance:none;background:var(--mi-well);
+    appearance:var(--select-appearance,none);--select-icon:none;background:var(--mi-well);
     padding-inline:10px 26px;border:0;text-overflow:ellipsis
   }
-  & #mind-panel-fields .mi-fields select option{background:var(--surface);color:var(--head)}
+  @supports not (appearance:base-select){
+    & #mind-panel-fields .mi-fields select option{background:var(--surface);color:var(--head)}
+  }
   & .mi-fields .mind-track{
     background:linear-gradient(to right,var(--brand) var(--value),var(--mi-line) var(--value)) center/100% 4px no-repeat;
     border-radius:12px

@@ -1,4 +1,4 @@
-import {bindPopupFallback} from "./popovers.ts";
+import {bindPopupFallback,bindSelectPickers} from "./popovers.ts";
 import {createRoot} from "react-dom/client";
 import {WorkspaceApp} from "./react/WorkspaceApp.tsx";
 import {readWorkspaceSource} from "./workspace-source.ts";
@@ -10,6 +10,7 @@ import {prepareMotionPreference} from "./motion-preference.ts";
 const host=document.getElementById("root");
 if(!host)throw new Error("缺少编辑器挂载点");
 prepareMotionPreference();
+bindSelectPickers();
 bindPopupFallback(host);
 const source=readWorkspaceSource(document);
 declare const __DESKTOP_SHARING__:boolean;

@@ -135,7 +135,7 @@
 .settings-field[data-setting=groupClick] .settings-select{width:fit-content;max-width:100%}
 .settings-field[data-setting=groupClick] .settings-row{flex-wrap:wrap}
 .settings-select select{
-  appearance:none;border:1px solid var(--line);border-radius:8px;padding:4px 30px 4px 11px;
+  appearance:var(--select-appearance,none);--select-icon:none;border:1px solid var(--line);border-radius:8px;padding:4px 30px 4px 11px;
   width:100%;min-height:var(--field-height);font-size:13px;background:var(--surface);cursor:pointer
 }
 .settings-select select:hover{background:var(--well)}
@@ -172,7 +172,7 @@
 .quick-content .settings-fields,.quick-content .settings-disclosure{border:0;box-shadow:none}
 .quick-content .settings-row,.quick-content .settings-disclosure{padding-block:7px;min-height:47px;gap:9px}
 .quick-content .settings-field .settings-select{max-width:54%;width:137px}
-.quick-content .settings-select select{text-align:end;text-align-last:end;border-color:transparent;background:none;padding-left:0}
+.quick-content .settings-select select{justify-content:end;text-align:end;text-align-last:end;border-color:transparent;background:none;padding-left:0}
 .quick-content .settings-group:has(.settings-disclosure){border-top:1px solid var(--line);margin-top:-10px}
 .quick-content .settings-disclosure small{display:none}
 .quick-content .settings-field .settings-row:has(select){display:flex;justify-content:space-between}

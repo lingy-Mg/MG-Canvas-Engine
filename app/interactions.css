@@ -641,7 +641,7 @@
 }
 #component-properties:not(.mc-developing) .mc-fields>:is(label,.mi-row,details:not(.mc-layout-options)) :is(input,select,textarea):hover{border-color:var(--line)}
 #component-properties:not(.mc-developing) .mc-fields>:is(label,.mi-row) select{
-  appearance:none;cursor:pointer;padding-right:24px;
+  appearance:var(--select-appearance,none);--select-icon:none;cursor:pointer;padding-right:24px;
   background-image:linear-gradient(45deg,transparent 48%,var(--muted) 48% 64%,transparent 64%),linear-gradient(-45deg,transparent 48%,var(--muted) 48% 64%,transparent 64%);
   background-size:5px 5px;background-repeat:no-repeat;background-position:right 13px center,right 9px center
 }
