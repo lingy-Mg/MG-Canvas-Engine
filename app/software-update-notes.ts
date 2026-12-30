@@ -1,4 +1,5 @@
 import type {ReleaseNotes} from "./desktop-bridge.ts";
+import type {UpdatePlatform} from "./desktop-software-update.ts";
 
 export const noteKinds=["new","improved","fixed","security"] as const;
 export type NoteKind=typeof noteKinds[number];
@@ -32,10 +33,12 @@ export function installedNotes(history:readonly ReleaseNotes[],current:string){
 
 // Show one example from each category first. Keep all the original changes
 // available, including other platforms and the rest of a longer sentence.
-export function groupNotes(changes:readonly string[]){
+export function groupNotes(changes:readonly string[],platform:UpdatePlatform="windows"){
+  const local={windows:/Windows/i,mac:/macOS|Mac\b/i,android:/Android|安卓/i}[platform];
   const items=changes.map(raw=>{
     const text=raw.replace(/^【(?:新增|优化|修复|安全)】\s*/u,"")||raw;
-    return {kind:kindOf(raw),text,other:/^(?:macOS|Mac\b|Android|安卓|Obsidian|源码仓库)/i.test(text)&&!/Windows/i.test(text)};
+    const specific=/^(?:Windows|macOS|Mac\b|Android|安卓|Obsidian|源码仓库)/i.test(text);
+    return {kind:kindOf(raw),text,other:specific&&!local.test(text)};
   });
   const groups=noteKinds.map(kind=>({kind,items:items.filter(item=>item.kind===kind)}))
     .filter(group=>group.items.length);

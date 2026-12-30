@@ -44,7 +44,7 @@ mod placement;
 mod file_display;
 #[cfg(windows)]
 mod desktop_shutdown;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod software_update;
 #[cfg(windows)]
 mod desktop_windows;
@@ -2736,6 +2736,7 @@ fn main() {
     let builder = builder
         .activate_ignoring_other_apps(!background)
         .manage(macos_standby::Standby::default())
+        .manage(software_update::Updates::default())
         .manage(macos_mcp::Bridge::default())
         .manage(macos_project::Projects::default())
         .manage(macos_share::Shares::default())
@@ -2744,6 +2745,7 @@ fn main() {
         .setup(move |app| {
             use tauri::Manager;
             let dir = app.path().app_local_data_dir()?;
+            app.state::<software_update::Updates>().initialize_portable(dir.clone(), None);
             let file = Some(dir.join("project-settings.json"));
             let settings =
                 desktop_settings::ProjectSettings::for_app(file, app.path().home_dir().ok());
@@ -2765,6 +2767,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             macos_mcp::desktop_next,
             macos_mcp::desktop_complete,
+            software_update::desktop_software_update,
             macos_share::desktop_share,
             attachment_files::attachment_action,
             attachment_files::attachment_data,
@@ -2807,7 +2810,10 @@ fn main() {
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             match _event {
-                tauri::RunEvent::WindowEvent {label, event:tauri::WindowEvent::Destroyed, ..} => attachment_files::clear(&label),
+                tauri::RunEvent::WindowEvent {label, event:tauri::WindowEvent::Destroyed, ..} => {
+                    tauri::Manager::state::<software_update::Updates>(_app).release_prompt(_app, &label);
+                    attachment_files::clear(&label);
+                }
                 tauri::RunEvent::Exit => macos_mcp::shutdown(_app),
                 tauri::RunEvent::ExitRequested { code: None, api, .. } => {
                     if macos_standby::last_closed(_app) { api.prevent_exit(); }

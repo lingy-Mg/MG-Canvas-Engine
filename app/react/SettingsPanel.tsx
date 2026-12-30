@@ -1,7 +1,5 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type KeyboardEvent} from "react";
-import {createPortal} from "react-dom";
 import {softwareUpdates} from "../desktop-software-update.ts";
-import {SoftwareUpdate} from "./SoftwareUpdate.tsx";
 import {tr} from "../i18n.ts";
 import {isMacApp} from "../native-clipboard.ts";
 import {recoverySettings,settingsFor,visibleSettings,type Setting,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
@@ -49,7 +47,6 @@ export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps)
   const recovery=lite&&(surface==="windows"||surface==="native"&&isMacApp())&&active==="save";
   return <div className="settings-layout" data-surface={surface} data-recovery={recovery||undefined}>
     {active&&(!lite||recovery)&&<SettingsSession active={active} surface={surface} phone={phone} recovery={recovery} updates={updates}/>}
-    {surface==="windows"&&updates&&createPortal(<SoftwareUpdate/>,document.getElementById("root")!)}
     {/* These live outputs also serve the workspace while the dialog is closed. */}
     {!phone&&showProject&&<SettingsProject/>}
   </div>;

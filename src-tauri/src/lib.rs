@@ -1,6 +1,8 @@
 #[cfg(target_os = "android")]
 mod android_files;
 #[cfg(target_os = "android")]
+mod software_update;
+#[cfg(target_os = "android")]
 mod collaboration;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod project_wire;
@@ -134,6 +136,7 @@ async fn desktop_share(
 pub fn run_android() {
     with_web_pages(tauri::Builder::default())
         .plugin(android_files::plugin())
+        .manage(software_update::Updates::default())
         .manage(collaboration::Sharing::default())
         .on_page_load(|webview, payload| {
             use tauri::Manager;
@@ -143,6 +146,7 @@ pub fn run_android() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_share,
+            software_update::desktop_software_update,
             android_files::android_export,
             android_files::android_document,
             android_files::android_clipboard,

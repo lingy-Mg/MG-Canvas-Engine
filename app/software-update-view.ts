@@ -1,4 +1,5 @@
 import type {SoftwareUpdateStatus as Status} from "./desktop-bridge.ts";
+import type {UpdatePlatform} from "./desktop-software-update.ts";
 import {tr} from "./i18n.ts";
 
 export function transferProgress({received,size}:Status){
@@ -17,7 +18,7 @@ export function showReadyNotice(status:Status){
   return status.phase==="ready"&&!!status.version&&status.version!==status.later;
 }
 
-export function updateError(code:string|undefined,total?:string){
+export function updateError(code:string|undefined,total?:string,platform:UpdatePlatform="windows"){
   switch(code){
     case "unavailable":return tr("没有可用的更新清单，可前往 GitHub 查看正式版。");
     case "invalid":return tr("更新信息或版本不匹配，已停止安装。");
@@ -25,14 +26,16 @@ export function updateError(code:string|undefined,total?:string){
     case "space":return total?tr("磁盘空间不足。请为安装包腾出 {size} 空间。").replace("{size}",total):
       tr("磁盘空间不足，请清理后重试。");
     case "storage":return tr("无法保存安装包，请检查磁盘空间和写入权限。");
-    case "busy":return tr("请保存所有画板并结束共享，待其他窗口就绪后重试。");
+    case "busy":return platform==="windows"?tr("请保存所有画板并结束共享，待其他窗口就绪后重试。"):
+      tr("请先完成编辑并保存当前画板，结束共享后重试。");
+    case "permission":return tr("请在系统设置中允许图个明白安装应用，然后返回这里重试。安装包已保留。");
     case "install":return tr("无法启动更新。请重试或从 GitHub 下载安装包。");
     case "preferences":return tr("更新偏好未能保存到本机，请重试。");
     default:return tr("无法连接 GitHub，请检查网络后重试。");
   }
 }
 
-export function updateDisplay(status:Status,warning?:string){
+export function updateDisplay(status:Status,warning?:string,platform:UpdatePlatform="windows"){
   const {phase,enabled,current,version,error}=status,{total,amount}=transferProgress(status);
   if((warning??error)==="preferences"&&!enabled)
     return {title:tr("自动更新已关闭"),detail:updateError("preferences"),label:tr("重新保存关闭设置"),action:"disable"} as const;
@@ -50,10 +53,10 @@ export function updateDisplay(status:Status,warning?:string){
       label:tr("取消下载"),action:"cancel"} as const;
     case "verifying":return {title:tr("正在验证安装包…"),detail:tr("正在核对签名和版本。"),label:tr("取消更新"),action:"cancel"} as const;
     case "ready":return {title:name(tr("{version} 已就绪")),detail:tr("安装包已通过验证。你可以稍后再安装。"),
-      label:tr("查看并安装"),action:"confirm"} as const;
+      label:error==="permission"?tr("重试安装"):tr("查看并安装"),action:"confirm"} as const;
     case "latest":return {title:tr("已是最新版本"),detail:tr("当前版本 {version}").replace("{version}",current),
       label:tr("再次检查"),action:"check"} as const;
-    case "error":return {title:tr("更新未完成"),detail:updateError(error,total),label:check,action:"check"} as const;
+    case "error":return {title:tr("更新未完成"),detail:updateError(error,total,platform),label:check,action:"check"} as const;
     case "preparing":return {title:tr("正在准备更新…"),detail:tr("仍在等待保存完成"),label:"",action:undefined} as const;
   }
 }

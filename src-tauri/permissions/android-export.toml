@@ -17,3 +17,8 @@ commands.allow = ["open_sticky_link"]
 identifier = "allow-android-collaboration"
 description = "Allow the Android workbench to host and join shared boards."
 commands.allow = ["desktop_share"]
+
+[[permission]]
+identifier = "allow-android-update"
+description = "Manage signed releases through the workbench update service."
+commands.allow = ["desktop_software_update"]

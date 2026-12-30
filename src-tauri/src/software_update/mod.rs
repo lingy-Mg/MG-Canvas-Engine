@@ -1,16 +1,19 @@
-//! One consent record, polling schedule and transfer for the whole Windows process.
+//! One consent record, polling schedule and transfer for the whole application.
+#[cfg(not(windows))]
+mod handoff;
 mod preferences;
 #[cfg(test)]
 mod tests;
 mod transfer;
 
+#[cfg(windows)]
 pub(crate) use preferences::installer_active;
 use preferences::{Preferences, Store, CURRENT, KEY};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::{fs::File, process::Command};
 use std::{
-    fs::File,
     path::PathBuf,
-    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -43,6 +46,7 @@ pub(crate) enum Action {
 pub(crate) struct Confirmation {
     version: String,
     pub windows: usize,
+    #[cfg(windows)]
     pub save: bool,
 }
 
@@ -90,9 +94,11 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    #[cfg(windows)]
     pub(crate) fn ready(&self) -> bool {
         self.supported && self.phase == Phase::Ready
     }
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn not_claimed(&mut self) {
         self.prompt = false;
         self.updated = false;
@@ -113,7 +119,10 @@ struct State {
     task: Option<Arc<AtomicBool>>,
     package: Option<Arc<TempPath>>,
     // Consumed only after an orderly, explicitly confirmed exit.
+    #[cfg(windows)]
     launch: Option<File>,
+    #[cfg(not(windows))]
+    initialized: bool,
 }
 
 enum Work {
@@ -268,6 +277,25 @@ impl State {
         self.error = Some(code);
     }
 
+    // Opening a system installer does not mean the user has completed it.
+    // A denied permission can be retried without downloading the package again.
+    #[cfg(any(not(windows), test))]
+    fn finish_handoff(&mut self, version: String, result: Result<(), String>) {
+        self.task = None;
+        self.phase = Phase::Ready;
+        match result {
+            Ok(()) => self.later = Some(version),
+            Err(code) => {
+                let _ = self.persist(|p| p.installing = None);
+                if matches!(code.as_str(), "permission" | "install" | "busy") {
+                    self.error = Some(code);
+                } else {
+                    self.fail(code);
+                }
+            }
+        }
+    }
+
     fn action(
         &mut self,
         action: Action,
@@ -327,7 +355,18 @@ impl State {
 #[derive(Clone, Default)]
 pub(crate) struct Updates(Arc<Mutex<State>>);
 
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn desktop_software_update(
+    webview: tauri::Webview,
+    action: Action,
+    confirmation: Option<Confirmation>,
+) -> Result<Snapshot, String> {
+    handoff::request(webview, action, confirmation).await
+}
+
 impl Updates {
+    #[cfg(windows)]
     pub fn initialize(&self, directory: Option<PathBuf>) {
         if let Some((store, prefs)) = Store::open(directory) {
             transfer::cleanup();
@@ -343,6 +382,7 @@ impl Updates {
         }
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn release_prompt(&self, app: &AppHandle, label: &str) {
         let mut state = self.0.lock().unwrap();
         if state.claim.as_deref() == Some(label) {
@@ -453,14 +493,21 @@ impl Updates {
             Work::Download(c) => c,
             Work::Prepare(..) => unreachable!(),
         };
-        let path = transfer::download(&candidate, KEY, cancel, |received| {
-            self.complete(app, cancel, |state| {
-                state.received = received;
-                if received >= candidate.size {
-                    state.phase = Phase::Verifying;
-                }
-            });
-        })?;
+        let path = transfer::download(
+            #[cfg(not(windows))]
+            self.download_folder()?,
+            &candidate,
+            KEY,
+            cancel,
+            |received| {
+                self.complete(app, cancel, |state| {
+                    state.received = received;
+                    if received >= candidate.size {
+                        state.phase = Phase::Verifying;
+                    }
+                });
+            },
+        )?;
         self.complete(app, cancel, |state| {
             state.task = None;
             state.phase = Phase::Ready;
@@ -469,6 +516,7 @@ impl Updates {
         Ok(())
     }
 
+    #[cfg(windows)]
     async fn prepare(
         &self,
         app: &AppHandle,
@@ -508,6 +556,7 @@ impl Updates {
 
     // The signed NSIS process waits for this process to release the application
     // files. Only its success handler may restart the installed workbench.
+    #[cfg(windows)]
     pub fn launch(&self) -> Result<(), String> {
         let mut state = self.0.lock().unwrap();
         let Some(_guard) = state.launch.take() else {
@@ -529,11 +578,14 @@ impl Updates {
 
 pub(crate) fn notify(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
-        if app
+        #[cfg(windows)]
+        let workbench = app
             .state::<crate::desktop_windows::Workbenches>()
             .get(&label)
-            .is_some()
-        {
+            .is_some();
+        #[cfg(not(windows))]
+        let workbench = label == "main" || label.starts_with("project-");
+        if workbench {
             let _ = window.eval("window.dispatchEvent(new Event('mgcanvas-software-update'))");
         }
     }

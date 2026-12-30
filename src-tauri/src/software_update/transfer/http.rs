@@ -1,12 +1,14 @@
 //! Synchronous worker only. Shared WinHTTP transport disables automatic
 //! redirects, cookies and credentials; explicitly pin every next hop.
 use super::{version, RELEASES};
+#[cfg(windows)]
 use crate::font_download::Request;
 use std::{
     io::Read,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinHttp::WINHTTP_QUERY_LOCATION;
 
 const REPO: &str = "github.com";
@@ -71,6 +73,7 @@ fn stream(
     }
 }
 
+#[cfg(windows)]
 pub(super) fn fetch(
     mut path: String,
     cancel: &AtomicBool,
@@ -92,6 +95,59 @@ pub(super) fn fetch(
                     .map_err(|_| "invalid")?;
                 let (next, route) =
                     redirect(&location, path.ends_with("/latest/download/latest.json"))?;
+                host = next;
+                path = route.to_owned();
+            }
+            _ => return Err("network".into()),
+        }
+    }
+    Err("invalid".into())
+}
+
+#[cfg(not(windows))]
+pub(super) fn fetch(
+    mut path: String,
+    cancel: &AtomicBool,
+    max: u64,
+    timeout: Duration,
+    consume: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let until = Instant::now() + timeout;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(15)))
+        .build()
+        .into();
+    let mut host = REPO;
+    for _ in 0..3 {
+        active(cancel, until)?;
+        let response = agent
+            .get(format!("https://{host}{path}"))
+            .call()
+            .map_err(|_| "network")?;
+        match response.status().as_u16() {
+            200 => {
+                return stream(
+                    response.into_body().into_reader(),
+                    cancel,
+                    max,
+                    until,
+                    consume,
+                )
+            }
+            404 => return Err("unavailable".into()),
+            301 | 302 | 303 | 307 | 308 if host == REPO => {
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|h| h.to_str().ok())
+                    .ok_or("invalid")?;
+                let (next, route) =
+                    redirect(location, path.ends_with("/latest/download/latest.json"))?;
                 host = next;
                 path = route.to_owned();
             }

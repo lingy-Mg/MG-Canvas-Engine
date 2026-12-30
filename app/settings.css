@@ -782,6 +782,24 @@
   .update-notes>header{min-height:26px}
   .recap-heading{padding-block:10px}
 }
+@media(max-width:320px){
+  #software-update{--update-padding:14px}
+  .update-heading .brand-mark{width:30px;height:30px}
+  #software-update .notes-toggle{white-space:normal;min-width:0}
+  :root[lang=en] #software-update[data-release] .update-status{grid-template-columns:minmax(0,1fr)}
+  :root[lang=en] #software-update[data-release] .update-status .button{max-width:none;grid-area:auto}
+  :root[lang=en] #software-update .view-snap{margin-top:8px;gap:8px}
+}
+@media(max-height:390px) and (min-width:520px){
+  #software-update[data-release]{--update-padding:12px}
+  .update-heading{min-height:38px;gap:8px;padding-right:36px}
+  .update-heading .brand-mark{width:28px;height:28px}
+  .update-heading>div{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px}
+  #software-update .update-heading h2{font-size:16px}
+  #software-update[data-release] .update-notes{margin-top:5px;padding-top:0;min-height:88px}
+  #software-update[data-release] .update-status{margin-top:7px;padding-block:6px;row-gap:5px}
+  #software-update[data-release] .view-snap{margin-top:4px}
+}
 @media(pointer:coarse){
   #software-update button,#software-update .button,#software-update .update-actions .button{min-height:44px;min-width:44px}
 }

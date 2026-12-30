@@ -3,8 +3,17 @@ import {openPopover} from "./popovers.ts";
 import {observeViewportVisibility} from "./viewport-lifecycle.ts";
 
 export type UpdatePanel="intro"|"settings"|"confirm"|"save"|"recap";
+export type UpdatePlatform="windows"|"mac"|"android";
+// Windows coordinates all open editors natively. A DMG or APK is handed to
+// the OS without quitting this editor. Keep its save guard until handoff completes.
+type UpdateHost={
+  platform:"mac"|"android";
+  dirty:()=>boolean;
+  prepare:(save:boolean)=>Promise<(()=>void)|undefined>;
+};
 type Choice=Exclude<SoftwareUpdateAction,"status"|"notes"|"prompt"|"shown"|"tick"|"review">;
 type View=Readonly<{
+  platform?:UpdatePlatform;
   status?:SoftwareUpdateStatus;
   panel?:UpdatePanel;
   pending?:Choice;
@@ -19,6 +28,7 @@ type View=Readonly<{
 export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
   const listeners=new Set<()=>void>();
   let view:View={},lifetime:AbortSignal|undefined,acknowledged=false;
+  let host:UpdateHost|undefined;
   function publish(next:View){
     view=next;
     for(const listener of listeners)listener();
@@ -34,11 +44,40 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     // to the notes. Cancelling a download also returns to available.
     const discovered=status.phase==="available"&&!panel&&
       (view.status?.phase==="checking"||view.pending==="check"||view.discovered&&view.status?.version===status.version);
-    publish({...view,status,panel,discovered});
+    publish({...view,platform:host?.platform??"windows",status,panel,discovered});
   }
-  function start(signal:AbortSignal,canPrompt:()=>boolean){
+  // Install returns "preparing" before native re-verification and opening the
+  // system installer. A backgrounded WebView may miss the completion event.
+  function waitForHandoff(signal:AbortSignal){
+    if(signal.aborted||view.status?.phase!=="preparing")return;
+    return new Promise<void>(resolve=>{
+      let timer:ReturnType<typeof setTimeout>;
+      function finish(){
+        clearTimeout(timer);
+        signal.removeEventListener("abort",finish);
+        listeners.delete(changed);
+        resolve();
+      }
+      function changed(){
+        if(view.status?.phase!=="preparing")finish();
+      }
+      async function poll(){
+        try{
+          const state=await request("status");
+          if(!listeners.has(changed))return;
+          apply(state);
+        }catch{/* Retry the local status read if the WebView was suspended. */}
+        if(listeners.has(changed))timer=setTimeout(poll,1500);
+      }
+      listeners.add(changed);
+      signal.addEventListener("abort",finish,{once:true});
+      timer=setTimeout(poll,1500);
+    });
+  }
+  function start(signal:AbortSignal,canPrompt:()=>boolean,localHost?:UpdateHost){
     if(signal.aborted)return;
     lifetime=signal;
+    host=localHost;
     acknowledged=false;
     let hidden=true,claiming=false,refreshing=false,again=false,claimed:"intro"|"updated"|undefined;
     let retriable=false,shown=false;
@@ -110,7 +149,7 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     const schedule=setInterval(tick,30*60*1000);
     signal.addEventListener("abort",()=>{
       clearInterval(schedule);clearTimeout(retry);clearTimeout(notice);
-      if(lifetime===signal){lifetime=undefined;publish({});}
+      if(lifetime===signal){lifetime=undefined;host=undefined;publish({});}
     },{once:true});
   }
   async function choose(action:Choice){
@@ -118,7 +157,7 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
     if(!signal||!view.status||view.pending||view.status.phase==="preparing")return;
     if((action==="install"||action==="later")&&
       (view.panel!=="confirm"&&view.panel!=="save"||view.status.phase!=="ready"||!view.status.version))return;
-    if(action==="install"&&view.panel==="confirm"&&view.dirty){
+    if(action==="install"&&view.panel==="confirm"&&(view.dirty||host?.dirty())){
       publish({...view,panel:"save"});
       return;
     }
@@ -126,14 +165,31 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
       {version:view.status.version!,windows:view.status.windows,save:view.panel==="save"}:undefined;
     const panel=view.panel==="settings"?view.panel:undefined;
     publish({...view,panel,pending:action,warning:undefined});
+    let release:(()=>void)|undefined;
     try{
+      if(action==="install"&&host&&confirmation){
+        release=await host.prepare(confirmation.save).catch(()=>undefined);
+        if(signal.aborted)return;
+        if(!release||document.hidden||view.status?.phase!=="ready"||view.status.version!==confirmation.version||
+          view.status.windows!==confirmation.windows){
+          publish({...view,warning:"busy",panel:"settings"});
+          return;
+        }
+      }
       const status=await request(action,confirmation);
-      if(!signal.aborted)apply(status);
+      if(!signal.aborted){
+        apply(status);
+        if(host&&action==="install"){
+          await waitForHandoff(signal);
+          if(!signal.aborted&&view.status?.error)publish({...view,panel:"settings"});
+        }
+      }
     }catch(error){
       if(signal.aborted)return;
       const fallback=action==="enable"||action==="disable"?"preferences":action==="install"?"install":"network";
       publish({...view,warning:typeof error==="string"?error:fallback,panel:"settings"});
     }finally{
+      release?.();
       if(!signal.aborted)publish({...view,pending:undefined});
     }
   }
@@ -178,7 +234,7 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
         apply(state);
         if(view.panel==="settings"&&view.status?.phase==="ready"&&version===view.status.version&&!view.pending&&
           state.revision===view.status.revision&&state.windows===view.status.windows)
-          publish({...view,panel:"confirm",dirty:state.dirty,warning:undefined});
+          publish({...view,panel:"confirm",dirty:host?Number(host.dirty()):state.dirty,warning:undefined});
       }catch{
         if(!signal.aborted)publish({...view,warning:"busy"});
       }
@@ -192,6 +248,6 @@ export function createSoftwareUpdates(request:typeof desktopSoftwareUpdate){
 }
 
 export const softwareUpdates=createSoftwareUpdates(desktopSoftwareUpdate);
-export function startSoftwareUpdate(signal:AbortSignal,canPrompt:()=>boolean):void{
-  softwareUpdates.start(signal,canPrompt);
+export function startSoftwareUpdate(signal:AbortSignal,canPrompt:()=>boolean,host?:UpdateHost):void{
+  softwareUpdates.start(signal,canPrompt,host);
 }

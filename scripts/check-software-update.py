@@ -1,4 +1,4 @@
-"""Exercise the staged Windows workbench in headless Chrome. All updater IPC stays in memory."""
+"""Exercise the staged native workbenches in headless Chrome. All updater IPC stays in memory."""
 import importlib
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import canvas_status, toolbar_action
 
 checks = importlib.import_module("check-react-browser")
+android = importlib.import_module("check-android-browser")
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/qa/auto-update"
 
@@ -25,13 +26,55 @@ NOTES = {
     ],
 }
 
-# The Windows queue, settings, document writes and editor are shared with the desktop
-# smoke test. Only the update service is simulated. Never run an installer here.
+# The macOS host tracks autosaved temporary notes without closing a real window.
+MAC_HOST = """{
+  Object.defineProperty(navigator, 'platform', {value:'MacIntel'});
+  Object.defineProperty(navigator, 'userAgentData', {value:{platform:'macOS'}});
+  window.isTauri = true;
+  window.checkpoints = 0;
+  window.__TAURI_INTERNALS__ = {
+    metadata:{currentWindow:{label:'project-mac-update'}},
+    async invoke(cmd){
+      if(cmd==="desktop_next")return new Promise(()=>{});
+      if(cmd==="desktop_project_settings")return {openMode:'reuseWindow',startup:'blank',prewarm:false,
+        startAtLogin:false,thumbnails:false,fileDisplayInstalled:true,watchExternalChanges:true,blankStart:false};
+      if(cmd==="desktop_placement")return {bounds:{x:20,y:30,width:1000,height:750,maximized:false}};
+      if(cmd==="desktop_open_project")return null;
+      if(cmd==="desktop_project_update")return {kind:"current"};
+      if(cmd==="desktop_checkpoint"){window.checkpoints++;return {warning:null,checkpoint:"mac-note"};}
+      if(cmd==="desktop_drafts")return [];
+      if(cmd==="plugin:app|version")return "0.9.2";
+      if(cmd==="desktop_close_project")window.closedForUpdate=true;
+      throw Error(cmd);
+    }
+  };
+}"""
+
+# Simulate a full device without modifying the recovery journal or any real board.
+ANDROID_HOST = android.IPC + """{
+  const transaction=IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction=function(stores,mode,...args){
+    if(this.name==="mg-canvas-android-boards" && mode==="readwrite" && window.failAppSave)
+      throw new DOMException("Full","QuotaExceededError");
+    return transaction.call(this,stores,mode,...args);
+  };
+  window.savedBoards=()=>new Promise((resolve,reject)=>{
+    const db=indexedDB.open("mg-canvas-android-boards");
+    db.onsuccess=()=>{
+      const query=db.result.transaction("projects").objectStore("projects").getAll();
+      query.onsuccess=()=>{resolve(query.result);db.result.close();};
+      query.onerror=()=>reject(query.error);
+    };
+    db.onerror=()=>reject(db.error);
+  });
+}"""
+
 UPDATE_HOST = """{
   const mode = location.search.slice(1);
+  const local = mode === "mac" || mode === "android";
   const calls = window.updateCalls = [];
   const state = window.updateState = {
-    supported: mode !== "unsupported", prompt: ["manual","accept"].includes(mode),
+    supported: mode !== "unsupported", prompt: local || ["manual","accept"].includes(mode),
     updated: mode === "recap", enabled: false,
     phase: "idle", current: "0.9.2", received: 0, windows: 1, revision: 1
   };
@@ -49,6 +92,7 @@ UPDATE_HOST = """{
       if(Object.keys(args).some(key=>!['action','confirmation'].includes(key)))throw Error("Unexpected update parameters");
       if(action === "status" || action === "tick")return Promise.resolve({...state});
       if(action === "notes")return Promise.resolve({...state,notes:window.releaseNotes});
+      if(action === "review" && local)return Promise.resolve({...state});
       if(action === "review")return desktopTest(['update-review',{}]).then(reply=>{
         if(!reply.ok)throw Error("Update review failed");
         return {...state,dirty:Number(reply.dirty)};
@@ -68,13 +112,25 @@ UPDATE_HOST = """{
         cancel: {phase:state.phase === "checking" ? "cancelled" : "available",received:0},
         download: {phase:"downloading",received:14400000},
         later: {later:state.version},
-        install: {phase:"preparing",later:undefined},
+        install: {phase:"preparing",later:undefined,error:undefined},
       }[action];
       if(!change)throw Error("Unexpected software update action "+action);
       if(action === "install" || action === "later"){
         if(confirmation.version!==state.version || confirmation.windows!==state.windows)
           throw Error("Update confirmation does not match the reviewed version and window count");
-        if(action === "install")window.installReady = confirmation.save && !document.querySelector("dialog[open]");
+        if(action === "install"){
+          window.installReady = confirmation.save && !document.querySelector("dialog[open]");
+          if(local){
+            window.lockedAtInstall=document.querySelector("#workspace").inert;
+            if(mode==="android")window.backBlocked=window.__MGCANVAS_ANDROID_BACK__();
+            const permission=mode==="android" && !window.canInstall;
+            setTimeout(()=>{
+              window.lockedThroughHandoff=document.querySelector("#workspace").inert;
+              window.publishUpdate({phase:"ready",later:permission?undefined:state.version,
+                error:permission?"permission":undefined});
+            },120);
+          }
+        }
       }
       return Promise.resolve(set(change));
     };
@@ -121,9 +177,17 @@ def scroll_notes(page):
     return scroller
 
 
+def open_settings(page):
+    if page.locator("#phone-menu-open").is_visible():
+        page.locator("#phone-menu-open").tap()
+        page.locator("#phone-menu-settings").tap()
+    else:
+        toolbar_action(page).click()
+
+
 def settings(page, pro=False):
-    toolbar_action(page).click()
-    if pro:
+    open_settings(page)
+    if pro and not page.locator("#workspace[data-android]").count():
         page.locator('#desktop-settings [data-settings-page="project"]').click()
     entry = page.locator('[data-setting="softwareUpdate"] button:visible')
     expect(entry).to_have_count(1)
@@ -349,23 +413,159 @@ def recap(page):
     assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt"]
 
 
+def local_handoff(page, platform):
+    mobile = platform == "android"
+    panel = page.locator("#software-update")
+    workspace = page.locator("#workspace")
+    action = panel.locator(".update-status button").first
+    proceed = panel.get_by_role("button", name="继续安装" if mobile else "打开 DMG", exact=True)
+    save = panel.get_by_role("button", name="保存并继续", exact=True)
+    expect(workspace).to_have_attribute("data-android" if mobile else "data-mac", "true")
+    expect(panel).to_have_attribute("data-panel", "intro")
+    notes_snapshot(page, platform + "-first")
+    if mobile:
+        assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    else:
+        page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    assert page.evaluate("offerMounted && !updateState.enabled")
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt", "shown", "disable"]
+
+    # Edit the isolated, in-memory board. Neither host may quit or replace it.
+    page.wait_for_function("()=>!!window.mgCanvasTools")
+    android.add_input_node(page, "SavedBeforeInstall")
+    before = canvas_status(page)
+    assert before["board"]["objectCount"] == 1
+    settings(page)
+    expect(panel.get_by_role("switch")).not_to_be_checked()
+    action.click()
+    expect(action).to_have_text("取消检查")
+    changes = NOTES["changes"].copy()
+    changes[1] = "【优化】按画板名称或关键词查找内容。"
+    changes[2] = "【修复】切换画板后，选中框仍停在原来的位置。"
+    changes[5] = "【修复】Android 旋转屏幕后菜单位置偏移。" if mobile else "【修复】macOS 切换窗口后工具栏位置偏移。"
+    page.evaluate("""notes=>{
+        window.releaseNotes=notes;
+        publishUpdate({phase:'available',version:notes.version,size:36000000,notesId:'abc'});
+    }""", {**NOTES, "changes": changes})
+    expect(panel.locator(".update-notes")).to_contain_text(NOTES["title"])
+    action.click()
+    expect(panel.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "40")
+    panel.locator(".notes-toggle").click()
+    page.evaluate("publishUpdate({received:21600000})")
+    expect(panel.locator(".notes-toggle")).to_have_attribute("aria-expanded", "true")
+    expect(panel.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "60")
+    expect(action).to_be_in_viewport(ratio=1)
+    notes_snapshot(page, platform + "-download")
+    panel.locator(".notes-toggle").click()
+    page.evaluate("publishUpdate({phase:'ready',received:36000000})")
+    expect(action).to_have_text("查看并安装")
+    notes_snapshot(page, platform + "-ready")
+    action.click()
+    expect(panel).to_contain_text("APK" if mobile else "应用程序")
+    expect(panel).not_to_contain_text("重启")
+    expect(proceed).to_be_enabled()
+    notes_snapshot(page, platform + "-confirm")
+    if mobile:
+        assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    else:
+        page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    assert page.evaluate("updateState.later==='0.9.3' && !updateCalls.includes('install')")
+
+    open_settings(page)
+    page.locator("#switch-workspace-mode").click()
+    expect(workspace).to_have_attribute("data-mode", "pro")
+    settings(page, pro=True)
+    action.click()
+    proceed.click()
+    expect(panel).to_have_attribute("data-panel", "save")
+    expect(save).to_be_enabled()
+    notes_snapshot(page, platform + "-save")
+    if mobile:
+        expect(panel).to_contain_text("保存到应用内")
+        page.evaluate("window.failAppSave=true")
+        save.click()
+        expect(panel.locator('[role=alert]')).to_contain_text("保存当前画板")
+        expect(workspace).to_have_js_property("inert", False)
+        assert not page.evaluate("updateCalls.includes('install')")
+        page.evaluate("window.failAppSave=false")
+        action.click()
+        proceed.click()
+    save.click()
+    page.wait_for_function("()=>updateCalls.includes('install')")
+    assert page.evaluate("installReady && lockedAtInstall && !window.closedForUpdate")
+    expect(workspace).to_have_js_property("inert", False)
+    assert page.evaluate("lockedThroughHandoff")
+    if mobile:
+        assert page.evaluate("backBlocked")
+        expect(panel.locator('[role=alert]')).to_contain_text("系统设置")
+        expect(action).to_have_text("重试安装")
+        expect(page.locator("#status")).not_to_contain_text("保存失败")
+        assert page.evaluate("async()=> (await savedBoards()).some(row=>row.doc.order.includes('SavedBeforeInstall'))")
+        notes_snapshot(page, "android-permission")
+        original = page.viewport_size
+        for width, height in ((280, 568), (740, 360)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(action).to_be_in_viewport(ratio=1)
+            notes_snapshot(page, f"android-{width}")
+        page.set_viewport_size(original)
+        page.evaluate("window.canInstall=true;window.dispatchEvent(new Event('focus'))")
+        assert page.evaluate("updateCalls.filter(a=>a==='install').length") == 1
+        action.click()
+        proceed.click()
+        page.wait_for_function("()=>updateCalls.filter(a=>a==='install').length===2")
+        assert page.evaluate("lockedAtInstall && !installReady")
+    else:
+        assert page.evaluate("checkpoints>0")
+    expect(workspace).to_have_js_property("inert", False)
+    expect(panel).to_be_hidden()
+    assert page.evaluate("!updateState.enabled && !updateState.error && updateState.later==='0.9.3'")
+    after = canvas_status(page)
+    assert after["revision"] == before["revision"] and after["board"]["objectCount"] == 1
+    # Returning from a cancelled installer keeps a retry entry and a working board.
+    settings(page, pro=True)
+    expect(action).to_have_text("查看并安装")
+    assert page.evaluate("updateCalls.filter(a=>a==='check').length===1 && !updateCalls.includes('tick')")
+    page.goto(page.url.split("?", 1)[0] + "?recap")
+    open_notice(page, platform + "-updated", "回顾新功能")
+    expect(panel).to_have_attribute("data-panel", "recap")
+    expect(panel.locator(".update-notes")).to_be_visible()
+    notes_snapshot(page, platform + "-recap")
+    panel.locator(".recap-done").click()
+    assert page.evaluate("updateCalls.filter(a=>a!=='status')") == ["prompt"]
+    if mobile:
+        assert canvas_status(page)["board"]["objectCount"] == 1
+
+
 def verify(browser, url, route, scenario):
     compact = scenario == "accept"
-    dark = scenario == "notes-dark"
+    dark = scenario in ("notes-dark", "android")
     viewport = {"width": 400, "height": 420} if compact else {"width": 1220, "height": 780}
+    options = {}
+    if scenario == "android":
+        viewport = {"width": 360, "height": 740}
+        options = {"has_touch": True, "is_mobile": True, "user_agent": android.USER_AGENT}
+    elif scenario == "mac":
+        options = {"user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"}
     with browser.new_context(locale="en-US" if compact else "zh-CN", viewport=viewport,
                              color_scheme="dark" if dark else "light",
-                             reduced_motion="reduce" if compact else "no-preference") as context:
+                             reduced_motion="reduce" if compact else "no-preference", **options) as context:
         errors = []
         context.route("**/*", route)
-        checks.install_windows_bridge(context)
-        context.add_init_script(UPDATE_HOST)
+        if scenario in ("mac", "android"):
+            context.add_init_script((ANDROID_HOST if scenario == "android" else MAC_HOST) + "\n" + UPDATE_HOST)
+        else:
+            checks.install_windows_bridge(context)
+            context.add_init_script(UPDATE_HOST)
         page = context.new_page()
         page.set_default_timeout(6000)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url + "?" + scenario)
-        page.wait_for_function("updateCalls.includes('status')")
-        if scenario in ("notes", "notes-dark"):
+        page.wait_for_function("()=>updateCalls.includes('status')")
+        if scenario in ("mac", "android"):
+            local_handoff(page, scenario)
+        elif scenario in ("notes", "notes-dark"):
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark" if dark else "light")
             release_notes(page, dark)
         elif scenario == "recap":
@@ -402,8 +602,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            for case in ("notes", "notes-dark", "recap", "manual", "accept", "unsupported"):
+            for case in ("android", "mac", "notes", "notes-dark", "recap", "manual", "accept", "unsupported"):
                 verify(browser, address, route, case)
         finally:
             browser.close()
-    print("Windows update UI, release notes, recap and two-phase save checks passed with mocked native IPC.")
+    print("Windows, macOS and Android update UI, release notes, recap and save checks passed with mocked native IPC.")

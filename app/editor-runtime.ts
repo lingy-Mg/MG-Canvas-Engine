@@ -12258,7 +12258,7 @@ function updateReady(){
 }
 const updateDirty=()=>desktopChanged||hasUnsavedDesktopContent();
 async function prepareForUpdate(token:string,confirm:boolean,save:boolean):Promise<boolean>{
-  if(!windows||cancelledUpdate===token||lifetime.signal.aborted)return false;
+  if(!desktopFiles||cancelledUpdate===token||lifetime.signal.aborted)return false;
   if(confirm)return updateHold?.token===token&&updateHold.generation===editor.generation&&
     updateHold.revision===editor.history.revision&&!desktopAutosave?.pending&&!desktopAutosave?.writing&&
     !desktopDiskState&&!desktopSaveTask&&!ui.shareButton.read().active&&!reopening&&!activeDraft()&&
@@ -12287,6 +12287,41 @@ async function prepareForUpdate(token:string,confirm:boolean,save:boolean):Promi
     saved=!signal.aborted;
     return saved;
   }finally{if(!saved)releaseUpdate(token);}
+}
+// These platforms open a system installer and leave the editor running.
+// Keep input blocked only through the handoff, even when permission is denied.
+async function prepareMacUpdate(save:boolean){
+  const token=allocateId("update");
+  if(!await prepareForUpdate(token,false,save))return;
+  if(await prepareForUpdate(token,true,save))return ()=>releaseUpdate(token);
+  releaseUpdate(token);
+}
+async function prepareAndroidUpdate(save:boolean){
+  if(!updateReady()||androidSaveBlocked()||keepingBoard||!save&&editor.dirty)return;
+  const {generation,history:{revision}}=editor;
+  workspaceRoot.inert=true;
+  saving++;
+  const release=()=>{
+    workspaceRoot.inert=false;
+    saving--;
+    if(!lifetime.signal.aborted)updateStatus();
+  };
+  let saved=false;
+  try{
+    // Wait for provider writes and commit an independent, reopenable app copy.
+    // The background recovery journal alone can still have a write in flight.
+    if(!await keepAndroidBoard(save)||lifetime.signal.aborted||generation!==editor.generation||
+      revision!==editor.history.revision||ui.shareButton.read().active||activeDraft()||saving!==1||
+      root.querySelector("dialog[open]")||canvasBlockers().some(reason=>reason!=="SAVING"))return;
+    editor.markSaved(generation,revision);
+    recovery?.flush(true);
+    if(savedHint===tr("应用内保存失败，请检查可用空间或导出工程。")){
+      if(temporaryNotice===savedHint)temporaryNotice=undefined;
+      savedHint=undefined;
+    }
+    saved=true;
+    return release;
+  }finally{if(!saved)release();}
 }
 function desktopCloseBlocked(quitting:boolean){
   if(closingDesktop||securityBusy||clearDialogActive)return true;
@@ -13504,6 +13539,7 @@ function bindPhoneCommands(){
 
     const androidWindow=window as Window&{__MGCANVAS_ANDROID_BACK__?:()=>boolean};
     const handleBack=()=>{
+      if(workspaceRoot.inert&&saving)return true;
       if(boardFind?.active){boardFind.cancel();return true;}
       if(ink.drawing){applyInkActions(ink.interrupt());return true;}
       const dialog=[...root.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
@@ -13975,11 +14011,13 @@ function startWorkspaceServices(){
         listen(window,"mgcanvas-open-request",collectProjects);
         collectProjects();
       }
-      if(windows){
-        listen(window,"mgcanvas-update-abort",event=>releaseUpdate(event.detail));
+      if((desktopFiles||android)&&!webJoin&&embeddedProject===undefined&&!portable&&!document.querySelector("script[data-mgcanvas-editor]")){
+        if(windows)listen(window,"mgcanvas-update-abort",event=>releaseUpdate(event.detail));
         void ready.then(()=>{
           if(!lifetime.signal.aborted)startSoftwareUpdate(lifetime.signal,()=>!ui.onboarding.read()&&
-            !desktopCloseBlocked(true)&&!canvasBlockers().length&&!required("workspace").inert);
+            !desktopCloseBlocked(true)&&!canvasBlockers().length&&!workspaceRoot.inert,
+            mac?{platform:"mac",dirty:updateDirty,prepare:prepareMacUpdate}:
+            android?{platform:"android",dirty:()=>editor.dirty,prepare:prepareAndroidUpdate}:undefined);
         },()=>{});
       }
       const board=()=>{
@@ -13991,7 +14029,7 @@ function startWorkspaceServices(){
         if(lifetime.signal.aborted)return;
         announceBoard=publishDesktopBoard(board,lifetime.signal);
       },()=>{});
-      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,board,updateDirty,updateExit:prepareForUpdate,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
+      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,board,updateDirty,updateExit:windows?prepareForUpdate:undefined,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
         if(desktopEncrypted||securityBusy)return {ok:false,code:"BUSY",message:tr("加密画板已限制共享、脚本和外部工具访问。")};
         const {revision}=currentLocalCommands().status(),names=projectNames;
         const encoded=await desktopProjectWire(projectSnapshot(),vault,names,lifetime.signal);

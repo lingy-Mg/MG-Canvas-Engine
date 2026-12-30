@@ -1,18 +1,20 @@
 //! All requests and file names originate here. No URL, path or command line is
 //! supplied by the workbench. A Release manifest alone never authorizes a binary.
 mod http;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
+#[cfg(windows)]
 mod windows;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -21,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::TempPath;
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
 
 const RELEASES: &str = "/lingy-Mg/MG-Canvas-Engine/releases";
@@ -66,8 +69,17 @@ struct Manifest {
 
 #[derive(Deserialize)]
 struct Platforms {
-    #[serde(rename = "windows-x86_64")]
-    windows: Asset,
+    #[cfg_attr(windows, serde(rename = "windows-x86_64"))]
+    #[cfg_attr(target_os = "macos", serde(rename = "darwin-universal"))]
+    #[cfg_attr(
+        all(target_os = "android", target_arch = "aarch64"),
+        serde(rename = "android-aarch64")
+    )]
+    #[cfg_attr(
+        all(target_os = "android", target_arch = "x86_64"),
+        serde(rename = "android-x86_64")
+    )]
+    native: Asset,
 }
 
 #[derive(Deserialize)]
@@ -94,12 +106,41 @@ fn version(text: &str) -> Result<[u16; 3], String> {
     Ok(numbers)
 }
 
+fn package_suffix(os: &str, arch: &str) -> Option<&'static str> {
+    Some(match (os, arch) {
+        ("windows", "x86_64") => "windows-x64-setup.exe",
+        ("macos", "aarch64" | "x86_64") => "macos-universal.dmg",
+        ("android", "aarch64") => "android-arm64.apk",
+        ("android", "x86_64") => "android-x86_64.apk",
+        _ => return None,
+    })
+}
+
+pub(super) fn supported_platform() -> bool {
+    package_suffix(std::env::consts::OS, std::env::consts::ARCH).is_some()
+}
+
 fn filename(version: &str) -> String {
-    format!("Map-It-Out-{version}-windows-x64-setup.exe")
+    let suffix = package_suffix(std::env::consts::OS, std::env::consts::ARCH)
+        .expect("only an installed, supported target may request updates");
+    format!("Map-It-Out-{version}-{suffix}")
 }
 
 fn path(version: &str) -> String {
     format!("{RELEASES}/download/v{version}/{}", filename(version))
+}
+
+#[cfg(any(test, not(windows)))]
+pub(super) fn is_cache_name(name: &str) -> bool {
+    if let Some(id) = name
+        .strip_prefix("mgupdate-")
+        .and_then(|s| s.strip_suffix(".part"))
+    {
+        return id.len() == 16 && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    }
+    name.strip_prefix("Map-It-Out-")
+        .and_then(|s| s.split_once('-'))
+        .is_some_and(|(v, _)| version(v).is_ok() && name == filename(v))
 }
 
 // Tauri's .pub and .sig files contain the full minisign text in base64.
@@ -166,7 +207,7 @@ fn parse_notes(body: &str, version: &str) -> Option<Notes> {
 fn parse(data: &[u8], current: &str, key: &str) -> Result<Option<Candidate>, String> {
     let manifest: Manifest = serde_json::from_slice(data).map_err(|_| "invalid")?;
     let target = manifest.version;
-    let asset = manifest.platforms.windows;
+    let asset = manifest.platforms.native;
     let next = version(&target)?;
     if asset.url != format!("https://github.com{}", path(&target))
         || !(1..=MAX_PACKAGE).contains(&asset.size)
@@ -204,6 +245,7 @@ pub(super) fn check(
     parse(&bytes, current, key)
 }
 
+#[cfg(windows)]
 fn directory() -> Result<PathBuf, String> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or("storage")?;
     let folder = PathBuf::from(base)
@@ -216,6 +258,7 @@ fn directory() -> Result<PathBuf, String> {
 }
 
 // On a successful handoff NSIS can keep the EXE in use across shutdown.
+#[cfg(windows)]
 pub(super) fn cleanup() {
     let Ok(folder) = directory() else { return };
     if !windows::regular_folder(&folder) {
@@ -248,22 +291,30 @@ fn disk_error(error: io::Error) -> String {
 }
 
 pub(super) fn download(
+    #[cfg(not(windows))] folder: PathBuf,
     candidate: &Candidate,
     key: &str,
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
 ) -> Result<TempPath, String> {
+    #[cfg(windows)]
     let folder = directory()?;
     fs::create_dir_all(&folder).map_err(disk_error)?;
+    #[cfg(windows)]
     if !windows::regular_folder(&folder) {
         return Err("storage".into());
     }
+    #[cfg(windows)]
     windows::check_space(&folder, candidate.size)?;
+    #[cfg(not(windows))]
+    if !fs::symlink_metadata(&folder).map_err(disk_error)?.is_dir() {
+        return Err("storage".into());
+    }
     let mut output = tempfile::Builder::new()
         .prefix("mgupdate-")
         .rand_bytes(16)
-        .suffix(".exe")
-        .tempfile_in(folder)
+        .suffix(if cfg!(windows) { ".exe" } else { ".part" })
+        .tempfile_in(&folder)
         .map_err(disk_error)?;
     let mut last = Instant::now();
     let mut written = 0;
@@ -291,6 +342,14 @@ pub(super) fn download(
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
+    #[cfg(not(windows))]
+    {
+        // Only a fully verified package can acquire an OS-installable name.
+        let dest = folder.join(filename(&candidate.version));
+        path.persist(&dest).map_err(|e| disk_error(e.error))?;
+        Ok(TempPath::try_from_path(dest).map_err(disk_error)?)
+    }
+    #[cfg(windows)]
     Ok(path)
 }
 
@@ -333,17 +392,24 @@ fn check_binding(signature: &Signature, file: &str, version: &str) -> Result<(),
 // Retain the returned handle until the new process starts. Deny write/delete
 // sharing during both verification and launch, and never follow a file symlink.
 pub(super) fn lock_verified(path: &Path, candidate: &Candidate, key: &str) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .read(true)
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    options
         .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-        .map_err(disk_error)?;
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(disk_error)?;
     let metadata = file.metadata().map_err(disk_error)?;
     if !metadata.is_file() || metadata.len() != candidate.size {
         return Err("invalid".into());
     }
     verify_signature(&file, candidate, key)?;
+    #[cfg(windows)]
     windows::check_product(path, &candidate.version)?;
     Ok(file)
 }

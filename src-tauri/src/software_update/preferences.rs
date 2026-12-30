@@ -1,16 +1,19 @@
 //! Consent is local to the installed application. No board, renderer or portable
 //! executable can opt the installed copy in by opening a project.
 use super::transfer;
+#[cfg(windows)]
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+#[cfg(windows)]
+use std::path::Path;
+use std::{fs, path::PathBuf};
+#[cfg(windows)]
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
+#[cfg(windows)]
 const UNINSTALL: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\图个明白 · Map It Out";
+#[cfg(windows)]
 const MARKER: &str = r"Software\app.mgcanvas.desktop\Updates";
 pub(super) const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub(super) const KEY: &str = match option_env!("MGCANVAS_UPDATE_PUBKEY") {
@@ -19,6 +22,7 @@ pub(super) const KEY: &str = match option_env!("MGCANVAS_UPDATE_PUBKEY") {
 };
 
 // The installer owns this session-local handle while replacing installed files.
+#[cfg(windows)]
 pub(crate) fn installer_active() -> bool {
     use windows_sys::{
         core::w,
@@ -58,6 +62,7 @@ pub(super) struct Store {
     pub fresh: bool,
 }
 
+#[cfg(windows)]
 fn same_exe(dir: &str, exe: &Path) -> bool {
     !dir.is_empty()
         && Path::new(dir.trim_matches('"'))
@@ -66,8 +71,9 @@ fn same_exe(dir: &str, exe: &Path) -> bool {
             .eq_ignore_ascii_case(exe.as_os_str())
 }
 
+#[cfg(windows)]
 pub(super) fn installed() -> bool {
-    if !cfg!(target_arch = "x86_64")
+    if !transfer::supported_platform()
         || KEY.is_empty()
         || !transfer::valid_key(KEY)
         || std::env::var_os("MGCANVAS_INSTANCE").is_some_and(|s| !s.is_empty())
@@ -88,6 +94,28 @@ pub(super) fn installed() -> bool {
 }
 
 impl Store {
+    #[cfg(not(windows))]
+    pub fn open(dir: PathBuf, fresh: Option<bool>) -> Option<(Self, Preferences)> {
+        if !transfer::valid_key(KEY) || !dir.is_absolute() {
+            return None;
+        }
+        let path = dir.join("software-update.json");
+        let (prefs, fresh) = match fs::read(&path) {
+            Ok(bytes) => (serde_json::from_slice(&bytes).unwrap_or_default(), false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // macOS has no installer marker. An existing workbench profile
+                // belongs to an upgrade, even if it predates signed releases.
+                let new_profile = fresh.unwrap_or_else(|| {
+                    !dir.join("project-settings.json").exists() && !dir.join("recovery").exists()
+                });
+                (Preferences::default(), new_profile)
+            }
+            Err(_) => return None,
+        };
+        Some((Self { path, fresh }, prefs))
+    }
+
+    #[cfg(windows)]
     pub fn open(dir: Option<PathBuf>) -> Option<(Self, Preferences)> {
         if !installed() {
             return None;
@@ -112,11 +140,21 @@ impl Store {
     pub fn save(&self, prefs: &Preferences) -> Result<(), String> {
         let bytes = serde_json::to_vec(prefs).map_err(|_| "preferences")?;
         fs::create_dir_all(self.path.parent().unwrap()).map_err(|_| "preferences")?;
+        #[cfg(windows)]
         stage_output(&self.path, &bytes)
             .map_err(|_| "preferences")?
             .publish(true)
             .map_err(|_| "preferences")?;
-        #[cfg(not(test))]
+        #[cfg(not(windows))]
+        {
+            use std::io::Write;
+            let mut file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())
+                .map_err(|_| "preferences")?;
+            file.write_all(&bytes).map_err(|_| "preferences")?;
+            file.as_file().sync_all().map_err(|_| "preferences")?;
+            file.persist(&self.path).map_err(|_| "preferences")?;
+        }
+        #[cfg(all(windows, not(test)))]
         if self.fresh && prefs.prompted {
             if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER)
                 .open_subkey_with_flags(MARKER, winreg::enums::KEY_SET_VALUE)
@@ -133,6 +171,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn install_location_matches_the_installed_binary_only() {
         let exe = Path::new(r"C:\Program Files\MG Canvas\mg-canvas-desktop.exe");
         assert!(same_exe(r#""C:\Program Files\MG Canvas""#, exe));

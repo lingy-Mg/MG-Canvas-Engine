@@ -13,6 +13,9 @@ export const backgrounds=localized(()=>([
 ] as const satisfies readonly (readonly [CanvasBackground,string])[]));
 
 const externalWatch=()=>({id:"watchExternalChanges",label:tr("监听外部文件变化"),terms:"工程 修改 自动同步 更新 监控 通知"} as const);
+const updateSettings=(...only:SettingsSurface[])=>({title:tr("版本"),items:[
+  {id:"softwareUpdate",only,label:tr("软件更新"),terms:"软件更新 自动更新 检查更新 下载 安装 新版本 GitHub software updates automatic update check version"},
+]} as const);
 const catalog=localized(()=>([
   {id:"appearance",title:tr("常用设置"),short:tr("常用"),summary:tr("主题、语言与音效"),icon:"display",groups:[
     {title:tr("主题"),items:[
@@ -31,6 +34,7 @@ const catalog=localized(()=>([
     {title:tr("备注样式"),items:[
       {id:"noteStyle",label:tr("备注样式"),terms:"无框旁注 悬浮卡片 备注显示 行内编辑 note style inline floating card"},
     ]},
+    updateSettings("android"),
   ]},
   {id:"canvas",title:tr("画布样式"),short:tr("画布"),summary:tr("背景、网格与绘图"),icon:"shapes",groups:[
     {title:tr("画布背景"),items:[
@@ -108,9 +112,7 @@ const catalog=localized(()=>([
       {id:"startAtLogin",only:["windows"],label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
       {id:"startAtLogin",only:["mac"],label:tr("登录时自动预热"),terms:"登录项 自动启动 开机自启 随系统启动 Login Items"},
     ]},
-    {title:tr("版本"),items:[
-      {id:"softwareUpdate",only:["windows"],label:tr("软件更新"),terms:"软件更新 自动更新 检查更新 下载 安装 新版本 GitHub software updates automatic update check version"},
-    ]},
+    updateSettings("windows","mac"),
     {title:tr("资源管理器"),macTitle:tr("访达与快速查看"),items:[
       {id:"icons",only:["windows"],label:tr("工程文件图标"),terms:"品牌笑脸 橙色分支 MG 文件签 ico"},
       {id:"thumbnails",only:["windows"],label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
@@ -158,7 +160,7 @@ function buildCatalog(surface:SettingsSurface,updates:boolean){
 
 export type SettingsGroup={title:string;fold?:string;items:Setting[]};
 type Catalog=Array<{id:SettingsPage;title:string;short:string;summary:string;icon:typeof catalog[number]["icon"];groups:SettingsGroup[]}>;
-const indexes=new Map<SettingsSurface|"installedWindows",Catalog>();
+const indexes=new Map<string,Catalog>();
 // UI items are replaced on language changes. No string normalization or
 // search index allocation is needed until the user enters a query.
 const searchText=new WeakMap<Setting,string>();
@@ -166,7 +168,7 @@ subscribeLanguage(()=>indexes.clear());
 
 /** Android can reopen the sheet frequently. Reuse the same searchable items and stable props. */
 export function settingsFor(surface:SettingsSurface,updates=false){
-  const key=surface==="windows"&&updates?"installedWindows":surface;
+  const key=updates?surface+"-updates":surface;
   let pages=indexes.get(key);
   if(!pages){pages=buildCatalog(surface,updates);indexes.set(key,pages);}
   return pages;

@@ -102,6 +102,16 @@ class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) 
     this.activity = activity
   }
 
+  @Command
+  fun updateInfo(invoke: Invoke) {
+    invoke.resolve(JSObject().put("fresh", AndroidUpdates.fresh(activity)))
+  }
+
+  @Command
+  fun installUpdate(invoke: Invoke) {
+    AndroidUpdates.install(activity, invoke)
+  }
+
   private fun localNetworkGranted() = android.os.Build.VERSION.SDK_INT < 37 ||
     activity.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED
 

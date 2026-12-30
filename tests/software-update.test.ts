@@ -29,18 +29,18 @@ function fixture(t:TestContext,respond:(action:Action)=>Status|Promise<Status>){
     focus:()=>event("focus"),notify:()=>event("mgcanvas-software-update"),visible:()=>event("mgcanvas-window-visibility")};
 }
 
-test("only installed Windows builds offer update settings in both Lite and Pro",t=>{
+test("only supported native platforms offer update settings in both Lite and Pro",t=>{
   t.after(()=>applyLanguage("zh-CN"));
   for(const language of ["zh-CN","en"] as const){
     applyLanguage(language);
     for(const surface of ["windows","mac","web","offline","native","android"] as const){
       for(const supported of [false,true]){
-        const pages=settingsFor(surface,supported),available=supported&&surface==="windows";
+        const pages=settingsFor(surface,supported),available=supported&&["windows","mac","android"].includes(surface);
         assert.equal(quickSettingsFor(surface,supported).some(g=>g.items.some(i=>i.id==="softwareUpdate")),available);
         for(const query of ["GitHub","自动更新","check update"]){
           const result=visibleSettings(pages,undefined,query);
           assert.deepEqual([...result.items],available?["softwareUpdate"]:[]);
-          assert.deepEqual([...result.pages],available?["project"]:[]);
+          assert.deepEqual([...result.pages],available?[surface==="android"?"appearance":"project"]:[]);
         }
       }
     }
@@ -224,13 +224,107 @@ test("an unsaved board requires another choice, and a changed window count inval
   assert.equal(calls.filter(action=>action==="install").length,1);
 });
 
+test("Android waits for a local save, unlocks after a permission prompt and only retries on request",async t=>{
+  let state:Status={...base,phase:"ready",version:"0.9.3"};
+  let dirty=true,locked=false,permission=false,canSave=false;
+  const {app,calls,lifetime,focus}=fixture(t,action=>{
+    if(action==="install"){
+      assert.ok(locked);
+      state={...state,revision:state.revision+1,error:permission?undefined:"permission",later:permission?state.version:undefined};
+    }
+    return state;
+  });
+  const saves:boolean[]=[];
+  app.start(lifetime.signal,()=>true,{platform:"android",dirty:()=>dirty,prepare:async save=>{
+    saves.push(save);
+    if(!canSave)return;
+    locked=true;dirty=false;
+    return ()=>{locked=false;};
+  }});
+  await setImmediate();
+  app.settings();await app.confirm();await app.choose("install");
+  assert.equal(app.snapshot().panel,"save");
+  await app.choose("install");
+  assert.equal(app.snapshot().warning,"busy");
+  assert.equal(app.snapshot().panel,"settings");
+  assert.ok(!calls.includes("install"));
+  canSave=true;
+  await app.confirm();await app.choose("install");await app.choose("install");
+  assert.equal(app.snapshot().status?.error,"permission");
+  assert.equal(app.snapshot().panel,"settings");
+  assert.equal(updateDisplay(app.snapshot().status!).label,"重试安装");
+  assert.ok(!locked);
+  permission=true;focus();await setImmediate();
+  assert.equal(calls.filter(action=>action==="install").length,1);
+  await app.confirm();await app.choose("install");
+  assert.equal(calls.filter(action=>action==="install").length,2);
+  assert.deepEqual(saves,[true,true,false]);
+  assert.ok(!locked);
+  assert.equal(app.snapshot().panel,undefined);
+  assert.equal(app.snapshot().status?.later,state.version);
+  assert.ok(!calls.includes("enable"));
+});
+
+test("macOS refuses stale or hidden DMG handoffs and unlocks after a failed launch",async t=>{
+  let state:Status={...base,phase:"ready",version:"0.9.3"};
+  const {app,lifetime,notify,calls,doc}=fixture(t,action=>{
+    if(action==="install")throw Error("launch failed");
+    return state;
+  });
+  let unlocks=0;
+  const saved=Promise.withResolvers<void>();
+  app.start(lifetime.signal,()=>true,{platform:"mac",dirty:()=>false,prepare:async()=>{
+    await saved.promise;
+    return ()=>{unlocks++;};
+  }});
+  await setImmediate();
+  app.settings();await app.confirm();
+  const launch=app.choose("install");
+  state={...state,version:"0.9.4",revision:3};
+  notify();await setImmediate();saved.resolve();await launch;
+  assert.equal(unlocks,1);
+  assert.equal(app.snapshot().warning,"busy");
+  doc.hidden=true;await app.confirm();await app.choose("install");
+  assert.equal(unlocks,2);
+  assert.ok(!calls.includes("install"));
+  doc.hidden=false;await app.confirm();await app.choose("install");
+  assert.equal(unlocks,3);
+  assert.equal(calls.at(-1),"install");
+  assert.equal(app.snapshot().warning,"install");
+  assert.equal(app.snapshot().panel,"settings");
+});
+
+test("the installer keeps the save barrier until the host completes, even if the WebView misses the event",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  let state:Status={...base,phase:"ready",version:"0.9.3"},locked=false;
+  const {app,lifetime,calls}=fixture(t,action=>{
+    if(action==="install")state={...state,revision:2,phase:"preparing"};
+    return state;
+  });
+  app.start(lifetime.signal,()=>true,{platform:"android",dirty:()=>false,prepare:async()=>{
+    locked=true;return ()=>{locked=false;};
+  }});
+  await setImmediate();
+  app.settings();await app.confirm();
+  const installing=app.choose("install");await setImmediate();
+  assert.ok(locked);
+  assert.equal(app.snapshot().status?.phase,"preparing");
+  assert.equal(app.snapshot().panel,undefined);
+  state={...state,revision:3,phase:"ready",error:"permission"};
+  t.mock.timers.tick(1500);await installing;
+  assert.ok(!locked);
+  assert.equal(app.snapshot().panel,"settings");
+  t.mock.timers.tick(3000);await setImmediate();
+  assert.deepEqual(calls,["status","review","install","status"]);
+});
+
 test("only known totals yield percentages; verification and failure do not offer installation",t=>{
   t.after(()=>applyLanguage("zh-CN"));
   assert.equal(transferProgress({...base,received:10}).percent,undefined);
   assert.equal(transferProgress({...base,received:999,size:1000}).percent,99);
   assert.equal(transferProgress({...base,received:1000,size:1000}).percent,100);
   applyLanguage("en");
-  for(const code of ["network","unavailable","invalid","signature","storage","space","busy","install","preferences"]){
+  for(const code of ["network","unavailable","invalid","signature","storage","space","busy","install","permission","preferences"]){
     const result=updateDisplay({...base,phase:"error",error:code});
     assert.equal(result.action,code==="preferences"?"disable":"check");
     assert.doesNotMatch(result.detail,/\p{Script=Han}/u);
@@ -324,4 +418,14 @@ test("release highlights span categories, prefer desktop changes and retain ever
   assert.ok(result.more);
   assert.equal(result.sections[0].highlights[0],"🧡".repeat(46)+"…");
   assert.equal(result.sections[0].all[0],long.slice(4));
+});
+
+test("release highlights follow the native host while the full log spans all platforms",()=>{
+  const changes=["Windows 新增桌面功能。","macOS 新增窗口功能。","Android 新增触控功能。","修复显示。","优化打开速度。"];
+  for(const [platform,index] of [["windows",0],["mac",1],["android",2]] as const){
+    const {sections,more}=groupNotes(changes,platform);
+    assert.ok(more);
+    assert.deepEqual(sections[0].highlights,[changes[index]]);
+    assert.deepEqual(sections[0].all,changes.slice(0,3));
+  }
 });

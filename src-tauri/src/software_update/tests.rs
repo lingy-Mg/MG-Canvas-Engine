@@ -113,3 +113,34 @@ fn only_an_exact_post_install_version_receives_a_single_success_notice() {
     assert!(stored(&state).installing.is_none());
     assert!(!state.action(Action::Prompt, 0, 2, "other").0.updated);
 }
+
+#[test]
+fn system_installers_can_be_retried_but_only_the_new_binary_can_report_success() {
+    let (_root, mut state) = installed(false);
+    let target = "1.2.999".to_owned();
+    for error in ["permission", "busy", "install", "signature"] {
+        state.phase = Phase::Preparing;
+        state
+            .persist(|p| p.installing = Some(target.clone()))
+            .unwrap();
+        state.finish_handoff(target.clone(), Err(error.into()));
+        assert!(stored(&state).installing.is_none());
+        assert_eq!(state.error.as_deref(), Some(error));
+        assert_eq!(
+            state.phase,
+            if error == "signature" {
+                Phase::Error
+            } else {
+                Phase::Ready
+            }
+        );
+    }
+    state.reset(Phase::Preparing);
+    state
+        .persist(|p| p.installing = Some(target.clone()))
+        .unwrap();
+    state.finish_handoff(target.clone(), Ok(()));
+    assert_eq!(stored(&state).installing.as_ref(), Some(&target));
+    assert_eq!(state.later, Some(target));
+    assert!(!state.updated());
+}

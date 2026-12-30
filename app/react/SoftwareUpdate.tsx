@@ -1,5 +1,5 @@
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
-import {openDesktopLink,type SoftwareUpdateStatus} from "../desktop-bridge.ts";
+import {openDesktopLink,openNativeStickyLink,type SoftwareUpdateStatus} from "../desktop-bridge.ts";
 import {softwareUpdates as updates,type UpdatePanel} from "../desktop-software-update.ts";
 import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../software-update-view.ts";
 import {tr} from "../i18n.ts";
@@ -47,25 +47,32 @@ function Offer(){
 
 function Confirm({status,save}:{status:SoftwareUpdateStatus;save:boolean}){
   const [armed,arm]=useState(false);
+  const {platform}=updates.snapshot(),mac=platform==="mac",android=platform==="android";
+  const title=save?tr("保存画板后继续？"):mac?tr("打开 {version} 安装包？"):
+    android?tr("安装 {version} 更新？"):tr("现在重启并更新？");
   useLayoutEffect(()=>{
     // A double click on “Review and install” must not also authorize a restart.
     const timer=setTimeout(()=>arm(true),500);
     return ()=>clearTimeout(timer);
   },[]);
   return <>
-    <div className="update-restart"><HeaderGlyph name="rotate"/></div>
-    <h2 id="update-title" tabIndex={-1}>{save?tr("保存画板后继续？"):tr("现在重启并更新？")}</h2>
-    {save?<p id="update-description">{tr("有未保存的更改。取消后会返回画板，保留这次下载。")}</p>:
-    <p id="update-description">{tr("即将安装 {version}。").replace("{version}",status.version??"")}
+    <div className="update-restart"><HeaderGlyph name={save?"save":mac?"file":"rotate"}/></div>
+    <h2 id="update-title" tabIndex={-1}>{title.replace("{version}",status.version??"")}</h2>
+    <p id="update-description">{save?(android?
+      tr("将把当前画板保存到应用内。取消后会返回画板，保留这次下载。"):
+      tr("有未保存的更改。取消后会返回画板，保留这次下载。")):
+      mac?tr("请先保存其他画板并退出图个明白，再将 DMG 中的应用拖到「应用程序」并替换旧版。重新打开后可回顾新功能。"):
+      android?tr("系统将打开 APK 安装界面。如需授权，请允许此来源安装应用，再返回这里重试。安装后重新打开即可回顾新功能。"):
+      <>{tr("即将安装 {version}。").replace("{version}",status.version??"")}
       {(status.windows===1?tr("还有 1 张画板打开，保存后将重启图个明白。"):
-        tr("还有 {count} 张画板打开，保存后将重启图个明白。")).replace("{count}",String(status.windows))}</p>}
+        tr("还有 {count} 张画板打开，保存后将重启图个明白。")).replace("{count}",String(status.windows))}</>}</p>
     <div className="update-actions">
       <button className="button" type="button" onClick={updates.dismiss}>{save?tr("取消更新"):tr("稍后再说")}</button>
       <button className="button primary" type="button" disabled={!armed} onClick={event=>{
         // The regular close/save coordinator needs a workbench without modals.
         if(save||!updates.snapshot().dirty)event.currentTarget.closest("dialog")?.close();
         void updates.choose("install");
-      }}>{save?tr("保存并继续"):tr("重启并更新")}</button>
+      }}>{save?tr("保存并继续"):mac?tr("打开 DMG"):android?tr("继续安装"):tr("重启并更新")}</button>
     </div>
   </>;
 }
@@ -90,9 +97,9 @@ function targetVersion({phase,version}:SoftwareUpdateStatus){
 }
 
 function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
-  const {pending,warning}=updates.snapshot();
+  const {pending,warning,platform}=updates.snapshot();
   const [linkError,setLinkError]=useState(false);
-  const {title,detail,label,action}=updateDisplay(status,warning);
+  const {title,detail,label,action}=updateDisplay(status,warning,platform);
   const {percent,total,amount}=transferProgress(status);
   const {phase,current,enabled,error}=status;
   const downloading=phase==="downloading";
@@ -119,14 +126,15 @@ function UpdateSettings({status}:{status:SoftwareUpdateStatus}){
           </div></>:phase==="ready"?<span className="update-verified"><HeaderGlyph name="check"/>{tr("安装包已通过验证")}</span>:
           <span>{phase==="available"&&total?tr("安装包 {size}").replace("{size}",total):detail}</span>}
       </div>:<><div><strong role="status">{title}</strong></div><p>{detail}</p></>}
-      {action!=="disable"&&(warning||error&&phase!=="error")&&<p role="alert">{updateError(issue,total)}</p>}
+      {action!=="disable"&&(warning||error&&phase!=="error")&&<p role="alert">{updateError(issue,total,platform)}</p>}
       {action&&<button className={"button"+(action==="cancel"||phase==="latest"?"":" primary")}
         aria-disabled={!!pending} type="button" onClick={()=>{
           if(action==="confirm")void updates.confirm();
           else void updates.choose(action);
         }}>{label}</button>}
       {(issue==="unavailable"||issue==="install")&&<button type="button" className="flat" onClick={()=>{
-        void openDesktopLink("releases").catch(()=>setLinkError(true));
+        const open=platform==="windows"?openDesktopLink("releases"):openNativeStickyLink(links.releases);
+        void open.catch(()=>setLinkError(true));
       }}>{tr("在 GitHub 查看正式版")}</button>}
       {linkError&&<p role="alert">{tr("无法打开浏览器，请复制链接后访问 ")}{links.releases}</p>}
     </div>
@@ -143,10 +151,10 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePa
   const dialog=useRef<HTMLDialogElement>(null);
   useLayoutEffect(()=>{
     const node=dialog.current!;
-    node.showModal();
     return ()=>node.close();
   },[]);
   useLayoutEffect(()=>{
+    if(!dialog.current!.open)dialog.current!.showModal();
     dialog.current!.scrollTop=0;
     dialog.current!.querySelector<HTMLElement>("#update-title")?.focus({preventScroll:true});
     if(panel==="intro"&&dialog.current?.open)void updates.shown();
@@ -171,18 +179,18 @@ function UpdateDialog({status,panel}:{status:SoftwareUpdateStatus;panel:UpdatePa
 }
 
 export function SoftwareUpdate(){
-  const {status,panel,updated,discovered,pending}=useSyncExternalStore(updates.subscribe,updates.snapshot);
+  const {status,panel,updated,discovered,pending,platform}=useSyncExternalStore(updates.subscribe,updates.snapshot);
   if(!status)return null;
   if(panel)return <UpdateDialog status={status} panel={panel}/>;
   const {phase}=status;
-  if(phase==="preparing")return <div id="update-notice">
+  if(phase==="preparing"||platform!=="windows"&&pending==="install")return <div id="update-notice">
     <span className="update-preparing" role="status"><HeaderGlyph name="rotate"/>{tr("正在准备更新…")}</span>
   </div>;
   const ready=showReadyNotice(status)&&pending!=="later"&&pending!=="install";
-  const problem=ready&&status.error==="busy"||status.error==="preferences"||status.error==="install";
+  const problem=ready&&(status.error==="busy"||status.error==="permission")||status.error==="preferences"||status.error==="install";
   if(!ready&&!discovered&&!problem&&!updated&&phase!=="downloading"&&phase!=="verifying")return null;
   const recap=updated&&!problem;
-  const title=problem?updateError(status.error):recap?tr("已更新至 {version}").replace("{version}",status.current):updateDisplay(status).title;
+  const title=problem?updateError(status.error,undefined,platform):recap?tr("已更新至 {version}").replace("{version}",status.current):updateDisplay(status).title;
   const link=recap?tr("回顾新功能"):!problem&&(ready||discovered)?tr("查看更新"):"";
   const {percent,amount}=transferProgress(status);
   return <div id="update-notice">

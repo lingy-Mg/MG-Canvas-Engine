@@ -21,6 +21,32 @@ fn manifest() -> serde_json::Value {
 }
 
 #[test]
+fn an_installer_is_specific_to_the_os_and_native_abi() {
+    for (os, arch, suffix) in [
+        ("windows", "x86_64", "windows-x64-setup.exe"),
+        ("macos", "aarch64", "macos-universal.dmg"),
+        ("macos", "x86_64", "macos-universal.dmg"),
+        ("android", "aarch64", "android-arm64.apk"),
+        ("android", "x86_64", "android-x86_64.apk"),
+    ] {
+        assert_eq!(package_suffix(os, arch), Some(suffix));
+    }
+    assert!(package_suffix("android", "arm").is_none());
+    assert!(package_suffix("linux", "x86_64").is_none());
+    assert!(is_cache_name(&filename("1.2.3")));
+    assert!(is_cache_name("mgupdate-0123456789abcdef.part"));
+    for name in [
+        "Map-It-Out-0.0.0-windows-x64-setup.exe",
+        "mgupdate-a.part",
+        "../mgupdate-0123456789abcdef.part",
+        "Map-It-Out-1.2.3-other.apk",
+        "1.2.3",
+    ] {
+        assert!(!is_cache_name(name));
+    }
+}
+
+#[test]
 fn requires_newer_canonical_releases() {
     let body = manifest().to_string();
     assert!(parse(body.as_bytes(), "1.1.99", KEY).unwrap().is_some());

@@ -17,6 +17,7 @@ import {ShortcutDialog} from "./ShortcutSettings.tsx";
 import {PressureDialog} from "./PressureSettings.tsx";
 import {LatexDialog} from "./LatexSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
+import {SoftwareUpdate} from "./SoftwareUpdate.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {WorkspacePrint} from "./PrintDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
@@ -164,5 +165,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     {!webGuest&&<><PngExportDialog/><WorkspacePrint/></>}
     {android&&<PhoneCommandSheet/>}
     {!webGuest&&<><DockDialog/><ShortcutDialog/><PressureDialog/><LatexDialog/></>}
+    {!webGuest&&!obsidian&&(windows||mac||android)&&<SoftwareUpdate/>}
   </WorkspaceContext.Provider>;
 }

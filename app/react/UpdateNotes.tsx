@@ -19,7 +19,8 @@ function Category({kind}:{kind:NoteKind}){
 
 function NotesContent({notes}:{notes:ReleaseNotes}){
   const [expanded,setExpanded]=useState(false);
-  const {sections,more}=useMemo(()=>groupNotes(notes.changes),[notes]);
+  const {platform}=softwareUpdates.snapshot();
+  const {sections,more}=useMemo(()=>groupNotes(notes.changes,platform),[notes,platform]);
   const list=useRef<HTMLDivElement>(null);
   const id=useId();
   useLayoutEffect(()=>{

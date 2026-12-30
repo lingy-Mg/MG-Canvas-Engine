@@ -1,35 +1,37 @@
 # Windows、Android 和 macOS 发版
 
-正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下四个包。全部验收通过后，发布作业再次核对标签指向、每个包的 SHA-256 校验值和 Windows 更新签名，将四个安装包、各自的 `.sha256` 文件及更新清单 `latest.json` 放入同一条 Release。
+正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 先核对版本和标签指向，再并行构建以下四个包。全部验收通过后，发布作业再次核对标签指向、每个包的 SHA-256 校验值，以及四个包和更新日志的签名，将四个安装包、各自的 `.sha256` 文件及更新清单 `latest.json` 放入同一条 Release。
 
-| 平台 | 下载文件 | 自动检查 |
-| --- | --- | --- |
-| Windows x64 | `Map-It-Out-X.Y.Z-windows-x64-setup.exe` | 安装、桌面 CLI 和 PNG 自检 |
-| Android 9 及以上，ARM64 手机和平板 | `Map-It-Out-X.Y.Z-android-arm64.apk` | 仅含 arm64-v8a 原生库，核对包名、版本、对齐和签名 |
-| Android 9 及以上，x86_64 模拟器或设备 | `Map-It-Out-X.Y.Z-android-x86_64.apk` | 仅含 x86_64 原生库，核对包名、版本、对齐和签名 |
-| macOS | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
+| 平台 | `latest.json` 中的 `platforms` 键 | 下载文件 | 自动检查 |
+| --- | --- | --- | --- |
+| Windows x64 | `windows-x86_64` | `Map-It-Out-X.Y.Z-windows-x64-setup.exe` | 安装、桌面 CLI 和 PNG 自检 |
+| Android 9 及以上，ARM64 手机和平板 | `android-aarch64` | `Map-It-Out-X.Y.Z-android-arm64.apk` | 仅含 arm64-v8a 原生库，核对包名、版本、对齐和签名 |
+| Android 9 及以上，x86_64 模拟器或设备 | `android-x86_64` | `Map-It-Out-X.Y.Z-android-x86_64.apk` | 仅含 x86_64 原生库，核对包名、版本、对齐和签名 |
+| macOS | `darwin-universal` | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
 
 macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)，未经 Apple 公证。首次打开时系统可能提示无法验证开发者。Mac 版使用本机副本和菜单导入、导出，Windows 专用 CLI、工程文件关联和共享功能不在 Mac 版验收范围内。
 
-## Windows 自动更新签名
+## 三端自动更新签名
 
-首次发布支持自动更新的版本前，按 [Tauri 签名说明](https://v2.tauri.app/plugin/updater/#signing-updates)在受信任的离线环境生成专用密钥，设置强密码，在仓库外分别保管并备份。已有正式密钥时沿用原密钥。更新签名用于核验最终安装包，与 Windows Authenticode 和 Android 签名相互独立。
+首次发布支持自动更新的版本前，按 [Tauri 签名说明](https://v2.tauri.app/plugin/updater/#signing-updates)在受信任的离线环境生成专用密钥，设置强密码，在仓库外分别保管并备份。已有正式密钥时沿用原密钥。三端共用一对更新密钥。更新签名用于核验最终安装包，与 Windows Authenticode、Android 应用签名、macOS 应用签名和公证相互独立。
 
 在正式仓库建立 [GitHub 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `windows-updater`，仅允许受保护的 `v*` 标签部署，设置审核人。按下表配置，密钥文件内容直接使用 Tauri 输出的单行 Base64 文本，避免再次编码。
 
 | 存放位置 | 名称 | 内容 |
 | --- | --- | --- |
-| 仓库 Actions 变量 | `MGCANVAS_UPDATE_PUBKEY` | `.pub` 文件内容，供正式 Windows 构建和发布验签使用 |
+| 仓库 Actions 变量 | `MGCANVAS_UPDATE_PUBKEY` | `.pub` 文件内容，供三端正式构建和发布验签使用 |
 | `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY` | 加密的私钥文件内容 |
 | `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥密码 |
 
-只有正式仓库通过标签、版本和 `main` 归属检查的 Windows 构建才注入公钥。本地与分支构建无需配置。独立的 `sign-windows` 作业按产物 ID 取回验收通过的 NSIS 包，复核摘要，仅在签名步骤读取私钥和密码。该作业不检出源码。更新 Tauri CLI 时同步核对工作流内两份 npm 包的版本及 SHA-512 与 `package-lock.json` 一致。
+`release-info` 作业先核对版本、归档公告和提交是否属于 `main`。只有正式仓库通过检查的标签构建才注入公钥。三端检出同一提交，分别检查 Windows 主程序、Android 两种架构的原生库和 macOS 通用应用中的两个架构是否都包含同一公钥。本地与分支构建无需配置。
 
-标签构建运行 `node scripts/announcements.mjs release-notes X.Y.Z`，只取[归档公告](#归档软件内公告)中与当前版本一致的首条记录，按 `version`、`title`、`changes` 的顺序生成 `Map-It-Out-X.Y.Z-notes.json`。文件使用 UTF-8 紧凑 JSON，无 BOM 和尾部换行。签名作业用同一密钥分别签署最终 EXE 和这份日志，两次都用 `--app-version X.Y.Z` 绑定版本。发布作业用 [Minisign](https://jedisct1.github.io/minisign/) 独立验证两份文件及签名中的文件名与版本。
+三端沿用 `windows-updater` 环境。独立的 `sign-updates` 作业按产物 ID 取回验收通过的 NSIS 安装包、已完成 Android 应用签名的两个 APK 和最终 DMG，逐一复核摘要。该作业不检出源码，仅在签名步骤读取更新私钥和密码。更新 Tauri CLI 时同步核对工作流内两份 npm 包的版本及 SHA-512 与 `package-lock.json` 一致。
 
-更新清单沿用 [Tauri 静态清单格式](https://v2.tauri.app/plugin/updater/#static-json-file)。`version` 与标签一致，`platforms.windows-x86_64` 中 `url` 指向同一标签的 Windows 安装包，`signature` 是安装包的完整 `.sig` 文本，`size` 是文件字节数。顶层新增 `releaseNotes`，`body` 是上一步签名的 JSON 原文字符串，`signature` 是日志独立的 `.sig` 文本。两者只随 `latest.json` 发布，Release 仍共九个附件。旧客户端可忽略新增字段。后续编辑 GitHub Release 正文不会改写已签名的日志。
+标签构建运行 `node scripts/announcements.mjs release-notes X.Y.Z`，只取[归档公告](#归档软件内公告)中与当前版本一致的首条记录，按 `version`、`title`、`changes` 的顺序生成 `Map-It-Out-X.Y.Z-notes.json`。文件使用 UTF-8 紧凑 JSON，无 BOM 和尾部换行。签名作业分别签署四个最终安装包和这份日志，每次都用 `--app-version X.Y.Z` 绑定版本。发布作业用 [Minisign](https://jedisct1.github.io/minisign/) 独立验证五份文件及签名中的文件名与版本。
 
-缺少配置、校验失败或最终清单超过 64 KiB 时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
+更新清单沿用 [Tauri 静态清单格式](https://v2.tauri.app/plugin/updater/#static-json-file)。`version` 与标签一致，`platforms` 包含上表四个键。每项的 `url` 指向同一标签下对应的安装包，`signature` 是安装包的完整 `.sig` 文本，`size` 是文件字节数。顶层的 `releaseNotes` 中，`body` 是上一步签名的 JSON 原文字符串，`signature` 是日志独立的 `.sig` 文本。两者只随 `latest.json` 发布，Release 仍共九个附件。旧客户端可忽略新增字段。后续编辑 GitHub Release 正文不会改写已签名的日志。
+
+缺少配置、校验失败、任一安装包超过 256 MiB 或最终清单超过 64 KiB 时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
 
 首次升级由用户手动安装支持更新的正式版。后续换钥须先用旧钥签发兼容新公钥的过渡版。若丢失原私钥，只能引导仍信任旧钥的用户手动安装新版本。
 
@@ -110,7 +112,7 @@ node scripts/publish.mjs --check-version X.Y.Z
 
 归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。修改公告或发布逻辑时，另跑 `node --test tests/publish.test.ts`。
 
-本次归档也会用于 Windows 安装前的更新提示。标题提炼最重要的变化，每条用一两句简体中文写清使用场景、入口或修复的现象，重要改动排在前面。标题最多 160 个 Unicode 码点，正文 1–100 条，每条最多 1024 个码点。均为非空单行纯文本，去掉首尾空白，不含控制字符或双向文本控制符。签名用的整条 JSON 记录最多 48 KiB。完整清单还需计入 JSON 再次转义和两份签名的大小。
+本次归档也会用于三端安装前的更新提示。标题提炼最重要的变化，每条用一两句简体中文写清使用场景、入口或修复的现象，重要改动排在前面。标题最多 160 个 Unicode 码点，正文 1–100 条，每条最多 1024 个码点。均为非空单行纯文本，去掉首尾空白，不含控制字符或双向文本控制符。签名用的整条 JSON 记录最多 48 KiB。完整清单还需计入 JSON 再次转义和五份签名的大小。
 
 可在公告条目开头写 `【新增】`、`【优化】`、`【修复】` 或 `【安全】` 指定分类。更新面板把标记排成带图标的分类标签，未标注的历史条目按首句归类。建议第一句直接写出用户能做什么，把入口和操作细节放在后面。较长的日志优先展示适用于 Windows 的 3–4 条重点，展开后可读全部内容。
 
@@ -131,7 +133,7 @@ node scripts/publish.mjs --check-version X.Y.Z
    gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine
    ```
 
-5. Release 可下载后，从[客户端入口](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest/download/latest.json)回读更新清单，核对版本、安装包链接、字节数、归档日志和两份签名与本次发行一致，再按下节写入并核对公开发布说明。若更新异常，先将 Latest 指回上一可信正式版，修复后用更高版本发布。
+5. Release 可下载后，从[客户端入口](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest/download/latest.json)回读更新清单，核对版本、四个安装包各自的链接与字节数、归档日志和五份签名与本次发行一致，再按下节写入并核对公开发布说明。若更新异常，先将 Latest 指回上一可信正式版，修复后用更高版本发布。
 
 发版命令原子推送 `main` 和新标签。相同版本已经发布时返回 Release 链接，已有同标签的运行在进行时返回运行链接，失败后可从指向同一提交的工作副本重跑命令。已有标签指向其他提交时，使用下一个版本。若 GitHub 上传中断留下草稿，维护者应先检查草稿及校验值，再决定发布草稿或清理草稿并重跑。
 
