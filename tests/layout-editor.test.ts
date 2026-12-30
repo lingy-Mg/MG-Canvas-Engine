@@ -37,6 +37,20 @@ test("either center target moves the one toolbar without changing its order",()=
   assert(!restored.hidden.includes("fullscreen"));
 });
 
+test("each Windows action can be dragged out of More, hidden, and returned exactly once",()=>{
+  const stock=defaultLayout();
+  for(const [i,id] of stock.more!.entries()){
+    const pinned=placeLayoutItem(stock,id,"topRight");
+    assert(!pinned.more!.includes(id));
+    assert.equal(pinned.zones.topRight.at(-1),id);
+    const folded=placeLayoutItem(hideLayoutItem(pinned,id),id,"more",stock.more![i+1]);
+    assert.deepEqual(folded,stock);
+  }
+  for(const id of ["share","cmd:save","tool-mind","desktop-close"])assert.equal(placeLayoutItem(stock,id,"more"),stock);
+  const offline={...stock,more:undefined};
+  assert.equal(placeLayoutItem(offline,"zen","more"),offline);
+});
+
 test("reordering a shortcut uses its new neighbour after removing it from the old index",()=>{
   const initial=defaultLayout();
   const copy=placeLayoutItem(initial,"cmd:copy","bottomLeft","undo");
@@ -57,7 +71,7 @@ test("hidden controls retain their location and can return elsewhere; settings a
   const moved=placeLayoutItem(hidden,"tool-shapes","topRight","zoom-reset");
   assert(!moved.hidden.includes("tool-shapes"));
   assert(!moved.zones.center.includes("tool-shapes"));
-  assert.deepEqual(moved.zones.topRight,["properties","fit","zoom-out","tool-shapes","zoom-reset","zoom-in"]);
+  assert.deepEqual(moved.zones.topRight,["properties","board-find","fit","zoom-out","tool-shapes","zoom-reset","zoom-in"]);
   const settings=placeLayoutItem(moved,"settings","center");
   assert.equal(hideLayoutItem(settings,"settings"),settings);
   assert(!settings.hidden.includes("settings"));

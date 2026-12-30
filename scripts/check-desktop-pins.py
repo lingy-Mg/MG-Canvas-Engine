@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 
 
 bridge = runpy.run_path(str(Path(__file__).with_name("check-react-browser.py")))
@@ -111,11 +111,11 @@ def check_embedded_controls(browser):
           };
         }""")
         toggle = page.locator("#desktop-embed")
-        toggle.click()
+        toolbar_action(page, "#desktop-embed").click()
         page.wait_for_function("pinJobs.some(j => j.action === 'embedEnter')")
-        expect(toggle).to_be_visible()
+        expect(page.locator("#desktop-more")).to_be_visible()
         expect(page.locator("#embed-controls")).to_be_hidden()
-        toggle.click()
+        toolbar_action(page, "#desktop-embed").click()
         expect(page.locator("#embed-controls")).to_be_visible()
         page.locator("#canvas").hover()
         for control in ("#embed-settings", "#desktop-settings-open", "#desktop-theme-toggle", "#desktop-history",
@@ -128,7 +128,7 @@ def check_embedded_controls(browser):
         expect(page.locator("#board-search-input")).to_be_focused()
         page.keyboard.press("Escape")
         expect(page.locator("#board-find")).to_be_hidden()
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         page.locator('[data-settings-page="project"]').click()
         dock = page.locator("#desktop-auto-dock")
         expect(dock).to_have_attribute("aria-checked", "false")
@@ -158,7 +158,7 @@ def check_embedded_controls(browser):
         assert not page.evaluate("pinJobs.some(j => ['embedEnd','create'].includes(j.action))")
         page.locator("#embed-edit").click()
         expect(toggle).to_have_attribute("aria-pressed", "true")
-        toggle.click()
+        toolbar_action(page, "#desktop-embed").click()
         expect(toggle).to_have_attribute("aria-pressed", "false")
         expect(page.locator("#embed-controls")).to_be_hidden()
 
@@ -178,13 +178,14 @@ def check_picker(browser):
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
         page.set_viewport_size(dict(width=400, height=420))
-        top = page.get_by_role("button", name="始终置顶", exact=True)
+        top = toolbar_action(page, "#desktop-always-on-top")
+        expect(top).to_have_accessible_name("始终置顶")
         expect(top).to_have_attribute("aria-pressed", "false")
         expect(page.locator("#desktop-close")).to_be_in_viewport(ratio=1)
         top.click()
         expect(top).to_have_attribute("aria-pressed", "true")
         assert page.evaluate("desktopTestFiles.alwaysOnTop")
-        top.click()
+        toolbar_action(page, "#desktop-always-on-top").click()
         expect(top).to_have_attribute("aria-pressed", "false")
         assert not page.evaluate("desktopTestFiles.alwaysOnTop")
         panel = open_panel(page)

@@ -54,7 +54,7 @@ function profile(t:TestContext){
   return {records,reads,writes,locked,host};
 }
 
-test("the seven zones contain one copy of each persistent control, and the movable bar owns a single order",t=>{
+test("the seven zones and menus contain one copy of each persistent control",t=>{
   const {host,reads,writes}=profile(t),layout=defaultLayout();
   assert.deepEqual(readLayout(),{layout,revision:0,custom:false});
   assert.deepEqual(reads,[layoutKey,dockStorageKey]);
@@ -68,17 +68,53 @@ test("the seven zones contain one copy of each persistent control, and the movab
   assert.deepEqual(layout.zones.topRight,["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"]);
   assert.deepEqual(layout.zones.bottomLeft,["announcement","undo","redo"]);
   assert.deepEqual(layout.zones.bottomRight,["theme"]);
+  assert.deepEqual(layout.zones.menuRight,["share"]);
+  assert.deepEqual(layout.more,["zen","fullscreen","settings","desktop-embed","desktop-always-on-top"]);
   assert.deepEqual(layout.hidden,["tool-multi","board-find"]);
   host.matchMedia=()=>({matches:true});
   assert.deepEqual(defaultLayout().hidden,[]);
   const ids=desktopItems().map(item=>item.id);
   assert.equal(new Set(ids).size,ids.length);
-  assert.deepEqual([...Object.values(layout.zones).flat(),...layout.toolbox].sort(),ids.filter(id=>!id.startsWith("cmd:")).sort());
+  assert.deepEqual([...Object.values(layout.zones).flat(),...layout.toolbox,...layout.more!].sort(),ids.filter(id=>!id.startsWith("cmd:")).sort());
   assert(!ids.some(id=>/^(desktop-(minimize|maximize|close)|cmd:window-close)$/.test(id)));
   for(const id of [...arrangeCommands,"copy","topic-align-left","project-export-png","open-project"])
     assert(ids.includes("cmd:"+id),id);
-  layout.zones.menuRight.splice(0);
-  assert(defaultLayout().zones.menuRight.includes("settings"));
+  layout.more!.splice(0);
+  assert(defaultLayout().more!.includes("settings"));
+});
+
+test("old Windows layouts fold the stock actions and keep moved and hidden shortcuts",t=>{
+  const {records,writes}=profile(t),stock=defaultLayout();
+  const old={...structuredClone(stock),more:undefined};
+  old.zones.menuRight.push("zen","fullscreen","settings");
+  const load=()=>{records.set(layoutKey,JSON.stringify({version:1,revision:7,layout:old}));return readLayout();};
+  assert.deepEqual(load(),{layout:stock,custom:false,revision:7});
+  old.zones.menuRight.pop();
+  old.zones.topLeft.push("settings");
+  old.hidden.push("zen");
+  const {layout}=load();
+  assert.deepEqual(layout.zones.topLeft,["settings"]);
+  assert.deepEqual(layout.zones.menuRight,old.zones.menuRight);
+  assert.deepEqual(layout.more,["desktop-embed","desktop-always-on-top"]);
+  assert.deepEqual(layout.hidden,old.hidden);
+  assert.deepEqual(writes,[]);
+});
+
+test("More persists the chosen order, including an empty group, across windows and presets",async t=>{
+  const {records}=profile(t),stock=defaultLayout();
+  let layout=stock;
+  for(const id of stock.more!)layout=placeLayoutItem(layout,id,"menuRight");
+  assert.deepEqual(layout.more,[]);
+  assert.equal(await saveLayout(layout,0),"ok");
+  assert.deepEqual(readLayout().layout,layout);
+  layout=placeLayoutItem(layout,"desktop-embed","more");
+  layout=placeLayoutItem(layout,"settings","more","desktop-embed");
+  assert.equal(await saveLayout(layout,1),"ok");
+  assert.deepEqual(readLayout().layout,layout);
+  assert(saveLayoutPresets([{name:"清爽",layout}]));
+  assert.deepEqual(readLayoutPresets()[0].layout,layout);
+  records.set(layoutKey,JSON.stringify({version:1,layout:{...layout,more:["settings","settings","share","zen","unknown","desktop-close"],hidden:[...layout.hidden,"settings"]}}));
+  assert.deepEqual(readLayout().layout,layout);
 });
 
 test("toolbox moves keep one command, allow every surrounding tool and reopen across windows and presets",async t=>{
@@ -201,7 +237,7 @@ test("an applied snapshot is isolated from later draft changes, reads only the a
   const {records,reads,writes,locked}=profile(t);
   const first=readLayout(),second=readLayout();
   const next=first.layout;
-  next.zones.menuRight=next.zones.menuRight.filter(id=>id!=="settings");
+  next.more=next.more!.filter(id=>id!=="settings");
   next.zones.center.unshift("settings","cmd:copy");
   next.zones.bottomRight.push("cmd:left","cmd:project-export-png");
   next.panels={components:"right",properties:"right",hideProperties:true,hideComponents:false};
@@ -245,7 +281,7 @@ test("repair keeps settings reachable without filling empty regions or executing
   const {records}=profile(t),layout=defaultLayout();
   for(const key of zoneIds)layout.zones[key]=[];
   layout.zones.topLeft.push("cmd:copy","cmd:copy","unknown","__proto__","cmd:window-close");
-  layout.hidden=["settings","settings","cmd:copy","save","__proto__"];
+  layout.hidden=[...layout.more!,"settings","cmd:copy","save","__proto__"];
   const set=(data:unknown)=>records.set(layoutKey,JSON.stringify({version:1,revision:41,layout:data}));
   set({...layout,edge:"both",panels:{components:"bottom",properties:"center",hideProperties:"no"}});
   const fixed=readLayout();
@@ -253,7 +289,7 @@ test("repair keeps settings reachable without filling empty regions or executing
   assert.equal(fixed.layout.edge,"bottom");
   assert.deepEqual(fixed.layout.panels,defaultLayout().panels);
   assert.deepEqual(fixed.layout.zones.topLeft,["cmd:copy"]);
-  const all=Object.values(fixed.layout.zones).flat();
+  const all=[...Object.values(fixed.layout.zones).flat(),...fixed.layout.more!];
   assert.equal(all.length,new Set(all).size);
   assert.deepEqual(all.filter(id=>!fixed.layout.hidden.includes(id)),["settings"]);
   assert.equal(await saveLayout(fixed.layout,fixed.revision),"ok");

@@ -4,7 +4,7 @@
 
 [Obsidian 桌面插件](obsidian-plugin/README.md)支持在库中直接编辑和自动保存 `.mgcanvas`，在笔记中用 `![[项目计划.mgcanvas]]` 嵌入预览。可拖入笔记、图片和附件，也可在命令面板搜索插入，从笔记跳回引用它的画板，或把脑图分支导出为 Markdown。
 
-Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-自定义界面)调整按钮、菜单和面板。把常用命令拖到画布四角，或把工具栏移到顶部。应用后，本机打开的工作台窗口一起切换。
+Windows 版点右上角「… → 设置」，在专业模式打开[「自定义界面」](docs/Editing.md#windows-自定义界面)。可以把常用按钮从「更多」拖到顶栏或画布四角，也能拖回去收起。应用后，本机打开的工作台窗口一起切换。
 
 试用[通用组件库与画板编程](docs/Programming.md)。专业模式下点「组件」打开素材库或[原型设计](docs/Programming.md#原型设计)。可拖入浏览器和手机外框、图形及交互控件，也可点选「任意多边形」逐点绘制。Windows 版默认在左侧打开，点 × 收起。单张图片、脑图也能右键存为组件。可在「设置 → 创作与输入」关闭「原型设计」。开启后按 F4 编辑 JavaScript、TypeScript 和对象变量。用[双台计价器](docs/fixtures/Counter-10.mgcanvas)测试复制和解组，在[晨星 10](docs/fixtures/Dawn-10.mgcanvas)里试播分离与回收。请用当前源码构建的工作台打开。旧式应用见[组件工作台](docs/Component-Studio.md)。
 
@@ -14,7 +14,7 @@ Windows 版可以从[设置里的「自定义界面」](docs/Editing.md#windows-
 
 [下载 Windows、Android 和 macOS 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [AI 安装与使用](docs/AI-Quickstart.md) · [Android 使用指南](docs/Android.md) · [下载示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [使用许可](LICENSE)
 
-Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**。双击画布写字，拖入或粘贴图片。底栏提供选择、便签、图形、连线、脑图和画笔，安卓平板还可点「多选」拖框选择。左上角的橙色笑脸可以打开最近画板。点右上角「设置」调整外观和语言，或切换到**专业模式**。手机从「菜单 → 设置」进入。
+Windows、网页版和安卓平板共用工作台。默认打开**轻量模式**。双击画布写字，拖入或粘贴图片。底栏提供选择、便签、图形、连线、脑图和画笔，安卓平板还可点「多选」拖框选择。左上角的橙色笑脸可以打开最近画板。打开右上角的「设置」调整外观和语言，或切换到**专业模式**。Windows 先点「…」，手机从「菜单 → 设置」进入。
 
 两种模式共用同一个 `.mgcanvas` 工程。收到带表格、甘特图、日历或控件的画板，可以直接打开、查看、加便签并保存。创建这些内容时切换到专业模式，原有工具、快捷键和个人布局都在。下面涉及高级工具的操作以专业模式为例。详见[工作台模式](docs/Editing.md#工作台模式)。
 

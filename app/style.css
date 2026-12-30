@@ -208,7 +208,7 @@ html[data-desktop-embedded],html[data-desktop-embedded] :is(body,#root,#workspac
   border:0;border-radius:0;box-shadow:none;outline:none
 }
 .desktop-toolbar{
-  --header-inset:var(--desktop-toolbar-inset);--command-width:32px;
+  --header-inset:var(--desktop-toolbar-inset);--command-width:32px;--window-button:clamp(24px,4.4vw,44px);
   grid-area:header;position:relative;z-index:8;display:flex;align-items:center;gap:8px;
   padding-inline:var(--desktop-toolbar-inset);background:var(--surface);border-block-end:1px solid var(--line)
 }
@@ -279,7 +279,7 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
   display:flex;align-self:stretch;flex:none;margin-inline-end:calc(-1 * var(--desktop-toolbar-inset))
 }
 .desktop-window-button{
-  display:grid;place-items:center;width:clamp(24px,4.4vw,44px);padding:0;border:0;background:transparent;color:var(--secondary)
+  display:grid;place-items:center;width:var(--window-button);padding:0;border:0;background:transparent;color:var(--secondary)
 }
 .desktop-window-button:hover{background:var(--hover);color:var(--head)}
 .desktop-window-button:active{background:var(--well)}
@@ -288,6 +288,29 @@ input.desktop-file-name::selection{background:color-mix(in srgb,var(--brand) 32%
 #desktop-always-on-top[aria-pressed=false] .ui-icon{transform:rotate(35deg)}
 :is(#desktop-embed,#desktop-always-on-top)[aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
 #desktop-always-on-top[aria-pressed=true] .ui-icon{fill:currentColor}
+#desktop-more{flex:none;position:relative;app-region:no-drag}
+#desktop-more .ui-icon{width:19px;height:19px}
+#workspace:not([data-layout-editing]) #desktop-more:not(:has(+ #desktop-more-menu>button:not([hidden]))){display:none}
+#workspace:not([data-layout-editing]) #desktop-more:has(+ #desktop-more-menu>button[aria-pressed=true]:not([hidden]))::after{
+  content:"";position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:50%;background:var(--brand)
+}
+#desktop-more-menu:not(:is(:popover-open,[data-popup-open])){display:none}
+#desktop-more-menu{
+  --caption-width:0px;position:fixed;inset:calc(var(--desktop-toolbar-height) + 4px) clamp(6px,100vw - 244px,8px + var(--caption-width)) auto auto;
+  width:min(232px,calc(100vw - 12px));max-height:calc(100dvh - var(--desktop-toolbar-height) - 12px);overflow:auto;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:6px;margin:0;border:1px solid var(--line);border-radius:var(--radius-panel);
+  color:var(--text);background:var(--surface);box-shadow:var(--toolbar-shadow);app-region:no-drag
+}
+#desktop-more-menu:has(~ .desktop-window-controls){--caption-width:calc(3 * var(--window-button))}
+#desktop-more-menu>.desktop-icon{width:100%;height:36px;padding:0 10px;justify-content:flex-start;gap:10px}
+#desktop-more-menu>.desktop-icon::before{content:attr(aria-label);order:1;color:var(--text)}
+#desktop-more-menu>.desktop-icon[aria-pressed=true]::before{color:inherit}
+#desktop-more-menu>.desktop-icon[aria-keyshortcuts]::after{
+  content:attr(aria-keyshortcuts);order:2;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  margin-inline-start:auto;font-size:11px;font-weight:400;color:var(--muted)
+}
+#desktop-more-menu>.desktop-icon>.ui-icon{flex:none}
+@media(any-pointer:coarse){#desktop-more-menu>.desktop-icon{height:44px}}
 .desktop-window-close:hover{background:#b92035;color:#fff}
 .desktop-window-close:active{background:#982233;color:#fff}
 .desktop-toolbar-popover{inset-inline-start:0}
@@ -3244,6 +3267,7 @@ details.font-picker>summary{
 @media(min-width:1080px){
   /* Balance the wider file menu against the controls on the right. */
   .desktop-toolbar-project{padding-inline-end:66px}
+  .desktop-toolbar:has(#desktop-more):has(.desktop-window-controls) .desktop-toolbar-project{padding-inline-end:136px}
   .desktop-toolbar:not(:has(.desktop-window-controls)) .desktop-toolbar-project{padding-inline-end:242px}
   #workspace[data-mode=pro]:not([data-layout-active]) .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:min(280px,calc(100vw - 990px))}
   html[data-board-host=app] #workspace[data-mode] .desktop-toolbar:has(#toggle-layers) .desktop-toolbar-project{padding-inline-end:120px}

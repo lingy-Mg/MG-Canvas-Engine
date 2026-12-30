@@ -82,6 +82,15 @@ def open_header_disclosure(page, name):
     return summary
 
 
+def toolbar_action(page, selector="#desktop-settings-open"):
+    """Expose a folded Windows command, leaving standalone controls in place."""
+    button = page.locator(selector)
+    button.wait_for(state="attached")
+    if page.locator(f"#desktop-more-menu {selector}").count() and not button.is_visible():
+        page.locator("#desktop-more").click()
+    return button
+
+
 def open_preview_settings(page, section):
     """Open settings and return the close button, including for pre-dialog benchmark builds."""
     toggle = page.locator("#diagnostics-toggle:visible, #desktop-settings-open:visible").first

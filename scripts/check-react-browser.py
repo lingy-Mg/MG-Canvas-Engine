@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_menu_group, open_object_menu, open_object_section
+from workspace_browser_controls import open_menu_group, open_object_menu, open_object_section, toolbar_action
 from project_test_utils import project_payload
 from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
@@ -917,7 +917,8 @@ def verify_canvas_zoom(page):
     expect(canvas).to_be_focused()
     expect(ratio).to_have_text("100%")
     box = bar.bounding_box()
-    assert box["width"] <= 140 and box["height"] == 32, box
+    wide = page.viewport_size["width"] >= 880 and page.locator("#canvas-controls > #board-find").count() > 0
+    assert box["width"] <= (160 if wide else 140) and box["height"] == (40 if wide else 32), box
     larger.click()
     expect(canvas).to_be_focused()
     page.keyboard.press("Control+0")
@@ -942,7 +943,7 @@ def verify_canvas_zoom(page):
 def verify_fullscreen(page, native=False):
     canvas, button = page.locator("#canvas"), page.locator("#fullscreen")
     zoom, keys = page.locator("#zoom-read"), page.locator("#shortcut-settings")
-    expect(button).to_have_accessible_name("进入全屏")
+    expect(button).to_have_attribute("aria-label", "进入全屏")
     expect(button).to_have_attribute("aria-keyshortcuts", "F11")
     canvas.press("Control+0")
     canvas.press("Control+=")
@@ -950,7 +951,7 @@ def verify_fullscreen(page, native=False):
     canvas.dispatch_event("keydown", {"key": "F11", "isComposing": True})
     expect(button).to_have_attribute("aria-pressed", "false")
     canvas.press("F11")
-    expect(button).to_have_accessible_name("退出全屏")
+    expect(button).to_have_attribute("aria-label", "退出全屏")
     canvas.dispatch_event("keydown", {"key": "F11", "repeat": True})
     expect(button).to_have_attribute("aria-pressed", "true")
     expect(zoom).to_have_text("125%")
@@ -963,6 +964,7 @@ def verify_fullscreen(page, native=False):
         assert page.evaluate("document.fullscreenElement === document.documentElement")
         page.evaluate("document.exitFullscreen()")
     expect(button).to_have_attribute("aria-pressed", "false")
+    expect(toolbar_action(page, "#fullscreen")).to_have_accessible_name("进入全屏")
     button.click()
     expect(button).to_have_attribute("aria-pressed", "true")
     expect(canvas).to_be_focused()
@@ -985,6 +987,7 @@ def verify_fullscreen(page, native=False):
     expect(keys).to_have_count(0)
     canvas.press("F8")
     expect(button).to_have_attribute("aria-pressed", "true")
+    expect(toolbar_action(page, "#fullscreen")).to_have_accessible_name("退出全屏")
     button.click()
     expect(button).to_have_attribute("aria-pressed", "false")
     canvas.press("Control+/")
@@ -1032,7 +1035,7 @@ def verify_zen(page, native=False):
     else:
         expect(page.locator("#layers-panel")).to_be_visible()
         page.locator("#toggle-layers").click()
-    enter.click()
+    toolbar_action(page, "#zen-mode").click()
     canvas.press("Escape")
     expect(fullscreen).to_have_attribute("aria-pressed", "false")
     expect(bar).to_be_visible()
@@ -1059,7 +1062,7 @@ def verify_zen(page, native=False):
     expect(canvas).to_be_focused()
     page.set_viewport_size(window)
     canvas.press("Escape")
-    expect(enter).to_be_visible()
+    expect(page.locator("#desktop-more:visible, #zen-mode:visible")).to_be_visible()
     expect(page.locator("#zoom-read")).to_have_text("125%")
     canvas.press("0")
 
@@ -2164,7 +2167,7 @@ def verify_stalled_desktop_close(context, url, invoke_on):
 
 
 def toggle_thumbnails(page, enabled):
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     settings = page.get_by_role("dialog", name="设置")
     settings.get_by_role("button", name="工程与启动").click()
     switch = settings.get_by_role("switch", name="显示画板缩略图")
@@ -3406,11 +3409,11 @@ def verify_native_shell(page):
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === null")
     page.emulate_media(forced_colors="none")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
-    settings_toggle = page.locator("#desktop-settings-open")
+    more = page.locator("#desktop-more")
     settings = page.get_by_role("dialog", name="设置")
     expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
     reads = page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]")
-    settings_toggle.click()
+    toolbar_action(page).click()
     nav = settings.get_by_role("navigation", name="设置分类")
     expect(nav.get_by_role("button")).to_have_count(8)
     appearance = nav.get_by_role("button", name="常用设置", exact=True)
@@ -3527,14 +3530,14 @@ def verify_native_shell(page):
     expect(snap).not_to_be_checked()
     settings.get_by_role("button", name="关闭设置").click()
     expect(settings).to_be_hidden()
-    expect(settings_toggle).to_be_focused()
+    expect(more).to_be_focused()
     expect(meter).to_be_visible()
     expect(meter).to_have_css("pointer-events", "none")
     assert meter.evaluate("""meter => {
         const box=meter.getBoundingClientRect();
         return document.elementFromPoint(box.x+box.width/2, box.y+box.height/2)?.id === 'canvas';
     }""")
-    settings_toggle.click()
+    toolbar_action(page).click()
     expect(settings.get_by_role("radio", name="跟随系统")).to_be_checked()
     controls.click()
     frame_debug.click()
@@ -3565,7 +3568,7 @@ def verify_native_shell(page):
         expect(brand.locator(".brand-mark")).to_be_visible()
         expect(brand.locator(".brand-wordmark")).to_be_visible(visible=size["width"] > 760)
         order = [brand, page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
-                 page.locator(".desktop-toolbar-project"), page.locator("#fullscreen"), settings_toggle, caption]
+                 page.locator(".desktop-toolbar-project"), more, caption]
         boxes = [item.bounding_box() for item in order]
         assert all(boxes), (size, boxes)
         assert all(left["x"] + left["width"] <= right["x"] for left, right in zip(boxes, boxes[1:])), (size, boxes)
@@ -3573,9 +3576,13 @@ def verify_native_shell(page):
             box = caption.get_by_role("button", name=label).bounding_box()
             assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, boxes)
         dock = verify_bottom_corners(page)
-        side, navigation_box = page.locator("#toggle-mind-properties").bounding_box(), navigation.bounding_box()
-        assert side["height"] == navigation_box["height"] == 32
-        assert side["y"] == navigation_box["y"] and side["x"] + side["width"] + 8 == navigation_box["x"]
+        buttons = [page.locator("#toggle-mind-properties").bounding_box(), navigation.bounding_box()]
+        find = page.locator("#board-find").bounding_box()
+        if find:
+            buttons.insert(1, find)
+        assert all(b["height"] == (40 if size["width"] >= 880 else 32) for b in buttons), (size, buttons)
+        for left, right in zip(buttons, buttons[1:]):
+            assert left["y"] == right["y"] and left["x"] + left["width"] + 8 == right["x"], (size, buttons)
         if size["width"] <= 400:
             # An already open announcement remains usable as its launcher disappears.
             page.set_viewport_size({"width": 960, "height": size["height"]})
@@ -3601,7 +3608,7 @@ def verify_native_shell(page):
                 palette = page.locator(".secondary-tools:visible").bounding_box()
                 assert palette["y"] + palette["height"] + 4 <= dock["y"], (size, palette, dock)
                 canvas.press("Escape")
-        settings_toggle.click()
+        toolbar_action(page).click()
         expect(settings).to_be_visible()
         box = settings.bounding_box()
         assert box["y"] + box["height"] <= size["height"]
@@ -3613,13 +3620,14 @@ def verify_native_shell(page):
         expect(name).to_have_value("")
         page.keyboard.press("Escape")
         expect(settings).to_be_hidden()
-        expect(settings_toggle).to_be_focused()
+        expect(more).to_be_focused()
     page.set_viewport_size(window)
-    settings_toggle.press("Enter")
+    more.press("Enter")
+    page.locator("#desktop-settings-open").press("Enter")
     expect(settings).to_be_visible()
     settings.get_by_role("button", name="关闭设置").click()
     expect(settings).to_be_hidden()
-    expect(settings_toggle).to_be_focused()
+    expect(more).to_be_focused()
 
 
 def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
@@ -3715,7 +3723,7 @@ def verify_zen_editing(page, read, label):
     panel = page.locator("#mind-quick-panel")
     expect(panel).to_be_visible()
     before = read()
-    page.locator("#zen-mode").click()
+    toolbar_action(page, "#zen-mode").click()
     expect(panel).to_be_hidden()
     assert read()["revision"] == before["revision"]
     canvas.press("F2")
@@ -4801,7 +4809,7 @@ def verify_inspector_steps(page, panel, read):
     y.press("Control+z")
 
     def snap(enabled):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         settings = page.get_by_role("dialog", name="设置")
         settings.get_by_role("navigation", name="设置分类").get_by_role("button", name="画布样式", exact=True).click()
         switch = settings.get_by_role("switch", name="网格对齐")
@@ -6074,7 +6082,7 @@ def verify_temporary_notes(browser):
             return page.evaluate("req=>desktopTest(req)", [action,args])
 
         page = start()
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         settings=page.locator("#desktop-settings")
         settings.get_by_role("button",name="保存与恢复").click()
         expect(settings.locator("#close-to-local")).to_be_checked()
@@ -6096,7 +6104,7 @@ def verify_temporary_notes(browser):
         expect(settings.locator("#desktop-recovery-status")).to_contain_text("空间不足")
         expect(path).to_have_text("D:/个人 笔记/MG-Canvas-Recovery")
         page.reload()
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         settings.get_by_role("button", name="保存与恢复").click()
         expect(path).to_have_text("D:/个人 笔记/MG-Canvas-Recovery")
         reset.click()
@@ -6325,7 +6333,7 @@ def verify_new_desktop_project(main, invoke):
     expect(another.locator("button.desktop-file-name")).to_have_text("空白画板")
     another.close()
 
-    project.locator("#desktop-settings-open").click()
+    toolbar_action(project).click()
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
     project_tab = settings.get_by_role("button", name="工程与启动")
@@ -6377,7 +6385,7 @@ def verify_new_desktop_project(main, invoke):
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
-    project.locator("#desktop-settings-open").click()
+    toolbar_action(project).click()
     save_tab.click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
     project_tab.click()
@@ -6399,7 +6407,7 @@ def verify_new_desktop_project(main, invoke):
     assert saved["fileName"] == "巡检 初稿.mgcanvas" and saved["revision"] == edited["revision"]
     assert project_payload(saved["encoded"])["fileName"] == saved["fileName"]
 
-    project.locator("#desktop-settings-open").click()
+    toolbar_action(project).click()
     save_tab.click()
     settings.locator("#close-choose-path").check()
     settings.get_by_role("button", name="关闭设置").click()
@@ -6650,6 +6658,7 @@ def verify_windows_touch_controls(context, url):
     page = context.new_page()
     page.goto(url)
     page.get_by_role("button", name="直接使用空白画板").click()
+    page.locator("#desktop-more").tap()
     page.locator("#zen-mode").tap()
     assert page.locator("#zen-toolbar").bounding_box()["height"] == 49
     page.get_by_role("button", name="退出禅模式").tap()

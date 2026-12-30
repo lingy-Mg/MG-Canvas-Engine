@@ -2,6 +2,8 @@
 // be placed inside itself. The desktop editor accepts individual menu commands
 // as well as canvas tools, but not the filename, status or nested application menus.
 export const defaultToolbox=["place-table","tool-gantt","tool-calendar","tool-todo","tool-calculator","tool-timer","tool-tier","tool-stickers"] as const;
+export const viewActions=["zen","fullscreen","settings"] as const;
+export const moreActions:readonly string[]=[...viewActions,"desktop-embed","desktop-always-on-top"];
 // Older layouts predate these tools. Keep existing pins and hidden entries.
 export function includeTool(box:string[],id:"tool-todo"|"tool-tier"){
   if(box.includes(id))return;

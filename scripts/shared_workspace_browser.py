@@ -3,12 +3,13 @@ import json
 import uuid
 
 from playwright.sync_api import expect
+from workspace_browser_controls import toolbar_action
 from project_test_utils import project_payload
 
 
 def verify_roster_placement(page):
     page.set_viewport_size({"width": 1728, "height": 1036})
-    page.locator("#zen-mode").click()
+    toolbar_action(page, "#zen-mode").click()
     expect(page.locator("#shared-roster")).to_be_hidden()
     page.get_by_role("button", name="退出禅模式").click()
     expect(page.locator("#shared-roster")).to_be_visible()
@@ -438,7 +439,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(guest.locator("#share-join")).to_be_enabled()
     guest.get_by_role("button", name="设为默认名称").click()
     expect(name).to_have_value("小林")
-    launcher.locator("#desktop-settings-open").click()
+    toolbar_action(launcher).click()
     launcher.locator("#desktop-settings").get_by_role("button", name="共享", exact=True).click()
     settings = launcher.get_by_role("region", name="共享", exact=True)
     expect(settings.locator("#share-default-name")).to_have_value("小林")
@@ -659,7 +660,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert not project_payload(invoke(waiting, "snapshot")["encoded"])["document"]["order"]
     waiting.close()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
-    guest.locator("#desktop-settings-open").click()
+    toolbar_action(guest).click()
     guest.locator("#desktop-settings").get_by_role("button", name="共享", exact=True).click()
     guest.get_by_role("region", name="共享", exact=True).get_by_role("button", name="清除").click()
     expect(guest.locator("#share-default-name")).to_have_value("")

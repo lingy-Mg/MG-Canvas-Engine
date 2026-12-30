@@ -2,7 +2,7 @@
 
 import importlib
 
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -35,7 +35,7 @@ def position(page, name, dest):
 
 def open_settings(page):
     page.bring_to_front()
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     page.locator("#customize-interface").click()
     expect(page.locator("#layout-editor")).to_be_visible()
     expect(page.locator("#desktop-settings")).to_be_hidden()
@@ -90,7 +90,9 @@ def verify_cancel(page, other):
     page.locator("[data-le-tab=tools]").click()
     expect(page.locator('[data-le-quick="settings"]')).to_be_disabled()
     page.locator('[data-le-tool="settings"]').press("Delete")
-    expect(item(page, "settings")).to_be_visible()
+    expect(toolbar_action(page)).to_be_visible()
+    if page.locator("#desktop-more-menu").is_visible():
+        page.locator("#desktop-more").click()
     expect(item(page, "theme")).to_have_css("touch-action", "none")
     item(page, "theme").drag_to(zone(page, "topLeft"))
     expect(item(zone(page, "topLeft"), "theme")).to_be_visible()
@@ -307,7 +309,7 @@ def verify_conflict_and_recovery(page, other):
     for window in (page, other):
         expect(window.locator("[data-layout-id]")).to_have_count(1)
         expect(window.locator("#desktop-settings-open")).to_be_in_viewport()
-        expect(window.locator(".desktop-window-controls button:visible")).to_have_count(4)
+        expect(window.locator(".desktop-window-controls button:visible")).to_have_count(3)
         expect(window.locator("#customize-dock")).to_be_hidden()
     canvas = other.locator("#canvas")
     canvas.press("r")
@@ -332,9 +334,8 @@ def verify_conflict_and_recovery(page, other):
     reset(other)
     for window in (page, other):
         expect(window.locator("[data-layout-zone]")).to_have_count(0)
-        expect(window.locator(".desktop-toolbar-settings #desktop-settings-open")).to_be_visible()
-        expect(window.locator(".desktop-toolbar-settings #zen-mode")).to_be_visible()
-        expect(window.locator(".desktop-toolbar-settings #fullscreen")).to_be_visible()
+        expect(window.locator("#desktop-more")).to_be_visible()
+        expect(window.locator("#desktop-more-menu")).to_be_hidden()
         expect(window.locator("#desktop-announcement-toggle")).to_be_visible()
         expect(window.locator("#main-tools")).to_be_visible()
         expect(window.locator("#tool-shapes")).to_be_visible()
@@ -350,7 +351,7 @@ def verify_conflict_and_recovery(page, other):
     expect(other.locator("[data-layout-id]")).to_have_count(1)
     expect(item(other, "settings")).to_be_visible()
     other.locator(".le-cancel").click()
-    expect(other.locator(".desktop-toolbar-settings #desktop-settings-open")).to_be_visible()
+    expect(other.locator("#desktop-more")).to_be_visible()
     assert saved(other) == {"version": 1, "revision": 3, "layout": None}
     other.reload()
     expect(other.locator("#main-tools")).to_be_visible()
@@ -391,13 +392,85 @@ def verify_bottom_overflow(page):
     assert tools.evaluate_all("nodes => nodes.map(n => n.dataset.layoutId)") == order
 
 
+def verify_more(page, other):
+    page.bring_to_front()
+    more, menu = page.locator("#desktop-more"), page.locator("#desktop-more-menu")
+    commands = ("settings", "zen", "fullscreen", "desktop-embed", "desktop-always-on-top")
+    expect(more).to_be_in_viewport()
+    expect(menu).to_be_hidden()
+    page.set_viewport_size({"width": 540, "height": 180})
+    more.press("Enter")
+    expect(menu).to_be_in_viewport(ratio=1)
+    expect(menu.locator("button:visible")).to_have_count(5)
+    expect(menu.locator("#zen-mode")).to_be_focused()
+    page.keyboard.press("End")
+    expect(menu.locator("#desktop-always-on-top")).to_be_focused()
+    expect(menu.locator("#desktop-always-on-top")).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(more).to_be_focused()
+    page.set_viewport_size(WIDE)
+
+    # Passing through More to enter Zen must preserve the original text editor.
+    page.locator("#canvas").dblclick(position={"x": 300, "y": 206})
+    field = page.locator("textarea.card-input")
+    field.fill("编辑中的文字")
+    more.click()
+    expect(field).to_be_focused()
+    menu.locator("#zen-mode").click()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("编辑中的文字")
+    page.locator("[data-zen-command=zen-mode]").click()
+    field.press("Escape")
+
+    open_settings(page)
+    right = zone(page, "menuRight")
+    for name in commands:
+        more.click()
+        item(menu, name).drag_to(item(right, "share"), steps=9)
+        expect(menu).to_be_hidden()
+        expect(item(right, name)).to_be_visible()
+    expect(other.locator("#desktop-more")).to_be_visible()
+    apply(page)
+    page.reload()
+    for window in (page, other):
+        for name in commands:
+            expect(item(zone(window, "menuRight"), name)).to_be_in_viewport()
+        expect(window.locator("#desktop-more")).to_be_hidden()
+
+    # The empty menu remains a drop target while editing.
+    open_settings(page)
+    for name in ("desktop-always-on-top", "settings"):
+        item(right, name).drag_to(more, steps=9)
+        expect(item(menu, name)).to_have_count(1)
+        expect(item(page, name)).to_have_count(1)
+    apply(page)
+    # At startup the stock bottom bar must not fold buttons already moved
+    # into the saved layout, even if the original window is very narrow.
+    page.set_viewport_size({"width": 400, "height": 420})
+    page.reload()
+    more.click()
+    expect(menu.locator("#desktop-settings-open")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.set_viewport_size(WIDE)
+    expect(page.locator("#zen-mode")).to_be_visible()
+    more.click()
+    expect(menu.locator("button:visible")).to_have_count(2)
+    expect(menu.locator("#desktop-always-on-top")).to_be_visible()
+    expect(menu.locator("#desktop-settings-open")).to_be_visible()
+    page.keyboard.press("Escape")
+    open_settings(page)
+    reset(page)
+
+
 def verify_drop_targets(page, other):
     # Start from defaults after the narrow-window checks. Removing header buttons
     # changes which menus overflow, even when the window width stays the same.
     open_settings(page)
     moves = (("zen", "bottomLeft"), ("fullscreen", "bottomRight"))
     for name, dest in moves:
-        item(zone(page, "menuRight"), name).drag_to(zone(page, dest), steps=9)
+        page.locator("#desktop-more").click()
+        item(page.locator("#desktop-more-menu"), name).drag_to(zone(page, dest), steps=9)
         expect(item(zone(page, dest), name)).to_be_visible()
     item(page, "zen").drag_to(page.locator("#viewport"), target_position={"x": 165, "y": 270}, steps=9)
     expect(item(zone(page, "bottomLeft"), "zen")).to_be_visible()
@@ -405,7 +478,7 @@ def verify_drop_targets(page, other):
     select = page.locator("#layout-editor .le-inspector select")
     options = select.locator("option:enabled").evaluate_all("items => items.map(o => o.value)")
     assert sorted(options) == sorted(["menuLeft", "menuRight", "topLeft", "topCenter", "topRight",
-                                      "bottomLeft", "bottomCenter", "bottomRight", "toolbox"]), options
+                                      "bottomLeft", "bottomCenter", "bottomRight", "toolbox", "more"]), options
     bar = zone(page, "center")
     expect(bar).to_have_attribute("data-layout-edge", "bottom")
     for edge in ("top", "bottom"):
@@ -451,8 +524,8 @@ def verify_drop_targets(page, other):
     reset(page)
     for window in (page, other):
         expect(window.locator("#desktop-announcement-toggle")).to_be_visible()
-        expect(window.locator(".desktop-toolbar-settings #zen-mode")).to_be_visible()
-        expect(window.locator(".desktop-toolbar-settings #fullscreen")).to_be_visible()
+        expect(window.locator("#desktop-more")).to_be_visible()
+        expect(window.locator("#zen-mode:visible, #fullscreen:visible")).to_have_count(0)
 
 
 def verify_moved_fields(page):
@@ -570,11 +643,11 @@ def verify_desktop_layout(context, url):
     # A mode change must restore the custom DOM slots without editing the saved layout.
     before = saved(page)
     page.bring_to_front()
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     page.locator("#switch-workspace-mode").click()
     expect(page.locator("#main-tools button:visible")).to_have_count(6)
     expect(item(zone(other, "center"), "settings")).to_be_visible()
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     page.locator("#switch-workspace-mode").click()
     expect(item(zone(page, "center"), "settings")).to_be_visible()
     assert saved(page) == before
@@ -582,6 +655,7 @@ def verify_desktop_layout(context, url):
     verify_narrow(other)
     verify_submenus(other)
     verify_conflict_and_recovery(page, other)
+    verify_more(other, page)
     verify_drop_targets(other, page)
     verify_moved_fields(other)
     page.close()

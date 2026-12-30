@@ -94,6 +94,8 @@ type Slot=ReturnType<typeof slot>;
 export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,changed:()=>void,run:(id:string,event:Event)=>void){
   const viewport=workspace.querySelector<HTMLElement>("#viewport")!;
   const bar=workspace.querySelector<HTMLElement>(".desktop-toolbar")!;
+  const moreMenu=bar.querySelector<HTMLElement>("#desktop-more-menu");
+  const moreButton=bar.querySelector<HTMLElement>("#desktop-more");
   const drag=bar.querySelector<HTMLElement>(".desktop-toolbar-project")!;
   const toolbox=workspace.querySelector<HTMLElement>("#table-options")!;
   const hidden=document.createElement("div");hidden.hidden=true;hidden.className="layout-storage";
@@ -136,7 +138,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
   },true);
   const submenus=()=>workspace.querySelectorAll<HTMLDetailsElement>("details[data-desktop-menu]");
   function dismiss(){
-    hidePopup(announcement);hidePopup(toolbox);
+    hidePopup(announcement);hidePopup(toolbox);hidePopup(moreMenu);
     for(const {menu} of all)hidePopup(menu);
     for(const detail of submenus())detail.open=false;
   }
@@ -199,7 +201,7 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
     if(editing||view.width-left-right<238)left=right=0;
     const width=Math.max(1,view.width-left-right-20);
     const caption=bar.querySelector<HTMLElement>(".desktop-window-controls")?.offsetWidth??0;
-    const headerWidth=Math.max(1,toolbar.width-caption-52);
+    const headerWidth=Math.max(1,toolbar.width-caption-(moreButton?.offsetWidth||0)-52);
     const measurements=new Map(all.map(s=>{
       const sizes=s.nodes.map(n=>n.offsetWidth+2),heights=s.nodes.map(n=>n.offsetHeight);
       const more=s.more.offsetWidth+2;
@@ -323,6 +325,12 @@ export function createLayoutSlots(workspace:HTMLElement,signal:AbortSignal,chang
       if(!node)continue;
       delete node.dataset.layoutId;
       toolbox.append(node);
+    }
+    if(moreMenu)for(const id of layout.more??[]){
+      const node=take(id);
+      if(!node)continue;
+      node.dataset.layoutId=id;
+      moreMenu.append(node);
     }
     for(const s of all){
       s.nodes=[];

@@ -116,7 +116,7 @@ def sample(browser, origin, case, snapshot):
         times["style"] = metrics["RecalcStyleDuration"] * 1000
         assert not page.evaluate("performance.getEntriesByType('resource').some(r => r.name.includes('/app/layout-editor.'))")
         expect(page.locator("#workspace.windows-workspace")).to_be_visible()
-        expect(page.locator("#desktop-settings-open")).to_be_in_viewport()
+        expect(page.locator("#desktop-more" if case == "default" else "#desktop-settings-open")).to_be_in_viewport()
         times["firstPan"] = first_pan(page)
         page.locator("#canvas").press("h")
         expect(page.locator("#tool-hand")).to_have_attribute("aria-pressed", "true")

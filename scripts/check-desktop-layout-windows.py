@@ -21,7 +21,7 @@ def reload_sample(page, edge):
         setTimeout(() => fail(new Error('canvas did not become ready')), 12000))])""")
     assert result.pop("lang") == "zh-CN"
     assert page.evaluate("window.initialEdge") == edge
-    expect(page.locator("#desktop-settings-open")).to_be_in_viewport()
+    expect(page.locator("#desktop-settings-open:visible, #desktop-more:visible").first).to_be_in_viewport()
     result["fcp"] = native.RECOVERY["wait_for"](lambda: page.evaluate(
         "performance.getEntriesByName('first-contentful-paint')[0]?.startTime"))
     assert not page.evaluate("performance.getEntriesByType('resource').some(r => r.name.includes('/app/layout-editor.'))")

@@ -19,6 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from project_test_utils import desktop_recovery_path, project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import toolbar_action
 
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
@@ -292,7 +293,7 @@ def verify_embedded_workbench(pid, context, page):
         wait_for(matches)
 
     def auto_dock(enabled):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         switch = page.locator("#quick-settings #desktop-auto-dock")
         expect(switch).to_have_attribute("aria-checked", str(not enabled).lower())
         switch.click()
@@ -404,7 +405,7 @@ def verify_embedded_workbench(pid, context, page):
     initial = bounds()
     empty = read()
     assert not empty["ink"]
-    embed.click()
+    toolbar_action(page, "#desktop-embed").click()
     embedded()
     match = desktop_attachment(pid, hwnd)
     assert match and match[0] == hwnd, "Expected the original editor as a SHELLDLL_DefView child"
@@ -755,7 +756,7 @@ def close_last_window(process, page):
 
 def verify_external_sync(page, project):
     def toggle_watch(enabled):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         dialog = page.locator("#desktop-settings")
         dialog.get_by_role("button", name="工程与启动").click()
         switch = dialog.get_by_role("switch", name="监听外部文件变化")
@@ -828,7 +829,7 @@ def verify_external_sync(page, project):
     expect(notice).to_contain_text("外部工程内容无效")
     assert read()["revision"] == initial["revision"]
 
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     synced = encode("外部更新已载入")
     replace(synced)
     expect(notice).to_contain_text("当前操作结束后同步")
@@ -1031,12 +1032,12 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
     def professional_mode(page):
         # The routing and external-sync checks use the full project settings.
         if page.locator("#workspace").get_attribute("data-mode") == "lite":
-            page.locator("#desktop-settings-open").click()
+            toolbar_action(page).click()
             page.locator("#switch-workspace-mode").click()
             expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
 
     def settings(page):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         return page.locator("#desktop-settings")
 
     def close(page):
@@ -1415,7 +1416,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                     position = bounds()
                     mode = child.locator("#mode").input_value()
                     for enabled in (True, False):
-                        button.click()
+                        toolbar_action(owner, "#desktop-always-on-top").click()
                         expect(button).to_have_attribute("aria-pressed", str(enabled).lower())
                         wait_for(lambda: topmost() == enabled)
                         assert visible_workbenches(running.pid) == {hwnd}
@@ -1564,7 +1565,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
 
                 def choose(page, label, value):
                     panel = page.locator("#quick-settings")
-                    page.locator("#desktop-settings-open").click()
+                    toolbar_action(page).click()
                     panel.locator("[data-group=boardView] .settings-disclosure").click()
                     panel.get_by_label(label, exact=True).select_option(value)
                     page.keyboard.press("Escape")
@@ -1633,7 +1634,7 @@ def verify(cli, gui, work, persistence_only=False, placement_only=False, pin_log
                 assert geometry(other)["bounds"]["width"] == saved["width"]
                 assert geometry(main)["bounds"]["width"] == shared["width"]
                 choose(other, "窗口位置", "local")
-                main.locator("#desktop-settings-open").click()
+                toolbar_action(main).click()
                 main.locator("#quick-settings [data-group=boardView] .settings-disclosure").click()
                 expect(main.locator("#quick-settings").get_by_label("窗口位置", exact=True)).to_have_value("local")
                 main.keyboard.press("Escape")

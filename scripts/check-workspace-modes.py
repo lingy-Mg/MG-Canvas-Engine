@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from project_test_utils import project_payload
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 
 checks = importlib.import_module("check-react-browser")
 clipboard = importlib.import_module("check-react-clipboard")
@@ -36,7 +36,7 @@ def objects(page):
 
 
 def change(page, mode):
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     page.locator("#switch-workspace-mode").click()
     expect(page.locator("#workspace")).to_have_attribute("data-mode", mode)
 
@@ -269,15 +269,15 @@ def check_dock_styles(browser):
 
 def check_switch(page, desktop):
     check_lite(page)
-    gear = page.locator("#desktop-settings-open")
+    anchor = page.locator("#desktop-more" if desktop else "#desktop-settings-open")
     zoom = chrome(page, "lite")
     check_corner_announcement(page)
     canvas = page.locator("#canvas")
     expect(page.locator("#empty-board-hint")).to_be_visible()
-    gear.click()
+    toolbar_action(page).click()
     panel = page.locator("#quick-settings")
     expect(panel).to_be_focused()
-    expect(panel.locator("[data-setting]:visible")).to_have_count(5)
+    expect(panel.locator("[data-setting]:visible")).to_have_count(7 if desktop else 6)
     background = panel.locator("[data-group=background] .settings-disclosure")
     background.click()
     panel.locator("#canvas-color-theme").check()
@@ -315,7 +315,7 @@ def check_switch(page, desktop):
     panel.locator("#quick-language").select_option("zh-CN")
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
-    expect(gear).to_be_focused()
+    expect(anchor).to_be_focused()
     if desktop:
         checks.native_menu(page, "desktop-drafts-open")
         recovery = page.locator("#desktop-settings")
@@ -354,7 +354,7 @@ def check_switch(page, desktop):
         assert after["viewport"][key] == initial["viewport"][key], key
     expect(page.locator("#tool-table")).to_be_visible()
     assert zoom == chrome(page, "pro")
-    gear.click()
+    toolbar_action(page).click()
     settings = page.locator("#desktop-settings")
     expect(settings).to_be_visible()
     expect(panel).to_have_count(0)
@@ -362,7 +362,7 @@ def check_switch(page, desktop):
     expect(settings.locator("#switch-workspace-mode")).to_be_in_viewport()
     sections = {"appearance": 6, "canvas": 4, "interaction": 8, "selection": 4, "creation": 8}
     if desktop:
-        sections.update(project=10, save=3, share=1)
+        sections.update(project=11, save=3, share=1)
     nav = settings.locator("[data-settings-page]")
     expect(nav).to_have_count(len(sections))
     seen = []
@@ -394,7 +394,7 @@ def check_switch(page, desktop):
     page.keyboard.press("Escape")
     expect(settings).to_be_hidden()
     expect(settings.locator("[data-setting]")).to_have_count(0)
-    expect(gear).to_be_focused()
+    expect(anchor).to_be_focused()
     page.locator("#tool-table").click()
     page.locator("#place-table").click()
     change(page, "lite")
@@ -428,7 +428,7 @@ def check_switch(page, desktop):
     check_lite(page)
     chrome(page, "lite")
     check_corner_announcement(page)
-    gear.click()
+    toolbar_action(page).click()
     panel.locator("#quick-language").select_option("en")
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 280, "height": 660})
@@ -438,10 +438,10 @@ def check_switch(page, desktop):
     assert links.evaluate("el => el.scrollWidth <= el.clientWidth")
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 375, "height": 660})
-    gear.click()
+    toolbar_action(page).click()
     panel.locator("#quick-language").select_option("zh-CN")
     page.keyboard.press("Escape")
-    gear.click()
+    toolbar_action(page).click()
     expect(panel).to_be_in_viewport(ratio=1)
     page.screenshot(path=SHOTS / ("desktop-narrow.png" if desktop else "web-narrow.png"))
     page.keyboard.press("Escape")
@@ -856,7 +856,7 @@ def check_selection_preferences(page):
     change(page, "pro")
 
     def preferences(mode, direction):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         page.locator("[data-settings-page=selection]").click()
         page.locator(f"#marquee-mode input[value={mode}]").check()
         expect(page.locator(f"#marquee-mode input[value={mode}]")).to_be_checked()

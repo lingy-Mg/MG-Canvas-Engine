@@ -12,6 +12,7 @@ import tempfile
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import toolbar_action
 from project_test_utils import desktop_recovery_path, project_payload
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
@@ -199,7 +200,7 @@ def verify(folder, gui, interop):
                     export = folder / "still-secure.mgcanvas"
                     plain = folder / "public.mgcanvas"
                     if page.locator("#workspace").get_attribute("data-mode") == "lite":
-                        page.locator("#desktop-settings-open").click()
+                        toolbar_action(page).click()
                         page.locator("#switch-workspace-mode").click()
                         expect(page.locator("#workspace")).to_have_attribute("data-mode", "pro")
                     file_command(page, "project-export")

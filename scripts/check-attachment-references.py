@@ -4,7 +4,7 @@ from pathlib import Path
 import runpy
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 
 bridge = runpy.run_path(str(Path(__file__).with_name("check-react-browser.py")))
 
@@ -72,7 +72,7 @@ def check(browser):
             page.wait_for_timeout(260)
 
         add("readme.txt", 720)
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         page.locator('[data-settings-page="save"]').click()
         field = page.locator('[data-setting="attachmentMode"]')
         expect(field.get_by_role("radio", name="附加")).to_be_checked()

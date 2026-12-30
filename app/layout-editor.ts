@@ -1,7 +1,8 @@
 import {classicOverride,dockDisplay} from "./dock-style.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {toolOrganizer} from "./tool-organizer.ts";
-import {canBox} from "./toolbox.ts";
+import {canBox,moreActions} from "./toolbox.ts";
+import {hidePopup,openPopover} from "./popovers.ts";
 import type {DesktopLayout,LayoutItem,ZoneId} from "./desktop-layout.ts";
 
 type Preset={name:string;layout:DesktopLayout};
@@ -24,15 +25,18 @@ type Panel="components"|"properties";
 const zones:ZoneId[]=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"];
 export const layoutPositions=["topLeft","topCenter","topRight","bottomLeft","bottomCenter","bottomRight","menuLeft","menuRight"] as const;
 type Position=typeof layoutPositions[number];
-type Destination=ZoneId|"toolbox";
-function contents(layout:DesktopLayout,zone:Destination){return zone==="toolbox"?layout.toolbox:layout.zones[zone];}
-function positionOf(layout:DesktopLayout,zone:Destination):Position|"toolbox"{
+type Destination=ZoneId|"toolbox"|"more";
+function contents(layout:DesktopLayout,zone:Destination){
+  return zone==="more"?layout.more!:zone==="toolbox"?layout.toolbox:layout.zones[zone];
+}
+function positionOf(layout:DesktopLayout,zone:Destination):Position|"toolbox"|"more"{
   return zone==="center"?(layout.edge==="top"?"topCenter":"bottomCenter"):zone;
 }
 // After applying a reset, keep one way back in this window without
 // persisting an extra layout or changing any of the user's named presets.
 const beforeReset=new WeakMap<HTMLElement,DesktopLayout>();
 function zoneOf(layout:DesktopLayout,id:string):Destination|undefined{
+  if(layout.more?.includes(id))return "more";
   return layout.toolbox.includes(id)?"toolbox":zones.find(zone=>layout.zones[zone].includes(id));
 }
 
@@ -40,6 +44,7 @@ function zoneOf(layout:DesktopLayout,id:string):Destination|undefined{
 // precedes that neighbour, or the stored order contains hidden items.
 export function placeLayoutItem(layout:DesktopLayout,id:string,destination:Destination|Position,before?:string):DesktopLayout{
   if(id===before||destination==="toolbox"&&!canBox(id))return layout;
+  if(destination==="more"&&(!layout.more||!moreActions.includes(id)))return layout;
   const next=structuredClone(layout),from=zoneOf(next,id);
   // The two center targets share one ordered toolbar. Moving an existing
   // member to the opposite edge keeps its neighbours and takes one undo.
@@ -101,7 +106,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   const {workspace}=host,life=new AbortController(),{signal}=life;
   const t=(cn:string,en:string)=>host.english?en:cn;
   const items=new Map(host.items.map(item=>[item.id,item]));
-  const positionNames:Record<Position|"toolbox",string>={
+  const positionNames:Record<Position|"toolbox"|"more",string>={
+    more:t("右上角更多","More menu"),
     toolbox:t("工具箱","Toolbox"),
     menuLeft:t("菜单栏左侧","Menu left"),menuRight:t("菜单栏右侧","Menu right"),
     topLeft:t("左上角","Top left"),topRight:t("右上角","Top right"),
@@ -109,6 +115,8 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     topCenter:t("上中","Top center"),bottomCenter:t("下中","Bottom center"),
   };
   const centerBar=workspace.querySelector<HTMLElement>("#layout-center")!;
+  const moreMenu=workspace.querySelector<HTMLElement>("#desktop-more-menu");
+  const moreButton=workspace.querySelector<HTMLElement>("#desktop-more");
   const barLabel=centerBar.getAttribute("aria-label")!;
   const centerDrop=node("div","le-center-drop");
   centerDrop.setAttribute("aria-hidden","true");
@@ -258,12 +266,16 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   }
   const empty=node("p","le-empty");
   list.append(empty);
-  const hint=node("p","le-hint",t("拖动或点选按钮。上中和下中共用一条工具栏。","Drag or select a button. Both center positions share one toolbar."));
+  const hint=node("p","le-hint",moreMenu?
+    t("点右上角「更多」拖出按钮，拖回「更多」即可收起。","Open More at the top right to drag buttons out. Drop them back on More to tuck them away."):
+    t("拖动或点选按钮。上中和下中共用一条工具栏。","Drag or select a button. Both center positions share one toolbar."));
   const inspector=node("div","le-inspector"),chosen=node("strong"),position=node("select");
   position.setAttribute("aria-label",t("放置位置","Position"));
   const placeholder=new Option(t("添加到…","Add to…"),"");placeholder.disabled=true;position.add(placeholder);
   position.title=t("选择上中或下中会一起移动居中工具栏","Choosing a center position moves the entire toolbar");
   for(const key of layoutPositions)position.add(new Option(positionNames[key],key));
+  const moreOption=new Option(positionNames.more,"more");
+  if(moreMenu)position.add(moreOption);
   const boxOption=new Option(positionNames.toolbox,"toolbox");position.add(boxOption);
   const prev=button(t("前移","Move earlier"),()=>nudge(-1),"le-icon le-prev","chevron");
   const next=button(t("后移","Move later"),()=>nudge(1),"le-icon le-next","chevron");
@@ -272,7 +284,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   tools.append(filters,list,hint,inspector);
   search.oninput=()=>{selected="";refresh();list.scrollTop=0;};
   position.onchange=()=>{
-    if(selected&&position.value)assign(selected,position.value as Position|"toolbox");
+    if(selected&&position.value)assign(selected,position.value as Position|Destination);
   };
   function pickVisible(id:string){
     const row=rows.get(id);
@@ -323,11 +335,12 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     chosen.textContent=chosen.title=item.label;
     const order=on?visible(zone):[];
     boxOption.disabled=!canBox(selected);
+    moreOption.disabled=!moreActions.includes(selected);
     position.value=on?positionOf(draft,zone):"";
     prev.disabled=!on||order[0]===selected;
     next.disabled=!on||order.at(-1)===selected;
     visibility.disabled=selected==="settings";
-    visibility.textContent=selected==="settings"?t("常显","Fixed"):on?t("隐藏","Hide"):zone?t("显示","Show"):t("添加","Add");
+    visibility.textContent=selected==="settings"?t("保留","Keep"):on?t("隐藏","Hide"):zone?t("显示","Show"):t("添加","Add");
   }
   function refreshRows(){
     const query=search.value.trim().toLowerCase();
@@ -349,7 +362,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       pick.setAttribute("aria-pressed",String(id===selected));
       where.textContent=off?t("已隐藏","Hidden"):zone?positionNames[positionOf(draft,zone)]:t("未添加","Available");
       const action=id==="settings"?"lock":off||!zone?"plus":"minus";
-      const hint=action==="lock"?t("设置始终显示","Settings always visible"):
+      const hint=action==="lock"?t("设置不能隐藏","Settings cannot be hidden"):
         (off?t("显示 ","Show "):!zone?t("添加到居中工具栏 ","Add to center bar "):t("隐藏 ","Hide "))+label;
       quick.title=hint;quick.setAttribute("aria-label",hint);
       quick.disabled=action==="lock";
@@ -403,8 +416,9 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   }
   const minimal=button(t("仅保留设置","Keep only Settings"),()=>{
     const panels={...draft.panels,hideComponents:true,hideProperties:true};
-    const hidden=zones.flatMap(z=>draft.zones[z]).filter(id=>id!=="settings");
-    change({...draft,panels,hidden});
+    const next=draft.more?.includes("settings")?placeLayoutItem(draft,"settings","menuRight"):draft;
+    const hidden=[...zones.flatMap(z=>next.zones[z]),...(next.more??[])].filter(id=>id!=="settings");
+    change({...next,panels,hidden});
   },"le-minimal","visibility");
   layout.append(node("p","le-note",t("两块面板停靠在同一侧时，用标签切换。","Panels on the same side share tabs.")),minimal);
   function refreshLayout(){
@@ -568,6 +582,10 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   }
   function insertion(x:number,y:number,id:string){
     const el=document.elementFromPoint(x,y);
+    if(moreButton&&moreActions.includes(id)&&el?.closest("#desktop-more,#desktop-more-menu")){
+      const rect=moreButton.getBoundingClientRect();
+      return {zone:moreButton,key:"more" as const,before:undefined,left:rect.left,rect};
+    }
     if(el===centerDrop){
       const key:Position=draft.edge==="top"?"bottomCenter":"topCenter";
       const rect=centerDrop.getBoundingClientRect();
@@ -596,6 +614,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
       try{dialog.setPointerCapture(drag.pointer);}catch{stopDrag();return;}
       drag.active=true;
       if(target.kind!=="dialog"){
+        hidePopup(moreMenu);
         dialog.setAttribute("data-dragging","");
         ghost.textContent=target.kind==="panel"?panelNames[target.panel]:items.get(target.id)!.label;
         document.body.append(ghost);
@@ -620,7 +639,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     for(const el of workspace.querySelectorAll("[data-layout-over]"))if(el!==over?.zone)el.removeAttribute("data-layout-over");
     if(!over){marker.remove();return;}
     over.zone.setAttribute("data-layout-over","");
-    if(over.zone===centerDrop){marker.remove();return;}
+    if(over.zone===centerDrop||over.zone===moreButton){marker.remove();return;}
     const {rect}=over;
     if(over.zone.scrollWidth>over.zone.clientWidth)over.zone.scrollLeft+=x<rect.left+18?-10:x>rect.right-18?10:0;
     Object.assign(marker.style,{top:rect.top+3+"px",left:over.left-1+"px",height:rect.height-6+"px"});
@@ -661,8 +680,13 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
   function blockWorkspace(e:Event){
     const el=e.target;
     if(!(el instanceof Element)||!workspace.contains(el)||el.closest(".desktop-window-controls"))return;
+    if(e.type==="click"&&moreButton?.contains(el)){
+      show("tools");
+      return;
+    }
     e.stopImmediatePropagation();
     if(e.type==="wheel"){
+      if(moreMenu?.contains(el))return;
       const zone=el.closest<HTMLElement>("[data-layout-zone]");
       if(zone&&zone.scrollWidth>zone.clientWidth)zone.scrollLeft+=(e as WheelEvent).deltaY||(e as WheelEvent).deltaX;
     }
@@ -676,6 +700,7 @@ export function openLayoutEditor(host:LayoutEditorHost):()=>void{
     if(e.key==="Escape"){
       e.preventDefault();
       if(drag)stopDrag();
+      else if(moreMenu?.matches(openPopover)){hidePopup(moreMenu);moreButton?.focus({preventScroll:true});}
       else if(el===search&&search.value){search.value="";refreshRows();}
       else if(editing&&!library.hidden)editPreset();
       else if(!e.repeat)exit();

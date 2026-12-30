@@ -1,6 +1,7 @@
 import {AndroidBoards} from "./AndroidBoards.tsx";
 import {localized,tr} from "../i18n.ts";
-import {memo,useEffect,useState} from "react";
+import {memo,useEffect,useRef,useState} from "react";
+import {autoPopup,hidePopup,openPopover} from "../popovers.ts";
 import {getDesktopVersion} from "../desktop-bridge.ts";
 import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
@@ -246,21 +247,69 @@ function FileCenterContent({page}:{page:DesktopFilePage}){
   );
 }
 
+function SettingsButton({lite}:{lite:boolean}){
+  return <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
+    aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>;
+}
+
+function DesktopMore({lite,fullscreen}:{lite:boolean;fullscreen:boolean}){
+  const ui=useWorkspace();
+  const trigger=useRef<HTMLButtonElement>(null),[open,setOpen]=useState(false);
+  const embedded=useView(ui.control("desktop-embed"))["aria-pressed"]===true;
+  const onTop=useView(ui.control("desktop-always-on-top"))["aria-pressed"]===true;
+  function close(menu:HTMLElement){
+    const restore=menu.contains(document.activeElement);
+    hidePopup(menu);
+    if(restore)trigger.current?.focus({preventScroll:true});
+  }
+  function choices(menu:HTMLElement){
+    return Array.from(menu.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(b=>b.getClientRects().length);
+  }
+  return <>
+    <button type="button" id="desktop-more" ref={trigger} className="workspace-command desktop-icon"
+      title={tr("更多")} aria-label={tr("更多")} aria-expanded={open} aria-controls="desktop-more-menu" popoverTarget="desktop-more-menu">
+      <HeaderGlyph name="more"/>
+    </button>
+    <div id="desktop-more-menu" {...autoPopup} role="group" aria-label={tr("更多")}
+      onToggleCapture={event=>{
+        const menu=event.currentTarget,visible=menu.matches(openPopover);
+        setOpen(visible);
+        // Keep the caret when a pointer opened More during an in-place edit.
+        if(visible&&document.activeElement===trigger.current)choices(menu)[0]?.focus();
+      }}
+      onClickCapture={event=>{
+        // A customized button can live outside this menu while React still owns it here.
+        if(event.target instanceof Element&&event.currentTarget.contains(event.target)&&event.target.closest("button"))close(event.currentTarget);
+      }}
+      onKeyDown={event=>{
+        const menu=event.currentTarget;
+        if(!menu.contains(event.target as Node)||event.defaultPrevented||event.nativeEvent.isComposing)return;
+        if(event.key==="Escape"){event.preventDefault();close(menu);return;}
+        if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+        event.preventDefault();
+        const buttons=choices(menu),at=buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const index=event.key==="Home"?0:event.key==="End"?-1:at+(event.key==="ArrowDown"?1:-1);
+        buttons.at(index%buttons.length)?.focus();
+      }}>
+      <ZenButton/><FullscreenButton/><SettingsButton lite={lite}/>
+      <Control as="button" id="desktop-embed" className="workspace-command desktop-icon" type="button" hidden={fullscreen}
+        aria-label={tr("嵌入桌面")} aria-pressed={embedded} title={embedded?tr("退出桌面嵌入"):tr("将整个画板嵌入桌面")}>
+        <HeaderGlyph name="display"/>
+      </Control>
+      <Control as="button" id="desktop-always-on-top" className="workspace-command desktop-icon" type="button" hidden={fullscreen}
+        aria-label={tr("始终置顶")} aria-pressed={onTop} title={onTop?tr("取消窗口置顶"):tr("始终置顶")}>
+        <HeaderGlyph name="sticker-pin"/>
+      </Control>
+    </div>
+  </>;
+}
+
 function DesktopWindowControls(){
   const ui=useWorkspace();
   const embedded=useView(ui.control("desktop-embed"))["aria-pressed"]===true;
-  const onTop=useView(ui.control("desktop-always-on-top"))["aria-pressed"]===true;
   const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
   const maximizeLabel=maximized?tr("还原窗口"):tr("最大化");
   return <div className="desktop-window-controls" role="group" aria-label={tr("窗口控制")}>
-    <Control as="button" id="desktop-embed" className="desktop-window-button" type="button"
-      aria-label={tr("嵌入桌面")} aria-pressed={embedded} title={embedded?tr("退出桌面嵌入"):tr("将整个画板嵌入桌面")}>
-      <HeaderGlyph name="display"/>
-    </Control>
-    <Control as="button" id="desktop-always-on-top" className="desktop-window-button" type="button"
-      aria-label={tr("始终置顶")} aria-pressed={onTop} title={onTop?tr("取消窗口置顶"):tr("始终置顶")}>
-      <HeaderGlyph name="sticker-pin"/>
-    </Control>
     <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title={tr("最小化")} aria-label={tr("最小化")}>
       <HeaderGlyph name="minus"/>
     </Control>
@@ -355,10 +404,10 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
         {!ui.projectFiles&&<Control as="button" id="toggle-layers" className="workspace-command desktop-icon" type="button" aria-label={tr("图层")}
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
         {(ui.projectFiles||ui.android||ui.webGuest)&&<ShareButton/>}
-        {!ui.android&&<><ZenButton/><FullscreenButton/></>}
-        <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
-          aria-label={tr("设置")} title={tr("设置")} aria-controls={lite?"quick-settings":"desktop-settings"} aria-haspopup={lite?undefined:"dialog"}><HeaderGlyph name="settings"/></Control>
+        {!ui.windows&&!ui.android&&<><ZenButton/><FullscreenButton/></>}
+        {!ui.windows&&<SettingsButton lite={lite}/>}
       </div>
+      {ui.windows&&<DesktopMore lite={lite} fullscreen={fullscreen}/>}
       <OutlineSettings/>
       {ui.windows&&!fullscreen&&<DesktopWindowControls/>}
     </header>

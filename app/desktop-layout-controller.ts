@@ -101,7 +101,8 @@ export function desktopLayoutController(host:Host){
     clearTimeout(timer);pending=false;
     snapshot=readLayout();
     applyView(snapshot.layout,snapshot.custom);
-    const trigger=workspace.querySelector<HTMLElement>("#desktop-settings-open");
+    const trigger=workspace.querySelector<HTMLElement>("#desktop-more-menu #desktop-settings-open")?
+      workspace.querySelector<HTMLElement>("#desktop-more"):workspace.querySelector<HTMLElement>("#desktop-settings-open");
     (trigger?.getClientRects().length?trigger:workspace.querySelector("canvas"))?.focus({preventScroll:true});
   }
   async function open(){

@@ -16,6 +16,7 @@ import uuid
 
 from project_test_utils import desktop_recovery_path, project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import toolbar_action
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -261,7 +262,7 @@ def verify(cli, gui, directory, shots):
             page.keyboard.press("Escape")
             file_command(page, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
-            page.locator("#desktop-settings-open").press("Enter")
+            toolbar_action(page).press("Enter")
             settings = page.locator("#desktop-settings")
             mode = settings.locator("#desktop-open-mode")
             settings.get_by_role("button", name="工程与启动").click()
@@ -309,7 +310,7 @@ def verify(cli, gui, directory, shots):
             assert published["assets"] == json.loads(original)["assets"]
             file_command(page, "project-open")
             dismiss_file_dialog(running.pid, "导入文件为副本")
-            page.locator('#desktop-settings-open').press("Enter")
+            toolbar_action(page).press("Enter")
             settings = page.locator("#desktop-settings")
             expect(settings).to_be_visible()
             if shots:
@@ -357,7 +358,7 @@ def verify(cli, gui, directory, shots):
             with context.expect_page() as created:
                 page.evaluate("window.__TAURI_INTERNALS__.invoke('desktop_new_project', {})")
             blank = created.value
-            blank.locator("#desktop-settings-open").press("Enter")
+            toolbar_action(blank).press("Enter")
             settings = blank.locator("#desktop-settings")
             settings.get_by_role("button", name="保存与恢复").click()
             settings.locator("#close-choose-path").check()

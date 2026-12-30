@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -866,7 +866,7 @@ def timeline_dates(board):
 
 
 def set_save_mode(page, mode):
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     settings = page.get_by_role("dialog",name="设置")
     settings.get_by_role("button", name="保存与恢复").click()
     settings.get_by_role("radio",name=mode).check()
@@ -1383,7 +1383,7 @@ def custom_shortcuts(board):
     p.on("pageerror", lambda error: errors.append(str(error)))
     def open_keys():
         expect(dialog).to_have_count(0)
-        p.locator("#desktop-settings-open").click()
+        toolbar_action(p).click()
         p.get_by_role("button", name="创作与输入", exact=True).click()
         p.locator(".shortcut-entry:visible").click()
         expect(dialog).to_be_visible()

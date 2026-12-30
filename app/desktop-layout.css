@@ -100,7 +100,7 @@
 /* Hide only these entry points. Keyboard editing and the actual undo
    history stay available, including in customized workbenches. */
 html[data-desktop-embedded] #workspace :is(
-  #desktop-settings-open,.layout-outline-settings,#desktop-announcement-toggle,#desktop-theme-toggle,
+  #desktop-settings-open,#desktop-embed,#desktop-always-on-top,.layout-outline-settings,#desktop-announcement-toggle,#desktop-theme-toggle,
   #desktop-history,.dock-history,#flow-help,#main-tools #undo,#main-tools #redo,#board-find,
   #customize-dock,#customize-compact-dock,[data-layout-id=undo],[data-layout-id=redo]
 ){display:none!important}

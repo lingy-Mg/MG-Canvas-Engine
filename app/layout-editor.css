@@ -159,6 +159,14 @@
   background:var(--surface);border:1px solid var(--focus);color:var(--head);box-shadow:var(--toolbar-shadow);padding:8px 13px;border-radius:10px}
 .le-marker{width:3px;border-radius:2px;background:var(--brand);box-shadow:0 0 0 2px var(--surface)}
 #workspace.windows-workspace[data-layout-editing] [data-layout-id]{touch-action:none;cursor:grab!important;pointer-events:auto!important;user-select:none;app-region:no-drag}
+#workspace[data-layout-editing] #desktop-more{
+  outline:1px dashed var(--accent-line);outline-offset:1px;color:var(--accent-ink);background:var(--soft)
+}
+#workspace[data-layout-editing] #desktop-more::after{content:attr(aria-label);font-size:12px}
+#workspace[data-layout-editing] #desktop-more-menu:not(:has(>button:not([hidden])))::before{
+  content:"拖回这里收起";padding:10px;color:var(--muted);text-align:center
+}
+#workspace[data-layout-editing]:lang(en) #desktop-more-menu:not(:has(>button:not([hidden])))::before{content:"Drop buttons on More"}
 .windows-workspace[data-layout-editing] [data-layout-id] *{cursor:inherit!important;pointer-events:none!important;app-region:no-drag}
 .windows-workspace[data-layout-editing] :is([data-layout-selected],[data-layout-id]:hover){outline:2px solid var(--focus)!important;outline-offset:-2px}
 .windows-workspace[data-layout-editing] [data-layout-over]{background:var(--soft)!important;outline:2px solid var(--brand)!important;outline-offset:-2px}

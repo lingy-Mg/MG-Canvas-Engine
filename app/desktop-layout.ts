@@ -1,14 +1,16 @@
 import {classicOverride,type DockAppearance,type DockFlags} from "./dock-style.ts";
 import {isTauri} from "@tauri-apps/api/core";
+import {usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {englishMode,tr} from "./i18n.ts";
 import {commandOf,dockBox,dockStorageKey,dockTools,loadDockPreferences,parseDockLayout,primaryTools,toolboxTools,type DockLayout} from "./dock-preferences.ts";
-import {canBox,defaultToolbox,includeTool} from "./toolbox.ts";
+import {canBox,defaultToolbox,includeTool,moreActions,viewActions} from "./toolbox.ts";
 import {geometryArrangeGroups,layerArrangeGroup,type DesktopMenuCommand} from "./desktop-menus.ts";
 
 export const zoneIds=["menuLeft","menuRight","topLeft","topRight","bottomLeft","bottomRight","center"] as const;
 export type ZoneId=typeof zoneIds[number];
 export type DesktopLayout=DockAppearance&DockFlags&{
   zones:Record<ZoneId,string[]>;
+  more?:string[];
   toolbox:string[];
   hidden:string[];
   edge:"top"|"bottom";
@@ -24,6 +26,7 @@ export const layoutPresetsKey="mg-canvas:desktop-layout-presets";
 // a saved layout needs validating or the user opens the editor, never per selection.
 // Registry entries must have a working command on this host.
 const offline=typeof window!=="undefined"&&!isTauri();
+const windows=typeof window==="undefined"||!offline&&usesWindowsProjectFiles();
 let catalog:{english:boolean;items:LayoutItem[];ids:Set<string>}|undefined;
 function registry(){
   if(catalog?.english===englishMode)return catalog;
@@ -39,6 +42,9 @@ function registry(){
     ["arrange",tr("排列"),"layers"],["export",tr("导出"),"upload"],
     ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],offline?["toggle-layers",tr("图层"),"layers"]:["share",tr("共享"),"people"],
     ["zen",tr("禅模式"),"zen"],["fullscreen",tr("切换全屏"),"fullscreen"],["settings",tr("设置"),"settings"],
+  ]);
+  if(windows)add(tr("主菜单"),[
+    ["desktop-embed",tr("嵌入桌面"),"display"],["desktop-always-on-top",tr("始终置顶"),"sticker-pin"],
   ]);
   add(tr("画布"),[
     ["properties",tr("属性面板"),"properties"],["board-find",tr("查找画板"),"search"],["fit",tr("适配画布"),"fit"],
@@ -90,11 +96,12 @@ export function defaultLayout():DesktopLayout{
   return {
     zones:{
       menuLeft:["home","file","edit","arrange","export","filename","status"],
-      menuRight:[offline?"toggle-layers":"share","zen","fullscreen","settings"],
+      menuRight:windows?["share"]:[offline?"toggle-layers":"share",...viewActions],
       topLeft:[],topRight:["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"],
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],
     },
+    ...(windows?{more:[...moreActions]}:{}),
     toolbox:[...defaultToolbox],
     hidden,edge:"bottom",
     panels:{components:"left",properties:"right",hideComponents:false,hideProperties:false},
@@ -161,6 +168,20 @@ function restoreToolbox(raw:Record<string,unknown>,seen:Set<string>,ids:Readonly
   return {box,hidden};
 }
 
+function restoreMore(value:unknown,zones:DesktopLayout["zones"],seen:Set<string>){
+  // Only fold the old stock group. Leave individually moved commands in place.
+  const right=zones.menuRight;
+  if(!Array.isArray(value)&&viewActions.every((id,i)=>right.at(i-viewActions.length)===id)){
+    for(const id of right.splice(-viewActions.length))seen.delete(id);
+  }
+  const more:string[]=[];
+  for(const id of [...(Array.isArray(value)?value:[]),...moreActions]){
+    if(!moreActions.includes(id)||seen.has(id))continue;
+    seen.add(id);more.push(id);
+  }
+  return more;
+}
+
 function repair(raw:unknown):DesktopLayout{
   const result=defaultLayout();
   if(!record(raw)||!record(raw.zones))return result;
@@ -180,6 +201,7 @@ function repair(raw:unknown):DesktopLayout{
   }
   const {box,hidden}=restoreToolbox(raw,seen,ids);
   result.toolbox=box;
+  if(windows)result.more=restoreMore(raw.more,zones,seen);
   if(Array.isArray(raw.hidden))for(const value of raw.hidden){
     const id=value==="save"?"cmd:save":value;
     if(seen.has(id)&&id!=="settings")hidden.add(id);

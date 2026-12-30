@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import runpy
 
-from workspace_browser_controls import professional_context
+from workspace_browser_controls import professional_context, toolbar_action
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -20,7 +20,7 @@ def drag_panels(browser):
         page = context.new_page()
         page.set_default_timeout(5000)
         page.goto(url)
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         page.locator("#customize-interface").click()
         editor = page.locator("#layout-editor")
         expect(editor).to_be_visible()

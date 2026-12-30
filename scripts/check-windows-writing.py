@@ -16,6 +16,7 @@ import time
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import toolbar_action
 
 ROOT = Path(__file__).resolve().parents[1]
 STYLES = {"sketch": {"Notes", "Draft"}, "marker": {"Notes", "Journal"},
@@ -23,7 +24,7 @@ STYLES = {"sketch": {"Notes", "Draft"}, "marker": {"Notes", "Journal"},
 
 
 def settings(page):
-    page.locator("#desktop-settings-open").click()
+    toolbar_action(page).click()
     for selector in ["#professional-settings", "#all-preferences"]:
         if page.locator(selector).is_visible():
             page.locator(selector).click()
@@ -51,7 +52,7 @@ def run(args, pw, cache, env, scratch):
         page = browser.contexts[0].pages[0]
         page.on("pageerror", lambda error: print("WebView2 error", error))
         page.set_default_timeout(10000)
-        page.locator("#desktop-settings-open").wait_for()
+        page.locator("#desktop-more:visible, #desktop-settings-open:visible").wait_for()
         page.evaluate("localStorage.setItem('mg-canvas:workspace-mode','pro')")
         page.reload()
         settings(page)

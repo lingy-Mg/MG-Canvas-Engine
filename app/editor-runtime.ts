@@ -6782,7 +6782,7 @@ function finishForControl(event:Event){
       if(event.type==="pointerdown"&&(textOverlay.active||document.activeElement===canvas))event.preventDefault();
       return true;
     }
-    if(event.target instanceof Element&&event.target.closest("#zen-mode,[data-zen-command=zen-mode]")){
+    if(event.target instanceof Element&&event.target.closest("#desktop-more,#zen-mode,[data-zen-command=zen-mode]")){
       if(textOverlay.inComposition||composingLayerSearch){event.preventDefault();event.stopPropagation();return true;}
       if(textOverlay.active&&event.type==="pointerdown")event.preventDefault();
       return true;
@@ -6829,7 +6829,8 @@ listen(document,"focusin",event=>{
 // Keyboard and accessibility activation can click a control without a pointerdown.
 listen(document,"click",event=>{if(event.detail===0&&finishOutsideNote(event))finishForControl(event);},true);
 listen(document,"wheel",event=>{
-  if(event.target===canvas||textOverlay.inComposition||isCanvasNavigation(event.target))return;
+  if(event.target===canvas||textOverlay.inComposition||isCanvasNavigation(event.target)||
+    event.target instanceof Element&&event.target.closest("#desktop-more-menu"))return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
   if(!(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target))))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
@@ -11966,7 +11967,7 @@ function openSettings(){
     else openDesktopSettings();
     return;
   }
-  const id=embedding?.embedded?"embed-edit":ui.phone.read()?"phone-menu-open":"desktop-settings-open";
+  const id=embedding?.embedded?"embed-edit":ui.phone.read()?"phone-menu-open":windows?"desktop-more":"desktop-settings-open";
   ui.compactSettings.set(required(id));
 }
 function workspaceModeBlocked(){

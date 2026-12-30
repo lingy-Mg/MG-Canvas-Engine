@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import toolbar_action
 from project_test_utils import project_payload
 from workspace_preview import ROOT, serve
 
@@ -172,7 +173,7 @@ def verify_global_font(page):
     follow = picker.locator(".font-default")
     settings = page.locator("#desktop-settings")
     def choose(value):
-        page.locator("#desktop-settings-open").click()
+        toolbar_action(page).click()
         settings.locator('[data-settings-page="creation"]').click()
         setting = settings.get_by_role("combobox", name="全局默认字体")
         setting.select_option(value)

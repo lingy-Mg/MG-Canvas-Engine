@@ -86,9 +86,12 @@ export function DockRail({children}:{children:(folded:ReadonlySet<string>)=>Reac
     for(const omitted of dock.querySelectorAll("[data-omitted]")){
       changes.observe(omitted,{attributeFilter:["aria-pressed","aria-expanded"]});
     }
-    measure();
+    // The parent viewport restores saved desktop slots in its layout effect.
+    // Let the first resize observation measure afterwards, once the owner of
+    // each button is known. A queued fold would otherwise remove moved nodes.
+    if(!ui.desktop)measure();
     return ()=>{resize.disconnect();changes.disconnect();};
-  },[folded,layout,phone,style,ui.android]);
+  },[folded,layout,phone,style,ui.android,ui.desktop]);
   useLayoutEffect(()=>attachDockInteractions(rail.current!,hint.current!),[layout,style]);
   return <>
     <div id="main-tools" ref={rail} className="tool-strip main-tools" role="group" aria-label={tr("画布工具")}
