@@ -16,6 +16,7 @@ import {ShareName} from "./ShareName.tsx";
 export const idleShare=(autoMap:boolean):ShareView=>({mode:"idle",people:[],autoMap});
 
 const icons={
+  pen:"M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1z M14 6l4 4",
   people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
   link:"M10 14l4-4 M8.5 10l-3.3 3.3a4 4 0 1 0 5.5 5.5l3.3-3.3 M10 8.5l3.3-3.3a4 4 0 1 1 5.5 5.5L15.5 14",
   globe:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M3 12h18 M12 3c-5 5-5 13 0 18 5-5 5-13 0-18",
@@ -43,14 +44,11 @@ function Icon({name}:{name:keyof typeof icons}){
 function Privacy({active=false}:{active?:boolean}){
   const visibility=tr("成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。");
   const http=tr("网页通过 HTTP 加载，请仅在可信网络使用。");
-  if(active)return <details className="share-safety">
+  return <details className="share-safety">
     <summary><Icon name="shield"/>{tr("链接含真实 IP 和临时密钥，仅发给信任的人。")}<Icon name="arrow"/></summary>
-    <div>{tr("停止共享后，邀请链接立即失效。")}{visibility}{http}</div>
+    <div>{!active&&tr("邀请可能包含内网、IPv6 和公网地址。所有成员都能接收完整画板并复制内容，客户端成员还可保存副本。")}
+      {tr("停止共享后，邀请链接立即失效。")}{visibility}{http}</div>
   </details>;
-  return <div className="share-privacy"><Icon name="shield"/><div>
-    {tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}
-    {tr("邀请可能包含内网、IPv6 和公网地址。所有成员都能接收完整画板并复制内容，客户端成员还可保存副本。")}{visibility}{http}
-  </div></div>;
 }
 
 function SharePermission({state}:{state:ShareView}){
@@ -70,7 +68,14 @@ function NetworkSettings({state}:{state:ShareView}){
   const local=host?info?.localOnly:state.localOnly;
   const stopping=mapping?.state==="stopping";
   return <section className="share-network" aria-label={tr("连接设置")}>
-    {local?<div className="share-local-note"><Icon name="shield"/>{tr("仅此电脑可以加入，不生成对外邀请。")}</div>:<>
+    {!host&&!ui.android&&<div className="share-rules share-scope">
+      <label htmlFor="share-scope">{tr("连接范围")}
+        <Control as="select" id="share-scope" value={local?"local":"network"}>
+          <option value="network">{tr("允许网络连接")}</option><option value="local">{tr("仅此电脑")}</option>
+        </Control>
+      </label>
+    </div>}
+    {!local&&<>
       {ui.android?<p>{tr("与电脑或其他设备连接同一局域网，共享时请保持应用在前台。")}</p>:<div className="share-option">
         <label htmlFor="share-map"><Icon name="router"/>{tr("自动映射路由器端口")}<Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
             disabled={stopping} aria-describedby="share-map-help"/>
@@ -106,10 +111,6 @@ function NetworkSettings({state}:{state:ShareView}){
     <details className="share-firewall">
       <summary><Icon name="shield"/>{tr("防火墙与端口")}<span>{local?tr("仅此电脑"):"TCP "+(info?.port??"45870–45889")}</span><Icon name="arrow"/></summary>
       <div className="share-rules">
-        {!host&&!ui.android&&<label htmlFor="share-scope">{tr("连接范围")}<Control as="select" id="share-scope" value={local?"local":"network"}>
-            <option value="network">{tr("允许网络连接")}</option><option value="local">{tr("仅此电脑")}</option>
-          </Control>
-        </label>}
         {local?<p>{tr("只监听 127.0.0.1，无需放行防火墙。共享后可在本机添加成员。")}</p>:<>
           <p><strong>{tr("本机端口")}</strong>{tr("　优先用 TCP 45870，多开或占用时依次尝试至 45889。")}</p>
           {!ui.android&&<>
@@ -136,30 +137,72 @@ function ConnectionStatus({state}:{state:ShareView}){
   </div>;
 }
 
-function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(next:boolean)=>void}){
+function StartOptions({state,view}:{state:ShareView;view:ViewState<ShareView>}){
+  const ui=useWorkspace();
+  const {manual,localOnly,autoMap}=state;
+  const [expanded,expand]=useState(!!manual&&!localOnly);
+  const connection=localOnly?tr("仅此电脑"):manual?tr("frp 端口转发"):ui.android?tr("局域网"):
+    autoMap?tr("自动映射公网端口"):tr("本机地址直连");
+  function permission(readOnly:boolean){
+    return <label>
+      <input type="radio" name="share-access" id={readOnly?"share-read-only":"share-edit"}
+        checked={!!state.readOnly===readOnly} onChange={()=>view.set({...view.read(),readOnly})}/>
+      <Icon name={readOnly?"eye":"pen"}/>
+      <strong>{readOnly?tr("只读共享"):tr("共同编辑")}</strong>
+      <small>{readOnly?tr("只有你能编辑"):tr("所有成员都能编辑")}</small>
+    </label>;
+  }
+  return <div className="share-setup">
+    <fieldset className="share-access">
+      <legend>{tr("成员权限")}<span>{tr("共享中可随时更改")}</span></legend>
+      <div>{permission(false)}{permission(true)}</div>
+    </fieldset>
+    <details className="share-settings" open={expanded} onToggle={e=>expand(e.currentTarget.open)}>
+      <summary><Icon name="router"/>{tr("连接设置")}<span>{connection}</span><Icon name="arrow"/></summary>
+      <NetworkSettings state={state}/>
+    </details>
+    {localOnly?<div className="share-local-note"><Icon name="shield"/>{tr("仅此电脑可以加入，不生成对外邀请。")}</div>:<Privacy/>}
+    <Control as="button" type="button" id="share-host" className="button primary share-main"
+      disabled={!localOnly&&!!manual&&!manual.address.trim()}><Icon name="send"/>{ui.android?tr("共享此画板"):tr("共享此窗口")}</Control>
+  </div>;
+}
+
+function StartShare({state,view,join,setJoin}:{state:ShareView;view:ViewState<ShareView>;join:boolean;setJoin:(next:boolean)=>void}){
   const ui=useWorkspace();
   const [link,setLink]=useState("");
+  const input=useRef<HTMLInputElement>(null);
+  const browserLink=/^https?:\/\//i.test(link.trim());
+  function change(value:string){
+    setLink(value);
+    if(view.read().message)view.set({...view.read(),message:undefined});
+  }
   return <>
-    <div className="share-tabs" role="group" aria-label={tr("共享方式")}>
+    <div className="share-tabs share-start-tabs" role="group" aria-label={tr("共享方式")}>
       <button type="button" aria-pressed={!join} onClick={()=>setJoin(false)}><Icon name="add"/>{tr("发起共享")}</button>
       <button type="button" aria-pressed={join} id="share-join-tab" onClick={()=>setJoin(true)}><Icon name="link"/>{tr("加入共享")}</button>
     </div>
     {join?<form className="share-join" onSubmit={e=>{
       e.preventDefault();
-      if(link.trim())ui.dispatch("share-open","click",e.nativeEvent);
+      if(link.trim()&&!browserLink)ui.dispatch("share-open","click",e.nativeEvent);
     }}>
-      <label htmlFor="share-input">{tr("邀请链接")}</label>
-      <input id="share-input" value={link} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" autoFocus
-        placeholder={tr("粘贴 mgcanvas:// 邀请链接")} onChange={e=>setLink(e.currentTarget.value)}/>
-      <p>{ui.android?tr("核对地址并填写名称后，确认加入才会连接。"):tr("在新窗口核对地址、填写名称并确认加入，当前画板会保留。")}</p>
-      <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>{ui.android?tr("核对邀请"):tr("在新窗口打开")}</button>
-    </form>:<>
-      <SharePermission state={state}/>
-      <NetworkSettings state={state}/>
-      {!state.localOnly&&<Privacy/>}
-      <Control as="button" type="button" id="share-host" className="button primary share-main"
-        disabled={!state.localOnly&&!!state.manual&&!state.manual.address.trim()}><Icon name="send"/>{ui.android?tr("共享此画板"):tr("共享此窗口")}</Control>
-    </>}
+      <label htmlFor="share-input">{tr("客户端邀请")}</label>
+      <div className="share-entry">
+        <Icon name="link"/>
+        <input ref={input} id="share-input" value={link} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off"
+          spellCheck={false} autoComplete="off" autoFocus aria-describedby="share-join-help" aria-invalid={browserLink||!!state.message}
+          placeholder={tr("粘贴 mgcanvas:// 邀请链接")} onChange={e=>change(e.currentTarget.value)}/>
+        {link&&<button type="button" aria-label={tr("清空")} onClick={()=>{change("");input.current?.focus();}}><HeaderGlyph name="close"/></button>}
+      </div>
+      <div id="share-join-help">
+        <div><Icon name="shield"/><div><strong>{tr("核对邀请")}</strong>
+          {ui.android?tr("核对地址并填写名称后，确认加入才会连接。"):tr("在新窗口核对地址、填写名称并确认加入，当前画板会保留。")}
+        </div></div>
+        <div data-highlight={browserLink||undefined} role="status"><Icon name="globe"/><div><strong>{tr("网页邀请")}</strong>
+          {browserLink?tr("这是网页链接，请复制到浏览器地址栏打开。"):tr("收到网页链接？直接在浏览器中打开即可。")}
+        </div></div>
+      </div>
+      <button type="submit" className="button primary share-main" disabled={!link.trim()||browserLink}><Icon name="enter"/>{ui.android?tr("核对邀请"):tr("在新窗口打开")}</button>
+    </form>:<StartOptions state={state} view={view}/>}
   </>;
 }
 
@@ -294,7 +337,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
       </div>
       <button type="button" className="workspace-command" title={tr("关闭")} aria-label={tr("关闭共享面板")} onClick={close}><HeaderGlyph name="close"/></button>
     </div>
-    {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} join={join} setJoin={switchPage}/>)}
+    {mode==="idle"&&(ui.webGuest?!message&&<p>{tr("如需加入共享，请打开主持人发来的完整网页邀请。")}</p>:<StartShare state={state} view={view} join={join} setJoin={switchPage}/>)}
     {mode==="starting"&&<p role="status">{tr("正在创建邀请…")}</p>}
     {host&&<><Invitations state={state} view={view}/><SharePermission state={state}/></>}
     <ShareStatus state={state}/>

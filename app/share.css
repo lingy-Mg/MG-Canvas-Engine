@@ -59,7 +59,7 @@
 .share-rules select{padding:5px 8px;background:var(--well);border:1px solid var(--line);border-radius:7px}
 #desktop-share-panel .share-rules p{margin:9px 0 0}
 .share-link-row{display:flex;gap:8px;align-items:stretch}
-#desktop-share-panel .share-link-row input,#share-input{width:100%;min-width:0;min-height:38px;border:1px solid var(--line);
+#desktop-share-panel .share-link-row input{width:100%;min-width:0;min-height:38px;border:1px solid var(--line);
   border-radius:var(--radius-control);padding:0 11px;background:var(--well);font-size:13px;color:var(--head)}
 #desktop-share-panel .share-link-row button{flex:none}
 #desktop-share-panel .share-link-row [aria-invalid=true]{border-color:var(--danger)}
@@ -84,13 +84,53 @@
 .share-safety summary>svg{width:16px;height:16px}
 #desktop-share-panel .share-safety .share-icon-arrow{margin-left:auto}
 .share-safety>div{padding:0 12px 8px 25px}
-.share-privacy{display:flex;align-items:flex-start;gap:9px;margin:9px 0 16px;padding:11px 12px;border-radius:10px;
-  background:var(--well);font-size:12px;color:var(--secondary);line-height:1.65}
-.share-privacy svg{width:16px;height:16px;margin-top:2px;color:var(--muted)}
-.share-privacy strong{color:var(--head)}
-.share-join{padding-top:3px}
-#share-input{margin-block:9px 5px}
-#desktop-share-panel .share-join p{margin-bottom:23px;font-size:12px}
+.share-start-tabs{margin-bottom:20px}
+.share-setup,.share-join{display:flex;flex-direction:column;min-height:287px}
+.share-access{min-width:0;margin:0 0 16px;padding:0;border:0}
+.share-access legend,.share-join label{width:100%;padding:0;font-size:14px;font-weight:650;color:var(--head)}
+.share-access legend span{float:right;margin-top:2px;font-size:12px;font-weight:400;color:var(--muted)}
+.share-access>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.share-access label{position:relative;display:grid;gap:2px;align-content:start;cursor:pointer;padding:13px 14px;
+  border:1px solid var(--line);border-radius:13px;color:var(--secondary)}
+.share-access label:hover{background:var(--hover)}
+.share-access label:has(:checked){background:var(--soft);border-color:var(--brand);color:var(--accent-ink)}
+.share-access label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.share-access input{position:absolute;right:14px;top:14px;margin:0;accent-color:var(--brand);width:16px;height:16px;cursor:pointer}
+.share-access svg{width:20px;height:20px;margin-bottom:5px}
+.share-access strong{font-size:14px;color:var(--head);font-weight:650}
+.share-access small{font-size:12px;color:var(--secondary)}
+.share-setup>.share-settings{border-block:1px solid var(--line)}
+.share-rules.share-scope{margin-bottom:10px;padding:2px 0 12px;border-bottom:1px solid var(--line)}
+.share-setup .share-local-note{font-size:12px;color:var(--muted);font-weight:400}
+.share-setup>.share-safety,.share-setup>.share-local-note{margin:6px 0 12px}
+.share-setup>.share-main,.share-join>.share-main{margin-top:auto}
+.share-join{padding-top:1px}
+.share-entry{display:flex;align-items:center;gap:10px;padding:5px 8px 5px 13px;margin-top:10px;min-height:50px;
+  border:1px solid var(--line);border-radius:12px;background:var(--well);color:var(--muted)}
+.share-entry:focus-within{border-color:var(--brand);box-shadow:0 0 0 3px var(--soft)}
+.share-entry:has([aria-invalid=true]){border-color:var(--danger)}
+#share-input{flex:1;width:100%;min-width:0;min-height:36px;padding:0;border:0;outline:none;box-shadow:none;
+  background:transparent;font-size:13px;color:var(--head)}
+.share-entry button{display:grid;place-items:center;flex:none;width:32px;height:32px;background:none;border:0;border-radius:8px;color:var(--secondary)}
+.share-entry button:hover{background:var(--hover);color:var(--head)}
+.share-entry button svg{width:16px;height:16px}
+#share-join-help{display:grid;gap:14px;margin:18px 0;color:var(--muted);font-size:12px}
+#share-join-help>div{display:flex;gap:9px}
+#share-join-help strong{display:block;font-size:13px;color:var(--head);margin-bottom:2px}
+#share-join-help svg{margin-top:2px;width:16px;height:16px}
+#share-join-help [data-highlight],#share-join-help [data-highlight] strong{color:var(--accent-ink)}
+@media(prefers-reduced-motion:no-preference){
+  .share-access label,.share-entry{transition:background-color var(--motion-panel),border-color var(--motion-panel),box-shadow var(--motion-panel)}
+  #desktop-share-panel .share-icon-arrow{transition:transform var(--motion-panel)}
+  .share-setup,.share-join,.share-setup details[open]>:not(summary){animation:share-reveal var(--motion-panel)}
+}
+@keyframes share-reveal{from{opacity:.4;transform:translateY(3px)}}
+@media(max-height:500px){.share-setup,.share-join{min-height:0}}
+@media(max-width:360px){
+  .share-access label{padding:10px}
+  .share-access input{right:10px;top:10px}
+  .share-access legend span{font-size:11px}
+}
 .share-map-status:not(:empty),.share-external,.share-message{margin-block:10px;color:var(--accent-ink);overflow-wrap:anywhere;font-size:12px}
 .share-map-status[data-state=active]{color:var(--success)}
 .share-version,.share-members>.share-version{display:flex;align-items:flex-start;gap:9px;flex-wrap:nowrap;

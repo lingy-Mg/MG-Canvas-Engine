@@ -66,7 +66,7 @@ async def check(browser, process, version):
     permission = host.locator("#share-read-only")
     await expect(permission).not_to_be_checked()
     await permission.check()
-    await host.locator(".share-firewall summary").click()
+    await host.locator(".share-setup .share-settings > summary").click()
     await host.locator("#share-scope").select_option("local")
     await host.locator("#share-host").click()
     await expect(permission).to_be_checked()
