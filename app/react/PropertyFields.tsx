@@ -141,7 +141,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         </select>
         <div className="font-source"><button type="button" name="loadFonts">{tr("读取本机字体")}</button>
           <span role="status"/></div>
-        <div className="font-manual" hidden><input name="localName" aria-label={tr("本机字体名称")} maxLength={128} placeholder={tr("输入已安装的字体名称")}/>
+        <div className="font-manual" hidden><input aria-label={tr("本机字体名称")} maxLength={128} placeholder={tr("输入已安装的字体名称")}/>
           <button type="button">{tr("应用")}</button></div>
         <div className="font-preset-actions" hidden>
           <button type="button" name="resetFonts">{tr("恢复默认")}</button>

@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 png = "0.18"
 windows-core = "0.62"
 windows = { version = "0.62", features = [

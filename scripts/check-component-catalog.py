@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
 from node_editing_browser import canvas_tool
-from workspace_browser_controls import export_action, professional_context, history_action
+from workspace_browser_controls import confirm_embedded_attachments, export_action, professional_context, history_action
 from workspace_preview import ROOT, serve
 
 OUT = ROOT / "dist/qa/component-catalog"
@@ -213,9 +213,11 @@ def check(browser, url):
         }""")
         wait_for_read(request, f"data => data.instances.some(t=>t.playing && t.time > {initial})")
 
-    def save_as(path):
+    def save_as(path, *, attachments=False):
         with page.expect_download() as download:
             export_action(page, "project-export").click()
+            if attachments:
+                confirm_embedded_attachments(page)
         download.value.save_as(path)
 
     def library():
@@ -440,7 +442,7 @@ def check(browser, url):
         expect(page.locator("#component-drawer")).to_be_visible()
         page.set_viewport_size({"width":1420,"height":940})
         path = OUT / "reused.mgcanvas"
-        save_as(path)
+        save_as(path, attachments=True)
         with ZipFile(path) as archive:
             payloads = [archive.read(name) for name in archive.namelist()]
             assert payloads.count(base64.b64decode(GIF)) == 1 and payloads.count(FILE) == 1

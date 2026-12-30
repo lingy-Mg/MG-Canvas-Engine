@@ -1,5 +1,6 @@
 import {readdirSync,readFileSync} from "node:fs";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import {API} from "typescript/async";
 
 // Match the production roots and scoring rules in docs/Code-Health.md.
 const roots=["core","features","session","scene","renderers","platform","app","obsidian-plugin/src"];
@@ -13,13 +14,12 @@ function decision(node){
     ts.isCaseClause(node)||ts.isCatchClause(node)||ts.isBinaryExpression(node)&&logical.has(node.operatorToken.kind);
 }
 
-function inspect(file){
-  const source=ts.createSourceFile(file,readFileSync(file,"utf8"),ts.ScriptTarget.Latest,true);
+function inspect(file,source){
   // Inner functions have their own score. Never count their branches in the outer function.
   function visit(node,owner){
     if(ts.isFunctionLike(node)&&node.body){
       const fn={score:1};
-      ts.forEachChild(node,child=>visit(child,fn));
+      node.forEachChild(child=>visit(child,fn));
       functions++;
       total+=fn.score;
       maximum=Math.max(maximum,fn.score);
@@ -31,17 +31,24 @@ function inspect(file){
       return;
     }
     if(owner&&decision(node))owner.score++;
-    ts.forEachChild(node,child=>visit(child,owner));
+    node.forEachChild(child=>visit(child,owner));
   }
   visit(source);
   files++;
 }
 
-for(const root of roots){
-  for(const name of readdirSync(root,{recursive:true}).sort()){
-    if(/\.tsx?$/.test(name)&&!name.endsWith(".d.ts"))inspect(root+"/"+name.replaceAll("\\","/"));
+const api=new API();
+try{
+  for(const root of roots){
+    for(const name of readdirSync(root,{recursive:true}).sort()){
+      if(!/\.tsx?$/.test(name)||name.endsWith(".d.ts"))continue;
+      const file=root+"/"+name.replaceAll("\\","/");
+      const parsed=await api.createSourceFile(file,readFileSync(file,"utf8"));
+      try{inspect(file,parsed.sourceFile);}
+      finally{await parsed.dispose();}
+    }
   }
-}
+}finally{await api.close();}
 hotspots.sort((a,b)=>b.score-a.score);
 for(const item of hotspots)console.log(`${item.file}:${item.line}:${item.column} ${item.name} ${item.score}`);
 console.log({files,functions,total,maximum,threshold,hotspots:hotspots.length});

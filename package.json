@@ -62,11 +62,11 @@
     "@mathjax/src": "4.1.3",
     "@noble/ciphers": "2.5.0",
     "@noble/hashes": "2.5.1",
-    "@tauri-apps/api": "2.12.5",
-    "@zip.js/zip.js": "2.25.0",
-    "acorn": "8.16.0",
-    "ag-psd": "34.2.6",
-    "marked": "18.3.0",
+    "@tauri-apps/api": "2.13.0",
+    "@zip.js/zip.js": "2.31.1",
+    "acorn": "8.19.2",
+    "ag-psd": "34.4.3",
+    "marked": "18.4.5",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
     "pptxgenjs": "4.0.1",
@@ -76,13 +76,18 @@
     "sucrase": "3.35.1"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4",
-    "@types/node": "22.20.7",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "obsidian": "1.16.0",
     "playwright-core": "1.66.1",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "2.4.0"
+    }
   }
 }

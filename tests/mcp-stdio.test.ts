@@ -45,8 +45,8 @@ test("MCP lifecycle, forwarding and descriptor pinning across concurrent request
   t.after(()=>child.kill());
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const send=(method:string,id?:number,params?:object)=>child.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");
-  async function receive(){
-    const next=await lines.next();assert(!next.done);
+  async function receive(input=lines){
+    const next=await input.next();assert(!next.done,"MCP closed before replying");
     return JSON.parse(next.value);
   }
   send("initialize",1,{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"test",version:"1"}});
@@ -73,8 +73,8 @@ test("MCP lifecycle, forwarding and descriptor pinning across concurrent request
   const call={id:2,method:"tools/call",params:{name:"canvas_read",arguments:{}}};
   const messages=[initialize,{method:"notifications/initialized"},call];
   restarted.stdin.write(messages.map(message=>JSON.stringify({jsonrpc:"2.0",...message})).join("\n")+"\n");
-  assert.equal(JSON.parse((await replies.next()).value).id,1);
-  assert.equal(JSON.parse((await replies.next()).value).result.structuredContent.label,"second");
+  assert.equal((await receive(replies)).id,1);
+  assert.equal((await receive(replies)).result.structuredContent.label,"second");
   restarted.stdin.end();
   assert.deepEqual(await once(restarted,"close"),[0,null]);
 });

@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_object_menu, set_workspace_theme
+from workspace_browser_controls import canvas_status, export_action, open_object_menu, professional_context, set_workspace_theme
 
 
 def png(image):
@@ -33,9 +33,15 @@ def frame(page):
 
 def board(page):
     with page.expect_download() as dl:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        export_action(page, "project-export").click()
     return project_payload(Path(dl.value.path()).read_bytes())
+
+
+def object_ids(page):
+    # The closed layers panel does not mount rows for the board.
+    state=page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+    assert state["ok"] and state["board"]["objectCount"]==len(state["objects"]),state
+    return {row["id"] for row in state["objects"]}
 
 
 def load(page, data):
@@ -89,7 +95,7 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
     template = next(x for x in proto["objects"].values() if x["kind"]=="shape" and x["shape"]=="rect")
     errors=[]
     for ratio,entry in routes:
-        ctx=browser.new_context(viewport={"width":1180,"height":820},device_scale_factor=ratio,reduced_motion="reduce",
+        ctx=professional_context(browser,viewport={"width":1180,"height":820},device_scale_factor=ratio,reduced_motion="reduce",
                                 permissions=["clipboard-read","clipboard-write"])
         url="http://127.0.0.1/mg-image-frame"
         ctx.route(url,lambda r:r.fulfill(path=preview,content_type="text/html; charset=utf-8"))
@@ -109,12 +115,12 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
           },true);
         }""")
         p=ctx.new_page();p.set_default_timeout(6500);p.on("dialog",lambda d:d.accept());p.on("pageerror",lambda err:errors.append(str(err)))
-        p.goto(url);p.bring_to_front()
+        p.goto(url,timeout=45000);p.bring_to_front()
         canvas=p.locator("#canvas")
         for kind in ("white","dark","clear"):
             im=fixture(kind);data=png(im)
             load(p,{"schemaVersion":1,"id":kind,"theme":"paper","order":[],"objects":{},"assets":{}})
-            expect(p.locator("#layers .layer")).to_have_count(0)
+            assert object_ids(p)==set()
             if p.locator("#layers-panel").is_visible():p.locator("#close-layers").click()
             p.evaluate("window.received=window.frameBox=null")
             if entry=="file":
@@ -141,7 +147,7 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
             if kind=="clear":
                 stripe=dict(under,id="stripe",at={"x":0,"y":-110},width=150,height=220,fill="#537d94")
                 doc["objects"]["stripe"]=stripe;doc["order"].insert(1,"stripe")
-            load(p,pkg);expect(p.locator('#layers [data-id=paper]')).to_be_attached()
+            load(p,pkg);assert object_ids(p)==set(doc["order"])
             p.locator("#fit").click()
             for phase in ("original","transformed"):
                 if phase=="transformed":
@@ -165,23 +171,24 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                 for theme in (("dark","light") if kind=="clear" else (("light",) if kind=="white" else ("dark",))):
                     set_workspace_theme(p, theme)
                     canvas.click(position={"x":12,"y":135});frame(p)
-                    expect(p.locator('#layers .layer[aria-pressed=true]')).to_have_count(0)
+                    assert not canvas_status(p)["selection"]["ids"]
                     painted=picture(p);matrix=p.evaluate("frameBox")
                     a,b,c,d,e,f,w,h=matrix
                     canvas.click(position={"x":(e+a*w/2+c*h/2)/ratio,"y":(f+b*w/2+d*h/2)/ratio})
-                    expect(p.locator(f'#layers [data-id="{iid}"]')).to_have_attribute("aria-pressed","true")
+                    assert canvas_status(p)["selection"]["ids"]==[iid]
                     frame(p);selected=picture(p)
                     # Corner resize grip contains both its theme accent and its opaque handle fill.
                     accent,handle=((181,66,0),(255,255,255)) if theme=="light" else ((255,145,77),(36,36,39))
                     rx,ry=int(e),int(f);pad=7*ratio
-                    detail=set(selected.crop((rx-pad,ry-pad,rx+pad,ry+pad)).getdata())
+                    detail=set(selected.crop((rx-pad,ry-pad,rx+pad,ry+pad)).get_flattened_data())
                     assert accent in detail and handle in detail,(theme,phase,detail)
                     menu=open_object_menu(p)
                     shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影")
                     expect(shadow).to_be_checked();shadow.click()
                     canvas.click(position={"x":12,"y":135});frame(p);without=picture(p)
                     canvas.click(position={"x":(e+a*w/2+c*h/2)/ratio,"y":(f+b*w/2+d*h/2)/ratio})
-                    canvas.press("Delete");expect(p.locator(f'#layers [data-id="{iid}"]')).to_have_count(0);frame(p)
+                    canvas.press("Delete");frame(p)
+                    assert object_ids(p)==set(doc["order"])-{iid}
                     base=picture(p);near=check_pixels(painted,base,matrix,kind,ratio)
                     dx=2*ratio/(math.hypot(a,b)*w)
                     for u,v in [(-dx,.5),(1+dx,.5),(.11,.5),(.42,.5),(.58,.51),(.96,.4)]:
@@ -190,7 +197,8 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     if output and phase=="original":
                         box=(int(e)-18*ratio,int(f)-18*ratio,int(e+a*w)+18*ratio,int(f+d*h)+18*ratio)
                         painted.crop(box).save(output/f"{kind}-{theme}-{entry}.png")
-                    canvas.press("Control+z");expect(p.locator(f'#layers [data-id="{iid}"]')).to_be_attached();frame(p)
+                    canvas.press("Control+z");frame(p)
+                    assert object_ids(p)==set(doc["order"])
                     canvas.press("Control+z");frame(p)  # Restore the shadow for the next view.
                     cases.append((kind,entry,theme,phase,near))
             assert base64.b64decode(board(p)["assets"][obj["assetId"]])==delivered

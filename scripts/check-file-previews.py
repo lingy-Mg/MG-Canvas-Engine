@@ -386,9 +386,13 @@ def check(page, desktop):
         load(board.read_bytes())
         wait("async()=> (await mgCanvasTools.callTool('canvas_read',{})).structuredContent.board.objectCount===3")
         page.evaluate("async()=>mgCanvasTools.callTool('canvas_view',{action:'fit'})")
-        wait("()=>imageFrames.includes(1) && drawn.has('动图验收')")
         toggle = page.locator(".animation-toggle")
+        # This context requests reduced motion. Verify manual playback still decodes frames.
         expect(toggle).to_be_visible()
+        expect(toggle).to_have_accessible_name("播放动图")
+        assert next(e for e in media() if e["id"] == "demo")["state"] == "paused"
+        toggle.click()
+        wait("()=>imageFrames.includes(1) && drawn.has('动图验收')")
         entries = {item["id"]: item for item in media()}
         assert entries["demo"]["state"] == "playing" and entries["demo"]["frameCount"] > 1
         assert entries["notes"]["state"] == "ready"

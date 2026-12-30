@@ -123,7 +123,8 @@ def exercise(browser, url, folder, offline=False):
     button.click()
     drawer = page.locator("#component-drawer")
     expect(drawer).to_be_visible()
-    expect(drawer.locator(".mc-control-entry")).to_have_count(39)
+    expect(drawer.locator(".mc-control-entry")).to_have_count(38)
+    expect(drawer.locator('[data-preset="textarea.todo"]')).to_have_count(0)
     expect(drawer.locator('[data-component="gantt"],[data-component="variable"]')).to_have_count(0)
     select = drawer.locator('[data-family="下拉框"]')
     preset = drawer.locator('[data-family="按钮"]')
@@ -154,6 +155,8 @@ def exercise(browser, url, folder, offline=False):
     expect(x_field).to_have_value(str(control["at"]["x"]))
     panel.locator("#component-geometry").click()
     font=panel.locator('[data-custom="family"]')
+    # A field named localName would hide the form's DOM tag from label queries.
+    assert font.locator(".font-manual input").evaluate("input => input.form.localName") == "form"
     expect(font.locator("select")).to_be_hidden()
     expect(panel.locator('[data-custom="spacing"]')).to_have_count(0)
     font.locator("summary").click()
@@ -200,7 +203,7 @@ def exercise(browser, url, folder, offline=False):
     menu=page.locator("#arrange-menu")
     expect(menu).to_be_visible()
     expect(menu).not_to_contain_text("联动")
-    expect(menu).not_to_contain_text("甘特")
+    expect(menu.get_by_role("menuitem",name="全板甘特图",exact=True)).to_be_visible()
     page.keyboard.press("Escape")
     button.click()
     preset.scroll_into_view_if_needed()

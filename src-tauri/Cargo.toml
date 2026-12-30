@@ -40,10 +40,10 @@ ureq = { version = "~3.5.0", default-features = false, features = ["rustls"] }
 tauri = { version = "2", features = ["tray-icon"] }
 winreg = "0.56"
 crc32fast = "1.5"
-base64 = "0.22"
+base64 = "0.23"
 miniz_oxide = "0.9"
 percent-encoding = "2"
-quick-xml = "0.42"
+quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false }
 ring = "0.17"
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
@@ -70,10 +70,10 @@ argon2 = { version = "0.5", default-features = false, features = ["alloc", "zero
 unicode-normalization = "0.1"
 zeroize = "1"
 subtle = "2"
-base64 = "0.22"
+base64 = "0.23"
 libc = "0.2"
 miniz_oxide = "0.9"
-quick-xml = "0.42"
+quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false }
 ring = "0.17"
 socket2 = "0.6"
@@ -85,7 +85,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSString", "NSURL", "std"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-base64 = "0.22"
+base64 = "0.23"
 libc = "0.2"
 miniz_oxide = "0.9"
 ring = "0.17"

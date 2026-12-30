@@ -41,7 +41,11 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const {port1,port2}=new MessageChannel();
   signal.addEventListener("abort",()=>{port1.close();port2.close();},{once:true});
   const messages=on(port2,"message",{signal});
-  const next=async():Promise<FromBoard>=>(await messages.next()).value[0];
+  async function next():Promise<FromBoard>{
+    const message=await messages.next();
+    assert(!message.done,"Obsidian channel closed before the next board message");
+    return message.value[0];
+  }
   const send=(message:ToBoard)=>port2.postMessage(message);
   async function query(request:BoardQuery){
     const channel=new MessageChannel();

@@ -30,6 +30,13 @@ npm run preview -- --file "docs/fixtures/Book-Swap.mgcanvas"
 
 复现时记录入口、原始工程或最小数据、模式、选中层级、缩放、动作和预期。有旧工程时复制到系统临时目录操作。用 `git log --oneline -- 路径` 找相邻修复，`git log -S "符号名" -- 目录` 查约束的来源。历史提案和冻结 HTML 只用于比对，当前实现看源码、测试和实际回执。上一轮设计里说“准备加入”的能力可能已经落地。
 
+## 更新依赖
+
+- 用 `npm ci` 验证锁文件。用 `npm outdated --all` 区分直接依赖和上游约束，用 `npm audit --registry=https://registry.npmjs.org` 核对公告。Obsidian 的 `peerDependencies` 精确指定 CodeMirror 的 state 和 view，更新时用 `npm ls @codemirror/state @codemirror/view` 确认只有一份。Node 类型跟随 CI 的 Node 主版本。
+- PptxGenJS 4.0.1 声明的 `image-size` 1.x 受 [ICNS 解析问题](https://github.com/advisories/GHSA-w3rx-r6r6-pgpr) 和 [JXL、HEIF 解析问题](https://github.com/advisories/GHSA-5p2g-fcmc-qvqq) 影响。根目录 `overrides` 只替换这条依赖。升级 PptxGenJS 时复查能否移除覆盖。用 `npm run desktop:assets` 后接 `python -X utf8 scripts/check-editor-interactions-browser.py --case timeline-schedule` 验证脑图导出。
+- TypeScript 7 的复杂度检查由 `typescript/async` 解析文件，`typescript/ast` 遍历节点。换编译器时对照同一份源码的函数数量、总分和超限列表。用 `npm run check:types` 和 `npm run obsidian:bundle` 分别检查两个项目。
+- Tauri 的 Rust、前端 API 和 CLI 要核对次版本。更新 CLI 时一并核对工作流中签名工具的版本和两份 SHA-512，运行 `node --test tests/publish.test.ts`。改动 Cargo 锁文件后按[发版手册](Releasing.md)更新 Windows 许可。更新 Android 构建工具时核对 [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html)、Gradle Wrapper 校验值和两个架构的依赖树。
+
 ## 按现象定位
 
 表中源码路径从仓库根目录起算。最后一列是 `tests/` 下的文件名，省略 `.test.ts`。例如 `node --test tests/task-links.test.ts tests/canvas-gantt.test.ts`。模块约定见 [app](../app/AGENTS.md)、[features](../features/AGENTS.md)、[core](../core/AGENTS.md)、[platform](../platform/AGENTS.md)。
