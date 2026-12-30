@@ -57,18 +57,10 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macroundef CheckIfAppIsRunning
-!macro CheckIfAppIsRunning executablePath productName
-  Push $8
-  Push $R9
-  !insertmacro CanvasWaitForExit "${executablePath}"
-  !insertmacro CanvasWaitForExit "$INSTDIR\mgcanvas.exe"
-  Pop $R9
-  Pop $8
-  ClearErrors
-!macroend
-
 !macro NSIS_HOOK_PREINSTALL
+  ; Tauri includes process.nsh after loading this hooks file. Replace its
+  ; macro at expansion time, before the install and uninstall checks.
+  !include "${TAURIDIR}\windows\installer-process.nsh"
   ${If} $CanvasFresh == ""
     Call CanvasInstallationHistory
   ${EndIf}

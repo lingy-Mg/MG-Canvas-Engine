@@ -81,6 +81,21 @@ test("only the Windows installer requests the mgcanvas CLI binary and size profi
   assert.doesNotMatch(mac, /windows-cli|windows\/release\.toml/);
 });
 
+test("NSIS defers the running-app override until Tauri has loaded process.nsh", () => {
+  const hooks = readFileSync(new URL("../src-tauri/windows/installer-hooks.nsh", import.meta.url), "utf8");
+  const override = readFileSync(new URL("../src-tauri/windows/installer-process.nsh", import.meta.url), "utf8");
+  const preinstall = hooks.match(/!macro NSIS_HOOK_PREINSTALL\b([\s\S]*?)!macroend/)?.[1] ?? "";
+  const include = '!include "${TAURIDIR}\\windows\\installer-process.nsh"';
+  assert.ok(preinstall.includes(include));
+  assert.ok(!hooks.replace(preinstall, "").includes(include));
+  assert.doesNotMatch(hooks, /!macroundef CheckIfAppIsRunning/);
+  assert.match(override, /!macroundef CheckIfAppIsRunning\s+!macro CheckIfAppIsRunning executablePath productName/);
+  assert.ok(override.includes('!insertmacro CanvasWaitForExit "${executablePath}"'));
+  assert.ok(override.includes('!insertmacro CanvasWaitForExit "$INSTDIR\\mgcanvas.exe"'));
+  const uninstall = hooks.match(/!macro NSIS_HOOK_PREUNINSTALL\b([\s\S]*?)!macroend/)?.[1] ?? "";
+  assert.match(uninstall.split("DeleteRegKey")[0], /!insertmacro CheckIfAppIsRunning/);
+});
+
 test("CI embeds the pinned key only for verified release tags and the isolated signer uses the locked CLI", () => {
   const [build, jobs] = workflow.split("\n  sign-updates:\n");
   const [sign, publish] = jobs.split("\n  publish:\n");
