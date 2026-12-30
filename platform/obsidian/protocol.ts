@@ -22,9 +22,13 @@ export function rescueReport(value:unknown):readonly RescueIssue[]|undefined{
 export type NoteMedia={source:string;files:{path:string;name:string;data:ArrayBuffer}[]};
 export type ExcerptCard = {id:string;link:string;label:string};
 export type BoardQuery =
-  | {action:"selection"|"outgoing"|"excerpts"}
+  | {action:"selection"|"outgoing"}
+  | {action:"excerpts";ids?:string[]}
+  | {action:"insert-note";link:string;body:string;x:number;y:number}
   | {action:"refresh";card:ExcerptCard;link:string;excerpt?:string};
 export type BoardAnswer = {
+  documentId?:string;
+  retry?:boolean;
   selection?:string[];
   links?:{id:string;target:string}[];
   cards?:ExcerptCard[];

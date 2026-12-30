@@ -1,7 +1,7 @@
 import type {Plugin} from "obsidian";
 import {decode, inflate} from "./assets.ts";
 
-interface Asset {sha256:string; inline?:string; tokenOffset?:number; pageHash?:string}
+interface Asset {sha256:string; inline?:string; tokenOffset?:number; pageHash?:string; moduleHash?:string}
 declare const __WORKBENCH_ASSETS__: Record<string,Asset>;
 
 async function hash(bytes:BufferSource) {
@@ -69,14 +69,18 @@ export class Workbench {
 
   private load(name:string) {
     // A stalled adapter must not poison subsequent retries in other leaves.
+    const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
     const timeout = new Promise<never>((_,reject) => {
-      timer = setTimeout(() => reject(new Error("读取插件资源超时 · " + name)), 30000);
+      timer = setTimeout(() => {
+        reject(new Error("读取插件资源超时 · " + name));
+        controller.abort();
+      }, 30000);
     });
-    return Promise.race([this.read(name), timeout]).finally(() => clearTimeout(timer));
+    return Promise.race([this.read(name,controller.signal), timeout]).finally(() => clearTimeout(timer));
   }
 
-  private async read(name:string) {
+  private async read(name:string,signal:AbortSignal) {
     const {app,manifest} = this.plugin;
     const asset = this.assets[name];
     const dir = manifest.dir ?? app.vault.configDir + "/plugins/" + manifest.id;
@@ -84,14 +88,17 @@ export class Workbench {
     try {
       bytes = asset.inline ? decode(asset.inline) :
         await app.vault.adapter.readBinary(dir + "/runtime/" + name + ".gz");
+      signal.throwIfAborted();
       if (await hash(bytes) !== asset.sha256) throw new Error("版本不匹配");
     } catch (error) {
       const hint = asset.inline ? "请重新安装插件" : "请完整解压同一版本的插件（含 runtime 目录）";
       throw new Error(name + " 加载失败，" + hint + " · " + String(error));
     }
-    const raw = await inflate(bytes);
+    const raw = await inflate(bytes,signal);
     if (name === "editor.html" && await hash(raw) !== asset.pageHash)
       throw new Error("编辑器页面解压后校验失败 · " + raw.byteLength + " 字节");
+    if (asset.moduleHash && await hash(raw) !== asset.moduleHash)
+      throw new Error(name + " 解压后校验失败 · " + raw.byteLength + " 字节");
     return raw;
   }
 }

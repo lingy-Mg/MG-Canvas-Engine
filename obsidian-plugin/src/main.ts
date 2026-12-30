@@ -3,6 +3,7 @@ import {importCopy, boardLinkReader} from "./interchange.ts";
 import {registerBacklinks} from "./backlinks.ts";
 import {IndexNotes} from "./index-notes.ts";
 import {registerNoteCommands} from "./note-commands.ts";
+import {registerBoardBases} from "./bases.ts";
 import {blankBoard} from "../../platform/project-format.ts";
 import {BOARD_VIEW, BoardView} from "./host-view.ts";
 import {registerNotes} from "./notes.ts";
@@ -48,7 +49,10 @@ export default class MapItOut extends Plugin {
     this.boardAction("save-board", "保存画板", view => void view.save());
     this.boardAction("insert-vault-file", "插入库内笔记、图片或附件", view => view.insertVaultFile());
     this.boardAction("insert-note-section","插入笔记标题或块",view=>view.insertVaultFile(true));
-    this.boardAction("toggle-note-excerpt","跟随或停止跟随选中笔记摘录",view=>view.noteAction("follow"));
+    this.boardAction("insert-live-note","插入实时笔记",view=>view.noteAction("insert-live"));
+    this.boardAction("toggle-note-excerpt","跟随或停止跟随选中笔记",view=>view.noteAction("follow"));
+    this.boardAction("read-live-note","实时阅读选中的笔记",view=>view.noteAction("read"));
+    this.boardAction("manage-live-notes","管理实时笔记",view=>view.noteAction("manage"));
     this.boardAction("board-outgoing","查看画板出链",view=>view.noteAction("outgoing"));
     this.boardAction("copy-object-link","复制选中对象链接",view=>view.noteAction("link"));
     this.boardAction("copy-object-embed","复制选中对象嵌入语法",view=>view.noteAction("embed"));
@@ -78,6 +82,7 @@ export default class MapItOut extends Plugin {
     }));
     registerNotes(this);
     registerNoteCommands(this);
+    registerBoardBases(this);
     this.searchBoards=registerBacklinks(this, boardLinkReader(this), {
       aliases:this.settings.noteAliases, save:() => this.persist(),
     });

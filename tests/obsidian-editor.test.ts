@@ -8,6 +8,7 @@ import {boardPreferences,readPreferences} from "../platform/obsidian/board-prefe
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
+import {newCard} from "../features/card-content.ts";
 import {encodeProject,type ProjectPackage} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import type {FromBoard,ToBoard,BoardAnswer,BoardQuery} from "../platform/obsidian/protocol.ts";
@@ -54,13 +55,14 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
   const board=await opening;
   assert.deepEqual(await next(),{type:"rendering"});
   const editor=new EditorSession(board.initial.document,camera),vault=new AssetVault(board.initial.assets);
-  let title="画板",flushes=0;
+  let title="画板",flushes=0,editing=false;
   const notes:string[]=[],themes:boolean[]=[],status:string[]=[],files:File[]=[];
   const texts:{text:string;x:number;y:number}[]=[];
   const renamed=Promise.withResolvers<void>();
   board.bind({
     editor,vault,title:()=>title,rename:name=>{title=name;renamed.resolve();},theme:value=>themes.push(value),
     focusObject:id=>{if(!editor.doc.objects[id])return false;editor.select(id);return true;},
+    editing:()=>editing,
     note:text=>notes.push(text),status:value=>status.push(value),topic:()=>({mapId:"mind-room",topicId:"child-a"}),
     file:file=>files.push(file),
     dropText:(text,x,y)=>texts.push({text,x,y}),
@@ -69,8 +71,39 @@ async function connect(signal:AbortSignal,data:ArrayBuffer,preview=false,mode?:"
     },
   },signal);
   assert.deepEqual(await next(),{type:"loaded",...(recovered&&{recovered:true})});
-  return {board,editor,next,send,query,notes,texts,themes,status,files,renamed:renamed.promise};
+  return {board,editor,next,send,query,notes,texts,themes,status,files,renamed:renamed.promise,
+    setEditing:(active:boolean)=>{editing=active;}};
 }
+
+test("following a standalone embed preserves multiline Markdown, waits for editing and respects undo",{timeout:5000},async t=>{
+  const item=newCard("sticky",{x:10,y:20},"![[笔记.md#标题|可读别名]]");
+  const other=newCard("markdown",{x:0,y:0},"保留我的文字\n![[另一篇]]");
+  const doc={...demo,objects:{...demo.objects,[item.id]:item,[other.id]:other},order:[...demo.order,item.id,other.id]};
+  const data=new TextEncoder().encode(encodeProject(doc,new AssetVault())).buffer;
+  const {editor,query,setEditing}=await connect(t.signal,data);
+  const ids=[item.id,other.id],{cards,documentId}=await query({action:"excerpts",ids});
+  assert.equal(documentId,doc.id);
+  assert.equal(cards?.length,1);
+  const card=cards![0];
+  assert.equal(card.link,"笔记.md#标题");
+  const body="# 标题\r\n**正文**\r\n\r\n> [[其他.md]]\r\n\r\n- [ ] 检查\r\n";
+  const request={action:"refresh" as const,card,link:card.link,excerpt:body};
+  setEditing(true);
+  assert((await query(request)).retry);
+  assert.equal(editor.history.revision,0);
+  setEditing(false);
+  const {refreshed}=await query(request);
+  assert(refreshed&&refreshed.label.includes(body.replaceAll("\r","")));
+  assert.deepEqual((await query({action:"excerpts",ids})).cards,[refreshed]);
+  const next={...request,card:refreshed};
+  assert((await query(next)).refreshed);
+  assert.equal(editor.history.revision,1);
+  assert.match((await query({...next,excerpt:"a".repeat(262144)})).error!,/上限/);
+  assert.equal(editor.history.revision,1);
+  editor.undo();
+  assert.equal((await query({action:"excerpts",ids})).cards![0].label,item.label);
+  assert.match((await query(next)).error!,/变化/);
+});
 
 test("object navigation is read-only and stale excerpt updates cannot overwrite card edits",{timeout:5000},async t=>{
   const card=noteCard("[[会议.md#安排]]",{x:0,y:0},"周一");

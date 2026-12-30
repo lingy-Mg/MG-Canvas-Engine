@@ -9,7 +9,9 @@ import {bindNoteDrop, chooseVaultFile, exportNote, openNote} from "./notes.ts";
 import {BoardStorage, readBoard} from "./storage.ts";
 import {exportCopy,intactBoard} from "./interchange.ts";
 import {isId} from "../../core/id.ts";
-import {copyObjectLink,LiveExcerpts,showOutgoing} from "./board-actions.ts";
+import {copyObjectLink,showOutgoing} from "./board-actions.ts";
+import {LiveNotes} from "./live-notes.ts";
+import {LiveReader} from "./live-reader.ts";
 
 export const BOARD_VIEW = "mgcanvas-board";
 // Learn only from a completed startup. Never persist an environment-specific
@@ -30,7 +32,8 @@ function describe(error: unknown) {
 /** One file and frame per instance. Late replies always belong to this session. */
 class BoardSession {
   readonly frame: BoardFrame;
-  readonly excerpts: LiveExcerpts;
+  readonly notes: LiveNotes;
+  readonly reader: LiveReader;
   readonly storage: BoardStorage;
   private readonly snapshots: BoardSnapshots;
   private readonly unbind: () => void;
@@ -82,6 +85,7 @@ class BoardSession {
         if(!this.closing)reports.delete(file);
         if (!reconnect && !this.closing) compatibilityWindows.add(panel.ownerDocument);
         this.ready = true;
+        void this.notes.restore();
         this.report();
       },
       onChange: revision => {
@@ -128,7 +132,8 @@ class BoardSession {
       },
     });
     this.unbind = bindNoteDrop(plugin, this.frame, file);
-    this.excerpts = new LiveExcerpts(plugin,this.frame);
+    this.notes = new LiveNotes(plugin,this.frame,file);
+    this.reader = new LiveReader(plugin,this.frame);
   }
 
   private async restoreCopy(data:ArrayBuffer,automatic:boolean,issues?:readonly RescueIssue[]){
@@ -243,6 +248,8 @@ class BoardSession {
       this.stale = false;
       snapshots.saved(snapshot.revision);
       if (file !== previous) {
+        this.notes.close();
+        this.reader.close();
         new Notice("原文件已变更，编辑已保留到 " + file.path, 10000);
         this.frame.rename(file.basename);
       }
@@ -260,7 +267,8 @@ class BoardSession {
     if (this.closing) return this.closing;
     clearTimeout(this.timer);
     this.unbind();
-    this.excerpts.close();
+    this.notes.close();
+    this.reader.close();
     this.snapshots.stop();
     this.frame.iframe.inert = true;
     // Start flushing synchronously while the frame may still be attached.
@@ -320,7 +328,10 @@ export class BoardView extends FileView {
     menu.addSeparator();
     menu.addItem(item=>item.setTitle("插入库内笔记、图片或附件").setIcon("paperclip").onClick(()=>this.insertVaultFile()));
     menu.addItem(item=>item.setTitle("插入笔记标题或块").setIcon("heading").onClick(()=>this.insertVaultFile(true)));
-    menu.addItem(item=>item.setTitle("跟随或停止跟随选中笔记摘录").setIcon("refresh-cw").onClick(()=>this.noteAction("follow")));
+    menu.addItem(item=>item.setTitle("插入实时笔记").setIcon("file-sync").onClick(()=>this.noteAction("insert-live")));
+    menu.addItem(item=>item.setTitle("跟随或停止跟随选中笔记").setIcon("refresh-cw").onClick(()=>this.noteAction("follow")));
+    menu.addItem(item=>item.setTitle("实时阅读选中的笔记").setIcon("book-open").onClick(()=>this.noteAction("read")));
+    menu.addItem(item=>item.setTitle("管理实时笔记").setIcon("list-checks").onClick(()=>this.noteAction("manage")));
     menu.addSeparator();
     menu.addItem(item=>item.setTitle("复制选中对象链接").setIcon("link").onClick(()=>this.noteAction("link")));
     menu.addItem(item=>item.setTitle("复制选中对象嵌入语法").setIcon("code").onClick(()=>this.noteAction("embed")));
@@ -474,12 +485,16 @@ export class BoardView extends FileView {
     const session=this.session;
     if(session)chooseVaultFile(this.plugin,session.frame,session.storage.target,section);
   }
-  async noteAction(action:"link"|"embed"|"outgoing"|"follow"){
+  async noteAction(action:"link"|"embed"|"outgoing"|"follow"|"read"|"insert-live"|"manage"){
     const session=this.session;
     if(!session){new Notice("请等画板打开后再试。");return;}
-    const {frame,storage,excerpts}=session;
+    const {frame,storage,notes,reader}=session;
     try{
-      if(action==="follow")await excerpts.choose(storage.target);
+      if(action==="follow")await notes.choose();
+      else if(action==="read")await reader.open(storage.target);
+      else if(action==="manage")notes.manage();
+      else if(action==="insert-live")chooseVaultFile(this.plugin,frame,storage.target,false,
+        (file,subpath)=>notes.confirm(file,subpath));
       else if(action==="outgoing")await showOutgoing(this.plugin,frame,storage.target);
       else await copyObjectLink(frame,storage.target,action==="embed");
     }catch(error){new Notice(describe(error));}

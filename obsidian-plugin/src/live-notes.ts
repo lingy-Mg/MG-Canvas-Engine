@@ -1,0 +1,262 @@
+import {Modal,Notice,Setting,resolveSubpath,type CachedMetadata,type Plugin,type TFile} from "obsidian";
+import type {ExcerptCard} from "../../platform/obsidian/protocol.ts";
+import {noteExcerpt,noteTarget,excerptByteLimit,visibleCenter} from "./notes-model.ts";
+import {resolveNote} from "./notes.ts";
+import type {BoardFrame} from "./frame.ts";
+import {FollowRecords,fingerprint,matchesPermission,type FollowMode} from "./follow-records.ts";
+
+type Binding={
+  card:ExcerptCard;file:TFile;subpath:string;documentId:string;mode:FollowMode;remember:boolean;
+  timer?:ReturnType<typeof setTimeout>;running?:boolean;again?:boolean;
+  indexed?:IndexedText;
+};
+type IndexedText={source:string;cache:CachedMetadata};
+
+// Two independent editors following the same note would both dirty the board
+// and the second saver would get a conflict copy. Use one writer per file.
+const owners=new WeakMap<TFile,LiveNotes>();
+
+export class LiveNotes {
+  private readonly watches=new Map<string,Binding>();
+  private readonly dispose:()=>void;
+  private readonly records:FollowRecords;
+  private readonly plugin:Plugin;
+  private readonly frame:BoardFrame;
+  private readonly board:TFile;
+  private stopped=false;
+  private dialog?:Modal;
+
+  constructor(plugin:Plugin,frame:BoardFrame,board:TFile){
+    this.plugin=plugin;
+    this.frame=frame;
+    this.board=board;
+    this.records=new FollowRecords(plugin.app,board.path);
+    const {vault,metadataCache}=plugin.app;
+    const update=(file:TFile,source:string,cache:CachedMetadata)=>{
+      for(const binding of this.watches.values())if(binding.file===file){
+        // Pair offsets with the exact text that produced them. A newer save
+        // may already be on disk while Obsidian is still indexing it.
+        if(file.stat.size<=excerptByteLimit)binding.indexed={source,cache};
+        this.schedule(binding);
+      }
+    };
+    const changed=metadataCache.on("changed",update);
+    const renamed=vault.on("rename",file=>{
+      if(file===board){
+        try{this.records.rename(board.path);}
+        catch{new Notice("画板已改名，无法转移本机跟随设置。");}
+      }
+      for(const binding of this.watches.values())if(binding.file===file)this.schedule(binding);
+    });
+    const deleted=vault.on("delete",file=>{
+      for(const binding of this.watches.values())if(binding.file===file||file===board)this.remove(binding);
+      if(file===board)this.close();
+    });
+    this.dispose=()=>{
+      metadataCache.offref(changed);
+      vault.offref(renamed);
+      vault.offref(deleted);
+    };
+  }
+
+  // Never resolve an alias or accept a new path from a board during restore.
+  // A matching local record, document, object, label and exact file are required.
+  async restore(){
+    if(this.stopped||owners.has(this.board))return;
+    try{
+      const entries=this.records.read();
+      if(!entries.length)return;
+      owners.set(this.board,this);
+      for(const entry of entries){
+        if(this.stopped)return;
+        const {cards,documentId}=await this.frame.query({action:"excerpts",ids:[entry.id]});
+        const card=cards?.[0],file=this.plugin.app.vault.getFileByPath(entry.path);
+        const valid=file&&card&&await matchesPermission(entry,documentId,card);
+        if(this.stopped)return;
+        if(this.watches.has(entry.id))continue;
+        if(!valid||!file||!card){
+          this.records.change(entry.id);
+          continue;
+        }
+        const binding={card,file,subpath:entry.subpath,mode:entry.mode,documentId:entry.documentId,remember:true};
+        this.watches.set(card.id,binding);
+        this.schedule(binding);
+      }
+    }catch(error){if(!this.stopped)new Notice("无法恢复本机笔记跟随设置 · "+String(error));}
+  }
+
+  private available(){
+    if(this.stopped||this.plugin.app.vault.getFileByPath(this.board.path)!==this.board)
+      throw new Error("画板已更换，请重新打开。");
+    if(owners.has(this.board)&&owners.get(this.board)!==this)
+      throw new Error("同一画板已在另一标签中跟随笔记，请前往原标签或关闭它后重新载入。");
+  }
+
+  async choose(){
+    this.available();
+    const {selection}=await this.frame.query({action:"selection"});
+    if(selection?.length!==1)throw new Error("请选中一张笔记卡片。");
+    const existing=this.watches.get(selection[0]);
+    if(existing){this.remove(existing);new Notice("这张卡片已停止跟随原文。");return;}
+    const {cards,documentId}=await this.frame.query({action:"excerpts",ids:selection});
+    if(this.stopped)return;
+    const card=cards?.[0];
+    if(!card||!documentId)throw new Error("请选择笔记卡片，或单独写有 [[笔记]] 或 ![[笔记]] 的卡片。含附件的快照可使用实时阅读。");
+    const target=resolveNote(this.plugin,this.board,card.link);
+    if(!target||target.file.extension!=="md")throw new Error("未找到卡片引用的 Markdown 笔记。");
+    this.confirm(target.file,target.subpath,{card,documentId});
+  }
+
+  confirm(file:TFile,subpath:string,previous?:{card:ExcerptCard;documentId:string}){
+    if(this.stopped)return;
+    this.dialog?.close();
+    this.frame.iframe.blur();
+    const modal=this.dialog=new Modal(this.plugin.app),path=file.path;
+    const embed=previous?.card.label.trim().startsWith("!");
+    let mode:FollowMode=!previous||embed?"full":"excerpt",remember=!previous||!!embed;
+    modal.setTitle(!previous?"插入实时笔记":"跟随笔记摘录或全文");
+    modal.contentEl.createEl("p",{text:path+subpath,cls:"mgc-follow-path"});
+    modal.contentEl.createEl("p",{text:(previous?"将替换卡片正文。":"")+"原文保存后会更新卡片，内容随画板保存和分享。全文包含所选范围内的属性和注释，附件只保留引用。"});
+    const refresh=()=>{button.textContent=mode==="full"?"跟随全文":"跟随摘录";};
+    new Setting(modal.contentEl).setName("卡片内容").addDropdown(c=>c
+      .addOptions({full:subpath?"所选范围全文":"全文",excerpt:"摘录（最多 140 字）"})
+      .setValue(mode).onChange(value=>{mode=value==="full"?"full":"excerpt";refresh();}));
+    new Setting(modal.contentEl).setName("在本机记住跟随").setDesc("重开画板时刷新。关闭此选项仅在当前标签中跟随。")
+      .addToggle(c=>c.setValue(remember).onChange(value=>{remember=value;}));
+    const buttons=modal.contentEl.createDiv({cls:"modal-button-container"});
+    buttons.createEl("button",{text:"取消"}).onclick=()=>modal.close();
+    const button=buttons.createEl("button",{cls:"mod-cta"});
+    refresh();
+    button.onclick=()=>{
+      modal.close();
+      if(this.stopped)return;
+      if(file.path!==path){new Notice("原文已移动，请重新选择。");return;}
+      void this.start(file,subpath,mode,remember,previous).catch(error=>{
+        if(!this.stopped)new Notice("无法跟随笔记 · "+String(error));
+      });
+    };
+    modal.onClose=()=>{this.dialog=undefined;};
+    modal.open();
+  }
+
+  private async start(file:TFile,subpath:string,mode:FollowMode,remember:boolean,previous?:{card:ExcerptCard;documentId:string}){
+    this.available();
+    if(!previous){
+      const {body,link}=await this.read(file,subpath,mode);
+      this.available();
+      const {iframe}=this.frame;
+      const at=visibleCenter(iframe.getBoundingClientRect(),iframe.ownerDocument.defaultView!);
+      if(!at||file.path+subpath!==link)throw new Error("请切回画板并重新选择笔记。");
+      const {refreshed,documentId}=await this.frame.query({action:"insert-note",link,body,...at});
+      if(!refreshed||!documentId)throw new Error("无法插入笔记。");
+      previous={card:refreshed,documentId};
+    }
+    this.available();
+    owners.set(this.board,this);
+    const binding={...previous,file,subpath,mode,remember};
+    this.watches.set(binding.card.id,binding);
+    await this.refresh(binding,true);
+  }
+
+  private async read(file:TFile,subpath:string,mode:FollowMode,indexed?:IndexedText){
+    const {vault,metadataCache}=this.plugin.app;
+    const path=file.path,link=path+subpath;
+    if(file.extension!=="md"||file.stat.size>excerptByteLimit||noteTarget(link)!==link||
+      path.includes("#")||vault.getFileByPath(path)!==file)
+      throw new Error("原文超过 512 KiB、路径不可用或文件已更换。");
+    const source=indexed?.source??await vault.cachedRead(file);
+    if(file.path!==path||vault.getFileByPath(path)!==file)throw new Error("原文正在移动或删除。");
+    const cache=indexed?.cache??metadataCache.getFileCache(file);
+    // A generated index can contain this very card. Feeding it back into
+    // automatic board saves would create an unbounded copy of the index.
+    if(cache?.frontmatter?.["mgcanvas-index"]===true||/^\uFEFF?---\r?\nmgcanvas-index: true\r?\n/.test(source))
+      throw new Error("画板索引笔记可实时阅读，不能自动写回卡片。");
+    const range=subpath&&cache?resolveSubpath(cache,subpath):undefined;
+    if(subpath&&!range)throw new Error("未找到对应的标题或块，卡片保持原样。");
+    const section=range?source.slice(range.start.offset,range.end?.offset):source;
+    const body=mode==="full"?section.replace(/^\uFEFF/,""):noteExcerpt(section);
+    if(!body?.trim()||body.includes("\0"))throw new Error("原文没有可用内容，卡片保持原样。");
+    return {link,body};
+  }
+
+  private schedule(binding:Binding,delay=200){
+    clearTimeout(binding.timer);
+    binding.timer=setTimeout(()=>void this.refresh(binding),delay);
+  }
+
+  // Serialize each card's replies. Coalesce rapid saves without losing the
+  // label returned by an already committed refresh.
+  private async refresh(binding:Binding,first=false){
+    const {file,subpath,card,mode}=binding;
+    const current=()=>this.watches.get(card.id)===binding&&!this.stopped;
+    if(!current())return;
+    if(binding.running){binding.again=true;return;}
+    binding.running=true;
+    try{
+      const indexed=binding.indexed;
+      binding.indexed=undefined;
+      const {body,link}=await this.read(file,subpath,mode,indexed);
+      if(!current()||binding.indexed||file.path+subpath!==link)return;
+      this.available();
+      const {refreshed,retry}=await this.frame.query({action:"refresh",card,link,excerpt:body});
+      if(!current())return;
+      if(retry){binding.indexed??=indexed;this.schedule(binding,800);return;}
+      if(!refreshed||refreshed.link!==link||refreshed.id!==card.id)throw new Error("未收到卡片更新确认。");
+      binding.card=refreshed;
+      if(binding.remember){
+        const digest=await fingerprint(refreshed);
+        if(!current())return;
+        this.records.change(card.id,{id:card.id,documentId:binding.documentId,
+          path:link.slice(0,link.length-subpath.length),subpath,mode,digest});
+      }
+      if(first)new Notice((binding.remember?"本机":"此标签内")+"已开始跟随笔记"+(mode==="full"?"全文。":"摘录。"));
+    }catch(error){
+      if(!current())return;
+      // Keep the last good text on empty notes, temporarily missing headings
+      // and locks. A later source edit can resume without overwriting edits.
+      if(first||String(error).includes("卡片内容已变化"))this.remove(binding);
+      new Notice((current()?"本次未更新":"已停止跟随")+" · "+String(error));
+    }finally{
+      binding.running=false;
+      if(binding.again&&current()){binding.again=false;this.schedule(binding);}
+    }
+  }
+
+  private remove(binding:Binding){
+    clearTimeout(binding.timer);
+    this.watches.delete(binding.card.id);
+    if(!this.watches.size&&owners.get(this.board)===this)owners.delete(this.board);
+    if(binding.remember){
+      try{this.records.change(binding.card.id);}
+      catch{new Notice("本机跟随设置未能清除，请检查存储权限。");}
+    }
+  }
+
+  manage(){
+    if(!this.watches.size){new Notice("当前标签没有正在跟随的笔记。");return;}
+    this.dialog?.close();
+    this.frame.iframe.blur();
+    const modal=this.dialog=new Modal(this.plugin.app);
+    modal.setTitle("管理实时笔记");
+    for(const binding of this.watches.values()){
+      const row=new Setting(modal.contentEl).setName(binding.file.path+binding.subpath)
+        .setDesc((binding.mode==="full"?"全文":"摘录")+(binding.remember?" · 本机重开后继续":" · 仅当前标签"))
+        .addButton(c=>c.setButtonText("定位").onClick(()=>{modal.close();this.frame.focusObject(binding.card.id);}))
+        .addButton(c=>c.setButtonText("停止跟随").onClick(()=>{
+          this.remove(binding);row.settingEl.remove();if(!this.watches.size)modal.close();
+        }));
+    }
+    modal.onClose=()=>{this.dialog=undefined;};
+    modal.open();
+  }
+
+  close(){
+    if(this.stopped)return;
+    this.stopped=true;
+    if(owners.get(this.board)===this)owners.delete(this.board);
+    for(const binding of this.watches.values())clearTimeout(binding.timer);
+    this.watches.clear();
+    this.dialog?.close();
+    this.dispose();
+  }
+}

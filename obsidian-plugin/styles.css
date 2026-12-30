@@ -145,3 +145,10 @@
   padding: 10px;
 }
 .mgc-search-results button:focus-visible { background: var(--background-modifier-hover); }
+.mgc-follow-path {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+}

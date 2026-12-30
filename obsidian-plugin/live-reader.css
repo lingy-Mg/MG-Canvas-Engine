@@ -1,0 +1,89 @@
+.mgc-panel:has(> .mgc-live-reader) {
+  container: mgc-live / size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.mgc-panel:has(> .mgc-live-reader) > .mgc-frame {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.mgc-live-reader {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  width: clamp(296px, 35cqw, 480px);
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  background: var(--background-primary);
+}
+.mgc-live-header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--size-4-1);
+  padding: 6px 8px;
+  border-block-end: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+.mgc-live-header strong {
+  flex: 1;
+  min-width: 0;
+  margin-inline: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-ui-medium);
+}
+.mgc-live-header button {
+  flex: none;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 5px 8px;
+  font-size: var(--font-ui-small);
+}
+.mgc-live-header button[hidden] { display: none; }
+.mgc-live-body {
+  flex: 1;
+  overflow: auto;
+  padding: var(--size-4-4);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.mgc-live-message {
+  font-size: var(--font-ui-medium);
+  color: var(--text-muted);
+}
+.mgc-live-body button.mgc-live-choice {
+  display: flex;
+  justify-content: start;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  margin-block-end: 8px;
+}
+.mgc-live-content { line-height: var(--line-height-normal); }
+.mgc-live-content :is(img, video) { max-width: 100%; height: auto; }
+.mgc-live-content :is(pre, .table-wrapper) { overflow-x: auto; }
+@container mgc-live (max-width: 760px) {
+  .mgc-live-reader {
+    grid-area: 2 / 1;
+    width: auto;
+    height: min(46cqh, 380px);
+    border-inline-start: none;
+    border-block-start: 1px solid var(--background-modifier-border);
+  }
+}
+@media (any-pointer: coarse) {
+  .mgc-live-header button { min-height: 44px; min-width: 44px; }
+}

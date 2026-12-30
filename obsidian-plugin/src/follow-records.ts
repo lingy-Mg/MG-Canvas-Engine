@@ -1,0 +1,46 @@
+import type {App} from "obsidian";
+import {isId} from "../../core/id.ts";
+import type {ExcerptCard} from "../../platform/obsidian/protocol.ts";
+import {noteTarget} from "./notes-model.ts";
+
+export type FollowMode="excerpt"|"full";
+export type Permission={id:string;documentId:string;path:string;subpath:string;mode:FollowMode;digest:string};
+type Local=Pick<App,"loadLocalStorage"|"saveLocalStorage">;
+const key=(path:string)=>"map-it-out:follow:"+path;
+
+// An imported board or a link pasted by someone else never grants access to a
+// note. Only this vault's local host stores these records, without note text.
+export async function fingerprint(card:ExcerptCard){
+  const bytes=new TextEncoder().encode(card.label);
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+}
+export function checkedPermissions(data:unknown):Permission[]{
+  if(!Array.isArray(data))return [];
+  return data.filter(row=>row&&isId(row.id)&&isId(row.documentId)&&typeof row.path==="string"&&
+    row.path.endsWith(".md")&&!row.path.includes("#")&&typeof row.subpath==="string"&&
+    (!row.subpath||row.subpath.startsWith("#"))&&noteTarget(row.path+row.subpath)===row.path+row.subpath&&
+    (row.mode==="full"||row.mode==="excerpt")&&typeof row.digest==="string"&&/^[0-9a-f]{64}$/.test(row.digest));
+}
+export async function matchesPermission(entry:Permission,documentId:string|undefined,card:ExcerptCard){
+  return documentId===entry.documentId&&card.id===entry.id&&card.link===entry.path+entry.subpath&&
+    await fingerprint(card)===entry.digest;
+}
+export class FollowRecords {
+  private readonly app:Local;
+  private path:string;
+  constructor(app:Local,path:string){this.app=app;this.path=path;}
+  read(){return checkedPermissions(this.app.loadLocalStorage(key(this.path)));}
+  change(id:string,value?:Permission){
+    const records=this.read().filter(row=>row.id!==id);
+    if(value)records.push(value);
+    this.app.saveLocalStorage(key(this.path),records.length?records:null);
+  }
+  rename(path:string){
+    if(this.path===path)return;
+    const previous=this.path,entries=this.read();
+    this.path=path;
+    if(!entries.length)return;
+    this.app.saveLocalStorage(key(path),entries);
+    this.app.saveLocalStorage(key(previous),null);
+  }
+}

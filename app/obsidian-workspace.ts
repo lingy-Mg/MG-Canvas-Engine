@@ -5,6 +5,7 @@ import type {WorkspaceMode} from "./workspace-mode.ts";
 import {boardReferences,wikiLinks} from "../platform/obsidian/board-links.ts";
 import type {BoardAnswer,BoardQuery,ExcerptCard} from "../platform/obsidian/protocol.ts";
 import {isId} from "../core/id.ts";
+import {MAX_CARD_TEXT} from "../core/card.ts";
 import {installBoardPreferences} from "../platform/obsidian/board-preferences.ts";
 import type {ThemePreference} from "../platform/theme.ts";
 import {applyLanguage} from "./i18n.ts";
@@ -43,7 +44,9 @@ function excerptLabel(reference:string,excerpt?:string){
   const path=reference.slice(2,-2);
   const title=(path.split("#")[0].split("/").pop()||path).replace(/\.md$/i,"");
   const heading=path.includes("#")?" · "+path.slice(path.indexOf("#")+1):"";
-  return "### "+title+heading+(excerpt?"\n\n"+excerpt:"")+"\n\n> "+reference;
+  const label="### "+title+heading+(excerpt?"\n\n"+excerpt.replace(/\r\n?/g,"\n"):"")+"\n\n> "+reference;
+  if(label.length>MAX_CARD_TEXT)throw new Error("笔记内容超过卡片上限，请改为跟随摘录或指定标题。");
+  return label;
 }
 export function noteCard(reference:string,at:Point,excerpt?:string){
   return newCard("markdown",at,excerptLabel(reference,excerpt),undefined,300);
@@ -51,18 +54,39 @@ export function noteCard(reference:string,at:Point,excerpt?:string){
 
 function excerptCard(editor:EditorSession,id:string):ExcerptCard|undefined{
   const item=editor.doc.objects[id];
-  if(item?.kind!=="shape"||item.content?.kind!=="markdown"||item.content.media?.length||item.content.readOnly)return;
-  const match=/^### [^\n]+(?:\n\n([^\n]{1,280}))?\n\n> \[\[([^\[\]\r\n|]+)\]\]$/u.exec(item.label);
-  if(match&&excerptLabel("[["+match[2]+"]]",match[1])===item.label)return {id,link:match[2],label:item.label};
+  if(item?.kind!=="shape"||!item.content||item.content.media?.length||item.content.readOnly)return;
+  const {label}=item;
+  if(item.content.kind==="markdown"||item.content.kind==="sticky"){
+    const single=/^!?\[\[([^\[\]\r\n|]+)(?:\|[^\[\]\r\n]*)?\]\]$/u.exec(label.trim());
+    if(single)return {id,link:single[1],label};
+  }
+  if(item.content.kind!=="markdown")return;
+  const end=label.lastIndexOf("\n\n> [[");
+  if(end<0||!label.endsWith("]]"))return;
+  const link=label.slice(end+6,-2);
+  if(!link||/[\[\]\r\n|]/u.test(link))return;
+  const first=label.indexOf("\n\n");
+  const body=first===end?"":label.slice(first+2,end);
+  if(excerptLabel("[["+link+"]]",body)===label)return {id,link,label};
 }
 
-function answerQuery(actions:Actions,request:BoardQuery):BoardAnswer{
+async function answerQuery(actions:Actions,request:BoardQuery):Promise<BoardAnswer>{
   const {editor}=actions;
   if(request.action==="outgoing")return {links:boardReferences(editor.doc)};
   if(request.action==="selection")return {selection:[...editor.selectedIds]};
   if(request.action==="excerpts"){
-    const cards=editor.selectedIds.flatMap(id=>excerptCard(editor,id)??[]);
-    return {cards};
+    const ids=request.ids??editor.selectedIds;
+    const cards=ids.flatMap(id=>excerptCard(editor,id)??[]);
+    return {cards,documentId:editor.doc.id};
+  }
+  if(request.action==="insert-note"){
+    const {link,body,x,y}=request,ref="[["+link+"]]";
+    const label=excerptLabel(ref,body);
+    actions.flush();
+    await actions.note(ref,x,y,body);
+    const card=editor.selectedIds.length===1&&excerptCard(editor,editor.selectedIds[0]);
+    if(!card||card.label!==label)throw new Error("未能确认新卡片，未开启跟随。");
+    return {refreshed:card,documentId:editor.doc.id};
   }
   if(request.action!=="refresh")throw new Error("不支持的画板操作。");
   const {card,link,excerpt}=request;
@@ -71,11 +95,11 @@ function answerQuery(actions:Actions,request:BoardQuery):BoardAnswer{
     throw new Error("卡片内容已变化，已停止跟随原文。");
   const label=excerptLabel("[["+link+"]]",excerpt);
   if(current.label===label)return {refreshed:current};
-  if(editor.busy||actions.editing?.()||editor.isLocked(card.id)||editor.isHidden(card.id))
-    throw new Error("卡片正在编辑、已锁定或隐藏，本次未刷新。");
-  const value=fittedCard({...item,content:item.content,label});
-  if(!editor.commitEdit({label:"更新笔记摘录",patches:[{op:"putObject",value}]},editor.generation))
-    throw new Error("当前画板无法更新笔记摘录。");
+  if(editor.busy||actions.editing?.())return {retry:true};
+  if(editor.isLocked(card.id)||editor.isHidden(card.id))throw new Error("卡片已锁定或隐藏，本次未刷新。");
+  const value=fittedCard({...item,content:{...item.content,kind:"markdown"},label});
+  if(!editor.commitEdit({label:"更新笔记卡片",patches:[{op:"putObject",value}]},editor.generation))
+    throw new Error("当前画板无法更新笔记卡片。");
   return {refreshed:{id:card.id,link,label}};
 }
 
@@ -236,7 +260,7 @@ async function initializeBoard(port:MessagePort,embedded:boolean){
           }
           switch(msg.type){
             case "query":
-              try{msg.reply.postMessage(answerQuery(actions,msg.request));}
+              try{msg.reply.postMessage(await answerQuery(actions,msg.request));}
               catch(error){msg.reply.postMessage({error:error instanceof Error?error.message:String(error)});}
               finally{msg.reply.close();}
               break;

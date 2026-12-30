@@ -10,6 +10,9 @@ import {isProjectArchive, readProjectVersion, readValidatedProjectInput, writePr
 import {blankBoard} from "../platform/project-format.ts";
 import {checkNotes} from "./note-smoke.mjs";
 import {checkIndexNotes} from "./index-smoke.mjs";
+import {checkLiveReader} from "./live-reader-smoke.mjs";
+import {checkLiveNotes} from "./live-notes-smoke.mjs";
+import {checkBases} from "./bases-smoke.mjs";
 
 const executable = process.env.OBSIDIAN_EXE ?? join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe");
 await access(executable);
@@ -21,12 +24,13 @@ const plugin = "map-it-out";
 const example = "Book-Swap.mgcanvas";
 const performanceTest = process.argv.includes("--perf") ? await import("./performance.mjs") : null;
 const community = process.argv.includes("--community");
+const mobile = process.argv.includes("--mobile");
 async function setup() {
   await mkdir(profile, {recursive:true});
   const asar = process.env.OBSIDIAN_ASAR;
   if (asar) await cp(asar, join(profile,basename(asar)));
   await mkdir(config, {recursive:true});
-  await cp(join("dist/obsidian",community?"community":"",plugin), join(config, "plugins", plugin), {recursive:true});
+  await cp(join("dist/obsidian",mobile?"mobile":community?"community":"",plugin), join(config, "plugins", plugin), {recursive:true});
   await writeFile(join(config, "community-plugins.json"), JSON.stringify([plugin]));
   await writeFile(join(config, "app.json"), JSON.stringify({showUnsupportedFiles:true,livePreview:true}));
   await writeFile(join(profile, "obsidian.json"), JSON.stringify({
@@ -205,6 +209,9 @@ async function checkBoards(page) {
   if (process.argv.includes("--media")) return checkCanvasMedia(page,command,count);
   if (process.argv.includes("--index")) return checkIndexNotes({page,command,waitFor,read});
   if (process.argv.includes("--notes")) return checkNotes({page,command,waitFor,read});
+  if (process.argv.includes("--reader")) return checkLiveReader({page,command,waitFor,read});
+  if (process.argv.includes("--live-notes")) return checkLiveNotes({page,command,waitFor,read});
+  if (process.argv.includes("--bases")) return checkBases(page);
   if (process.argv.includes("--rescue")) {
     await checkRescue();
     return checkMirror(await readFile(join(vault,"Fields - 恢复副本.mgcanvas")),3);
@@ -750,6 +757,9 @@ async function checkBoards(page) {
   await checkIndexNotes({page,command,waitFor,read});
   await checkNotes({page,command,waitFor,read});
   await checkCanvasMedia(page,command,count);
+  await checkLiveReader({page,command,waitFor,read});
+  await checkLiveNotes({page,command,waitFor,read});
+  await checkBases(page);
 }
 
 async function checkCanvasMedia(page,command,count){

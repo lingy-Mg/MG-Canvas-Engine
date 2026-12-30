@@ -6,7 +6,7 @@
 
 [Download for Windows, Android and macOS](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [Android guide](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
-The [Obsidian desktop plugin](obsidian-plugin/README.md) edits and autosaves `.mgcanvas` files in your vault. Use the **Vault** menu to search board text and tags, link to headings and blocks, follow note excerpts, or copy an embed for a selected object. For a whole board, try `![[Plan.mgcanvas|640x360]]`. An optional Markdown index note connects the board to native search, Graph and Bases.
+The [Obsidian desktop plugin](obsidian-plugin/README.md) edits and autosaves `.mgcanvas` files in your vault. Use the **Vault** menu to follow a Markdown note, heading or block on a card, read the source in a live side panel, search board text and tags, or copy an object embed. For a whole board, try `![[Plan.mgcanvas|640x360]]`. Browse boards in Bases and optionally generate a Markdown index note for native search and Graph.
 
 On Windows, click **…** in the upper right and choose **设置** (Settings). On other platforms, open Settings with the gear button or from the menu. Choose **English** under **语言** (Language) in Lite mode or **常用设置 → 界面语言** (General → Interface language) in Pro mode. This preference stays on the device. Your board text and undo history stay intact.
 

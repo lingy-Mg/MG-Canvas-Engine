@@ -55,14 +55,16 @@ function mediaReader(plugin:MapItOut) {
   return plugin.settings.includeNoteMedia ? (path:string)=>readNoteMedia(plugin.app,path) : undefined;
 }
 
-export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile,section=false) {
+export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile,section=false,
+    live?:(file:TFile,subpath:string)=>void) {
   const {vault,workspace}=plugin.app;
   const {iframe}=frame;
   const view=workspace.getActiveViewOfType(FileView);
   const original=view?.file;
   if(!view||!original||!view.contentEl.contains(iframe))return;
-  const files=section?vault.getMarkdownFiles():vault.getFiles().filter(file=>file!==board&&file!==original);
+  const files=section||live?vault.getMarkdownFiles():vault.getFiles().filter(file=>file!==board&&file!==original);
   function insert(file:TFile,subpath=""){
+    if(live){live(file,subpath);return;}
     void insertVaultFiles(vault,frame,[{file,subpath}],()=>{
       if(workspace.getActiveViewOfType(FileView)!==view||view?.file!==original||
         !iframe.isConnected||iframe.inert||!view?.contentEl.contains(iframe)||vault.getFileByPath(board.path)!==board)
@@ -79,21 +81,23 @@ export function chooseVaultFile(plugin:MapItOut, frame:BoardFrame, board:TFile,s
       return aliases&&aliases.length?file.path+" · "+aliases.join(" · "):file.path;
     }
     onChooseItem(file:TFile) {
-      if(!section)return insert(file);
+      if(!section&&!live)return insert(file);
       const cache=plugin.app.metadataCache.getFileCache(file);
       const entries=[...new Set([...(cache?.headings??[]).map(h=>"#"+h.heading),
         ...Object.keys(cache?.blocks??{}).map(id=>"#^"+id)])].filter(s=>noteTarget(file.path+s)===file.path+s);
+      if(live&&!entries.length)return insert(file);
+      if(live)entries.unshift("");
       if(!entries.length){new Notice("这篇笔记没有可引用的标题或块标识。");return;}
       const locations=new class extends FuzzySuggestModal<string>{
         getItems(){return entries;}
-        getItemText(s:string){return s;}
+        getItemText(s:string){return s||"整篇笔记";}
         onChooseItem(s:string){insert(file,s);}
       }(plugin.app);
-      locations.setPlaceholder("搜索「"+file.basename+"」的标题或块标识");
+      locations.setPlaceholder(live?"选择整篇笔记、标题或块":"搜索「"+file.basename+"」的标题或块标识");
       locations.open();
     }
   }(plugin.app);
-  picker.setPlaceholder(section?"选择要引用标题或块的笔记":"搜索笔记、图片或附件，插入「"+board.basename+"」");
+  picker.setPlaceholder(live?"选择要实时嵌入的笔记":section?"选择要引用标题或块的笔记":"搜索笔记、图片或附件，插入「"+board.basename+"」");
   picker.emptyStateText="找不到匹配的库内文件";
   // Direct command invocation can leave the sandbox focused. Obsidian
   // needs focus in its own document to mount the suggestion modal.

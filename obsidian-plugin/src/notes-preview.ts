@@ -16,7 +16,7 @@ function sizePreview(container:HTMLElement,embed:HTMLElement) {
 
 // Reading view and Live Preview own different DOM trees, but share the same
 // read-only viewer. Never keep a workbench alive for every embed in a long note.
-function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objectId}:Preview) {
+export function mountPreview(plugin:MapItOut, container:HTMLElement, {file,objectId}:Preview) {
   const {vault,workspace}=plugin.app;
   const doc=container.ownerDocument;
   const surface=doc.createElement("span"), button=doc.createElement("button");
@@ -116,6 +116,7 @@ export function registerNotes(plugin:MapItOut) {
     if(file?.extension==="mgcanvas")return {file,objectId:target.objectId};
   }
   plugin.registerMarkdownPostProcessor((el,ctx)=>{
+    if(el.closest(".mgc-live-reader, .mgc-live-content"))return;
     for(const embed of el.querySelectorAll<HTMLElement>(".internal-embed[src]")){
       const target=resolve(embed.getAttribute("src")!,ctx.sourcePath);
       if(!target)continue;

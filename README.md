@@ -2,7 +2,7 @@
 
 画板打不开或保存失败时，请保留原件。参阅[找回画板与保护原件](docs/Board-Recovery.md)查找各平台的历史副本。
 
-[Obsidian 桌面插件](obsidian-plugin/README.md)支持在库中直接编辑和自动保存 `.mgcanvas`。点画板右上角「笔记库」搜索所有画板的正文和标签、插入标题或块、跟随笔记摘录，或复制选中对象的嵌入语法。在笔记中用 `![[项目计划.mgcanvas|640x360]]` 预览整板。还可以生成供搜索、关系图和 Bases 使用的索引笔记，或与 JSON Canvas 互转副本。
+[Obsidian 桌面插件](obsidian-plugin/README.md)支持在库中直接编辑和自动保存 `.mgcanvas`。点「笔记库 → 插入实时笔记」让卡片跟随整篇 Markdown、标题或块，也能在侧栏实时阅读原文。在笔记中用 `![[项目计划.mgcanvas|640x360]]` 预览整板。支持跨画板搜索正文和标签、反链定位、Bases 画板视图、索引笔记和 JSON Canvas 互转。
 
 Windows 版点右上角「… → 设置」，在专业模式打开[「自定义界面」](docs/Editing.md#windows-自定义界面)。可以把常用按钮从「更多」拖到顶栏或画布四角，也能拖回去收起。应用后，本机打开的工作台窗口一起切换。
 
