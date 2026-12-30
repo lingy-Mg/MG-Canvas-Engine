@@ -22,7 +22,8 @@ export function template(id, {title, now, rows, feedback, choice, decision}, x =
   const total = rows.filter(row => row[1] !== "取消").length;
   const done = rows.filter(row => row[1] === "完成").length;
   const card = decision || choice;
-  const height = card ? Math.max(choice?.length===3?760:716,196 + rows.length*82) : 244 + rows.length*64;
+  const rowStep = card?80:64;
+  const height = card ? Math.max(choice?.length===3?760:716,180 + rows.length*rowStep) : 244 + rows.length*rowStep;
   const objects = [{kind:"section", id, title:"AI 进度 · " + line(title, 28), description:"",
     color:"slate", transparent:true, at:{x,y}, width:1080, height, rotation:0}];
 
@@ -44,14 +45,14 @@ export function template(id, {title, now, rows, feedback, choice, decision}, x =
     !done?"#36383F":done===total?green:orange);
 
   rows.forEach(([name,state,detail],i)=>{
-    const accent = states[state], t = 159+i*(card?82:64);
+    const accent = states[state], t = 159+i*rowStep;
     const active = accent===orange, surface = active?"#2D241F":background;
     const tint = active?"#48301F":state==="完成"?"#1B342F":state==="受阻"?"#40242C":"#282A32";
     const right = card?620:1044;
     box("lane"+i,23,t,right-13,card?76:58,surface,"",16,foreground,"left",500,10);
     box("index"+i,36,t+(card?19:10),38,38,tint,state==="完成"?"✓":String(i+1),15,accent,"center",700,19);
     box("task"+i,90,t+(card?1:6),218,card?32:46,surface,line(name,9),17,foreground,"left",600);
-    box("detail"+i,card?90:325,t+(card?45:6),card?510:577,card?26:46,
+    box("detail"+i,card?90:325,t+(card?45:6),card?510:577,card?24:46,
       surface,line(detail,32),card?14:16,secondary);
     box("dot"+i,23,t+15,3,card?46:28,active?orange:surface);
     box("state"+i,right-92,t+(card?1:12),92,32,tint,state,14,accent,"center",600,16);

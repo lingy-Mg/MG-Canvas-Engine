@@ -153,6 +153,24 @@ test("radio selection is tentative until the user confirms, persists, and can be
   assert.ok(!e.doc.objects[pick] && !e.doc.objects[submit]);
 });
 
+test("a seven-row recap fits above a nearby mind map without moving either one",async()=>{
+  const b=workbench();
+  const rows=[...data.rows,["排版","完成","两页"],["版式","完成","原字号"],["打包","完成","合并"],["复核","完成","页序正确"]];
+  const first=await b.write(b.revision(),{...data,rows});
+  const {x,y}=first.at;
+  await b.edit([{op:"mindmap",id:"notes",x:x+200,y:y+900,markdown:"# 保留"}]);
+  const bounds=b.scene.group("notes")!.bounds;
+  await b.edit([{op:"update",id:"notes",fields:{origin:{x:x+200,y:y+900+(y+807-bounds.min.y)}}}]);
+  const neighbor=b.editor.doc.objects.notes;
+  const decision={task:"打包",question:"两页样张要存成几个文件？",context:"排版已确认。",
+    answer:"合并",result:"一个文件。",next:"复核完成。"};
+  const completed={...data,rows,decision};
+  const recap=await b.write(first.stamp,completed);
+  assert.deepEqual(recap.at,first.at);
+  assert.deepEqual(b.editor.doc.objects.notes,neighbor);
+  assert.ok(b.scene.group("notes")!.bounds.min.y-b.scene.group(first.area)!.bounds.max.y>=64);
+});
+
 test("a standalone decision keeps its question, scope and exact answer through review",async()=>{
   const b=workbench();
   const decision={task:"样张打包",question:"两页样张要存成几个 PDF 文件？",
