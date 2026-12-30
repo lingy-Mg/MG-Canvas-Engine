@@ -212,6 +212,7 @@ test("taps, zero-net moves, cancellation and second contacts cannot leave a dupl
     const touch=reason==="pinch";if(touch)e.select("a");
     e.down(1,touch?"touch":"mouse",point(0,0),"a",false,false,"copy");
     if(reason!=="tap"){e.move(1,point(40,30));assert(e.preview?.objects.size);}
+    if(reason==="return"){e.move(1,point(0,0));assert(!e.preview&&!e.alignmentGuides?.length);}
     if(reason==="cancel")e.cancel();
     if(reason==="lost")e.pointerCancelled(1);
     if(reason==="pinch")e.down(2,"touch",point(60,60),undefined,false);

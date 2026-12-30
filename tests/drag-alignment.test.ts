@@ -254,6 +254,48 @@ test("size guides exclude other regions and other groups and release when the re
   assert(diagonal?.kind==="shape");assert.deepEqual([diagonal.width,diagonal.height],[245,154]);
   assert.deepEqual(align.guides.map(g=>g.axis),["y"]);
 });
+test("all resize handles show exact sizes back at the starting grid cell without committing a change",()=>{
+  const a=shape("a",0,0,132,66),b=shape("b",0,88,132,66),doc=board([a,b]);
+  for(const corner of ["n","e","s","w","nw","ne","sw","se"] as const){
+    const x=corner.includes("e")?1:corner.includes("w")?-1:0,y=corner.includes("s")?1:corner.includes("n")?-1:0;
+    const start=p(66*(1+x),33*(1+y)),point=(d:number)=>p(start.x+d*x,start.y+d*y);
+    const e=setup(doc),original=e.doc;e.setSnapping(true,"grid");e.select("a");
+    e.down(1,"mouse",start,"a",false,false,{id:"a",corner,lockRatio:false});
+    const exact=()=>{
+      assert(!e.preview);
+      assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="size"&&[g.axis,g.size,g.targetId]),
+        [...(x?[["x",132,"b"]]:[]),...(y?[["y",66,"b"]]:[])]);
+    };
+    e.move(1,point(22));assert.deepEqual(e.alignmentGuides,[]);
+    e.move(1,point(5));exact();
+    e.setMoveBypass(true);assert.deepEqual(e.alignmentGuides,[]);assert(e.preview);
+    e.setMoveBypass(false);exact();
+    e.setSnapping(true,"none");e.move(1,start);exact();
+    e.up(1,start);assert.equal(e.doc,original);assert.equal(e.history.past.length,0);assert(!e.alignmentGuides);
+  }
+});
+test("nearby widths and heights switch independently in either direction without midpoint jitter",()=>{
+  const a=shape("a",0,0,132,66),b=shape("b",0,96,154,88),c=shape("c",154,0,160,94);
+  for(const zoom of [.5,1,2])for(const refs of [[b,c],[c,b]]){
+    const snap=new SceneProjection(board([a,...refs])).prepareResize("a",view,zoom);
+    const check=(dx:number,dy:number,w:ShapeObject,h:ShapeObject)=>{
+      const out=snap.resolve(a,"nw",p(-dx,-dy),false);
+      assert(out?.kind==="shape");
+      assert.deepEqual([out.at,out.width,out.height],[p(132-w.width,66-h.height),w.width,h.height]);
+      assert.deepEqual(snap.guides.map(g=>g.targetId),[w.id,h.id]);
+    };
+    check(20,30,b,c);
+    for(const n of [25.1,24.9,25])check(n,50-n,b,c);
+    check(28,22,c,b);
+    for(const n of [24.9,25.1,25])check(n,50-n,c,b);
+    check(22,28,b,c);
+  }
+  const close=new SceneProjection(board([a,b,{...c,width:155}])).prepareResize("a",view,2);
+  for(const [delta,width] of [[22,154],[22.51,154],[23,155],[22.49,155],[22,154]]){
+    const out=close.resolve(a,"e",p(delta,0),false);
+    assert(out?.kind==="shape");assert.equal(out.width,width);
+  }
+});
 test("resize matches editable dimensions with the opposite corner fixed, Alt bypass, undo and cancellation",()=>{
   const a=shape("a",80,15,160,90),b=shape("b",100,160,120,70);
   const e=setup(board([{...a,strokeWidth:5},b])),original=e.doc;
@@ -361,6 +403,48 @@ test("either edge and the center of a dragged box can meet every anchor of a nei
 });
 
 const oriented=(axis:"x"|"y",along:number,across:number):Point=>axis==="x"?p(along,across):p(across,along);
+test("two boxes recover each matching edge or center on return, with or without grid snapping",()=>{
+  for(const axis of ["x","y"] as const)for(const anchor of [0,1,2])for(const pattern of ["none","grid"] as const){
+    const start=p(66,44),original=shape("a",0,0,132,88);
+    const other={...shape("b",0,0,axis==="x"?176:132,axis==="y"?132:88),at:oriented(axis,-anchor*22,264)};
+    const e=setup(board([original,other])),doc=e.doc;
+    const guides=()=>e.alignmentGuides?.map(g=>g.kind==="alignment"&&[g.axis,g.source,g.edge,g.at]);
+    const expected=[[axis,anchor,anchor,anchor*start[axis]]];
+    e.setSnapping(true,pattern);
+    e.down(1,"mouse",start,"a",false);assert(!e.alignmentGuides);
+    e.move(1,{...start,[axis]:start[axis]+44});
+    const end={...start,[axis]:start[axis]+(pattern==="grid"?4:0)};
+    e.move(1,end);assert.deepEqual(guides(),expected);
+    e.setMoveCenterSnap(true);assert.deepEqual(guides(),anchor===1?expected:[]);
+    e.setMoveCenterSnap(false);assert.deepEqual(guides(),expected);
+    e.setMoveBypass(true);assert.deepEqual(guides(),[]);
+    e.setMoveBypass(false);assert.deepEqual(guides(),expected);
+    e.up(1,end);assert.equal(e.doc,doc);assert.equal(e.history.past.length,0);assert(!e.alignmentGuides);
+  }
+});
+
+test("one reference can switch between both edges and the center without a detour",()=>{
+  for(const axis of ["x","y"] as const)for(const zoom of [.5,1,2]){
+    const fixed={id:"fixed",bounds:{min:oriented(axis,100,300),max:oriented(axis,244,366)}};
+    const drag=new DragAlignment({min:p(0,0),max:oriented(axis,132,66)},view,zoom,()=>[fixed]);
+    for(const [raw,i] of [[100,0],[103,0],[106,1],[109,1],[112,2],[109,2],[106,1],[103,1],[100,0]] as const){
+      assert.deepEqual(drag.resolve(oriented(axis,raw,0)),oriented(axis,100+i*6,0));
+      assert.deepEqual(drag.guides.map(g=>g.kind==="alignment"&&[g.source,g.edge,g.at]),[[i,i,100+i*72]]);
+    }
+  }
+});
+
+test("one-pixel steps reach an exact center or size without alternating at the midpoint",()=>{
+  const source=shape("a",0,0,132,66),ref=shape("b",100,160,134,66),wide=shape("c",260,0,135,66);
+  const scene=new SceneProjection(board([source,ref,wide]));
+  const drag=scene.prepareDrag(["a"],view,1).alignment!,resize=scene.prepareResize("a",view,1);
+  for(const [offset,expected] of [[0,0],[.51,0],[1,1],[.49,1],[0,0]]){
+    assert.equal(drag.resolve(p(100+offset,0)).x,100+expected);
+    const sized=resize.resolve(source,"e",p(2+offset,0),false);
+    assert(sized?.kind==="shape");assert.equal(sized.width,134+expected);
+  }
+});
+
 test("a grid drag back to its starting cell shows all three gaps, without moving the flow node or adding history",()=>{
   for(const axis of ["x","y"] as const)for(const zoom of [1,2.46,4])for(const index of [0,1,2,3]){
     const at=(along:number,across:number)=>oriented(axis,along,across);
@@ -465,8 +549,11 @@ test("spacing uses screen acquisition and release distances, including reversal 
       const gaps=drag.guides.filter(g=>g.kind==="spacing").map(g=>g.to-g.from);
       assert.deepEqual(gaps,Math.round(resolved)===ideal?[48/z,48/z]:[]);
     }
-    const raw=p(ideal+3/z,0);assert.deepEqual(drag.resolve(raw,true),raw);assert.deepEqual(drag.guides,[]);
-    near(drag.resolve(raw).x,ideal);assert.deepEqual(drag.resolve(p(0,0)),p(0,0));assert.deepEqual(drag.guides,[]);
+    const raw=p(ideal+3/z,0);assert.deepEqual(drag.resolve(raw,true),raw);assert.equal(drag.guides.length,0);
+    near(drag.resolve(raw).x,ideal);assert.deepEqual(drag.resolve(p(0,0)),p(0,0));
+    // The old spacing must disappear, but the original touching edges and row still line up.
+    assert.deepEqual(drag.guides.map(g=>g.kind==="alignment"&&[g.axis,g.source,g.edge]),
+      [["x",2,0],["y",0,0],["y",2,2]]);
   }
 });
 test("a fourth element continues the existing edge gap at either end of a run",()=>{

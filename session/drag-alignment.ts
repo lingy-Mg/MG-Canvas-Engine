@@ -3,6 +3,7 @@ import {gridPoint,roundWorld} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import type {CanvasGrid} from "../scene/canvas-grid.ts";
 import type {SnapRegion} from "../scene/snap-sections.ts";
+import {shouldSwitchSnap} from "./snap-switch.ts";
 
 type Axis="x"|"y";
 type Anchor=0|1|2;
@@ -25,9 +26,6 @@ type Match=AnchorMatch|SpacingMatch;
 type Matches=Partial<Record<Axis,Match>>;
 type Query=(neighborhood:Rect,strips:readonly Rect[],area?:Rect,editingGroup?:Id)=>readonly Target[];
 const ALIGN_ACQUIRE=10,ALIGN_RELEASE=20,PRECISE_ACQUIRE=4,PRECISE_RELEASE=8;
-// Hand off only when the pointer is almost exactly on a competing placement.
-// Keep a dead band around the midpoint so subpixel jitter cannot alternate locks.
-const SWITCH_NEAR=1.25,SWITCH_LEAD=1.5;
 const axes=["x","y"] as const;
 const anchors:readonly Anchor[]=[0,1,2];
 const centerAnchor:readonly Anchor[]=[1];
@@ -77,12 +75,11 @@ function preferred(a:Match,b:Match):boolean{
 function pick(best:Match|undefined,latch:Match|undefined,z:number){
   if(!latch||!best||latch===best)return latch??best;
   // The 16-unit margin is often within the edge's release band.
-  const lead=(Math.abs(latch.delta)-Math.abs(best.delta))*z;
-  if(best.kind==="alignment"&&latch.kind==="alignment"&&best.target.frame&&latch.target.frame)
-    return lead>=SWITCH_LEAD?best:latch;
-  const competing=best.kind==="spacing"||latch.kind==="spacing"||
-    best.target.id!==latch.target.id&&best.source===best.edge&&latch.source===latch.edge;
-  return competing&&Math.abs(best.delta)*z<=SWITCH_NEAR&&lead>=SWITCH_LEAD?best:latch;
+  const frame=best.kind==="alignment"&&latch.kind==="alignment"&&!!best.target.frame&&!!latch.target.frame;
+  // Different widths or heights put the same target's edges and center
+  // at distinct placements, sometimes all inside the current release band.
+  const competing=best.kind==="spacing"||latch.kind==="spacing"||best.source===best.edge||best.delta===0;
+  return competing&&shouldSwitchSnap(Math.abs(best.delta)*z,Math.abs(latch.delta)*z,frame)?best:latch;
 }
 
 function lowerBound(sorted:readonly number[],key:number){
@@ -290,10 +287,12 @@ export class DragAlignment{
   }
   private candidates(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect){
     const prior=this.held[axis],across=other(axis),view=this.viewport,z=this.zoom;
+    // At the original position only exact references may be shown. A nearby
+    // edge, a previous lock or Shift must never turn a return into an edit.
+    const exactOnly=(!raw.x&&!raw.y)||!!grid&&(axis==="y"||grid.pattern!=="lines");
     let best:Match|undefined,latch:Match|undefined;
     const consider=(match:Match)=>{
-      // Keep coincident guides, but never pull a snapped axis off the visible grid.
-      if(grid&&(axis==="y"||grid.pattern!=="lines")&&match.delta!==0)return;
+      if(exactOnly&&match.delta!==0)return;
       const held=sameMatch(match,prior),sameAnchor=match.kind==="alignment"&&match.source===match.edge;
       const acquire=sameAnchor?ALIGN_ACQUIRE:PRECISE_ACQUIRE,release=sameAnchor?ALIGN_RELEASE:PRECISE_RELEASE;
       const distance=Math.abs(match.delta)*z;
@@ -324,15 +323,12 @@ export class DragAlignment{
     }
     const alignment=pick(best,latch,z);
     return {alignment,withSpacing(projected:Rect){
-      if(centersOnly||grid&&(axis==="y"||grid.pattern!=="lines"))return alignment;
+      if(centersOnly||exactOnly)return alignment;
       spacingMatches(axis,box,targets,view,z,consider,projected);
       return pick(best,latch,z);
     }};
   }
   private placement(box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean,grid?:CanvasGrid,area?:Rect){
-    // An active drag can be back in its original grid cell. Drop all locks
-    // without moving it, but still measure the exact gaps at that position.
-    if(!raw.x&&!raw.y){this.held={};return raw;}
     const x=this.candidates("x",box,raw,targets,centersOnly,grid,area);
     const y=this.candidates("y",box,raw,targets,centersOnly,grid,area);
     const travel=(axis:Axis,match?:Match)=>match?match.at-value(this.source,axis,match.source):raw[axis];
@@ -375,7 +371,7 @@ export class DragAlignment{
     // Classify the unsnapped selection, never the previous snapped pose or the
     // grab point. A fast move can skip the entire crossing in one pointer event.
     const area=this.region?.(shifted(this.source,gridPoint(raw)));
-    if(area!==this.priorArea)this.held={};
+    if(area!==this.priorArea||!raw.x&&!raw.y)this.held={};
     if(area===null)return raw;
     this.priorArea=area;
     const horizontal=this.targetSpan(box,"x"),vertical=this.targetSpan(box,"y");
@@ -389,6 +385,7 @@ export class DragAlignment{
     if(this.region?.(final)!==area){this.held={};return raw;}
     this.guides=this.describe(final,targets,centersOnly,this.held);
     if(this.guides.length)this.sample={box:final,targets,centersOnly};
+    if(!raw.x&&!raw.y)this.held={};
     return delta;
   }
   /** Avoidance can shorten a drag, push references or ease them back. Reuse

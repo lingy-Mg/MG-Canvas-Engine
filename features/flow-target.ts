@@ -45,7 +45,9 @@ export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,r
       const ports=surfacePorts(surface);
       let exact:Port|undefined,portDistance=Infinity;
       for(const port of ports){
-        if(!usable(port))continue;
+        // Rank the starting port too. FlowInput cancels a zero-length hit
+        // instead of falling back to another port or a rounded free end.
+        if(!sameNode&&!usable(port))continue;
         const d=pointDistance(point,port.point);
         if(d<=portRadius&&d<portDistance){exact=port;portDistance=d;}
       }
@@ -54,12 +56,13 @@ export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,r
       if(gap===bestGap&&portDistance>=bestPortDistance)continue;
       const side=facingSide(box,signed< -portRadius?worldToLocal(approach,box):local,topicId!==undefined);
       const candidate=exact??ports.find(p=>p.end.portId===side)!;
-      if(!usable(candidate))continue;
+      if(!sameNode&&!usable(candidate))continue;
       best=candidate;
       bestGap=gap;bestPortDistance=portDistance;
     }
   }
-  if(best&&bestPortDistance<=portRadius)return best;
+  // Returning towards the origin must not mask a closer object boundary.
+  if(best&&bestPortDistance<=portRadius&&usable(best))return best;
   const hit=objectTarget(doc,ids,point,radius,portRadius,topicRows,exclude);
   if(hit&&(!best||hit.gap<bestGap||hit.gap===bestGap&&ids.lastIndexOf(hit.end.objectId)>ids.lastIndexOf(best.end.objectId))){
     return {end:hit.end,point:hit.point};

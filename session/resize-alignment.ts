@@ -3,6 +3,7 @@ import type {Point,Rect} from "../core/geometry.ts";
 import type {CanvasGrid} from "../scene/canvas-grid.ts";
 import type {SnapRegion} from "../scene/snap-sections.ts";
 import {resizable,resizeObject,type Resizable,type ResizeHandle} from "./resize.ts";
+import {shouldSwitchSnap} from "./snap-switch.ts";
 
 type Dimension="width"|"height";
 type Candidate={item:Resizable;error:number;distance:number};
@@ -11,6 +12,13 @@ const dimensions=["width","height"] as const;
 const frame=(item:Resizable):Rect=>({min:item.at,max:{x:item.at.x+item.width,y:item.at.y+item.height}});
 const gap=(a:Rect,b:Rect,axis:"x"|"y")=>Math.max(0,a.min[axis]-b.max[axis],b.min[axis]-a.max[axis]);
 const ACQUIRE=8,RELEASE=14,NEARBY=240; // CSS pixels
+
+function preferred(candidate:Candidate,current:Candidate|undefined){
+  if(!current)return true;
+  if(candidate.error!==current.error)return candidate.error<current.error;
+  if(candidate.distance!==current.distance)return candidate.distance<current.distance;
+  return candidate.item.id<current.item.id;
+}
 
 /** A size match is measured on the editable frame, independent of stroke or shadow. */
 export class ResizeAlignment {
@@ -37,7 +45,7 @@ export class ResizeAlignment {
     const prior=this.guides;
     this.guides=[];
     const raw=resizeObject(item,corner,delta,false);
-    if(bypass||!resizable(raw)||!delta.x&&!delta.y)return raw;
+    if(bypass||!resizable(raw))return raw;
     const box=frame(raw),pad=NEARBY/this.zoom,view=this.view;
     const region=this.region?.(box);
     if(region===null)return raw;
@@ -48,7 +56,7 @@ export class ResizeAlignment {
     if(area.min.x>=area.max.x||area.min.y>=area.max.y)return raw;
     const sign={width:corner.includes("e")?1:corner.includes("w")?-1:0,height:corner.includes("s")?1:corner.includes("n")?-1:0};
     const chooseSize=()=>{
-      const best:Partial<Record<Dimension,Candidate>>={};
+      const best:Partial<Record<Dimension,Candidate>>={},latched:typeof best={};
       for(const target of this.query(area,region,editingGroup)){
         if(target.id===item.id||target.rotation!==0)continue;
         const other=frame(target),distance=Math.hypot(gap(box,other,"x"),gap(box,other,"y"))*this.zoom;
@@ -59,12 +67,21 @@ export class ResizeAlignment {
           if(region&&target[dim]>(sign[dim]>0?region.max[axis]-box.min[axis]:box.max[axis]-region.min[axis]))continue;
           const error=Math.abs(raw[dim]-target[dim])*this.zoom;
           if(grid&&(axis==="y"||grid.pattern!=="lines")&&error)continue;
+          // A live gesture back at its starting size can still show exact matches.
           if(error>(held===target.id?RELEASE:ACQUIRE)||!delta[axis]&&error)continue;
-          const prior=best[dim];
-          if(!prior||held===target.id||held!==prior.item.id&&
-            (error<prior.error||error===prior.error&&(distance<prior.distance||distance===prior.distance&&target.id<prior.item.id)))
-            best[dim]={item:target,error,distance};
+          const candidate={item:target,error,distance};
+          if(held===target.id)latched[dim]=candidate;
+          if(preferred(candidate,best[dim]))best[dim]=candidate;
         }
+      }
+      for(const dim of dimensions){
+        const held=latched[dim],next=best[dim];
+        if(!held||!next||held===next)continue;
+        // Use continuous pointer travel for handoff. Rounding first could switch
+        // back and forth at the midpoint of sizes just one world unit apart.
+        const size=item[dim]+sign[dim]*delta[dim==="width"?"x":"y"];
+        const pixels=(c:Candidate)=>Math.abs(size-c.item[dim])*this.zoom;
+        if(!shouldSwitchSnap(pixels(next),pixels(held)))best[dim]=held;
       }
       return best;
     };

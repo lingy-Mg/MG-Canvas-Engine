@@ -362,6 +362,48 @@ test("manual pins determine the facing side of an interior flow node drop on eit
   }
 });
 
+test("returning to the starting port cancels even when other ports are in reach or the anchor is fractional",()=>{
+  for(const zoom of [.05,.1,1])for(const type of ["mouse","touch"])for(const height of [66,65]){
+    const {editor,flow,pos,point,line}=setup([box("a",0,0,132,height)],zoom);
+    const from=anchor("a","east"),to=anchor("a","north"),start=pos(point(from)),end=pos(point(to));
+    flow.setMode("connect");
+    const drag=(id:number)=>{
+      assert(flow.down(id,type,start));
+      flow.move(id,p(start.x+44,start.y),type==="touch");
+    };
+    drag(1);flow.move(1,start,type==="touch");
+    assert.deepEqual(active(flow),[]);assert.equal(flow.decor().draft,undefined);
+    assert(flow.up(1,start));assert(!flow.working);assert.equal(editor.history.past.length,0);
+    drag(2);flow.move(2,end,type==="touch");
+    assert.deepEqual(active(flow),[point(to)]);
+    assert(flow.up(2,end));assert.deepEqual(line().from,from);assert.deepEqual(line().to,to);
+    editor.undo();assert.equal(editor.history.past.length,0);
+  }
+});
+
+test("nearby destination ports and manual loops remain reachable at overview zoom",()=>{
+  const {editor,flow,pos,point,line}=setup([box("a",0,0),box("b",150,0)],.1);
+  const from=anchor("a","east"),to=anchor("b","west"),start=pos(point(from)),end=pos(point(to));
+  flow.setMode("connect");
+  assert(flow.down(1,"mouse",start));flow.move(1,end);
+  assert.deepEqual(active(flow),[point(to)]);assert(flow.up(1,end));
+  const wire=line();assert.deepEqual(wire.to,to);
+  const pin=p(125,100);
+  assert(addWaypoint(editor,wire.id,pin));assert(flow.beginRebind(wire.id,"to"));
+  assert(flow.down(2,"mouse",start));assert.deepEqual(active(flow),[point(from)]);
+  assert(flow.up(2,start));assert.deepEqual(line(wire.id).to,from);
+  assert.deepEqual(line(wire.id).waypoints,[pin]);editor.undo();assert.deepEqual(line(wire.id).to,to);
+});
+
+test("the source port does not mask a closer card border inside the same capture radius",()=>{
+  const card={...newCard("sticky",p(150,0),"便签"),width:160,height:120};
+  const {flow,pos,point,line}=setup([box("a",0,0),card],.1);
+  const start=pos(point(anchor("a","east"))),end=pos(p(150,32));
+  flow.setMode("connect");assert(flow.down(1,"mouse",start));flow.move(1,end);
+  const draft=flow.decor().draft;assert(draft);close(draft.at(-1)!,p(150,32));assert(flow.up(1,end));
+  const {to}=line();assert(to.kind==="anchor"&&to.objectId===card.id);close(point(to),p(150,32));
+});
+
 test("a returned drag, cancellation, and an ordinary press near the edge never trigger a suggested link",()=>{
   const {editor,flow,pos,point}=setup([box("a",0,0),box("b",141,-4)]);
   editor.select("a");const start=pos(point(anchor("a","east")));

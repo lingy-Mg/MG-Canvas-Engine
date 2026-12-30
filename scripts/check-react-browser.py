@@ -2766,22 +2766,37 @@ def verify_grid_spacing(context, url):
         return sorted(canvas.evaluate("""el => new Promise(resolve =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve([...el.gaps]))))"""))
 
-    x, y = (bounds[k]+view["offset"][k]+n*view["zoom"] for k, n in (("x", 66), ("y", 33)))
+    zoom = view["zoom"]
+    x, y = (bounds[k]+view["offset"][k]+n*zoom for k, n in (("x", 66), ("y", 33)))
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x+22*view["zoom"], y)
+    page.mouse.move(x+22*zoom, y)
     expect(hint).to_contain_text("格距 22")
     expect(hint).not_to_contain_text("垂直间距")
     assert painted_gaps() == []
     # Still dragging, but snapped back into the original grid cell.
-    page.mouse.move(x+4*view["zoom"], y)
+    page.mouse.move(x+4*zoom, y)
     expect(hint).to_contain_text("垂直间距 22")
     assert painted_gaps() == [77, 165, 253]
+    page.keyboard.down("Shift")
+    expect(hint).to_contain_text("竖直中线对齐")
+    expect(hint).not_to_contain_text("垂直间距")
+    page.keyboard.up("Shift")
+    expect(hint).to_contain_text("垂直间距 22")
+    page.mouse.up()
+    # The same return gesture on the corner grip should restore both size guides.
+    right, bottom = x+66*zoom, y+33*zoom
+    page.mouse.move(right, bottom)
+    page.mouse.down()
+    page.mouse.move(right+22*zoom, bottom+22*zoom)
+    expect(hint).to_contain_text("宽 154 · 高 88")
+    page.mouse.move(right+4*zoom, bottom+4*zoom)
+    expect(hint).to_contain_text("等宽 132 · 等高 66")
     page.mouse.up()
     final = read()
     assert final["revision"] == initial["revision"] and final["objects"] == initial["objects"]
     page.close()
-    print("Verified three equal gaps on returning to the original grid cell without a document edit.")
+    print("Verified equal gaps, Shift centers and size guides at the original grid cell without a document edit.")
 
 
 def verify_snap_feedback(context, url):

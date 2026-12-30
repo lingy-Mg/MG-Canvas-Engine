@@ -331,6 +331,8 @@ export class EditorSession {
   get activeResizeHandle(){return this.gesture?.kind==="pending"?this.gesture.resize?.corner:undefined;}
   get alignmentGuides(){
     const g=this.gesture;
+    // A copy returned to the original has no preview or separate outline.
+    if(g?.kind==="pending"&&g.drag?.copies&&!this.preview)return;
     if(g?.kind==="pending")return g.drag?.alignment?.guides??g.resize?.alignment?.guides;
   }
   /** Describe only relationships still true on the displayed avoidance frame.
