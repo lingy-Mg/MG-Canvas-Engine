@@ -37,16 +37,17 @@ fn check(ok: i32) -> io::Result<()> {
     }
 }
 
-struct Request {
+pub(crate) struct Request {
     // Drop the request before the connection and session.
     handle: Handle,
     _connection: Handle,
     _session: Handle,
-    status: u32,
+    pub(crate) status: u32,
 }
 
 impl Request {
-    fn get(host: *const u16, path: &str, range: Option<&Range<usize>>) -> io::Result<Self> {
+    pub(crate) fn get(host: &str, path: &str, range: Option<&Range<usize>>) -> io::Result<Self> {
+        let host: Vec<u16> = host.encode_utf16().chain([0]).collect();
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         let headers: Vec<u16> = range
             .map(|r| format!("Range: bytes={}-{}\r\n", r.start, r.end - 1))
@@ -63,7 +64,7 @@ impl Request {
                 0,
             ))?;
             check(WinHttpSetTimeouts(session.0, 5000, 10000, 8000, 15000))?;
-            let connection = Handle::new(WinHttpConnect(session.0, host, 443, 0))?;
+            let connection = Handle::new(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
             let handle = Handle::new(WinHttpOpenRequest(
                 connection.0,
                 w!("GET"),
@@ -115,7 +116,7 @@ impl Request {
         }
     }
 
-    fn header(&self, key: u32) -> io::Result<String> {
+    pub(crate) fn header(&self, key: u32) -> io::Result<String> {
         let mut buf = [0u16; 4096];
         let mut size = std::mem::size_of_val(&buf) as u32;
         unsafe {
@@ -131,24 +132,17 @@ impl Request {
         String::from_utf16(&buf[..size as usize / 2]).map_err(io::Error::other)
     }
 
-    fn body(self, len: usize) -> io::Result<Vec<u8>> {
+    fn body(mut self, len: usize) -> io::Result<Vec<u8>> {
+        use io::Read;
         // One extra byte detects oversized replies, even without Content-Length.
         let mut data = vec![0u8; len + 1];
         let mut offset = 0;
         while offset < data.len() {
-            let mut read = 0;
-            unsafe {
-                check(WinHttpReadData(
-                    self.handle.0,
-                    data[offset..].as_mut_ptr().cast(),
-                    (data.len() - offset) as u32,
-                    &mut read,
-                ))?;
-            }
+            let read = self.read(&mut data[offset..])?;
             if read == 0 {
                 break;
             }
-            offset += read as usize;
+            offset += read;
         }
         if offset != len {
             return Err(io::Error::other("Unexpected font length"));
@@ -158,9 +152,24 @@ impl Request {
     }
 }
 
+impl io::Read for Request {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let mut read = 0;
+        unsafe {
+            check(WinHttpReadData(
+                self.handle.0,
+                buffer.as_mut_ptr().cast(),
+                u32::try_from(buffer.len()).unwrap_or(u32::MAX),
+                &mut read,
+            ))?;
+        }
+        Ok(read as usize)
+    }
+}
+
 fn asset(path: &str, size: usize, range: Option<Range<usize>>) -> io::Result<Vec<u8>> {
     let req = Request::get(
-        w!("release-assets.githubusercontent.com"),
+        "release-assets.githubusercontent.com",
         path,
         range.as_ref(),
     )?;
@@ -191,7 +200,7 @@ fn download(font: &Font, parallel: bool) -> io::Result<Vec<u8>> {
         "/lingy-Mg/MG-Canvas-Engine/releases/download/handwriting-v1/{}.woff2",
         font.name
     );
-    let req = Request::get(w!("github.com"), &url, None)?;
+    let req = Request::get("github.com", &url, None)?;
     if req.status == 200 {
         return req.body(font.size);
     }

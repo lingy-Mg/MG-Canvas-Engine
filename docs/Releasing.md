@@ -1,6 +1,6 @@
 # Windows、Android 和 macOS 发版
 
-正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下四个包。全部验收通过后，发布作业再次核对标签指向和每个包的 SHA-256 校验值，将安装包及各自的 `.sha256` 文件放入同一条 Release。
+正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下四个包。全部验收通过后，发布作业再次核对标签指向、每个包的 SHA-256 校验值和 Windows 更新签名，将四个安装包、各自的 `.sha256` 文件及更新清单 `latest.json` 放入同一条 Release。
 
 | 平台 | 下载文件 | 自动检查 |
 | --- | --- | --- |
@@ -10,6 +10,24 @@
 | macOS | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
 
 macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)，未经 Apple 公证。首次打开时系统可能提示无法验证开发者。Mac 版使用本机副本和菜单导入、导出，Windows 专用 CLI、工程文件关联和共享功能不在 Mac 版验收范围内。
+
+## Windows 自动更新签名
+
+首次发布支持自动更新的版本前，按 [Tauri 签名说明](https://v2.tauri.app/plugin/updater/#signing-updates)在受信任的离线环境生成专用密钥，设置强密码，在仓库外分别保管并备份。已有正式密钥时沿用原密钥。更新签名用于核验最终安装包，与 Windows Authenticode 和 Android 签名相互独立。
+
+在正式仓库建立 [GitHub 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `windows-updater`，仅允许受保护的 `v*` 标签部署，设置审核人。按下表配置，密钥文件内容直接使用 Tauri 输出的单行 Base64 文本，避免再次编码。
+
+| 存放位置 | 名称 | 内容 |
+| --- | --- | --- |
+| 仓库 Actions 变量 | `MGCANVAS_UPDATE_PUBKEY` | `.pub` 文件内容，供正式 Windows 构建和发布验签使用 |
+| `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY` | 加密的私钥文件内容 |
+| `windows-updater` 环境密钥 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥密码 |
+
+只有正式仓库通过标签、版本和 `main` 归属检查的 Windows 构建才注入公钥。本地与分支构建无需配置。独立的 `sign-windows` 作业按产物 ID 取回验收通过的 NSIS 包，复核摘要，仅在签名步骤读取私钥和密码。该作业不检出源码。更新 Tauri CLI 时同步核对工作流内两份 npm 包的版本及 SHA-512 与 `package-lock.json` 一致。
+
+签名时用 `--app-version X.Y.Z` 绑定版本。发布作业用 [Minisign](https://jedisct1.github.io/minisign/) 验证最终 EXE 及签名中的文件名与版本。随后按 [Tauri 静态清单格式](https://v2.tauri.app/plugin/updater/#static-json-file)写入 `version` 和 `platforms.windows-x86_64`，其中 `url` 指向同一标签的 Windows 安装包，`signature` 是完整 `.sig` 文本，`size` 是文件字节数。缺少配置或校验失败时停止发布。修改工作流后运行 `node --test tests/publish.test.ts`，测试使用临时密钥和模拟发行命令。
+
+首次升级由用户手动安装支持更新的正式版。后续换钥须先用旧钥签发兼容新公钥的过渡版。若丢失原私钥，只能引导仍信任旧钥的用户手动安装新版本。
 
 ## Android 签名配置
 
@@ -49,7 +67,7 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
 
 以上是本地打包和更新的默认检查。桌面构建已生成所需的前端资源。无需额外执行 `npm run verify`、浏览器、插件或 Rust 测试。下列专项检查按改动选用，完整回归仅在明确要求时手动运行。
 
-从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
+从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。从较低版本的 Map It Out 升级时，可加 `-UpdateMode` 专测自动更新的 NSIS 安装路径。该脚本还核对新装标记和拒绝同版本更新，不触发自动重启。
 
 「图个明白」的橙色笑脸由两个深色节点和一个白色节点组成，右上角有两道橙色光。透明 PNG 母版为 [app/brand-mark.png](../app/brand-mark.png)，主色为 `#FF6000`、`#171614` 和白色。保留原有留白和透明背景，避免给图标加方形底板。
 
@@ -105,7 +123,7 @@ node scripts/publish.mjs --check-version X.Y.Z
    gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine
    ```
 
-5. Release 可下载后，按下节写入并核对公开发布说明。
+5. Release 可下载后，从[客户端入口](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest/download/latest.json)回读更新清单，核对版本、安装包链接、字节数及签名与本次发行一致，再按下节写入并核对公开发布说明。若更新异常，先将 Latest 指回上一可信正式版，修复后用更高版本发布。
 
 发版命令原子推送 `main` 和新标签。相同版本已经发布时返回 Release 链接，已有同标签的运行在进行时返回运行链接，失败后可从指向同一提交的工作副本重跑命令。已有标签指向其他提交时，使用下一个版本。若 GitHub 上传中断留下草稿，维护者应先检查草稿及校验值，再决定发布草稿或清理草稿并重跑。
 

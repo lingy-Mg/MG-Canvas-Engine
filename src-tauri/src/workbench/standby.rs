@@ -45,7 +45,7 @@ impl Standby {
         self.tray.lock().unwrap().is_some()
     }
 
-    fn transition(&self, from: Phase, to: Phase) -> bool {
+    pub(super) fn transition(&self, from: Phase, to: Phase) -> bool {
         self.phase.send_if_modified(|phase| {
             if *phase != from {
                 return false;

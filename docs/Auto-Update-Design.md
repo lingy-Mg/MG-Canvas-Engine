@@ -1,6 +1,6 @@
 # 图个明白 · GitHub 自动更新设计
 
-**设计提案，尚未接入客户端。** 首期建议面向 Windows x64 正式安装版。自动更新默认关闭。全新安装后，第一次打开工作台时询问一次。只有主动开启并成功保存选择，程序才会自动从 GitHub 检查和下载正式版。**安装和重启由用户决定。**
+**适用范围为内置正式更新公钥的 Windows x64 安装版。** 自动更新默认关闭。全新安装后，第一次打开工作台时询问一次。只有主动开启并成功保存选择，程序才会自动从 GitHub 检查和下载正式版。**安装和重启由用户决定。** 发布前须完成[签名配置](Releasing.md#Windows-自动更新签名)及独立 Windows 环境的跨版本验收。
 
 [试用离线交互原型](prototypes/auto-update.html) · [下载进度](prototypes/auto-update.html#download) · [安装确认](prototypes/auto-update.html#install) · [断网重试](prototypes/auto-update.html#error)
 
@@ -48,34 +48,36 @@
 
 1. **安装器识别新装。** 在 NSIS 可能卸载旧版之前记录当前与旧名 MG Canvas 的安装记录、既有数据和更新模式，覆盖交互、静默和自定义目录。仅在成功安装后为确认的新用户留下与安装路径绑定的一次性标记。当前模板可在 `PREINSTALL` 前卸旧，单读该钩子里的卸载项会误判。参照[安装版路径核对](../src-tauri/src/file_display.rs)，同时校验正式构建标志、安装记录和正在运行的 EXE。
 2. **只让一个窗口询问。** [启动流程](../app/editor-runtime.ts)完成首帧、工程恢复、解锁和必要提示后，Rust 主进程让第一个可见、聚焦、空闲的工作台独占认领。与轻量或专业模式、空白页欢迎引导无关。后台预热、仅桌面固定小窗、CLI 渲染和自检均不消费标记。展示前窗口销毁则释放认领，展示后记为已询问且保持关闭，直到明确同意。中途退出绝不视为同意。
-3. **授权独立持久化。** 扩展[本机偏好](../src-tauri/src/desktop_settings.rs)，分别记录 `autoUpdateEnabled`（缺省为假）、`updatePromptShown` 和上次自动尝试时间。按当前系统用户和正式安装管理，不进入画板、云端或协作会话。先持久化开启再联网，写入失败时保持关闭并允许重试。关闭立即停止任务，若写入失败，明确提示本机设置未保存。多窗口通过[原生命令和广播](../src-tauri/src/main.rs)串行同步，过期的提示或任务不得覆盖最新选择。
+3. **授权独立持久化。** [本机偏好](../src-tauri/src/software_update/preferences.rs)在应用本地数据目录原子写入 `software-update.json`，记录 `enabled`（缺省为假）、`prompted`、`lastAttempt` 和待确认安装版本 `installing`。不进入画板、云端或协作会话。先持久化开启再联网，写入失败时保持关闭并允许重试。关闭立即停止任务，若写入失败，明确提示本机设置未保存。多窗口通过[原生命令](../src-tauri/src/workbench/update.rs)和状态修订号同步。
 
 ## 检查与下载
 
-开启后首次立即检查，以后仅在有可见工作台时每 24 小时至多自动检查一次。跨重启记录自动尝试，休眠唤醒不补跑。手动检查可随时发起。主进程只保留一个检查或下载任务，多个窗口共享进度。中止时取消请求、丢弃迟到回调、清理未完成文件。下载失败或取消后留给用户重试，避免反复占用流量。
+开启后首次立即检查，以后仅在有可见工作台时每 24 小时至多自动检查一次。工作台显示时和每半小时核对一次是否到期，跨重启记录自动尝试。主进程共用一个检查或下载任务。取消后立即丢弃迟到回调，正在读取的 WinHTTP 请求返回后停止传输并清理临时文件。下载失败或取消后可手动重试。验签成功的包仅在本次进程存活期间保留，下次启动清理遗留文件。
 
 在[设置目录](../app/settings-catalog.ts)同时登记专业入口、轻量白名单和搜索词，补[设置控件](../app/react/SettingsFields.tsx)、[桌面桥接](../app/desktop-bridge.ts)及中英文。新增独立的软件更新命令，限定本机工作台来源和操作枚举。前端不能传下载地址、可执行路径或启动参数。[桌面 CSP](../src-tauri/tauri.conf.json)继续仅允许本机 IPC 连接。无须 GitHub 账号或令牌，更新请求不附带画板、路径、用户名或设备标识。关闭只约束软件更新，现有手写字体下载和本地公告保持各自规则。
 
 ## GitHub 发行与校验
 
-沿用[发版流程](Releasing.md)。在 [GitHub Actions](../.github/workflows/windows.yml) 中，仅正式仓库通过主分支归属和 `vX.Y.Z` 版本校验的标签可进入独立签名作业。按产物 ID 取回已实装验收的最终 NSIS 安装包，复核摘要后用固定版本的工具签名。该作业不检出仓库、不运行项目脚本。专用私钥和密码只提供给受保护的签名步骤，客户端内置公钥。分支试跑用测试密钥。换钥先用旧钥发布兼容新公钥的过渡版。
+沿用[发版流程](Releasing.md)。在 [GitHub Actions](../.github/workflows/windows.yml) 中，仅正式仓库通过主分支归属和 `vX.Y.Z` 版本校验的标签可进入独立签名作业。按产物 ID 取回已实装验收的最终 NSIS 安装包，复核摘要后用固定版本的工具签名。该作业不检出仓库、不运行项目脚本。专用私钥和密码只提供给受保护的签名步骤，客户端内置公钥。分支构建跳过正式签名，发布测试使用临时密钥。换钥先用旧钥发布兼容新公钥的过渡版。
 
-按 [Tauri v2 静态清单格式](https://v2.tauri.app/plugin/updater/) 生成一个 `latest.json`，`version` 为 `X.Y.Z`，`platforms.windows-x86_64` 包含 `url` 和安装包 `.sig` 文件的完整签名文本 `signature`。发布作业等待三平台验收及签名成功，复核标签、四个安装包和摘要，再用内置公钥验证清单对应的实物。把清单与原八个附件一同发布，缺件或不匹配就停止。保留 `.sha256` 供手动核对。
+按 [Tauri v2 静态清单格式](https://v2.tauri.app/plugin/updater/) 生成一个 `latest.json`，`version` 为 `X.Y.Z`，`platforms.windows-x86_64` 包含 `url`、字节数 `size` 和安装包 `.sig` 文件的完整签名文本 `signature`。发布作业等待三平台验收及签名成功，复核标签、四个安装包和摘要，再用内置公钥验证清单对应的实物。把清单与原八个附件一同发布，缺件或不匹配就停止。保留 `.sha256` 供手动核对。
 
-Rust 只从 [GitHub 最新正式发行附件入口](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 读取清单。固定仓库为 `https://github.com/lingy-Mg/MG-Canvas-Engine`，路径为 `/releases/latest/download/latest.json`。按[版本规则](../scripts/publish.mjs)逐段比较整数，只接受高于本机的稳定版。由版本推导同仓库 `/releases/download/vX.Y.Z/Map-It-Out-X.Y.Z-windows-x64-setup.exe`，要求清单地址完全一致。排除字体资源版、预发布和降级，缺少清单时提示手动查看发行页。远端说明只显示限长纯文本。
+Rust 只从 [GitHub 最新正式发行附件入口](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) 读取清单。固定仓库为 `https://github.com/lingy-Mg/MG-Canvas-Engine`，路径为 `/releases/latest/download/latest.json`。按[版本规则](../scripts/publish.mjs)逐段比较整数，只接受高于本机的稳定版。由版本推导同仓库 `/releases/download/vX.Y.Z/Map-It-Out-X.Y.Z-windows-x64-setup.exe`，要求清单地址完全一致。排除字体资源版、预发布和降级，缺少清单时提示手动查看发行页。不加载远端说明或网页。
 
 参考[字体下载](../src-tauri/src/font_download.rs)使用 WinHTTP。逐跳限制 HTTPS、同仓库发行路径和 GitHub 附件域名，限制跳转次数、耗时与体积。下载到当前用户私有临时目录。签名覆盖安装包，清单字段仍需独立校验。用成熟验签库验证原始文件，再核对 EXE 的产品名和内嵌版本。安装前复验并防止文件被替换，任何检查失败都清理候选包，保留运行中的版本。
 
 ## 安装与退出
 
-用户确认安装后，Rust 协调全部工作台，暂缓新窗口、外部编辑和预热重启。先提示结束共享并等同步完成，再复用[关闭流程](../app/desktop-close.ts)处理未命名、加密和有冲突的画板，等待保存落盘。现有[托盘退出](../src-tauri/src/workbench/standby.rs)会逐窗销毁，更新需拆出准备阶段，连同固定小窗的隐藏工作台逐个确认就绪，再统一退出。任一窗口取消、超时、保存失败或再次产生修改，都撤销安装请求并恢复编辑。「强制关闭」不能授权安装。
+用户确认安装后，Rust 协调全部工作台，暂缓新窗口、外部编辑和预热重启。[编辑器](../app/editor-runtime.ts)复用本机临时笔记、未命名和加密画板的保存逻辑，等待保存落盘。[安装协调](../src-tauri/src/workbench/update.rs)先逐窗确认就绪，包括固定小窗所属的隐藏工作台，再统一退出。任一窗口取消、超时、保存失败或再次产生修改，都撤销安装请求并恢复编辑。「强制关闭」不能授权安装。
 
 [Tauri 的 Windows 安装步骤会退出应用](https://v2.tauri.app/plugin/updater/#checking-for-updates)。保留主进程的 `run_return`、停止服务和等待后台线程写完设置的顺序，再交接已验证的安装包。
 
-由独立的本机更新进程等待工作台与托盘退出，核对原安装目录，以当前用户启动 NSIS 更新模式。现有安装器的静默或被动模式可能强制关闭占用进程。须在[安装钩子](../src-tauri/windows/installer-hooks.nsh)或源模板中确保更新遇到占用即中止，覆盖退出后又启动实例的情况。无法保证时只提供手动下载。安装后核对退出码、注册版本及实际程序版本再重开。若安装中断，保留画板和恢复副本，提示用官方安装包修复，不反复重试或承诺自动回滚。
+确认时复核目标版本与窗口数量。通过[工作台队列](../app/desktop-bridge.ts)发送 `update-review`，只读取是否有修改。用户授权后，`update-prepare` 暂停编辑并保存，`update-confirm` 再次核对工程、修订及待写入状态。任一失败通过同一令牌解除暂停。操作超时、文件冲突、未提交的小窗文字和活动共享都会阻止安装。
 
-## 交付顺序与验收
+主进程退出前复核安装位置，持有禁止写入和删除的文件句柄，以当前用户启动验签后的 NSIS（`/UPDATE /P /R`）。[安装钩子](../src-tauri/windows/installer-hooks.nsh)拒绝覆盖其他位置和同版或旧版，替换期间用会话互斥量阻止工作台重入。安装、卸载均等待应用和 CLI 文件可独占打开，约 5 秒后仍占用就停止，不强制结束进程。NSIS 成功回调负责重开。客户端在启动时核对安装记录及运行版本，仅匹配目标版本才提示成功。若中断后旧版仍可运行，提示重试或手动安装，不自动重装或回滚。
 
-1. **先验证发布链路。** 用测试密钥和两个版本跑通签名、清单、下载与验签。扩展[发布测试](../tests/publish.test.ts)核对附件集合和作业依赖，补 Rust 用例覆盖缺签、改包、错平台、旧包冒充新版和异常跳转。正式发布后从客户端使用的地址回读清单，确认版本和签名匹配。发现问题先将 Latest 指回上个可信发行版，再用更高版本发布修复。
-2. **再接入设置和检查。** 用模拟网络验证首次运行、关闭时零自动更新请求、多窗口去重、离线和取消。实测预热唤醒、首开加密工程、轻量与专业、覆盖升级、保留或清除数据后重装。旧版用户需手动升级一次才能使用此功能。
-3. **最后开放安装。** 在独立 Windows 账户扩展[安装验收](../scripts/check-installed-desktop.ps1)，用前后两版实测取消保存、协作、占用、失败修复及成功重启。核对原目录、唯一卸载项、文件关联、缩略图、登录偏好和 CLI 自检。macOS 后续单独验证应用包签名、公证及更新产物，Android 分架构验证原签名和系统安装确认。
+## 回归与发版验收
+
+1. **签名与清单**　运行 `node --test tests/publish.test.ts` 检查临时密钥签名、附件集合和作业依赖。[Rust 用例](../src-tauri/src/software_update/transfer/tests.rs)覆盖缺签、改包、错平台、旧包冒充新版和异常跳转。正式发布后从客户端使用的地址回读清单，确认版本和签名匹配。发现问题先将 Latest 指回上个可信发行版，再用更高版本发布修复。
+2. **界面与状态**　运行 `node --test tests/software-update.test.ts`，再执行 `npm run desktop:assets -- --windows` 和 `python scripts/check-software-update.py`，使用模拟的更新服务验证首启、手动检查、进度、取消和保存。实测预热唤醒、首开加密工程、轻量与专业、覆盖升级、保留或清除数据后重装。旧版用户需手动升级一次才能使用此功能。
+3. **跨版本安装**　在独立 Windows 账户运行[安装验收](../scripts/check-installed-desktop.ps1)，传入 `-PreviousInstaller`、`-Installer` 和 `-UpdateMode` 验证原目录下从较低版本更新。再在正式工作台上实测取消保存、协作、占用、失败修复及成功重启。核对原目录、唯一卸载项、文件关联、缩略图、登录偏好和 CLI 自检。macOS 后续单独验证应用包签名、公证及更新产物，Android 分架构验证原签名和系统安装确认。

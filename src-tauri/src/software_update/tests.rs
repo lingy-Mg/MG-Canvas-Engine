@@ -1,0 +1,115 @@
+use super::*;
+use std::fs;
+
+fn installed(fresh: bool) -> (tempfile::TempDir, State) {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store {
+        path: root.path().join("software-update.json"),
+        fresh,
+    };
+    (
+        root,
+        State {
+            store: Some(store),
+            ..Default::default()
+        },
+    )
+}
+
+fn stored(state: &State) -> Preferences {
+    serde_json::from_slice(&fs::read(&state.store.as_ref().unwrap().path).unwrap()).unwrap()
+}
+
+#[test]
+fn unsupported_and_unconfirmed_installs_never_start_automatic_work() {
+    let mut unsupported = State::default();
+    for action in [
+        Action::Enable,
+        Action::Check,
+        Action::Tick,
+        Action::Prompt,
+        Action::Install,
+    ] {
+        let (status, task) = unsupported.action(action, 1_000_000, 1, "main");
+        assert!(!status.supported && !status.prompt && !status.enabled && task.is_none());
+    }
+    let (_root, mut existing) = installed(false);
+    assert!(!existing.snapshot(1).prompt);
+    assert!(existing
+        .action(Action::Tick, 1_000_000, 1, "main")
+        .1
+        .is_none());
+    let (status, manual) = existing.action(Action::Check, 1_000_000, 1, "main");
+    assert!(!status.enabled && matches!(manual, Some((Work::Check, _))));
+    assert!(!existing.store.unwrap().path.exists());
+}
+
+#[test]
+fn only_one_editor_can_show_the_prompt_and_display_is_not_consent() {
+    let (_root, mut state) = installed(true);
+    assert!(state.action(Action::Tick, 200_000, 2, "main").1.is_none());
+    assert!(state.action(Action::Prompt, 200_000, 2, "main").0.prompt);
+    assert!(!state.action(Action::Prompt, 200_000, 2, "other").0.prompt);
+    state.action(Action::Shown, 200_000, 2, "other");
+    assert!(!state.store.as_ref().unwrap().path.exists());
+    let (snapshot, work) = state.action(Action::Shown, 200_000, 2, "main");
+    assert!(work.is_none() && !snapshot.enabled && !snapshot.prompt);
+    let disk = stored(&state);
+    assert!(disk.prompted && !disk.enabled);
+    assert!(!state.action(Action::Prompt, 200_000, 2, "other").0.prompt);
+    assert!(state.action(Action::Tick, 400_000, 2, "main").1.is_none());
+}
+
+#[test]
+fn automatic_checks_commit_before_start_and_deduplicate_across_editors_and_restarts() {
+    let (_root, mut state) = installed(true);
+    let (_, task) = state.action(Action::Enable, 100_000, 2, "main");
+    let (Work::Check, cancel) = task.unwrap() else {
+        panic!()
+    };
+    let disk = stored(&state);
+    assert!(disk.enabled && disk.prompted && disk.last_attempt == 100_000);
+    for action in [Action::Enable, Action::Tick, Action::Check] {
+        assert!(state.action(action, 100_001, 2, "second").1.is_none());
+    }
+    state.action(Action::Cancel, 100_002, 2, "second");
+    assert!(cancel.load(Ordering::Acquire));
+    state.prefs = stored(&state);
+    assert!(state.action(Action::Tick, 186_399, 1, "main").1.is_none());
+    let (_, task) = state.action(Action::Tick, 186_400, 1, "main");
+    let (Work::Check, cancel) = task.unwrap() else {
+        panic!()
+    };
+    assert_eq!(stored(&state).last_attempt, 186_400);
+    state.action(Action::Disable, 186_401, 1, "main");
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(!stored(&state).enabled);
+    assert!(state.action(Action::Tick, 500_000, 1, "main").1.is_none());
+}
+
+#[test]
+fn failed_preference_write_never_starts_work_and_stops_the_current_task() {
+    let (root, mut state) = installed(true);
+    state.store.as_mut().unwrap().path = root.path().to_owned();
+    let (status, task) = state.action(Action::Enable, 100_000, 1, "main");
+    assert_eq!(status.error.as_deref(), Some("preferences"));
+    assert!(!status.enabled && task.is_none());
+    state.prefs.enabled = true;
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.task = Some(cancel.clone());
+    let (status, task) = state.action(Action::Disable, 100_000, 1, "main");
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(!status.enabled && task.is_none());
+    assert_eq!(status.error.as_deref(), Some("preferences"));
+}
+
+#[test]
+fn only_an_exact_post_install_version_receives_a_single_success_notice() {
+    let (_root, mut state) = installed(false);
+    state.prefs.installing = Some("different".into());
+    assert!(!state.snapshot(2).updated);
+    state.prefs.installing = Some(CURRENT.into());
+    assert!(state.action(Action::Prompt, 0, 2, "main").0.updated);
+    assert!(stored(&state).installing.is_none());
+    assert!(!state.action(Action::Prompt, 0, 2, "other").0.updated);
+}

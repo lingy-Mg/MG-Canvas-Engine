@@ -274,6 +274,7 @@ import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_INTERVAL_SETTING,needsClearConfirmation,noteName,saveInterval,DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {watchDesktopProject} from "./desktop-project-watch.ts";
 import {prepareDesktopClose} from "./desktop-close.ts";
+import {startSoftwareUpdate} from "./desktop-software-update.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import {renderAppSheet} from "./app-snapshot.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
@@ -317,7 +318,7 @@ const lifetime=new AbortController();
 if(!ui.webGuest)bindDefaultFont(lifetime.signal);
 else guardWebGuest(lifetime.signal,ui.shortcuts.read);
 root.style.setProperty("--component-font",fontChoice().stack);
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-open-request":Event;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-open-request":Event;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-update-abort":CustomEvent<string>;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -12234,6 +12235,55 @@ function bindWindowLifecycle(){
     });
   }
 }
+// Installation is a two-phase close. Hold each successfully saved editor until
+// every other editor has also confirmed, including owners of desktop pins.
+let updateHold:{token:string;generation:symbol;revision:number;controller:AbortController}|undefined;
+let cancelledUpdate="";
+function releaseUpdate(token:string){
+  cancelledUpdate=token;
+  if(updateHold?.token!==token)return;
+  updateHold.controller.abort();
+  updateHold=undefined;closingDesktop=false;
+  required("workspace").inert=false;
+  desktopAutosave?.schedule();updateStatus();
+}
+function updateReady(){
+  return !lifetime.signal.aborted&&!choosingDesktopFile&&!desktopDiskState&&!securityBusy&&
+    !ui.shareButton.read().active&&!canvasBlockers().length&&!activeDraft()&&!pins?.hasDraft()&&!timers?.advancing()&&
+    !root.querySelector("dialog[open]")&&!required("workspace").inert;
+}
+const updateDirty=()=>desktopChanged||hasUnsavedDesktopContent();
+async function prepareForUpdate(token:string,confirm:boolean,save:boolean):Promise<boolean>{
+  if(!windows||cancelledUpdate===token||lifetime.signal.aborted)return false;
+  if(confirm)return updateHold?.token===token&&updateHold.generation===editor.generation&&
+    updateHold.revision===editor.history.revision&&!desktopAutosave?.pending&&!desktopAutosave?.writing&&
+    !desktopDiskState&&!desktopSaveTask&&!ui.shareButton.read().active&&!reopening&&!activeDraft()&&
+    !pins?.hasDraft()&&(!updateDirty()||localNote());
+  if(updateHold||!updateReady()||desktopCloseBlocked(true)||!save&&updateDirty())return false;
+  const hold=updateHold={token,generation:editor.generation,revision:editor.history.revision,controller:new AbortController()};
+  const signal=abortOnEither(hold.controller.signal,lifetime.signal);
+  closingDesktop=true;
+  required("workspace").inert=true;
+  let saved=false;
+  try{
+    await projectSettingsTask;
+    await desktopAutosave!.waitForWrite();
+    if(signal.aborted||desktopDiskState||desktopSaveError||desktopSaveTask)return false;
+    checkpointClocks();
+    readDesktopCloseMode();
+    if(localNote()){
+      if(!await desktopAutosave!.flush())return false;
+    }else if(updateDirty()||hasPendingDesktopView()){
+      const choose=!desktopFileId&&(chooseFirstPath||closeMode==="choose");
+      if(!await saveToProjectFile(choose?"choose":undefined,{closeSignal:signal}))return false;
+    }
+    if(signal.aborted||hold.generation!==editor.generation||hold.revision!==editor.history.revision||
+      desktopAutosave!.pending||updateDirty()&&!localNote())return false;
+    await rememberDesktop(currentView());
+    saved=!signal.aborted;
+    return saved;
+  }finally{if(!saved)releaseUpdate(token);}
+}
 function desktopCloseBlocked(quitting:boolean){
   if(closingDesktop||securityBusy||clearDialogActive)return true;
   if(reopening||importing||choosingDesktopFile){
@@ -13921,7 +13971,14 @@ function startWorkspaceServices(){
         listen(window,"mgcanvas-open-request",collectProjects);
         collectProjects();
       }
-      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
+      if(windows){
+        listen(window,"mgcanvas-update-abort",event=>releaseUpdate(event.detail));
+        void ready.then(()=>{
+          if(!lifetime.signal.aborted)startSoftwareUpdate(lifetime.signal,()=>!ui.onboarding.read()&&
+            !desktopCloseBlocked(true)&&!canvasBlockers().length&&!required("workspace").inert);
+        },()=>{});
+      }
+      if(desktopFiles)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,updateDirty,updateExit:prepareForUpdate,invitation:()=>openSharing(true),open:openDesktopProject,snapshot:async()=>{
         if(desktopEncrypted||securityBusy)return {ok:false,code:"BUSY",message:tr("加密画板已限制共享、脚本和外部工具访问。")};
         const {revision}=currentLocalCommands().status(),names=projectNames;
         const encoded=await desktopProjectWire(projectSnapshot(),vault,names,lifetime.signal);

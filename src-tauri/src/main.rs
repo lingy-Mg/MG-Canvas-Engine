@@ -45,6 +45,8 @@ mod file_display;
 #[cfg(windows)]
 mod desktop_shutdown;
 #[cfg(windows)]
+mod software_update;
+#[cfg(windows)]
 mod desktop_windows;
 #[cfg(windows)]
 mod desktop_embed;
@@ -105,6 +107,8 @@ mod workbench {
     pub(crate) mod placement;
     mod standby;
     mod tray;
+    mod update;
+    pub(crate) use update::prepare_update;
 
     use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
@@ -393,6 +397,9 @@ mod workbench {
     async fn desktop_share(webview: Webview, action: Action) -> Result<Value, String> {
         let state = authorize(&webview)?;
         if matches!(&action, Action::Host { .. } | Action::Join { .. }) {
+            if webview.state::<Workbenches>().updating() {
+                return Err("正在准备软件更新。".into());
+            }
             let files = state.files.lock().await;
             if files.current.as_ref().is_some_and(ProjectFile::encrypted)
                 || files.pending.as_ref().is_some_and(|p| p.file.encrypted())
@@ -432,7 +439,9 @@ mod workbench {
             "project-blank"
         };
         let label = format!("{prefix}-{}", workbenches.id());
-        workbenches.register(label.clone());
+        if !workbenches.register(label.clone()) {
+            return Err("正在准备软件更新。".into());
+        }
         if let Some(invite) = invitation {
             let window = workbenches.get(&label).unwrap();
             window.sharing.get_or_init(Default::default).invite(invite);
@@ -605,6 +614,9 @@ mod workbench {
     #[tauri::command]
     async fn desktop_close_project(webview: Webview, keep_draft: bool) -> Result<(), String> {
         let state = authorize(&webview)?;
+        if webview.state::<Workbenches>().updating() {
+            return Err("正在准备软件更新。".into());
+        }
         release_draft(&webview, &state, !keep_draft);
         webview
             .window()
@@ -2346,6 +2358,7 @@ mod workbench {
         background: bool,
     ) -> Option<(PathBuf, bool)> {
         let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+        app.state::<crate::software_update::Updates>().initialize(app.path().app_local_data_dir().ok());
         app.manage(PinStore::for_app(app.path().app_local_data_dir().ok()));
         if let Some(dir) = settings.recovery_directory() {
             super::desktop_storage::install(dir);
@@ -2372,6 +2385,10 @@ mod workbench {
 
     pub fn run() -> Result<i32, Box<dyn std::error::Error>> {
         let (background, pin_login) = super::desktop_login::background_launch();
+        if super::software_update::installer_active() {
+            if background { return Ok(0); }
+            return Err("正在安装更新，请稍后再打开图个明白。 / An update is in progress. Please try again shortly.".into());
+        }
         let request = if background {
             Request::NewWindow
         } else {
@@ -2410,6 +2427,7 @@ mod workbench {
         };
 
         let workbenches = Workbenches::default();
+        let updates = crate::software_update::Updates::default();
         workbenches.register("main".into());
         if pin_login {
             workbenches
@@ -2513,11 +2531,15 @@ mod workbench {
                 }, {once:true});"#,
             )
             .manage(workbenches)
+            .manage(updates.clone())
             .manage(standby::Standby::new(background && !pin_login))
             .manage(super::desktop_clipboard::ImageClipboard::default())
             .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    webview.state::<crate::software_update::Updates>()
+                        .release_prompt(webview.app_handle(), webview.label());
                     if webview.state::<Workbenches>().get(webview.label()).is_some() {
+                        webview.state::<Workbenches>().cancel_update();
                         crate::desktop_pins::clear(webview.app_handle(), webview.label());
                     }
                     // A reloaded page no longer owns the outstanding close prompt.
@@ -2570,6 +2592,8 @@ mod workbench {
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
                     WindowEvent::Destroyed => {
+                        window.state::<crate::software_update::Updates>()
+                            .release_prompt(window.app_handle(), label);
                         if workbenches.get(label).is_some() {
                             crate::desktop_pins::clear(window.app_handle(), label);
                         }
@@ -2578,6 +2602,10 @@ mod workbench {
                         standby::closed(window.app_handle(), label, false);
                     }
                     WindowEvent::CloseRequested { api, .. } => {
+                        if workbenches.updating() && workbenches.get(label).is_some() {
+                            api.prevent_close();
+                            return;
+                        }
                         let ready = workbenches
                             .get(label)
                             .is_some_and(|state| state.close_ready.load(Ordering::Relaxed));
@@ -2609,6 +2637,7 @@ mod workbench {
                 desktop_new_project,
                 desktop_close_project,
                 desktop_cancel_quit,
+                update::desktop_software_update,
                 crate::attachment_files::attachment_action,
                 crate::attachment_files::attachment_data,
                 desktop_project_settings,
@@ -2649,7 +2678,10 @@ mod workbench {
         // Return from the event loop so the primary instance can finish writing recent settings.
         let result = app.map(|app| app.run_return(standby::on_event));
         let _ = stop_server.send(());
-        let _ = worker.join();
+        let joined = worker.join().is_ok();
+        if joined && matches!(&result, Ok(0)) {
+            updates.launch()?;
+        }
         result.map_err(Into::into)
     }
 }

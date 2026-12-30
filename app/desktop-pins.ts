@@ -367,6 +367,7 @@ export function desktopPins(host:Host){
       if(p&&active(p))host.focus(pinBounds(p.spec.region));
     },
     list:()=>Array.from(pins.values(),p=>p.spec),
+    hasDraft:()=>Array.from(pins.values()).some(p=>!!p.draft),
     hide:()=>pins.size?command<boolean>("hide"):false,
     login:async(value?:boolean)=>{
       const result=await desktopProjectPreferences(value===undefined?undefined:{key:"pinStartAtLogin",value});

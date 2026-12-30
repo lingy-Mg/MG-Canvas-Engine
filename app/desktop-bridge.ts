@@ -45,6 +45,8 @@ type Hooks={
   tools:CanvasTools;
   open:(project:DesktopOpen)=>Promise<CanvasToolPayload>;
   invitation?:()=>Promise<void>;
+  updateDirty?:()=>boolean;
+  updateExit?:(token:string,confirm:boolean,save:boolean)=>Promise<boolean>;
   snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
 
@@ -115,6 +117,12 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
   try{
     if(!isRecord(args))return {ok:false,code:"INVALID",message:"桌面请求必须提供参数对象。"};
     switch(job.action){
+      case "update-review":
+        return hooks.updateDirty?{ok:true,dirty:hooks.updateDirty()}:{ok:false,code:"BUSY"};
+      case "update-prepare":
+      case "update-confirm":
+        return typeof args.token==="string"&&await hooks.updateExit?.(args.token,job.action==="update-confirm",args.save===true)
+          ?{ok:true}:{ok:false,code:"BUSY",message:"Update was cancelled"};
       case "invitation":
         await hooks.invitation?.();
         return {ok:true};
@@ -250,6 +258,14 @@ export const syncMacMenu=(english:boolean,custom:string[])=>
   invoke<void>("desktop_project_settings",{menu:{english,custom}});
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange,recoveryLocation?:"choose"|"default")=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change,recoveryLocation});
+export type SoftwareUpdateAction="status"|"prompt"|"shown"|"enable"|"disable"|"tick"|"check"|"download"|"cancel"|"later"|"review"|"install";
+export type SoftwareUpdateStatus=Readonly<{
+  supported:boolean;enabled:boolean;prompt:boolean;updated?:boolean;current:string;
+  phase:"idle"|"checking"|"cancelled"|"available"|"downloading"|"verifying"|"ready"|"latest"|"error"|"preparing";
+  version?:string;size?:number;received:number;error?:string;later?:string;windows:number;revision:number;dirty?:number;
+}>;
+export const desktopSoftwareUpdate=(action:SoftwareUpdateAction,confirmation?:{version:string;windows:number;save:boolean})=>
+  invoke<SoftwareUpdateStatus>("desktop_software_update",{action,confirmation});
 export const openDesktopFile=(copy=false,recent?:string)=>invoke<CanvasToolPayload>("desktop_open_project",{copy,recent});
 export async function openMacProject(options:{copy?:boolean;recent?:string;pending?:boolean;markdownOnly?:boolean}={}){
   type Entry={fileId:string;fileName:string;encrypted?:boolean;hasData?:boolean;warning?:boolean;openError?:string;restoreLast?:boolean;recovery?:{key:string;draft?:unknown;copyOnly:boolean}};

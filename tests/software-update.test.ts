@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import {test,type TestContext} from "node:test";
+import {setImmediate} from "node:timers/promises";
+import type {SoftwareUpdateStatus as Status,SoftwareUpdateAction as Action} from "../app/desktop-bridge.ts";
+import {createSoftwareUpdates} from "../app/desktop-software-update.ts";
+import {showReadyNotice,transferProgress,updateDisplay,updateError} from "../app/software-update-view.ts";
+import {settingsFor,quickSettingsFor,visibleSettings} from "../app/settings-catalog.ts";
+import {applyLanguage} from "../app/i18n.ts";
+
+const base:Status={supported:true,enabled:false,phase:"idle",current:"0.9.2",windows:1,prompt:false,received:0,revision:1};
+function fixture(t:TestContext,respond:(action:Action)=>Status|Promise<Status>){
+  const lifetime=new AbortController(),calls:Action[]=[];
+  const win=Object.assign(new EventTarget(),{__MGCANVAS_MINIMIZED__:false});
+  const doc=Object.assign(new EventTarget(),{hidden:false,active:true,busy:false,hasFocus(){return this.active;},
+    querySelector(){return this.busy?{}:null;}});
+  const app=createSoftwareUpdates(async action=>{calls.push(action);return respond(action);});
+  for(const [name,value] of [["window",win],["document",doc]] as const){
+    const original=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true});
+    t.after(()=>{
+      if(original)Object.defineProperty(globalThis,name,original);
+      else Reflect.deleteProperty(globalThis,name);
+    });
+  }
+  t.after(()=>lifetime.abort());
+  const event=(name:string)=>win.dispatchEvent(new Event(name));
+  return {app,doc,win,calls,lifetime,start:(canPrompt=()=>true)=>app.start(lifetime.signal,canPrompt),
+    focus:()=>event("focus"),notify:()=>event("mgcanvas-software-update"),visible:()=>event("mgcanvas-window-visibility")};
+}
+
+test("only installed Windows builds offer update settings in both Lite and Pro",t=>{
+  t.after(()=>applyLanguage("zh-CN"));
+  for(const language of ["zh-CN","en"] as const){
+    applyLanguage(language);
+    for(const surface of ["windows","mac","web","offline","native","android"] as const){
+      for(const supported of [false,true]){
+        const pages=settingsFor(surface,supported),available=supported&&surface==="windows";
+        assert.equal(quickSettingsFor(surface,supported).some(g=>g.items.some(i=>i.id==="softwareUpdate")),available);
+        for(const query of ["GitHub","自动更新","check update"]){
+          const result=visibleSettings(pages,undefined,query);
+          assert.deepEqual([...result.items],available?["softwareUpdate"]:[]);
+          assert.deepEqual([...result.pages],available?["project"]:[]);
+        }
+      }
+    }
+  }
+});
+
+test("new installation waits for foreground, recovery and other dialogs; dismissal leaves updates off",async t=>{
+  const {app,win,doc,calls,start,focus,visible,notify}=fixture(t,action=>
+    action==="status"||action==="prompt"?{...base,prompt:true}:{...base,revision:2});
+  let recovering=true;
+  win.__MGCANVAS_MINIMIZED__=true;
+  start(()=>!recovering);
+  await setImmediate();
+  assert.deepEqual(calls,[]);
+  win.__MGCANVAS_MINIMIZED__=false;
+  visible();await setImmediate();
+  recovering=false;doc.busy=true;focus();
+  doc.busy=false;doc.active=false;focus();
+  assert.deepEqual(calls,["status"]);
+  doc.active=true;focus();focus();await setImmediate();
+  assert.deepEqual(calls,["status","prompt"]);
+  assert.equal(app.snapshot().panel,"intro");
+  assert.equal(app.snapshot().status?.enabled,false);
+  await Promise.all([app.shown(),app.shown()]);
+  app.dismiss();await setImmediate();focus();notify();await setImmediate();
+  assert.deepEqual(calls,["status","prompt","shown","disable","status"]);
+  assert.equal(app.snapshot().panel,undefined);
+  assert.equal(app.snapshot().status?.enabled,false);
+});
+
+test("another window wins the prompt; opening and closing settings never opts in",async t=>{
+  let pending=true;
+  const {app,calls,start,focus}=fixture(t,action=>{
+    if(action==="prompt")pending=false;
+    return {...base,prompt:pending};
+  });
+  start();await setImmediate();
+  assert.equal(app.snapshot().panel,undefined);
+  app.settings();await app.shown();app.dismiss();focus();await setImmediate();
+  assert.deepEqual(calls,["status","prompt","status"]);
+});
+
+test("an early native refusal rechecks eligibility, then focus and repeated events cannot claim twice",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  let ready=false;
+  const {app,start,calls,focus,notify}=fixture(t,action=>({...base,prompt:action==="status"||ready}));
+  start();await setImmediate();
+  assert.equal(app.snapshot().panel,undefined);
+  ready=true;
+  t.mock.timers.tick(1000);await setImmediate();
+  assert.equal(app.snapshot().panel,"intro");
+  assert.equal(app.snapshot().status?.prompt,false);
+  app.dismiss();await setImmediate();
+  focus();notify();await setImmediate();
+  t.mock.timers.tick(5000);await setImmediate();
+  assert.equal(app.snapshot().panel,undefined);
+  assert.deepEqual(calls,["status","prompt","status","prompt","disable","status"]);
+});
+
+test("a claim alone never consumes onboarding if its window is destroyed before showing",async t=>{
+  const {app,calls,lifetime,start}=fixture(t,()=>({...base,prompt:true}));
+  start();await setImmediate();
+  lifetime.abort();
+  await app.shown();
+  assert.deepEqual(calls,["status","prompt"]);
+});
+
+test("a failed opt-out can be saved again without enabling or checking",async t=>{
+  let fail=true;
+  const {app,start,calls}=fixture(t,action=>{
+    if(action==="status"||action==="tick")return {...base,enabled:true};
+    if(action==="disable"&&fail)return {...base,phase:"error",revision:2,error:"preferences"};
+    return {...base,revision:3};
+  });
+  start();await setImmediate();app.settings();
+  await app.choose("disable");
+  fail=false;
+  const result=updateDisplay(app.snapshot().status!);
+  assert.equal(result.action,"disable");
+  await app.choose(result.action);
+  assert.equal(app.snapshot().status?.enabled,false);
+  assert.equal(app.snapshot().status?.error,undefined);
+  assert.deepEqual(calls,["status","tick","disable","disable"]);
+});
+
+test("a late result cannot re-enable updates or resurrect a closed window",async t=>{
+  const old=Promise.withResolvers<Status>();
+  let next:Status={...base,prompt:true};
+  const {app,calls,start,notify,lifetime}=fixture(t,action=>{
+    if(action==="enable")return old.promise;
+    return next;
+  });
+  start();await setImmediate();
+  const waiting=app.choose("enable");
+  assert.equal(app.snapshot().panel,undefined);
+  assert.equal(app.snapshot().status?.enabled,false);
+  next={...base,revision:4};notify();await setImmediate();
+  old.resolve({...base,revision:3,enabled:true,phase:"checking"});await waiting;
+  assert.equal(app.snapshot().status?.enabled,false);
+  lifetime.abort();notify();
+  assert.deepEqual(calls,["status","prompt","enable","status"]);
+  assert.equal(app.supported(),false);
+});
+
+test("configured clients schedule checks only while visible and show the completion notice once",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  let consumed=false;
+  const {app,start,calls,doc,focus}=fixture(t,action=>{
+    const updated=!consumed;
+    if(action==="prompt")consumed=true;
+    return {...base,enabled:true,updated};
+  });
+  start();await setImmediate();
+  assert.equal(app.snapshot().updated,true);
+  assert.equal(app.snapshot().panel,undefined);
+  assert.deepEqual(calls,["status","prompt","tick"]);
+  const elapsed=30*60*1000;
+  t.mock.timers.tick(elapsed);await setImmediate();
+  assert.equal(app.snapshot().updated,false);
+  focus();doc.hidden=true;doc.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(elapsed);await setImmediate();
+  assert.equal(calls.filter(c=>c==="tick").length,2);
+  doc.hidden=false;doc.dispatchEvent(new Event("visibilitychange"));await setImmediate();
+  assert.equal(calls.filter(c=>c==="tick").length,3);
+  assert.equal(calls.filter(c=>c==="prompt").length,1);
+});
+
+test("manual download keeps consent off; installation needs a separate confirmation for the same version",async t=>{
+  let next=base;
+  const {app,calls,start,notify}=fixture(t,()=>next);
+  start();await setImmediate();
+  app.settings();
+  next={...base,phase:"available",version:"0.9.3",revision:2};
+  await app.choose("check");
+  assert.equal(updateDisplay(app.snapshot().status!).action,"download");
+  next={...next,phase:"downloading",revision:3};
+  await app.choose("download");
+  app.dismiss();
+  assert.deepEqual(calls,["status","check","download"]);
+  next={...next,phase:"verifying",revision:4};notify();await setImmediate();
+  assert.equal(updateDisplay(app.snapshot().status!).action,"cancel");
+  next={...next,phase:"ready",revision:5};notify();await setImmediate();
+  app.settings();await app.choose("install");
+  assert.ok(!calls.includes("install"));
+  next={...next,windows:3};
+  await app.confirm();
+  assert.equal(app.snapshot().status?.windows,3);
+  next={...next,later:"0.9.3",revision:6};
+  app.dismiss();await setImmediate();
+  assert.equal(calls.at(-1),"later");
+  assert.equal(app.snapshot().status?.later,"0.9.3");
+  app.settings();await app.confirm();
+  next={...next,version:"0.9.4",revision:7};notify();await setImmediate();
+  assert.equal(app.snapshot().panel,"settings");
+  await app.confirm();
+  next={...next,phase:"preparing",revision:8};
+  await app.choose("install");
+  assert.equal(app.snapshot().panel,undefined);
+  assert.equal(calls.filter(c=>c==="install").length,1);
+  assert.ok(!calls.includes("enable"));
+});
+
+test("an unsaved board requires another choice, and a changed window count invalidates consent",async t=>{
+  let state:Status={...base,phase:"ready",version:"0.9.3"};
+  const {app,start,calls,notify}=fixture(t,action=>action==="review"?{...state,dirty:1}:state);
+  start();await setImmediate();
+  app.settings();await app.confirm();
+  await app.choose("install");
+  assert.equal(app.snapshot().panel,"save");
+  assert.ok(!calls.includes("install"));
+  state={...state,windows:2,revision:2};
+  notify();await setImmediate();
+  assert.equal(app.snapshot().panel,"settings");
+  await app.choose("install");
+  assert.ok(!calls.includes("install"));
+  await app.confirm();await app.choose("install");
+  app.dismiss();await setImmediate();
+  assert.equal(calls.at(-1),"later");
+  assert.ok(!calls.includes("install"));
+  app.settings();await app.confirm();await app.choose("install");await app.choose("install");
+  assert.equal(calls.filter(action=>action==="install").length,1);
+});
+
+test("only known totals yield percentages; verification and failure do not offer installation",t=>{
+  t.after(()=>applyLanguage("zh-CN"));
+  assert.equal(transferProgress({...base,received:10}).percent,undefined);
+  assert.equal(transferProgress({...base,received:999,size:1000}).percent,99);
+  assert.equal(transferProgress({...base,received:1000,size:1000}).percent,100);
+  applyLanguage("en");
+  for(const code of ["network","unavailable","invalid","signature","storage","space","busy","install","preferences"]){
+    const result=updateDisplay({...base,phase:"error",error:code});
+    assert.equal(result.action,code==="preferences"?"disable":"check");
+    assert.doesNotMatch(result.detail,/\p{Script=Han}/u);
+  }
+  assert.match(updateError("space","36 MB"),/36 MB/);
+  assert.equal(updateDisplay({...base,phase:"verifying"}).action,"cancel");
+  assert.equal(updateDisplay({...base,phase:"ready",version:"0.9.3"}).title,"0.9.3 is ready");
+});
+
+test("a different window deferring an update only hides the same version's notice",async t=>{
+  let state:Status={...base,phase:"ready",version:"0.9.3"};
+  const {app,start,notify,calls}=fixture(t,()=>state);
+  start();await setImmediate();
+  assert.ok(showReadyNotice(app.snapshot().status!));
+  state={...state,later:"0.9.3",revision:2};notify();await setImmediate();
+  assert.ok(!showReadyNotice(app.snapshot().status!));
+  app.settings();
+  assert.equal(updateDisplay(app.snapshot().status!).action,"confirm");
+  app.dismiss();
+  state={...state,version:"0.9.4",revision:3};notify();await setImmediate();
+  assert.ok(showReadyNotice(app.snapshot().status!));
+  assert.deepEqual(calls,["status","status","status"]);
+});

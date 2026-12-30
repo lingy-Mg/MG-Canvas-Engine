@@ -2,6 +2,8 @@ import {chooseLanguage,language,optionLabel,tr} from "../i18n.ts";
 import {englishMode as attachmentEnglish} from "../i18n.ts";
 import {referenceMode,setReferenceMode,subscribeAttachmentMode} from "../attachment-mode.ts";
 import {desktopDockEnabled,setDesktopDockEnabled,subscribeDesktopDock} from "../desktop-embed-preference.ts";
+import {softwareUpdates} from "../desktop-software-update.ts";
+import {hidePopup} from "../popovers.ts";
 import {memo,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {DefaultFontSetting} from "./DefaultFontSetting.tsx";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
@@ -390,6 +392,12 @@ function DesktopAndStorageSettings({item,compact}:Pick<FieldProps,"item"|"compac
     case "boardView":case "windowSize":case "windowPosition":
       return <Choice id={item.id} label={label} hint={compact?undefined:item.hint}><RestoreOptions field={item.id}/></Choice>;
     case "desktopDock":return <DesktopDockSwitch label={label} hint={item.hint}/>;
+    case "softwareUpdate":return <button type="button" className="settings-row" aria-haspopup="dialog"
+      onClick={event=>{
+        event.currentTarget.closest("dialog")?.close();
+        hidePopup(event.currentTarget.closest("#quick-settings"));
+        softwareUpdates.settings();
+      }}>{label}<HeaderGlyph name="chevron"/></button>;
     case "startup":return <Choice id="desktop-startup" label={label}>
       <option value="blank">{tr("最近的临时笔记或空白画板")}</option><option value="lastProject">{tr("打开上次使用的工程")}</option>
     </Choice>;

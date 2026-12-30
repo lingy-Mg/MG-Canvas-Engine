@@ -108,6 +108,9 @@ const catalog=localized(()=>([
       {id:"startAtLogin",only:["windows"],label:tr("开机自动预热"),terms:"登录 Windows 自启动 开机自启 随系统启动"},
       {id:"startAtLogin",only:["mac"],label:tr("登录时自动预热"),terms:"登录项 自动启动 开机自启 随系统启动 Login Items"},
     ]},
+    {title:tr("版本"),items:[
+      {id:"softwareUpdate",only:["windows"],label:tr("软件更新"),terms:"软件更新 自动更新 检查更新 下载 安装 新版本 GitHub software updates automatic update check version"},
+    ]},
     {title:tr("资源管理器"),macTitle:tr("访达与快速查看"),items:[
       {id:"icons",only:["windows"],label:tr("工程文件图标"),terms:"品牌笑脸 橙色分支 MG 文件签 ico"},
       {id:"thumbnails",only:["windows"],label:tr("显示画板缩略图"),terms:"文件预览 大图标"},
@@ -137,11 +140,12 @@ export type Setting=typeof catalog[number]["groups"][number]["items"][number];
 
 const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
 
-function buildCatalog(surface:SettingsSurface){
+function buildCatalog(surface:SettingsSurface,updates:boolean){
   const pages=catalog.filter(page=>!("windowsOnly" in page)||surface==="windows"||surface==="mac");
   return pages.map(page=>{
     const groups=page.groups.map(group=>{
-      const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
+      const available=group.items.filter(item=>(item.id!=="softwareUpdate"||updates)&&
+        (!("only" in item)||item.only.some(mode=>mode===surface)));
       // The search index is cached per item and includes its group title.
       if(surface==="mac"&&"macTitle" in group)
         return {...group,title:group.macTitle,items:available.map(item=>({...item}))};
@@ -154,16 +158,17 @@ function buildCatalog(surface:SettingsSurface){
 
 export type SettingsGroup={title:string;fold?:string;items:Setting[]};
 type Catalog=Array<{id:SettingsPage;title:string;short:string;summary:string;icon:typeof catalog[number]["icon"];groups:SettingsGroup[]}>;
-const indexes=new Map<SettingsSurface,Catalog>();
+const indexes=new Map<SettingsSurface|"installedWindows",Catalog>();
 // UI items are replaced on language changes. No string normalization or
 // search index allocation is needed until the user enters a query.
 const searchText=new WeakMap<Setting,string>();
 subscribeLanguage(()=>indexes.clear());
 
 /** Android can reopen the sheet frequently. Reuse the same searchable items and stable props. */
-export function settingsFor(surface:SettingsSurface){
-  let pages=indexes.get(surface);
-  if(!pages){pages=buildCatalog(surface);indexes.set(surface,pages);}
+export function settingsFor(surface:SettingsSurface,updates=false){
+  const key=surface==="windows"&&updates?"installedWindows":surface;
+  let pages=indexes.get(key);
+  if(!pages){pages=buildCatalog(surface,updates);indexes.set(key,pages);}
   return pages;
 }
 
@@ -173,8 +178,8 @@ function subset(all:Catalog,ids:Setting["id"][]):Catalog{
     .map(group=>({...group,items:group.items.filter(item=>ids.includes(item.id))}))
     .filter(group=>group.items.length)})).filter(page=>page.groups.length);
 }
-export function quickSettingsFor(surface:SettingsSurface){
-  return subset(settingsFor(surface),["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion","boardView","windowSize","windowPosition","desktopDock"])
+export function quickSettingsFor(surface:SettingsSurface,updates=false){
+  return subset(settingsFor(surface,updates),["theme","dockStyle","language","sounds","background","surface","deleteConnectedLines","motion","boardView","windowSize","windowPosition","desktopDock","softwareUpdate"])
     .flatMap(page=>page.groups);
 }
 export function recoverySettings(all:Catalog):Catalog{

@@ -611,3 +611,90 @@
   }
   .settings-field .view-switch{border-color:ButtonText}
 }
+
+/* Windows software update. The notice stays outside the drawing viewport. */
+.settings-field[data-setting=softwareUpdate] .ui-icon,#update-notice .ui-icon:last-child{transform:rotate(-90deg)}
+#software-update{
+  --update-cloud:white;--update-sky:#ffe2c9;--update-padding:26px;
+  width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 24px);
+  padding:var(--update-padding);border-radius:20px;font-size:14px;
+  box-shadow:0 18px 50px -14px var(--shadow-lg),0 3px 10px var(--shadow-xs)
+}
+:root[data-workspace-theme=dark] #software-update{--update-cloud:#ffc39333;--update-sky:#67381d}
+#software-update:not([data-panel=settings]){text-align:center}
+#software-update h2{margin:0;color:var(--head);font-size:23px;line-height:1.4;outline:none}
+#software-update p{margin:10px auto 0;line-height:1.75;text-wrap:pretty}
+#software-update #update-description{text-wrap:balance}
+#software-update small{font-size:12px;font-weight:400;color:var(--muted);line-height:1.6;display:block}
+#software-update .icon-button{position:absolute;inset:10px 10px auto auto;width:36px;height:36px;border-radius:50%}
+#software-update .button{min-height:38px;font-size:14px;border:0;border-radius:10px;white-space:normal}
+#software-update [aria-disabled=true]{opacity:.65;cursor:default}
+.update-flight{
+  display:block;width:calc(100% + 2 * var(--update-padding));height:158px;
+  margin:calc(-1 * var(--update-padding)) calc(-1 * var(--update-padding)) 6px;
+  background:radial-gradient(ellipse at 50% 12%,var(--update-sky),transparent 75%)
+}
+.update-actions{display:flex;gap:12px;margin-block-start:24px}
+#software-update .update-actions .button{flex:1;min-height:42px;padding-inline:6px}
+.update-actions .button:not(.primary){background:var(--well)}
+.update-actions .button:not(.primary):hover{background:var(--hover)}
+.update-restart{
+  display:grid;place-items:center;margin:4px auto 18px;width:58px;height:58px;border-radius:18px;
+  background:var(--soft);color:var(--accent-ink)
+}
+.update-restart .ui-icon{width:28px;height:28px}
+.update-heading{display:flex;gap:12px;align-items:center;min-height:46px;padding-right:24px}
+.update-heading .brand-mark{width:40px;height:40px}
+#software-update .update-heading h2{font-size:19px}
+.update-status{margin-block-start:23px;padding:18px;border-radius:14px;background:var(--well)}
+.update-status>div:first-child{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.update-status strong{font-size:15px}
+.update-status:is([data-phase=ready],[data-phase=latest]) strong{color:var(--success)}
+#software-update .update-status :is(p,span){font-size:13px;line-height:1.65;color:var(--muted);font-variant-numeric:tabular-nums}
+#software-update .update-status p{margin-top:6px}
+#software-update .update-status :is(p[role=alert],[data-phase=error] p){color:var(--danger)}
+.update-status button{margin-block-start:16px;width:100%}
+.update-status .flat{color:var(--accent-ink);min-height:36px}
+.update-track{margin-top:16px;height:5px;border-radius:4px;background:var(--line);overflow:hidden}
+.update-track>div{background:var(--brand);height:100%;transform-origin:left}
+#software-update .view-snap{min-height:48px;margin-top:18px;padding:4px;gap:16px;font-size:15px}
+#software-update .view-switch{width:42px;height:24px}
+#software-update .view-switch::after{width:18px;height:18px}
+#software-update [aria-checked=true] .view-switch::after{inset-inline-start:20px}
+#update-notice{
+  position:fixed;z-index:6;top:calc(var(--desktop-toolbar-height) + 12px);left:50%;transform:translateX(-50%);
+  max-width:calc(100vw - 36px);border-radius:14px;background:var(--surface);border:1px solid var(--line);
+  box-shadow:var(--toolbar-shadow);font-variant-numeric:tabular-nums
+}
+#update-notice .flat{min-height:44px;max-width:100%;padding:6px 14px;border-radius:inherit;font-size:13px;white-space:normal}
+#update-notice .update-preparing{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px;font-size:13px}
+#update-notice .ui-icon:first-child{color:var(--accent-ink)}
+.update-announcement{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@keyframes update-enter{from{opacity:0;transform:translateY(6px) scale(.985)}}
+@keyframes update-lift{from{transform:translate(-24px,14px);opacity:0}}
+@keyframes update-draw{from{stroke-dashoffset:48;opacity:0}}
+@media screen and (prefers-reduced-motion:no-preference){
+  #software-update[open]{animation:update-enter .24s cubic-bezier(.2,.8,.2,1)}
+  .update-plane{animation:update-lift .55s cubic-bezier(.16,.88,.3,1)}
+  .update-trail{animation:update-draw .55s ease-out}
+  .update-track>div{transition:transform .15s linear}
+}
+@media(max-width:460px),(max-height:520px){
+  #software-update{--update-padding:20px}
+  #software-update h2{font-size:21px}
+  .update-flight{height:120px}
+  .update-status{padding:12px}
+}
+@media(max-height:430px){
+  .update-flight{height:80px}
+  .update-restart{width:40px;height:40px;border-radius:12px;margin:0 auto 8px}
+  #software-update :is(.update-status,.update-actions,.view-snap){margin-block-start:13px}
+}
+@media(pointer:coarse){
+  #software-update button,#software-update .button,#software-update .update-actions .button{min-height:44px;min-width:44px}
+}
+@media(forced-colors:active){
+  #software-update button{border:1px solid ButtonText}
+  .update-track{border:1px solid ButtonText}
+  .update-track>div{background:Highlight;forced-color-adjust:none}
+}

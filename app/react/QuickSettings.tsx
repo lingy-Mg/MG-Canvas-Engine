@@ -1,4 +1,5 @@
-import {useLayoutEffect,useRef} from "react";
+import {useLayoutEffect,useRef,useSyncExternalStore} from "react";
+import {softwareUpdates} from "../desktop-software-update.ts";
 import {tr} from "../i18n.ts";
 import {autoPopup,hidePopup,openPopover,showPopup} from "../popovers.ts";
 import {quickSettingsFor} from "../settings-catalog.ts";
@@ -9,6 +10,7 @@ import {ModeSwitch,SettingsSection} from "./SettingsSection.tsx";
 
 export function QuickSettings(){
   const ui=useWorkspace(),anchor=useView(ui.compactSettings);
+  const updates=useSyncExternalStore(softwareUpdates.subscribe,softwareUpdates.supported);
   const surface=ui.mac?"mac":ui.windows?"windows":ui.android?"android":ui.offline?"offline":"web";
   const ref=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
@@ -47,7 +49,7 @@ export function QuickSettings(){
         <button type="button" className="icon-button" aria-label={tr("关闭设置")} onClick={close}><HeaderGlyph name="close"/></button>
       </header>
       <div className="quick-content">
-        {quickSettingsFor(surface).map(group=><SettingsSection key={group.items[0].id} group={group} compact surface={surface}/>)}
+        {quickSettingsFor(surface,updates).map(group=><SettingsSection key={group.items[0].id} group={group} compact surface={surface}/>)}
       </div>
     </>}
   </div>;

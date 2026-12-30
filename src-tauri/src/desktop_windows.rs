@@ -93,6 +93,7 @@ struct Workbench {
 
 #[derive(Default)]
 struct Windows {
+    updating: bool,
     // Least to most recently active. A new workbench is inactive until focused.
     workbenches: Vec<Workbench>,
     openings: Vec<Arc<OpeningProject>>,
@@ -119,7 +120,7 @@ impl Workbenches {
         self.serial.fetch_add(1, Ordering::Relaxed).to_string()
     }
 
-    pub fn register(&self, label: String) {
+    pub fn register(&self, label: String) -> bool {
         let workbench = Workbench {
             label,
             state: Arc::default(),
@@ -127,11 +128,35 @@ impl Workbenches {
             draft: None,
             watch: None,
         };
-        self.windows
-            .lock()
-            .unwrap()
-            .workbenches
-            .insert(0, workbench);
+        let mut windows = self.windows.lock().unwrap();
+        if windows.updating { return false; }
+        windows.workbenches.insert(0, workbench);
+        true
+    }
+
+    pub fn window_count(&self) -> usize {
+        self.windows.lock().unwrap().workbenches.len()
+    }
+
+    pub fn updating(&self) -> bool {
+        self.windows.lock().unwrap().updating
+    }
+
+    pub fn cancel_update(&self) {
+        self.windows.lock().unwrap().updating = false;
+    }
+
+    pub fn reserve_update(&self) -> Option<Vec<(String, Arc<ProjectWindow>)>> {
+        let mut windows = self.windows.lock().unwrap();
+        if windows.updating || !windows.openings.is_empty() || windows.workbenches.is_empty()
+            || windows.workbenches.iter().any(|w| !w.state.close_ready.load(Ordering::Acquire)
+                || w.state.sharing.get().is_some_and(|s| s.active() || s.has_invitation()))
+        {
+            return None;
+        }
+        windows.updating = true;
+        Some(windows.workbenches.iter().rev()
+            .map(|w| (w.label.clone(), w.state.clone())).collect())
     }
 
     pub fn get(&self, label: &str) -> Option<Arc<ProjectWindow>> {
@@ -247,6 +272,9 @@ impl Workbenches {
         origin: OpenOrigin,
     ) -> Result<OpenRoute, Failure> {
         let mut windows = self.windows.lock().unwrap();
+        if windows.updating {
+            return Err(Failure::new("BUSY", "正在准备软件更新。"));
+        }
         if let Some(opening) = windows
             .openings
             .iter()
@@ -516,6 +544,34 @@ mod tests {
             panic!("Expected a new open reservation")
         };
         opening
+    }
+
+    #[test]
+    fn update_needs_all_editors_and_blocks_new_projects_until_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let board = file(root.path(), "new.mgcanvas");
+        let windows = Workbenches::default();
+        assert!(windows.reserve_update().is_none());
+        for name in ["main", "pin"] {
+            assert!(windows.register(name.into()));
+            assert!(windows.reserve_update().is_none());
+            windows.get(name).unwrap().close_ready.store(true, Ordering::Release);
+        }
+        let pin = windows.get("pin").unwrap();
+        pin.hidden_for_pins.store(true, Ordering::Release);
+        let editors = windows.reserve_update().unwrap();
+        assert_eq!(editors.len(), 2);
+        assert!(editors.iter().any(|(_, state)| Arc::ptr_eq(&pin, state)));
+        assert!(windows.reserve_update().is_none());
+        assert!(!windows.register("extra".into()));
+        assert!(windows.route(board.clone(), OpenOrigin::External).is_err());
+        windows.cancel_update();
+        assert!(windows.register("extra".into()));
+        windows.get("extra").unwrap().close_ready.store(true, Ordering::Release);
+        let opening = loading(windows.route(board, OpenOrigin::External).unwrap());
+        assert!(windows.reserve_update().is_none());
+        windows.finish_open(&opening, json!({"ok":false}));
+        assert_eq!(windows.reserve_update().unwrap().len(), 3);
     }
 
     #[test]

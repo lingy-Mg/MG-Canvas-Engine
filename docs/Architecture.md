@@ -85,7 +85,7 @@ Windows 后台预热按主进程管理。[驻留状态](../src-tauri/src/workben
 
 [开机预热](../src-tauri/src/desktop_login.rs)以当前用户登记的完整程序路径和 `--prewarm` 参数为准。登录入口同时检查预热偏好和路径归属，已有主实例时直接返回，不转发打开请求。命名测试实例把登记隔离在非启动注册表项。开机预热关闭时不会主动重建 Windows 启动项。登录时任务栏尚未就绪会限次重试，无法建立托盘或隐藏工作台超时会退出后台实例。
 
-[GitHub 自动更新设计提案](Auto-Update-Design.md)与[交互原型](prototypes/auto-update.html)说明 Windows 安装版的首次询问、更新签名和多窗口保存流程。该方案尚未接入工作台。
+[Windows 自动更新](Auto-Update-Design.md)默认关闭。[前端](../app/desktop-software-update.ts)展示首次询问、进度与确认，[原生服务](../src-tauri/src/software_update/mod.rs)管理本机授权、GitHub 请求和验签。[安装协调](../src-tauri/src/workbench/update.rs)逐窗保存并复核就绪状态，待事件循环和后台写入结束后才启动 NSIS。正式构建所需公钥和独立签名作业见[发版手册](Releasing.md#Windows-自动更新签名)。
 
 测量启动时分别记录窗口可见、画板首次绘制调用、WebView2 首次内容绘制（FCP）和工程打开完成。隐藏窗口的 FCP 可能早于工程绘制。对比版本时分别使用独立的 WebView2 数据目录，区分首次创建目录和预热后新进程，预热实例需保留足够时间让缓存写入。
 

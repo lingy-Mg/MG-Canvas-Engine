@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseRemoteRefs, validatePackageVersion } from "../scripts/publish.mjs";
 import { androidBuildArgs } from "../scripts/build-android.mjs";
 import { editAnnouncements, validateAnnouncements } from "../scripts/announcements.mjs";
@@ -79,36 +80,111 @@ test("only the Windows installer requests the mgcanvas CLI binary and size profi
   assert.doesNotMatch(mac, /windows-cli|windows\/release\.toml/);
 });
 
-test("release job requires both Android APKs and both desktop packages with matching checksums",
+test("only the official tag build embeds the updater key and its isolated signer uses the locked CLI", () => {
+  const [build, jobs] = workflow.split("\n  sign-windows:\n");
+  const [sign, publish] = jobs.split("\n  publish:\n");
+  assert.match(build, /MGCANVAS_UPDATE_PUBKEY: .*github\.repository == 'lingy-Mg\/MG-Canvas-Engine' && github\.ref_type == 'tag' && steps\.version\.outputs\.version != '' && vars\.MGCANVAS_UPDATE_PUBKEY/);
+  assert.match(build, /throw 'Configure the repository variable MGCANVAS_UPDATE_PUBKEY/);
+  assert.doesNotMatch(build + publish, /TAURI_SIGNING_PRIVATE/);
+  assert.match(sign, /if: github\.ref_type == 'tag' && github\.repository == 'lingy-Mg\/MG-Canvas-Engine'/);
+  assert.match(sign, /needs: verify\s+environment: windows-updater/);
+  assert.match(sign, /artifact-ids: \$\{\{ needs\.verify\.outputs\.artifact \}\}/);
+  assert.doesNotMatch(sign, /actions\/checkout|npm (ci|install|run)|scripts\//);
+  const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
+  for (const name of ["cli", "cli-linux-x64-gnu"]) {
+    const {version, integrity} = lock.packages["node_modules/@tauri-apps/" + name];
+    assert.ok(sign.includes("$name-" + version + ".tgz"));
+    assert.ok(sign.includes("fetch_signer_package " + name + " " + integrity.slice("sha512-".length)));
+  }
+  assert.match(sign, /openssl dgst -sha512/);
+  assert.match(sign, /signer sign --app-version "\$VERSION"/);
+  assert.match(publish, /needs\.sign-windows\.outputs\.artifact/);
+  assert.match(publish, /minisign -V -H -Q /);
+});
+
+test("release requires all four checksums and a Windows signature bound to the installer and version",
   {skip: !existsSync(bash)}, t => {
     const publish = workflow.split("\n  publish:\n")[1];
     assert.doesNotMatch(workflow, /^\s*sdkmanager\s/m, "Ubuntu runners do not put sdkmanager on PATH");
     assert.match(workflow, /ANDROID_NDK_HOME/);
-    assert.match(publish, /needs: \[verify, sign-android, macos\]/);
+    assert.match(publish, /needs: \[verify, sign-windows, sign-android, macos\]/);
     const script = publish.split("        run: |\n")[1].replace(/^          /gm, "");
     const cwd = mkdtempSync(join(tmpdir(), "mg-release-"));
     t.after(() => rmSync(cwd, {recursive:true, force:true}));
     const files = ["windows-x64-setup.exe", "android-arm64.apk", "android-x86_64.apk", "macos-universal.dmg"]
       .map(suffix => "Map-It-Out-1.2.3-" + suffix);
-    const run = () => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
-      cwd, encoding:"utf8",
+    const windows = files[0];
+    const cli = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
+    const signer = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [cli, "signer", ...args], {
+        cwd, encoding:"utf8", env: {...process.env,
+          TAURI_SIGNING_PRIVATE_KEY: args[0] === "sign" ? readFileSync(join(cwd, "test.key"), "utf8").trim() : undefined,
+          TAURI_SIGNING_PRIVATE_KEY_PATH: undefined, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "ci-test-only"}
+      });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    signer("generate", "--ci", "-p", "ci-test-only", "-w", "test.key");
+    const publicKey = readFileSync(join(cwd, "test.key.pub"), "utf8").trim();
+    const run = (key = publicKey, tag = "v1.2.3") => spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
+      cwd, encoding:"utf8", env: {...process.env, GH_REPO:"lingy-Mg/MG-Canvas-Engine",
+        MGCANVAS_UPDATE_PUBKEY:key, GITHUB_REF:"refs/tags/" + tag},
       input: `VERSION=1.2.3
 COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-GITHUB_REF=refs/tags/v1.2.3
 if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
 git() { printf '%s\\t%s\\n' "$COMMIT" "$GITHUB_REF"; }
 gh() { if [[ "$1" == release ]]; then printf '%s\\n' "$@"; fi; }
+# Git for Windows has no minisign. Verify both Tauri signatures with Node there.
+if ! command -v minisign >/dev/null; then
+  minisign() {
+    [[ "$*" == "-V -H -Q -p updater.pub -x updater.minisig -m ${windows}" ]] || return 1
+    node --input-type=module - "$9" <<'JS'
+import {readFileSync as read} from 'node:fs';
+import {createHash, createPublicKey, verify} from 'node:crypto';
+import assert from 'node:assert/strict';
+const pub = Buffer.from(read("updater.pub","utf8").split("\\n")[1],"base64");
+const [,body,comment,global] = read("updater.minisig","utf8").split("\\n");
+const packet = Buffer.from(body,"base64"), sig = packet.subarray(10);
+assert.equal(packet.subarray(0,2).toString(),"ED");
+assert.deepEqual(packet.subarray(2,10),pub.subarray(2,10));
+const key = createPublicKey({format:"jwk",key:{kty:"OKP",crv:"Ed25519",x:pub.subarray(10).toString("base64url")}});
+assert.ok(verify(null,createHash("blake2b512").update(read(process.argv[2])).digest(),key,sig));
+const trusted = comment.slice("trusted comment: ".length);
+assert.ok(verify(null,Buffer.concat([sig,Buffer.from(trusted)]),key,Buffer.from(global,"base64")));
+console.log(trusted);
+JS
+  }
+fi
 ${script}`
     });
-    for (const file of files) {
-      writeFileSync(join(cwd, file), file);
-      const digest = createHash("sha256").update(file).digest("hex");
+    const writePackage = (file: string, content = file) => {
+      writeFileSync(join(cwd, file), content);
+      const digest = createHash("sha256").update(content).digest("hex");
       writeFileSync(join(cwd, file + ".sha256"), digest + "  " + file + (file.endsWith(".exe") ? "\r\n" : "\n"));
-    }
+    };
+    for (const file of files) writePackage(file);
+    assert.notEqual(run().status, 0, "missing signature");
+    signer("sign", "--app-version", "1.2.2", windows);
+    assert.notEqual(run().status, 0, "valid signature for an earlier version");
+    const signaturePath = join(cwd, windows + ".sig");
+    const old = Buffer.from(readFileSync(signaturePath, "utf8"), "base64").toString("utf8");
+    writeFileSync(signaturePath, Buffer.from(old.replace("version:1.2.2", "version:1.2.3")).toString("base64"));
+    assert.notEqual(run().status, 0, "forged version in the trusted comment");
+    signer("sign", "--app-version", "1.2.3", windows);
+    assert.notEqual(run("").status, 0, "no public key");
+    assert.notEqual(run(publicKey, "v1.2.4").status, 0, "wrong tag");
+    writePackage(windows, "changed after signing");
+    assert.notEqual(run().status, 0, "changed package with matching new checksum");
+    writePackage(windows);
     const success = run();
     assert.equal(success.status, 0, success.stderr + success.stdout);
-    assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 4 + files.length * 2),
-      ["release", "create", "v1.2.3", ...files.flatMap(file => [file, file + ".sha256"]), "--verify-tag"]);
+    assert.deepEqual(success.stdout.split(/\r?\n/).slice(0, 5 + files.length * 2),
+      ["release", "create", "v1.2.3", ...files.flatMap(file => [file, file + ".sha256"]), "latest.json", "--verify-tag"]);
+    assert.deepEqual(JSON.parse(readFileSync(join(cwd, "latest.json"), "utf8")), {
+      version:"1.2.3", platforms:{"windows-x86_64":{
+        url:"https://github.com/lingy-Mg/MG-Canvas-Engine/releases/download/v1.2.3/" + windows,
+        size:Buffer.byteLength(windows), signature:readFileSync(signaturePath, "utf8").trim()
+      }}
+    });
     for (const file of files) {
       writeFileSync(join(cwd, file), "corrupt");
       assert.notEqual(run().status, 0);

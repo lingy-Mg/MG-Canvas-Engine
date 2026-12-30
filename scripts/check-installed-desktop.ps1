@@ -3,13 +3,15 @@
 param(
   [Parameter(Mandatory)][string]$Installer,
   [string]$EvidenceDirectory = 'dist/qa/windows-installed',
-  [string]$PreviousInstaller
+  [string]$PreviousInstaller,
+  [switch]$UpdateMode
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This smoke test requires a Windows desktop session.' }
 
 $installerPath = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $previousPath = if ($PreviousInstaller) { (Resolve-Path -LiteralPath $PreviousInstaller).ProviderPath }
+if ($UpdateMode -and !$previousPath) { throw 'Update mode requires -PreviousInstaller with an older Map It Out version.' }
 $evidence = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($EvidenceDirectory)).FullName
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $source = Join-Path $repo 'docs\fixtures'
@@ -166,7 +168,8 @@ function Assert-Png([string]$Path, [hashtable]$Result) {
 }
 function Install-Canvas([string]$Path, [switch]$UseRegisteredDirectory) {
   # NSIS treats /D as a raw final argument, including spaces in the path.
-  $arguments = if ($UseRegisteredDirectory) { '/S /NS' } else { "/S /NS /D=$installDir" }
+  $arguments = if ($UseRegisteredDirectory -and $UpdateMode) { '/S /NS /UPDATE' }
+    elseif ($UseRegisteredDirectory) { '/S /NS' } else { "/S /NS /D=$installDir" }
   $setup = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
   Assert-Canvas ($setup.ExitCode -eq 0) "NSIS returned $($setup.ExitCode)."
   $registrations = @(Get-InstalledCanvas)
@@ -189,7 +192,19 @@ try {
   Start-Transcript -LiteralPath (Join-Path $evidence 'native-smoke.log') -NoClobber | Out-Null
   $transcript = $true
   if ($previousPath) { Install-Canvas $previousPath }
+  $markerKey = 'HKCU:\Software\app.mgcanvas.desktop\Updates'
+  $localData = Join-Path $env:LOCALAPPDATA 'app.mgcanvas.desktop'
+  $cleanInstall = !$previousPath -and !(Test-Path -LiteralPath (Join-Path $localData 'project-settings.json')) -and
+    !(Test-Path -LiteralPath (Join-Path $localData 'software-update.json'))
   Install-Canvas $installerPath -UseRegisteredDirectory:([bool]$previousPath)
+  if ($cleanInstall) {
+    $fresh = Get-ItemPropertyValue -LiteralPath $markerKey -Name FirstInstall
+    Assert-Canvas ($fresh -eq $installDir) 'First-run marker must be bound to the new installation directory.'
+  }
+  # No /R: even a broken version guard must never start an interactive workbench.
+  $repeat = Start-Process -FilePath $installerPath -ArgumentList '/S /NS /UPDATE' -Wait -PassThru -WindowStyle Hidden
+  Assert-Canvas ($repeat.ExitCode -ne 0) 'Update mode must reject a same-version installer.'
+  Write-Host 'PASS: NSIS rejected a same-version update.'
   Assert-Canvas ((Test-Path -LiteralPath $gui -PathType Leaf) -and (Test-Path -LiteralPath $cli -PathType Leaf)) 'NSIS did not deploy both binaries.'
   foreach ($notice in $notices) {
     Assert-Canvas ((Get-FileHash -LiteralPath (Join-Path $installDir $notice)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repo $notice)).Hash) "Installed notice differs from checkout: $notice"

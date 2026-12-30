@@ -1,4 +1,7 @@
-import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
+import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type KeyboardEvent} from "react";
+import {createPortal} from "react-dom";
+import {softwareUpdates} from "../desktop-software-update.ts";
+import {SoftwareUpdate} from "./SoftwareUpdate.tsx";
 import {tr} from "../i18n.ts";
 import {isMacApp} from "../native-clipboard.ts";
 import {recoverySettings,settingsFor,visibleSettings,type Setting,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
@@ -42,9 +45,11 @@ type PanelProps={surface:SettingsSurface;showProject?:boolean;phone?:boolean};
 
 export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps){
   const ui=useWorkspace(),active=useView(ui.settingsPage),lite=useView(ui.mode)==="lite";
+  const updates=useSyncExternalStore(softwareUpdates.subscribe,softwareUpdates.supported);
   const recovery=lite&&(surface==="windows"||surface==="native"&&isMacApp())&&active==="save";
   return <div className="settings-layout" data-surface={surface} data-recovery={recovery||undefined}>
-    {active&&(!lite||recovery)&&<SettingsSession active={active} surface={surface} phone={phone} recovery={recovery}/>}
+    {active&&(!lite||recovery)&&<SettingsSession active={active} surface={surface} phone={phone} recovery={recovery} updates={updates}/>}
+    {surface==="windows"&&updates&&createPortal(<SoftwareUpdate/>,document.getElementById("root")!)}
     {/* These live outputs also serve the workspace while the dialog is closed. */}
     {!phone&&showProject&&<SettingsProject/>}
   </div>;
@@ -52,10 +57,10 @@ export function SettingsPanel({surface,showProject=true,phone=false}:PanelProps)
 
 // All temporary state lives for exactly one visit, including search, scroll offsets,
 // disclosures and unsaved form input. Switching sections keeps the original fields.
-function SettingsSession({active,surface,phone,recovery}:PanelProps&{active:SettingsPage;recovery:boolean}){
+function SettingsSession({active,surface,phone,recovery,updates}:PanelProps&{active:SettingsPage;recovery:boolean;updates:boolean}){
   const ui=useWorkspace(),apple=ui.shortcuts.read().apple;
   const fieldSurface=surface==="native"&&!apple?"web":surface;
-  const all=settingsFor(surface==="native"&&isMacApp()?"mac":surface);
+  const all=settingsFor(surface==="native"&&isMacApp()?"mac":surface,updates);
   const pages=useMemo(()=>!recovery?all:surface==="native"?all.filter(page=>page.id==="save"):recoverySettings(all),[all,recovery,surface]);
   const selected=pages.find(page=>page.id===active)??pages[0];
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
