@@ -438,6 +438,7 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
   const web=invitationLink(state,true),webCopied=!!web&&web===state.copiedLink;
   function row({id,ip,views,following}:Member){
     const self=id===me,sample=samples.get(id),watching=own.following===id,presenting=following===me;
+    const showIp=!(self&&mode==="host");
     const follow=watching?"stop":"follow",present=presenting?"release":"present";
     const label=memberLabel(id,people),enabled=views&&own.views;
     const canFollow=viewLink(people,me,follow,id);
@@ -456,9 +457,10 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
             <Icon name="present"/>{presenting?tr("结束主持"):tr("主持")}</button>
         </div>}
       </div>
-      <div className="share-ip" title={self&&id===0?tr("本机共享地址"):tr("连接 IP，经过转发时可能是代理地址")}>IP <bdi>{ip||tr("未提供")}</bdi>
+      {(showIp||following!==undefined)&&<div className="share-ip" title={showIp?tr("连接 IP，经过转发时可能是代理地址"):undefined}>
+        {showIp&&<>IP <bdi>{ip||tr("未提供")}</bdi></>}
         {following!==undefined&&<span>{presenting?tr("跟随我"):tr("跟随 ")+memberLabel(following,people)}</span>}
-      </div>
+      </div>}
       {sample?<Range sample={sample}/>:<div className="share-range">{enabled?tr("等待视野同步…"):tr("此连接不支持视野同步")}</div>}
     </li>;
   }
