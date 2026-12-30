@@ -1,6 +1,7 @@
 import {blobBytes} from "../platform/blob.ts";
 import {hidePopup,openPopover,showPopup} from "./popovers.ts";
-import {language,localized,subscribeLanguage,tr} from "./i18n.ts";
+import {guardWebGuest,webGuestBlocked,webGuestMenu} from "./web-guest.ts";
+import {applyLanguage,language,localized,subscribeLanguage,tr} from "./i18n.ts";
 import {liteCommand,liteMenu,professionalObject,rememberMode} from "./workspace-mode.ts";
 import {cardHints,chromeText} from "./chrome-text.ts";
 import {migrationNotice,unavailableCopy} from "./local-copy-status.ts";
@@ -47,7 +48,7 @@ import {desktopPanelSession} from "./desktop-panels.ts";
 import {desktopPinPicker} from "./desktop-pin-picker.ts";
 import {desktopEmbed} from "./desktop-embed.ts";
 import {desktopPins} from "./desktop-pins.ts";
-import {readLayout} from "./desktop-layout.ts";
+import {readLayout,defaultLayout} from "./desktop-layout.ts";
 import {desktopLayoutController} from "./desktop-layout-controller.ts";
 import {bindCanvasBackground,bindCanvasSwitch,bindDockStyle,bindGroupIsolationPreferences,bindNoteStyle,bindSelectionPreferences,bindSounds} from "./canvas-preferences.ts";
 import {bindSurface,resolveSurface,type SurfaceState} from "./canvas-surface.ts";
@@ -167,8 +168,8 @@ import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-b
 import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
 import {mindInspectorFont,restoreMindGroups} from "./mind-inspector.ts";
 import {refreshFontPickers,selectionFont} from "./font-picker.ts";
-import {bindDefaultFont,subscribeDefaultFont} from "./default-font.ts";
-import {fontChoice} from "../platform/text-metrics.ts";
+import {applySharedFont,bindDefaultFont,subscribeDefaultFont} from "./default-font.ts";
+import {defaultFont,fontChoice} from "../platform/text-metrics.ts";
 import {geometryProperties} from "./geometry-properties.ts";
 import {componentSelection,type ComponentInspector} from "./component-selection.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -313,7 +314,8 @@ const selectionCommands=localized(()=>({...groupLabels,lock:tr("锁定所选对�
 export function startEditor(hosts:CanvasViewportElements,ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-bindDefaultFont(lifetime.signal);
+if(!ui.webGuest)bindDefaultFont(lifetime.signal);
+else guardWebGuest(lifetime.signal,ui.shortcuts.read);
 root.style.setProperty("--component-font",fontChoice().stack);
 type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-open-request":Event;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
@@ -378,7 +380,7 @@ function keyHint(id:string,suffix:string){
   const label=shortcutLabel(id);
   return label?" · "+label+" "+suffix:"";
 }
-listen(window,"storage",event=>{
+if(!ui.webGuest)listen(window,"storage",event=>{
   if(event.key!==shortcutStorageKey&&event.key!==null)return;
   const previous=shortcuts();
   ui.shortcuts.set(new Shortcuts(previous.platform,previous.apple,event.newValue));
@@ -429,7 +431,7 @@ function initialBoard(){
   ui.patch("file-recovery",{hidden:desktopFiles||!!portable||!!webJoin});
   for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!desktopFiles});
   if(obsidian)ui.patch("project-open",{hidden:true});
-  else if(portable||android||webJoin)ui.patch("desktop-save-as",{hidden:false});
+  else if(portable||android)ui.patch("desktop-save-as",{hidden:false});
   return startingBoard;
 }
 function syncImportLabel(){if(desktopFiles)ui.patch("project-open",{caption:tr("导入为副本…"),title:tr("导入为未命名画板"), "aria-label":tr("导入为副本")});}
@@ -460,6 +462,7 @@ bindMotionPreference(lifetime.signal,{
   root:workspaceRoot,preview:obsidian?.preview,
   bind:update=>bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",update),
   changed(reduced){
+    ui.preferences.changed();
     animations.setAutoplay(!reduced);
     if(!reduced)return;
     laser.clearReleased();
@@ -526,7 +529,7 @@ let creationLayout:typeof MIND_LAYOUTS[number]=DEFAULT_MIND_LAYOUT,useMindExampl
 const creationMenu=required("mind-create-menu");
 editor.onMarqueeCommit=()=>mind.reset();
 const ink=new InkInput();
-listen(window,"storage",event=>{
+if(!ui.webGuest)listen(window,"storage",event=>{
   if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
   if(event.key===latexStorageKey||event.key===null)ui.latex.set(parseLatexSettings(event.newValue));
   if(!ui.desktop&&(event.key===dockStorageKey||event.key===null))ui.dockPreferences.set(parseDockPreferences(event.newValue,ui.android));
@@ -907,7 +910,7 @@ function setDebugRate(rate:FrameRate){
 }
 function setFrameDebug(enabled:boolean){
   if(enabled){
-    try{debugRate=frameRate(window.localStorage.getItem(rateKey)??debugRate);}catch{/* Use the session preference. */}
+    if(!webJoin)try{debugRate=frameRate(window.localStorage.getItem(rateKey)??debugRate);}catch{/* Use the session preference. */}
     frameDebug={meter:new FrameMeter(next=>ui.frameMeter.set(next)),pace:new FramePace(),trace:new FrameTrace()};
     setDebugRate(debugRate);
     if(viewportPaused)frameDebug.meter.setPaused(true);
@@ -915,12 +918,12 @@ function setFrameDebug(enabled:boolean){
     frameDebug.meter.dispose();frameDebug.trace.dispose();frameDebug=undefined;
     ui.frameMeter.set(undefined);
   }else return;
-  ui.patch("frame-debug",{"aria-checked":enabled});
+  ui.patch("frame-debug",{"aria-checked":enabled});ui.preferences.changed();
 }
 function changeDebugRate(event:Event){
   if(!frameDebug)return;
   debugRate=frameRate((event.target as HTMLSelectElement).value);
-  setDebugRate(debugRate);
+  setDebugRate(debugRate);ui.preferences.changed();
   try{window.localStorage.setItem(rateKey,debugRate);}catch{/* This session keeps the chosen limit. */}
 }
 ui.on("frame-debug","click",()=>setFrameDebug(!frameDebug));
@@ -1885,7 +1888,7 @@ function updateSelectionControls(change?:ChangeSet) {
       }
     }else if(isWeb(item)){
       const generation=editor.generation;
-      const fields=webProperties(item,{vault:()=>vault,notify:showCanvasNotice,
+      const fields=webProperties(item,{allowFiles:!webJoin,vault:()=>vault,notify:showCanvasNotice,
         editSource:source=>void openWebSource(root,editor,lifetime.signal,source),
         save:draft=>{
           if(!enabled()||editor.selection!==item.id||!putWeb(draft,item,generation))
@@ -1906,7 +1909,7 @@ function updateSelectionControls(change?:ChangeSet) {
       }else if(asset&&!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
       for(const {label,run} of attachmentCommands(item))actionButton(actions,inside,label,run);
       if(previewFormat(item.name)==="mgcanvas")actionButton(actions,inside,tr("只读预览"),()=>previewProject(item.id));
-      actionButton(actions,inside,tr("下载附件"),()=>downloadAttachment(item.id));
+      if(!webJoin)actionButton(actions,inside,tr("下载附件"),()=>downloadAttachment(item.id));
       add("attachment",tr("附件"),actions);inside.append(actions);
     }else return false;
     return true;
@@ -2520,7 +2523,8 @@ function updateStatus() {
   function localStatus(){
     if(bridgePage)return (editor.dirty?chromeText.cliUnsaved:chromeText.cliSynced);
     if(obsidian)return (editor.dirty?chromeText.unsaved:"Obsidian");
-    if(portable||webJoin)return (editor.dirty?chromeText.portableDirty:chromeText.portable);
+    if(webJoin)return tr("网页协作 · 设置跟随主持人");
+    if(portable)return (editor.dirty?chromeText.portableDirty:chromeText.portable);
     if(storageRead==="checking")return chromeText.checking;
     if(!hasStorage)return (android?chromeText.noDeviceStorage:chromeText.noBrowserStorage);
     if(storageRead==="failed")return chromeText.localError;
@@ -4419,13 +4423,13 @@ function syncCanvasSurface(){
   if(mounted)invalidate();
 }
 bindCanvasBackground(ui,lifetime.signal,()=>{syncSnapping();syncCanvasSurface();});
-bindSurface(lifetime.signal,state=>{surfaceState=state;syncCanvasSurface();});
+const sharedSurface=bindSurface(lifetime.signal,state=>{surfaceState=state;syncCanvasSurface();},!!webJoin);
 function readThemeEnvironment(){
   const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
   const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
   const forcedColors=windows?window.matchMedia("(forced-colors: active)"):undefined;
   let themePreference=parseTheme(lite()?"system":undefined);
-  try{themePreference=parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY)??themePreference);}catch{/* preference is optional */}
+  if(!webJoin)try{themePreference=parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY)??themePreference);}catch{/* preference is optional */}
   return {themeMedia,systemBars,forcedColors,preference:themePreference};
 }
 function syncDesktopTheme(){
@@ -4440,7 +4444,7 @@ function syncThemeLabel(){
 function updateTheme(){
   const resolved=resolveTheme(themePreference,obsidianDark??themeMedia?.matches??false);
   if(document.documentElement)document.documentElement.dataset.workspaceTheme=resolved;
-  interfaceTheme=resolved;
+  interfaceTheme=resolved;ui.preferences.changed();
   syncCanvasSurface();
   for(const [mode] of themes)ui.patch("theme-"+mode,{checked:mode===themePreference});
   syncThemeLabel();
@@ -4449,6 +4453,7 @@ function updateTheme(){
   invalidate();
 }
 function chooseTheme(preference:typeof themePreference){
+  if(webJoin)return;
   themePreference=preference;
   updateTheme();
   if(obsidian){obsidian.rememberTheme(preference);return;}
@@ -4456,6 +4461,7 @@ function chooseTheme(preference:typeof themePreference){
 }
 bindThemeChanges();
 function bindThemeChanges(){
+  if(webJoin)return;
   for(const [mode] of themes)ui.on("theme-"+mode,"change",event=>{
     if((event.target as HTMLInputElement).checked)chooseTheme(mode);
   });
@@ -4545,7 +4551,7 @@ function restorePanelLayout(){
   // commands later, after the workbench has registered the native handlers.
   if(__DESKTOP_LAYOUT__&&panelUI&&!bridgePage){
     layoutController=desktopLayoutController({
-      workspace:workspaceRoot,ui,signal:lifetime.signal,initial:readLayout(),panels:panelUI.apply,
+      workspace:workspaceRoot,ui,signal:lifetime.signal,initial:webJoin?{layout:defaultLayout(),custom:false,revision:0}:readLayout(),panels:panelUI.apply,
       busy:()=>hasContact()||textOverlay.inComposition||composingLayerSearch||
         !!workspaceRoot.querySelector(".mc-drawer.mc-dragging")||
         !!document.activeElement?.matches("#desktop-filename,:is(#mind-quick-panel,#component-properties,#component-drawer) :is(input,textarea,[contenteditable=true])"),
@@ -4671,10 +4677,10 @@ function attachmentActionAt(screen:Point){
   if(isCard(item)&&item.content.kind==="markdown"&&item.content.media&&!editor.groupAt(id)){
     const {x,y}=worldToLocal(point,item);
     const file=cardLayout(item).media?.find(m=>!m.image&&x>=m.x&&x<=m.x+m.width&&y>=m.y&&y<=m.y+m.height);
-    if(file)return {id,run:()=>void downloadResource(file.media)};
+    if(file&&!webJoin)return {id,run:()=>void downloadResource(file.media)};
   }
   if(item?.kind!=="attachment"||item.web||editor.groupAt(id))return;
-  if(overAttachmentDownload(item,screen))return {id,run:downloadAttachment};
+  if(!webJoin&&overAttachmentDownload(item,screen))return {id,run:downloadAttachment};
   if(box&&previewFormat(item.name)==="mgcanvas"){
     const {x,y}=worldToLocal(point,box),button=projectPreviewButton(box);
     if(x>=button.x&&x<=button.x+button.width&&y>=button.y&&y<=button.y+button.height)return {id,run:previewProject};
@@ -5279,6 +5285,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       else{
         const attachment=browse&&attachmentActionAt(p);
         if(attachment)nodeTap={id:event.pointerId,start:p,finish:()=>attachment.run(attachment.id)};
+        else if(webJoin&&browse)nodeTap={id:event.pointerId,start:p,finish:release=>{
+          if(editor.readOnly)editor.select(targetAt(p,touch),release.shiftKey);
+        }};
         editor.down(event.pointerId,event.pointerType,p,undefined,true);
       }
       captureCanvas(event);return true;
@@ -6094,10 +6103,12 @@ function advancedSelection(ids:readonly Id[]=editor.selectedIds){
   return ids.some(id=>editor.doc.objects[id]&&professionalObject(editor.doc.objects[id]));
 }
 function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:Point){
+  if(webJoin)items=webGuestMenu(items);
+  if(!items.length)return;
   if(lite()){
     const advanced=advancedSelection();
     items=liteMenu(items,advanced);
-    if(advanced&&items.length)items.push({key:"switch-mode",label:tr("切换到专业模式编辑"),
+    if(!webJoin&&advanced&&items.length)items.push({key:"switch-mode",label:tr("切换到专业模式编辑"),
       run:()=>{dismissArrange();switchWorkspaceMode();}});
     if(!items.length)return;
   }
@@ -6243,7 +6254,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
     }
     if(palette){stickers.dismiss();activateSelectionTool();}
     readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,showGantt:openBoardGantt,
-      workspaceMode:ui.mode,
+      webGuest:ui.webGuest,workspaceMode:ui.mode,
       ready:readyForWidgets,
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
@@ -6301,7 +6312,7 @@ function openInteractions(palette=false,kind?:import("./interaction-ui.ts").Requ
         return geometry;
       },
       componentMenu:(id,client)=>openArrange(id,client,canvas),
-      blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
+      blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!webJoin&&!importsBusy()&&canUseMindMapFile(),
       command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
       text:()=>{placement.choose("transparent");armText(true,"sticky");},
       native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal,notify:clipboardStatus,
@@ -6489,7 +6500,7 @@ function selectionOutput(save?:MenuEntry,...additional:MenuEntry[]):MenuEntry{
     if(generation!==editor.generation||doc!==editor.doc||selectedIds!==editor.selectedIds||selectedTopics!==editor.selectedTopics)return;
     void selectionImage(action,format);
   };
-  return menuBranch("export-selection",tr("复制与导出"),[
+  return menuBranch("export-selection",webJoin?tr("复制"):tr("复制与导出"),[
     {key:"copy-selection-png",label:tr("复制为 PNG"),run:run("copy","png")},
     {key:"copy-selection-svg",label:tr("复制为 SVG"),run:run("copy","svg")},
     ...additional,
@@ -6804,7 +6815,7 @@ function finishForControl(event:Event){
     if(!textOverlay.active||desktop&&reopening)return true;
     // The dock can hide or remount Redo, including on a cold start in Pro mode.
     if(event.target instanceof Element&&(event.target.closest("#redo,[data-workbench-command=redo]")||
-      desktop&&required("desktop-theme-toggle").contains(event.target))){
+      desktop&&!webJoin&&required("desktop-theme-toggle").contains(event.target))){
       if(event.type==="pointerdown")event.preventDefault();
       return true;
     }
@@ -7032,10 +7043,10 @@ ui.on("layers","contextmenu",event=>{
   if(!row)return;
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
-const wheelPrefs=wheelPreference("editor");
+const wheelPrefs=wheelPreference("editor",!!webJoin);
 ui.patch("wheel-mode",{value:wheelPrefs.mode});
 ui.on("wheel-mode","change",event=>{
-  wheelPrefs.set((event.target as HTMLSelectElement).value);
+  wheelPrefs.set((event.target as HTMLSelectElement).value);ui.preferences.changed();
   ui.patch("wheel-mode",{value:wheelPrefs.mode});
 });
 const navigatingLocked=()=>Boolean(filesOnCanvas.drag||rightPress||paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer||editor.busy);
@@ -7236,6 +7247,7 @@ function editCaption(item:BoardObject){
   else if(item.kind==="connector")formatBar.openObjectSection("label");
 }
 function selectionShortcut(action:string,event:KeyboardEvent){
+  if(webJoin&&webGuestBlocked(action))return;
   const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   if(dispatchWorkspaceShortcut())return;
   if(action.startsWith("format-")){formatBar.formatShortcut(action);return;}
@@ -7402,6 +7414,7 @@ listen(document,"keydown",event=>{
   if(ignoreEditorKey()||handleCanvasInput()||handleFocusedControl())return;
   const inOutline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
   const action=shortcuts().match(event,onCanvas?keyboardScope():inOutline?keyScope.outline:keyScope.canvas);
+  if(webJoin&&action&&webGuestBlocked(action)){event.preventDefault();return;}
   if(handleWorkspaceKey()||handleZenAndInspector())return;
   const row=onCanvas?undefined:keyboardLayer(event.target);
   if(guardEditingScope())return;
@@ -8203,6 +8216,7 @@ function revealTierItem(card:TierCard,target:TierSlot){
 function openTierEditor(card:TierCard,action:TierAction,initial?:string){
   if(!tierEditable(card)||editor.busy)return;
   if(action.kind==="images"){
+    if(webJoin)return;
     tierPictureTarget=card;tierImagePicker.click();return;
   }
   const generation=editor.generation;
@@ -10005,7 +10019,7 @@ function reportLocalSaveError(error:unknown,target:CopySlot){
   else savedHint=tr("保存失败，画板未丢失");
 }
 async function save(){
-  if(webJoin)return exportProjectFile("archive");
+  if(webJoin)return;
   if(obsidian){obsidian.save();return;}
   if(portable){
     if(portableSaveBlocked())return;
@@ -10697,6 +10711,7 @@ ui.on("markdown-picker","change",()=>{
   if(file)void importMarkdown(suppliedFiles([file]),markdownOrigin());
 });
 async function insertDocumentFiles(files:File[],offset?:number){
+  if(webJoin)return;
   const field=textOverlay.card;
   if(!field||field.composing||field.item.content.kind!=="markdown")return;
   const {item,editingSource}=field,generation=editor.generation;
@@ -10793,6 +10808,7 @@ function pictureBlocked(target:PictureTarget){
   return true;
 }
 function openPicturePicker(placement?:PicturePlacement){
+  if(webJoin)return;
   if(lockControlsBusy()||textOverlay.active||placement&&"id" in placement&&pictureBlocked(placement))return;
   picturePickerTarget=placement&&{generation:editor.generation,placement,
     current:"id" in placement?watchPictureTarget(editor,placement,()=>mind.selected):undefined};
@@ -10832,7 +10848,7 @@ function pictureMenu(target:PictureTarget,run:(fn:()=>void)=>()=>void,label?:Men
 }
 function pictureActions(parent:HTMLElement,owner:HTMLElement,target:PictureTarget){
   const group=node("div",undefined,"node-picture-actions"),picture=nodePicture(target);
-  actionButton(group,owner,picture?tr("替换节点图片"):tr("添加节点图片"),()=>openPicturePicker(target),{glyph:"image"});
+  if(!webJoin)actionButton(group,owner,picture?tr("替换节点图片"):tr("添加节点图片"),()=>openPicturePicker(target),{glyph:"image"});
   if(picture){
     actionButton(group,owner,tr("图片设置"),()=>editPicture(target));
     actionButton(group,owner,tr("查看原图"),()=>viewNodeOriginal(picture.assetId));
@@ -11488,6 +11504,7 @@ function pasteTransfer(data:DataTransfer,pasteAt?:Point):boolean{
     if(original)transfer.files[0]=original;
   }
   if(transfer&&(transfer.files.length||transfer.roots.length)){
+    if(webJoin)return true;
     pasteCanvasValue("",{transfer},false,pasteAt);
     return true;
   }
@@ -11534,6 +11551,7 @@ function preparePastedText(normalized:string,markdown:boolean){
   return {normalized,markdown,json};
 }
 function pasteCanvasValue(value:string,{payload,rows,fragment,transfer}:CanvasClipboardData&{fragment?:ClipboardFragment;transfer?:WebDrop},markdown=false,pasteAt?:Point){
+  if(webJoin&&transfer)return;
   const prepared=preparePastedFragment(payload,fragment);
   if(!prepared)return;
   fragment=prepared.fragment;
@@ -11952,6 +11970,7 @@ for(const [id,cleanup] of [["desktop-migrate-history",false],["desktop-clean-his
   }catch(error){ui.desktopNoteMessage.set(String(error));}
 });
 function openDesktopSettings(page:"appearance"|"save"="appearance"){
+  if(webJoin)return;
   if(desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
   if(desktopFiles)readDesktopCloseMode();
@@ -11972,6 +11991,7 @@ listen(desktopSettings,"click",event=>{
 });
 let openPhoneSettings:(()=>void)|undefined;
 function openSettings(){
+  if(webJoin)return;
   if(closingDesktop||reopening||root.querySelector("dialog[open]")||textOverlay.inComposition||hasContact())return;
   if(ui.compactSettings.read()){ui.compactSettings.set(undefined);return;}
   textOverlay.finishOutside(null);
@@ -11992,6 +12012,7 @@ function workspaceModeBlocked(){
     root.querySelector("dialog[open]")||flow.working||paths.mode==="draw"&&paths.points.length||activeNote()||dayEditor.active;
 }
 function switchWorkspaceMode(){
+  if(webJoin)return;
   if(workspaceModeBlocked()){
     clipboardStatus(tr("请先完成当前操作"),true);return;
   }
@@ -11999,7 +12020,9 @@ function switchWorkspaceMode(){
   if(textOverlay.active)return;
   if(outlineEditor.active)outlineEditor.close();
   if(outlineEditor.active)return;
-  const next=lite()?"pro":"lite";
+  applyWorkspaceMode(lite()?"pro":"lite");
+}
+function applyWorkspaceMode(next:"lite"|"pro"){
   dismissWelcome();dismissArrange(false);formatBar.close();
   if(creationOpen())setCreationTools(false);
   for(const popover of root.querySelectorAll<HTMLElement>(openPopover))hidePopup(popover);
@@ -12019,9 +12042,47 @@ function switchWorkspaceMode(){
   layoutController?.refreshMode();
   if(!lite()&&componentDock.pinned&&!panelUI&&!componentDrawer)openInteractions(false,"restore");
   if(obsidian)obsidian.rememberMode(next);
-  else if(!rememberMode(next))clipboardStatus(tr("此设置已应用于当前窗口。"),true);
+  else if(!webJoin&&!rememberMode(next))clipboardStatus(tr("此设置已应用于当前窗口。"),true);
   updateSelectionControls();syncMindPanel();updateChrome();size();invalidate();
-  canvas.focus({preventScroll:true});
+  if(!webJoin)canvas.focus({preventScroll:true});
+}
+bindSharedPreferences();
+function bindSharedPreferences(){
+  if(!__DESKTOP_SHARING__||!webJoin&&!desktopFiles&&!android)return;
+  const prefs=ui.preferences;
+  for(const state of [ui.mode,ui.shortcuts,ui.inkPressure,ui.latex,ui.canvasSurface,ui.dockPreferences])
+    cleanups.push(state.subscribe(prefs.changed));
+  cleanups.push(subscribeDefaultFont(prefs.changed),subscribeLanguage(prefs.changed));
+  prefs.bind("language",language,value=>{
+    if(value!=="en"&&value!=="zh-CN")return;
+    document.documentElement.lang=value;
+    applyLanguage(value);
+  });
+  prefs.bind("theme",()=>interfaceTheme,value=>{themePreference=parseTheme(value);updateTheme();});
+  prefs.bind("mode",ui.mode.read,value=>{
+    if((value==="lite"||value==="pro")&&value!==ui.mode.read())applyWorkspaceMode(value);
+  });
+  prefs.bind("shortcuts",()=>shortcuts().serialize(),raw=>ui.shortcuts.set(new Shortcuts("web",shortcuts().apple,raw)));
+  prefs.bind("pressure",()=>JSON.stringify(ui.inkPressure.read()),raw=>ui.inkPressure.set(parsePressureSettings(raw)));
+  prefs.bind("latex",()=>JSON.stringify(ui.latex.read()),raw=>ui.latex.set(parseLatexSettings(raw)));
+  prefs.bind("font",defaultFont,applySharedFont);
+  prefs.bind("wheel",()=>wheelPrefs.mode,value=>{wheelPrefs.apply(value);ui.patch("wheel-mode",{value:wheelPrefs.mode});});
+  prefs.bind("frame",()=>frameDebug?debugRate:"off",value=>{
+    debugRate=frameRate(value);
+    if(!!frameDebug!==(value!=="off"))setFrameDebug(value!=="off");
+    else setDebugRate(debugRate);
+  });
+  prefs.bind("surface",()=>JSON.stringify(surfaceState?.settings),raw=>sharedSurface?.settings(raw));
+  let tile:HTMLCanvasElement|undefined,encoded="";
+  prefs.bind("texture",()=>{
+    const current=surfaceState?.settings.texture==="image"?surfaceState.image?.tile:undefined;
+    if(current!==tile){tile=current;encoded=tile?.toDataURL("image/png")??"";}
+    return encoded;
+  },raw=>sharedSurface?.texture(raw));
+  if(!ui.desktop)prefs.bind("dock",()=>{
+    const {layouts,...active}=ui.dockPreferences.read();
+    return JSON.stringify(active);
+  },raw=>ui.dockPreferences.set(parseDockPreferences(raw)));
 }
 ui.on("desktop-settings-open","click",openSettings);
 ui.on("quick-open","click",openSettings);
@@ -12083,7 +12144,7 @@ if(desktopFiles)ui.on("board-security","click",async()=>{
 });
 ui.on("desktop-save-as","click",()=>{
   if(portable)void save();
-  else if(ui.offline||android||webJoin)void exportProjectFile("archive");
+  else if(ui.offline||android)void exportProjectFile("archive");
   else if(desktopFiles)void saveToProjectFile("choose");
 });
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
@@ -12705,7 +12766,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }catch(error){return importFailure(error);}
   finally{cleanUpImport();}
 }
-const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
+const boardDownloads=new BoardDownloads(webJoin?async()=>null:android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
   mac?async(file,name)=>{
     if(!desktopEncrypted)return saveMacFile(file,name,lifetime.signal);
     if(!desktopFileId||!window.confirm(tr("将生成不受密码保护的内容。")+"\n"+tr("任何拿到导出内容的人都能查看。确定继续吗？")))return null;
@@ -12718,6 +12779,7 @@ function sourceLabel(item:AttachmentObject){
 }
 function attachmentCommands(item:AttachmentObject){
   const commands:{id:string;label:string;run:()=>void}[]=[];
+  if(webJoin)return commands;
   function add(id:string,label:string){
     commands.push({id,label,run:()=>void changeAttachment(item,id,label).catch(error=>clipboardStatus(label+" · "+String(error),true))});
   }
@@ -12794,6 +12856,7 @@ async function previewProject(id:Id){
   showProjectViewer(root,item,file.bytes,interfaceTheme,lifetime.signal);
 }
 async function downloadAttachment(id:Id){
+  if(webJoin)return;
   const {doc}=editor,item=objectById(doc,id);
   const nativePicker=windows||android||mac;
   if(reopening||closingDesktop||nativePicker&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
@@ -12815,6 +12878,7 @@ async function downloadAttachment(id:Id){
   finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
 async function downloadResource(item:Pick<CardMedia,"assetId"|"name">){
+  if(webJoin)return;
   const {doc}=editor,nativePicker=windows||android||mac;
   if(reopening||closingDesktop||nativePicker&&choosingDesktopFile)return;
   const file=vault.get(item.assetId);
@@ -12842,7 +12906,7 @@ async function exportToDisk(bytes:Uint8Array,format:Parameters<typeof saveDeskto
   return saveDesktopExport(bytes,format,format==="mgcanvas"?tr("加密画板"):name,{fileId},ticket);
 }
 function exportBlocked(nativePicker:boolean){
-  return reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop);
+  return !!webJoin||reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop);
 }
 function exportSnapshot(encoding:"archive"|"editable",plain:boolean){
   const {generation}=editor,source=editor.doc,doc=projectSnapshot(),{title}=projectNames,revision=editor.history.revision;
@@ -13171,6 +13235,7 @@ async function openPngDialog(initial:PngSource["initial"]){
   ui.pngSource.set(source);
 }
 async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
+  if(webJoin&&action==="export")return;
   if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
   const {doc,generation,selectedIds,selectedTopics,hiddenIds}=editor,topic=singleTopicSelection();
   const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
@@ -13505,6 +13570,7 @@ function bindWorkbenchCommands(){
       "desktop-pins","project-export-png","project-export-html","project-print","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
     const actions=new Set([...fileActions,"tool-image","project-new","practice-start","desktop-settings-open","desktop-drafts-open","desktop-share","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
     function runWorkbenchCommand(action:string,event?:Event){
+      if(webJoin&&webGuestBlocked(action))return;
       if(securityBusy||document.querySelector("dialog.board-security[open]"))return;
       if(ui.pngSource.read()||root.querySelector("#mind-timeline-dialog[open]"))return;
       if(!actions.has(action)||reopening||closingDesktop)return;
@@ -13530,6 +13596,7 @@ function bindWorkbenchCommands(){
       const fileCenter=desktopFileCenter;
       let fileCenterTrigger:HTMLElement|undefined;
       function toggleFileCenter(trigger:HTMLElement,page:DesktopFilePage){
+        if(webJoin)return;
         if(fileCenter.open){fileCenter.close();return;}
         if(reopening||closingDesktop||lockControlsBusy()||root.querySelector("dialog[open]"))return;
         textOverlay.finishOutside(null);

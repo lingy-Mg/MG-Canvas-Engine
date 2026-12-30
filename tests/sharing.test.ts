@@ -15,6 +15,8 @@ import {decodePointers,encodePointer,memberLabel,PointerTrack,projectPointer,rea
 import {centered,linkViews,readMembers,readViews,shareVersion,sight,validSight,versionWarning} from "../app/share-views.ts";
 import {shareName,shareNameLimit} from "../app/share-name.ts";
 import {invitationLink,webAddresses} from "../app/share-invitation.ts";
+import {SharedPreferences} from "../app/shared-preferences.ts";
+import {webGuestBlocked,webGuestMenu} from "../app/web-guest.ts";
 import {webToken} from "../app/web-sharing.ts";
 import type {ShareView} from "../app/desktop-sharing.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
@@ -565,6 +567,40 @@ test("view batches bind guests to the connection and bound size, identifiers and
   assert.deepEqual(readViews([a,b],0),[[1,a.slice(1)],[2,b.slice(1)]]);
   assert.deepEqual(readViews(Array(18).fill(a),0),[]);
   assert.deepEqual(readViews([[1,0,2,0,800,600],[1,1e14,2,1,2,3],[-1,1,2,1,2,3]],0),[]);
+});
+
+test("web members receive only active preferences, then coalesced changes until they leave",async()=>{
+  const host=new SharedPreferences(),guest=new SharedPreferences();
+  let mode="lite",received="",other=0;
+  host.bind("mode",()=>mode,()=>assert.fail("the host is authoritative"));
+  host.bind("theme",()=>"dark",()=>{});
+  guest.bind("mode",()=>"",value=>{received=value;});
+  guest.bind("theme",()=>"",()=>{other++;});
+  const messages:Record<string,string>[]=[];
+  const stop=host.follow(values=>{messages.push(values);guest.receive(values);});
+  assert.equal(received,"lite");
+  mode="pro";host.changed();host.changed();
+  await new Promise(resolve=>setTimeout(resolve,90));
+  assert.deepEqual(messages,[{mode:"lite",theme:"dark"},{mode:"pro"}]);
+  assert.equal(received,"pro");
+  assert.equal(other,1);
+  mode="lite";host.changed();stop();
+  guest.receive({unknown:"not applied"});
+  assert.throws(()=>guest.receive({mode:{}}));
+  await new Promise(resolve=>setTimeout(resolve,90));
+  assert.equal(received,"pro");
+});
+
+test("web invitations remove file and preference commands but keep clipboard operations",()=>{
+  for(const id of ["save","workbench-command-project-open","cmd:project-export-png","desktop-file","desktop-settings-open",
+    "shortcut-settings","customize-interface","switch-mode","project-print","tool-image","download-attachment"])
+    assert.ok(webGuestBlocked(id),id);
+  for(const id of ["copy","copy-board-markdown","copy-selection-svg","copy-selection-png","paste","select-all"])
+    assert.ok(!webGuestBlocked(id),id);
+  const entries=[{key:"settings"},{key:"export-selection",children:[
+    {key:"copy-selection-png"},{key:"sep",separator:true},{key:"export-selection-svg"}]}];
+  assert.deepEqual(webGuestMenu(entries),[{key:"export-selection",children:[{key:"copy-selection-png"}]}]);
+  assert.equal(entries[1].children?.length,3);
 });
 
 test("sharing compares application versions, distinguishing old peers from a known mismatch",()=>{

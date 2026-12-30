@@ -34,7 +34,7 @@ function parse(raw:string|null):Preferences{
 export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,signal:AbortSignal,
   cell:()=>CellAddress|undefined,applyStyles:(styles:CreationStyles,previous:CreationStyles)=>void){
   let raw=null;
-  try{raw=window.localStorage.getItem(storageKey);}catch{/* Private browsing. */}
+  if(!ui.webGuest)try{raw=window.localStorage.getItem(storageKey);}catch{/* Private browsing. */}
   let current=parse(raw);
   const selected=()=>editor.selectedIds.length===1?editor.doc.objects[editor.selectedIds[0]]:undefined;
   function syncSelection(){
@@ -52,6 +52,7 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
     syncSelection();
   }
   function change(next:Preferences,message=""){
+    if(ui.webGuest)return;
     const serialized=JSON.stringify(next);
     const checked=parse(serialized);
     if(Object.keys(checked.styles).length!==Object.keys(next.styles).length){
@@ -60,7 +61,7 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
     current=checked;
     try{window.localStorage.setItem(storageKey,serialized);}
     catch{message=tr("无法保存到本机，本次设置仅在当前窗口有效。");}
-    sync(message);
+    sync(message);ui.preferences.changed();
   }
   ui.on("canvas-double-click","change",e=>change({...current,doubleClick:(e.target as HTMLSelectElement).value==="sticky"?"sticky":"text"}));
   ui.on("keep-empty-text","click",()=>change({...current,keepEmpty:!current.keepEmpty}));
@@ -73,8 +74,9 @@ export function bindCreationPreferences(ui:WorkspaceUI,editor:EditorSession,sign
     const styles={...current.styles};delete styles[key];
     change({...current,styles},tr("已恢复")+optionLabel(styleNames[key])+tr("的内置样式"));
   });
-  window.addEventListener("storage",event=>{
-    if(event.key===storageKey||event.key===null){current=parse(event.newValue);sync();}
+  ui.preferences.bind("creation",()=>JSON.stringify(current),raw=>{current=parse(raw);sync();});
+  if(!ui.webGuest)window.addEventListener("storage",event=>{
+    if(event.key===storageKey||event.key===null){current=parse(event.newValue);sync();ui.preferences.changed();}
   },{signal});
   sync();
   return {get doubleClick(){return current.doubleClick;},get keepEmpty(){return current.keepEmpty;},syncSelection};

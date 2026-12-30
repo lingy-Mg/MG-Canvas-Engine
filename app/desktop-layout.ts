@@ -26,6 +26,7 @@ export const layoutPresetsKey="mg-canvas:desktop-layout-presets";
 // a saved layout needs validating or the user opens the editor, never per selection.
 // Registry entries must have a working command on this host.
 const offline=typeof window!=="undefined"&&!isTauri();
+const shared=offline&&typeof document!=="undefined"&&!!document.querySelector('meta[name="mgcanvas-join"]');
 const windows=typeof window==="undefined"||!offline&&usesWindowsProjectFiles();
 let catalog:{english:boolean;items:LayoutItem[];ids:Set<string>}|undefined;
 function registry(){
@@ -40,7 +41,7 @@ function registry(){
   add(tr("主菜单"),[
     ["home",tr("最近打开"),"history"],["file",tr("文件"),"file"],["edit",tr("编辑"),"edit"],
     ["arrange",tr("排列"),"layers"],["export",tr("导出"),"upload"],
-    ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],offline?["toggle-layers",tr("图层"),"layers"]:["share",tr("共享"),"people"],
+    ["filename",tr("文件名"),"document"],["status",tr("保存状态"),"check"],offline&&!shared?["toggle-layers",tr("图层"),"layers"]:["share",tr("共享"),"people"],
     ["zen",tr("禅模式"),"zen"],["fullscreen",tr("切换全屏"),"fullscreen"],["settings",tr("设置"),"settings"],
   ]);
   if(windows)add(tr("主菜单"),[
@@ -96,7 +97,7 @@ export function defaultLayout():DesktopLayout{
   return {
     zones:{
       menuLeft:["home","file","edit","arrange","export","filename","status"],
-      menuRight:windows?["share"]:[offline?"toggle-layers":"share",...viewActions],
+      menuRight:windows?["share"]:[offline&&!shared?"toggle-layers":"share",...viewActions],
       topLeft:[],topRight:["properties","board-find","fit","zoom-out","zoom-reset","zoom-in"],
       bottomLeft:["announcement","undo","redo"],bottomRight:["theme"],
       center:["tool-select","tool-hand","tool-multi",...dockTools.map(tool=>"tool-"+tool.id),"customize"],
@@ -121,7 +122,7 @@ function isCustom(layout:DesktopLayout){
 
 // Use only the active legacy selection. Named presets share its old JSON envelope
 // but are not validated, converted, or written until the layout editor needs them.
-function migrate(old:unknown):LayoutSnapshot{
+export function migrate(old:unknown):LayoutSnapshot{
   const layout=defaultLayout();
   if(!old)return {layout,custom:false,revision:0};
   const prefs=parseDockLayout(old),{hidden}=prefs;
@@ -182,7 +183,7 @@ function restoreMore(value:unknown,zones:DesktopLayout["zones"],seen:Set<string>
   return more;
 }
 
-function repair(raw:unknown):DesktopLayout{
+export function repair(raw:unknown):DesktopLayout{
   const result=defaultLayout();
   if(!record(raw)||!record(raw.zones))return result;
   const defaults=result.zones,seen=new Set<string>(),ids=registry().ids;

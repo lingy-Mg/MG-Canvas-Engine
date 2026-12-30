@@ -41,7 +41,12 @@ async def check(browser, process, version):
     scripts = []
     desktop["install_windows_bridge"](SimpleNamespace(add_init_script=scripts.append))
     await ctx.add_init_script(scripts[0].replace("98.76.54", version))
-    await ctx.add_init_script("if (location.protocol==='http:') localStorage.setItem('mg-canvas:workspace-mode','pro')")
+    await ctx.add_init_script("""if (location.protocol==='http:') {
+        localStorage.setItem('mg-canvas:workspace-mode','pro');
+        localStorage.setItem('mg-canvas:workspace-theme','dark');
+        localStorage.setItem('mg-canvas:workspace-reduce-motion','on');
+        localStorage.setItem('mg-canvas:shortcuts:v1',JSON.stringify({'tool-sticky':['F8']}));
+    }""")
     await ctx.expose_function("shareTest", invoke)
 
     async def local(route):
@@ -75,19 +80,28 @@ async def check(browser, process, version):
     guests = await browser.new_context(locale="zh-CN", viewport={"width": 390, "height": 700})
     guests.on("weberror", lambda e: errors.append(str(e.error)))
     # LAN HTTP has getRandomValues but no secure-context-only Web Crypto APIs.
-    await guests.add_init_script("""Object.defineProperties(crypto,{subtle:{value:undefined},randomUUID:{value:undefined}})""")
+    await guests.add_init_script("""Object.defineProperty(navigator,"clipboard",{value:undefined});Object.defineProperties(crypto,{subtle:{value:undefined},randomUUID:{value:undefined}})""")
     sockets = []
     guest = await guests.new_page()
+    downloads, pickers = [], []
+    guest.on("download", lambda item: downloads.append(item))
+    guest.on("filechooser", lambda item: pickers.append(item))
     guest.on("websocket", lambda ws: sockets.append(ws.url))
     await guest.goto(invitation)
     await expect(guest.locator("#share-join")).to_be_disabled()
     assert not sockets and not urlsplit(guest.url).fragment
     assert await guest.evaluate("!window.__TAURI_INTERNALS__ && !document.querySelector('#share-host')")
     assert await guest.locator("#desktop-share-panel").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    await expect(guest.get_by_role("button", name="设为默认名称")).to_have_count(0)
     await guest.locator("#share-name").fill("网页成员")
     await guest.locator("#share-join").click()
     await expect(guest.locator("#desktop-share")).to_have_text("2 人在线 · 只读", timeout=10000)
-    await expect(guest.locator("#main-tools")).to_be_hidden()
+    await expect(guest.locator("#tool-select")).to_be_hidden()
+    await expect(guest.locator("#workspace")).to_have_attribute("data-mode", "pro")
+    await expect(guest.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    await expect(guest.locator("html[data-reduce-motion]")).to_have_count(1)
+    await expect(guest.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts", "F8")
+    assert await guest.evaluate("!localStorage.getItem('mg-canvas:shortcuts:v1') && !localStorage.getItem('mg-canvas:workspace-theme')")
     await guest.locator("#desktop-share").click()
     await expect(guest.locator("#share-read-only")).to_have_count(0)
     await expect(guest.locator("#desktop-share-panel")).to_contain_text("只读共享")
@@ -145,6 +159,15 @@ async def check(browser, process, version):
     await synced(guest, "只读演示")
     canvas = guest.locator("#canvas")
     field = guest.locator(".node-editor textarea")
+    async def copy_selection(label):
+        await guest.evaluate("""()=>window.addEventListener('copy',e=>{
+          window.copiedText=e.clipboardData.getData('text/plain');
+        },{once:true})""")
+        await canvas.press("Control+c")
+        assert await guest.evaluate("label=>!!window.copiedText?.includes(label)", label), await guest.evaluate("()=>window.copiedText")
+
+    await canvas.click(position=await locate_node())
+    await copy_selection("只读演示")
     await canvas.dblclick(position=await locate_node())
     await expect(field).to_have_count(0)
     await canvas.press("t")
@@ -153,10 +176,50 @@ async def check(browser, process, version):
     await synced(guest, "只读演示")
     await synced(host, "只读演示")
     await switch(False)
-    await expect(guest.locator("#main-tools")).to_be_visible()
+    await expect(guest.locator("#tool-select")).to_be_visible()
+    for control in ("desktop-file", "desktop-start", "desktop-settings-open", "desktop-export", "desktop-theme-toggle",
+                    "shortcut-settings", "customize-interface", "tool-image", "import-markdown", "drag-snap"):
+        await expect(guest.locator("#" + control)).to_be_hidden()
+    for key in ("Control+s", "Control+Shift+s", "Control+o", "Control+p", "Control+/"):
+        await canvas.press(key)
+    await expect(guest.locator("dialog[open]")).to_have_count(0)
+    await canvas.press("F8")
+    await expect(guest.locator("#tool-sticky")).to_have_attribute("aria-pressed", "true")
+    await canvas.press("Escape")
+    await host.locator("#desktop-theme-toggle").click()
+    await host.evaluate("""()=>{
+      for(const [key,newValue] of [['mg-canvas:shortcuts:v1',JSON.stringify({'tool-sticky':['F9']})],
+                                    ['mg-canvas:workspace-reduce-motion','off']])
+        window.dispatchEvent(new StorageEvent('storage',{key,newValue,storageArea:localStorage}));
+    }""")
+    await expect(guest.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    await expect(guest.locator("html[data-reduce-motion]")).to_have_count(0)
+    await expect(guest.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts", "F9")
+    await guest.evaluate("""()=>{
+      window.dispatchEvent(new StorageEvent("storage",{key:"mg-canvas:shortcuts:v1",
+        newValue:JSON.stringify({"tool-sticky":["F10"]}),storageArea:localStorage}));
+      const dataTransfer=new DataTransfer();
+      dataTransfer.items.add(new File(["ignored"],"no-import.md",{type:"text/markdown"}));
+      const drop=new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer});
+      document.getElementById("canvas").dispatchEvent(drop);
+      if(!drop.defaultPrevented || dataTransfer.dropEffect!=="none") throw Error("file drop accepted");
+    }""")
+    await canvas.press("F9")
+    await expect(guest.locator("#tool-sticky")).to_have_attribute("aria-pressed", "true")
+    await canvas.press("Escape")
+    # A customized host may put file shortcuts outside the file menu.
+    await host.evaluate("""()=>{
+      const key="mg-canvas:desktop-layout",newValue=JSON.stringify({version:1,revision:9,
+        layout:{zones:{topLeft:["cmd:save","cmd:project-export-png","tool-sticky"]}}});
+      localStorage.setItem(key,newValue);
+      window.dispatchEvent(new StorageEvent("storage",{key,newValue,storageArea:localStorage}));
+    }""")
+    await expect(guest.locator("#layout-topLeft #tool-sticky")).to_be_visible()
+    await expect(guest.locator("[data-layout-command=save], [data-layout-command=project-export-png]")).to_have_count(0)
     await change(guest, "来自浏览器")
     await synced(host, "来自浏览器")
     await canvas.click(position=await locate_node())
+    await copy_selection("来自浏览器")
     await canvas.press("F2")
     await expect(field).to_be_focused()
     await field.fill("尚未确认的文字")
@@ -181,8 +244,12 @@ async def check(browser, process, version):
     await late.locator("#share-name").fill("后来加入")
     await late.locator("#share-join").click()
     await expect(late.locator("#desktop-share")).to_have_text("3 人在线 · 只读")
+    await expect(late.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts", "F9")
+    await expect(late.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    await expect(late.locator("#layout-topLeft #tool-sticky")).to_be_hidden()
     await change(late, "新成员禁止修改", False)
     await switch(False, late)
+    await expect(late.locator("#layout-topLeft #tool-sticky")).to_be_visible()
     await change(late, "多人编辑")
     await synced(guest, "多人编辑")
     await synced(host, "多人编辑")
@@ -194,11 +261,11 @@ async def check(browser, process, version):
     await expect(guest.locator("#shared-roster")).to_have_count(0)
     await expect(late.locator("#shared-roster")).to_have_count(0)
     await synced(guest, "多人编辑")
-    await expect(guest.locator("#main-tools")).to_be_visible()
+    await expect(guest.locator("#tool-select")).to_be_visible()
     await change(guest, "离开后的本地副本")
-    async with guest.expect_download(timeout=8000) as saved:
-        await guest.keyboard.press("Control+s")
-    assert (await saved.value).suggested_filename.endswith(".mgcanvas")
+    await canvas.press("Control+s")
+    await guest.wait_for_timeout(350)
+    assert not downloads and not pickers, (downloads, pickers)
     try:
         await asyncio.open_connection("127.0.0.1", url.port)
         raise AssertionError("HTTP listener survived stop")
@@ -208,7 +275,7 @@ async def check(browser, process, version):
     await guests.close()
     await ctx.close()
     reader.cancel()
-    print("Loopback HTTP, confirmation, read-only join, live access changes, edits, cursors, stop and retained copy passed.")
+    print("Loopback HTTP, confirmation, read-only join, live access changes, edits, cursors, host preferences, copy and file restrictions passed.")
 
 
 async def main():

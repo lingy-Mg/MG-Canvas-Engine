@@ -2,6 +2,7 @@ import {autoPopup,hidePopup,openPopover} from "../popovers.ts";
 import {localized,tr} from "../i18n.ts";
 import {useRef} from "react";
 import {creationSections} from "../dock-preferences.ts";
+import {webGuestBlocked} from "../web-guest.ts";
 import {liteCommand} from "../workspace-mode.ts";
 import {useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -20,7 +21,7 @@ function Action({command,label,icon,menu=false,active,busy=false}:{
   const ui=useWorkspace(),binding=useShortcut(command);
   const {disabled,hidden}=useView(ui.control(command));
   const hint=binding?label+"（"+binding.label+"）":label;
-  if(hidden)return null;
+  if(hidden||ui.webGuest&&webGuestBlocked(command))return null;
   return <button type="button" className="workspace-command" data-zen-command={command}
     aria-label={label} aria-keyshortcuts={binding?.keys} aria-pressed={active} aria-busy={busy||undefined}
     disabled={disabled} data-hint={menu?undefined:hint} title={menu?hint:undefined}

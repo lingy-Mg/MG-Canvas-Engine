@@ -169,6 +169,7 @@
 .share-total,.share-more{display:flex;align-items:center;gap:2px;font-weight:650}
 .share-total{padding-bottom:6px;border-bottom:1px solid var(--line)}
 .share-view-only{display:flex;color:var(--accent-ink)}
+#workspace[data-web-guest][data-share-read-only] :is([data-layout-id^="tool-"],[data-layout-command],[data-layout-id="undo"],[data-layout-id="redo"],#layout-center),
 #workspace[data-share-read-only] :is(.tool-strip,#desktop-history,#phone-history,#selection-actions,#topic-quick-add,#zen-tool-picker,
   #empty-board-hint,[data-desktop-menu],#tool-interactions,#mind-quick-panel){display:none!important}
 #workspace[data-share-read-only] ~ #phone-menu .phone-edit-section>:not([data-command=board-find]),

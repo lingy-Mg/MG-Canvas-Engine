@@ -49,7 +49,7 @@ function Privacy({active=false}:{active?:boolean}){
   </details>;
   return <div className="share-privacy"><Icon name="shield"/><div>
     {tr("邀请含")}<strong>{tr("真实 IP")}</strong>{tr(" 和临时密钥，")}
-    {tr("可能包含内网、IPv6 和公网地址。成员可保存整张画板的副本，含附件和隐藏图层。")}{visibility}{http}
+    {tr("邀请可能包含内网、IPv6 和公网地址。所有成员都能接收完整画板并复制内容，客户端成员还可保存副本。")}{visibility}{http}
   </div></div>;
 }
 
@@ -59,7 +59,7 @@ function SharePermission({state}:{state:ShareView}){
       <Control as="input" type="checkbox" role="switch" id="share-read-only" checked={!!state.readOnly}
         aria-describedby="share-permission-help"/>
     </label>
-    <div id="share-permission-help">{state.readOnly?tr("只有你可以编辑，其他成员只能查看和保存副本。"):
+    <div id="share-permission-help">{state.readOnly?tr("只有你可以编辑，其他成员可以查看和复制内容。"):
       tr("所有成员都可以编辑。共享期间可随时切换。")}</div>
   </div>;
 }
@@ -265,7 +265,7 @@ function ShareMembers({state}:{state:ShareView}){
     <ul className="share-people" aria-label={tr("在线成员")}>{people.map(({id})=>
       <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&tr("（我）")}</bdi></li>)}</ul>
     {host&&people.map(p=>p.versionWarning&&<div key={p.id} className="share-version"><Icon name="info"/>{p.versionWarning}</div>)}
-    {guest&&<p>{state.readOnly?tr("你可以浏览画板、跟随成员，也可以保存副本。离开共享后可编辑副本。"):tr("离开后仍可编辑并保存本地副本。")}</p>}
+    {guest&&<p>{ui.webGuest?tr("网页成员的设置跟随主持人，可以复制内容，无法打开、保存或导出文件。"):state.readOnly?tr("你可以浏览画板、跟随成员，也可以保存副本。离开共享后可编辑副本。"):tr("离开后仍可编辑并保存本地副本。")}</p>}
   </section>;
 }
 
@@ -303,7 +303,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {message&&<div role="status" className="share-message">{message}</div>}
     {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
       {state.replaceBoard&&<p className="share-replace">{tr("加入成功后，当前画板会保存在应用内，可从最近画板重新打开。")}</p>}
-      <ShareName>{name=><div className="workspace-dialog-actions">
+      <ShareName temporary={ui.webGuest}>{name=><div className="workspace-dialog-actions">
         {cancel}<button type="submit" id="share-join" disabled={!name} className="button primary">{tr("确认加入")}</button>
       </div>}</ShareName>
     </form>}
@@ -467,7 +467,7 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
       createPortal(<ViewOutline member={picked} current={current} target={target}/>,viewport)}
     <div id="share-roster-list">
       <div className="share-roster-title"><strong>{tr("在线成员")}</strong><span>{people.length}</span>
-        <button type="button" onClick={settings}>{tr("共享设置")}<Icon name="arrow"/></button>
+        <button type="button" onClick={settings}>{ui.webGuest?tr("共享详情"):tr("共享设置")}<Icon name="arrow"/></button>
       </div>
       <ul aria-label={tr("在线成员与视野")}>{people.map(row)}</ul>
       {mode==="host"&&<div className="share-invite-actions">

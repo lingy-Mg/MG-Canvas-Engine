@@ -29,14 +29,16 @@ export function bindZoomWheel(root:ParentNode,page:()=>Point,zoomBy:(factor:numb
 }
 
 export type WheelMode="pan"|"zoom";
-export function wheelPreference(surface:"editor"|"viewer"){
+export function wheelPreference(surface:"editor"|"viewer",guest=false){
   const key="mgcanvas."+surface+".wheel";
   let mode:WheelMode="pan";
-  try{if(window.localStorage.getItem(key)==="zoom")mode="zoom";}catch{/* Private or file origin. */}
+  if(!guest)try{if(window.localStorage.getItem(key)==="zoom")mode="zoom";}catch{/* Private or file origin. */}
   return {
     get mode(){return mode;},
+    apply(value:string){mode=value==="zoom"?"zoom":"pan";},
     set(value:string){
-      mode=value==="zoom"?"zoom":"pan";
+      if(guest)return;
+      this.apply(value);
       try{window.localStorage.setItem(key,mode);}catch{/* Use the preference for this session. */}
     },
   };

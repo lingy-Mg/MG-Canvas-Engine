@@ -95,11 +95,13 @@ export class PlacementPreview{
       ui.patch("placement-level",{value:level.value});
     };
     let stored:string|null=null;
-    try{stored=window.localStorage.getItem(levelKey);}catch{/* Storage can be unavailable. */}
+    if(!ui.webGuest)try{stored=window.localStorage.getItem(levelKey);}catch{/* Storage can be unavailable. */}
     setLevel(stored);
+    ui.preferences.bind("placement",()=>String(ui.control("placement-level").read().value),setLevel);
     ui.on("placement-level","change",event=>{
       const value=(event.target as HTMLSelectElement).value;
-      setLevel(value);
+      if(ui.webGuest)return;
+      setLevel(value);ui.preferences.changed();
       try{window.localStorage.setItem(levelKey,value);}catch{/* Keep the setting for this session. */}
     });
     for(const [i,[,color]] of paperSwatches.entries()){

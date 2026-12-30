@@ -93,15 +93,14 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   useSyncExternalStore(subscribeLanguage,language);
   const {native,android,obsidian,webGuest,offline,windows,mac,desktop}=workspacePlatform(source);
   const [ui]=useState(()=>{
-    const state=new WorkspaceUI(offline?"offline":windows?"desktop":mac?"mac":native?"native":android?"android":"web");
-    state.webGuest=webGuest;
+    const state=new WorkspaceUI(offline?"offline":windows?"desktop":mac?"mac":native?"native":android?"android":"web",webGuest);
     if(obsidian)state.mode.set(obsidian.mode);
     return state;
   });
   const mode=useView(ui.mode),phone=useView(ui.phone);
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
-    <div id="workspace" data-mode={mode} data-phone={phone||undefined} data-android={android||undefined} data-mac={mac||undefined}
+    <div id="workspace" data-web-guest={webGuest||undefined} data-mode={mode} data-phone={phone||undefined} data-android={android||undefined} data-mac={mac||undefined}
       className={phone?"android-workspace":desktop?"native-workspace windows-workspace":"native-workspace"}>
       {desktop&&<DesktopWorkspaceChrome cli={source.kind==="cli"} onPreview={source.kind==="local"?source.portable?.preview:undefined}/>}
       {!android&&!obsidian&&<ZenToolbar desktop={desktop}/>}
@@ -112,7 +111,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         {!obsidian?.preview&&<CanvasAnnouncement embedded={!!obsidian}
           openLink={obsidian?.openResource??(windows?openDesktopLink:native||android?(_key,url)=>openNativeStickyLink(url):undefined)}/>}
         {desktop&&<DesktopHistory/>}
-        {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
+        {desktop&&!webGuest&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label={tr("切换明暗模式")}>
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}
         <FrameMeterDisplay/>
@@ -159,15 +158,11 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
-    {mode==="lite"&&<QuickSettings/>}
+    {mode==="lite"&&!webGuest&&<QuickSettings/>}
     <WorkspaceDialogs android={android} native={native} desktop={windows} offline={offline} obsidian={!!obsidian}/>
     <ElementNotes/>
-    <PngExportDialog/>
-    <WorkspacePrint/>
+    {!webGuest&&<><PngExportDialog/><WorkspacePrint/></>}
     {android&&<PhoneCommandSheet/>}
-    <DockDialog/>
-    <ShortcutDialog/>
-    <PressureDialog/>
-    <LatexDialog/>
+    {!webGuest&&<><DockDialog/><ShortcutDialog/><PressureDialog/><LatexDialog/></>}
   </WorkspaceContext.Provider>;
 }

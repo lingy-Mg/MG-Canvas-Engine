@@ -15,8 +15,8 @@ function subscribe(refresh:()=>void){
 }
 
 /** Untouched invitations follow the device default. Never replace a draft in another window. */
-export function ShareName({children}:{children?:(name:string|undefined)=>ReactNode}){
-  const saved=useSyncExternalStore(subscribe,readDefault);
+export function ShareName({children,temporary=false}:{temporary?:boolean;children?:(name:string|undefined)=>ReactNode}){
+  const saved=useSyncExternalStore(subscribe,temporary?()=>"":readDefault);
   const [draft,edit]=useState<string>(),[error,report]=useState("");
   const joining=!!children,id=joining?"share-name":"share-default-name";
   const value=draft??saved,name=shareName(value),invalid=!!value&&!name;
@@ -48,13 +48,13 @@ export function ShareName({children}:{children?:(name:string|undefined)=>ReactNo
             if(e.key!=="Enter"||e.nativeEvent.isComposing||e.keyCode===229)return;
             if(!joining){e.preventDefault();if(name)save(name);}
           }}/>
-        {saved&&!joining&&(current||!value)?<button className="button" type="button" onClick={()=>save("")}>{tr("清除")}</button>:
+        {!temporary&&(saved&&!joining&&(current||!value)?<button className="button" type="button" onClick={()=>save("")}>{tr("清除")}</button>:
           <button className="button" type="button" disabled={!name||current} onClick={()=>name&&save(name)}>
             {joining?current?tr("已设为默认"):tr("设为默认名称"):tr("保存")}
-          </button>}
+          </button>)}
       </div>
       <small id={id+"-hint"} role="status" data-error={!!error||invalid||undefined}>
-        {error||(invalid?tr("请输入 1 至 ")+shareNameLimit+tr(" 个可见字符。"):joining?
+        {error||(invalid?tr("请输入 1 至 ")+shareNameLimit+tr(" 个可见字符。"):temporary?tr("输入其他成员看到的名称"):joining?
           current?tr("已填入默认名称，可临时修改。"):tr("设为默认后，在本机加入任意画板时自动填入。"):
           current?tr("已保存。下次加入共享时会自动填入，当前共享中的名称保持不变。"):tr("保存在本机，加入共享时自动填入。可以在加入前临时修改。"))}
       </small>

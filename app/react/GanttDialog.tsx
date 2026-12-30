@@ -32,6 +32,7 @@ export function GanttDialog(){
 }
 
 function Gantt({view}:{view:GanttView}){
+  const {webGuest}=useWorkspace();
   const {map,locked}=view;
   const source=map.kind==="gantt"?boardSource(map):undefined;
   const [today,setToday]=useState(localToday);
@@ -110,6 +111,7 @@ function Gantt({view}:{view:GanttView}){
     try{commit(action);}catch(err){setMessage(err instanceof Error?err.message:String(err));}
   }
   async function file(action:string){
+    if(webGuest)return;
     if(busy||!action)return;
     setBusy(true);setMessage("正在处理…");
     try{
@@ -173,12 +175,12 @@ function Gantt({view}:{view:GanttView}){
       <div className="gantt-actions">
         <button aria-label="撤销" title="撤销" disabled={!view.canUndo} onClick={()=>history(false)}><HeaderGlyph name="undo"/></button>
         <button aria-label="重做" title="重做" disabled={!view.canRedo} onClick={()=>history(true)}><HeaderGlyph name="redo"/></button>
-        <i/>
+        {!webGuest&&<><i/>
         <select aria-label="导出甘特图" disabled={busy} value="" onChange={e=>void file(e.target.value)}>
           <option value="" disabled>导出</option>
           <option value="svg">完整甘特图 SVG</option><option value="csv">全部任务 CSV</option><option value="project">画板工程 .mgcanvas</option>
         </select>
-        <button disabled={busy} onClick={()=>void file("save")} aria-label="保存工程" title="保存工程"><HeaderGlyph name="save"/><span>保存</span></button>
+        <button disabled={busy} onClick={()=>void file("save")} aria-label="保存工程" title="保存工程"><HeaderGlyph name="save"/><span>保存</span></button></>}
         <i/><button className="gantt-close" title="关闭甘特图" aria-label="关闭甘特图" onClick={view.close}><HeaderGlyph name="close"/></button>
       </div>
     </header>

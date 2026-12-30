@@ -15,6 +15,9 @@ export function saveDefaultFont(family:FixedFamily){
   try{localStorage.setItem(key,family);return true;}
   catch{return false;}
 }
+export function applySharedFont(value:string){
+  apply(isTextFamily(value)&&value!=="system"?value:"system-sans");
+}
 export function bindDefaultFont(signal:AbortSignal){
   function read(){
     let stored:string|null=null;

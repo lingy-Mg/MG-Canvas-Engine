@@ -112,6 +112,7 @@ function Toolbox(){
 
 function CustomizeDock({compact=false}:{compact?:boolean}){
   const ui=useWorkspace();
+  if(ui.webGuest)return null;
   const label=ui.desktop?tr("自定义界面"):tr("自定义底部工具栏");
   return <button type="button" className="tool" id={compact?"customize-compact-dock":"customize-dock"}
     aria-haspopup={ui.desktop?undefined:"dialog"} aria-label={label} data-dock-hint={label}

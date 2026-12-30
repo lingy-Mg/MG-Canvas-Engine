@@ -99,7 +99,8 @@ function useStickerWindow({pin,tool}:StickerView){
 const Tile=memo(function Tile({item,tool,active,favorite,showMore}:{item:Sticker;tool:StickerView["tool"];active:boolean;favorite:boolean;showMore:(item:Sticker)=>void}){
   const press=useRef<{id:number;x:number;y:number;at:number;dragging:boolean}|undefined>(undefined);
   const skip=useRef(false);
-  const more=()=>showMore(item);
+  const {webGuest}=useWorkspace();
+  const more=()=>{if(!webGuest)showMore(item);};
   return <div className="st-tile" data-sticker={item.id} onContextMenu={e=>{e.preventDefault();skip.current=true;more();}}>
     <button type="button" className="st-card" aria-pressed={active} aria-label={item.name} title={item.name}
       onPointerDown={e=>{
@@ -127,11 +128,12 @@ const Tile=memo(function Tile({item,tool,active,favorite,showMore}:{item:Sticker
       <StickerImage item={item}/>{!item.words&&<span>{item.name}</span>}
     </button>
     {favorite&&<span className="st-fav"><Icon name="sticker-starred"/></span>}
-    <button type="button" className="st-icon st-more" aria-label={item.name+" · "+tr("更多")} onClick={more}><Icon name="more"/></button>
+    {!webGuest&&<button type="button" className="st-icon st-more" aria-label={item.name+" · "+tr("更多")} onClick={more}><Icon name="more"/></button>}
   </div>;
 });
 
 function Picker({view}:{view:StickerView}){
+  const {webGuest}=useWorkspace();
   const {tool,armed,pin}=view;
   const {panel,handle,togglePin}=useStickerWindow(view);
   const [collapsed,setCollapsed]=useState(false);
@@ -243,8 +245,8 @@ function Picker({view}:{view:StickerView}){
       <div className="st-search">
         <label><Icon name="search"/><input type="search" value={query} placeholder={tr("搜索贴画或分组")}
           aria-label={tr("搜索贴画或分组")} onChange={e=>setQuery(e.target.value)}/></label>
-        <button type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传")}</button>
-        <button type="button" onClick={()=>open("manage")}><Icon name="sticker-manage"/>{tr("管理")}</button>
+        {!webGuest&&<><button type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传")}</button>
+        <button type="button" onClick={()=>open("manage")}><Icon name="sticker-manage"/>{tr("管理")}</button></>}
       </div>
       <div className="st-tabs" role="group" aria-label={tr("贴画分类")}>
         {(Object.keys(labels) as Tab[]).map(key=><button key={key} type="button" aria-pressed={!search&&key===tab}
@@ -266,7 +268,7 @@ function Picker({view}:{view:StickerView}){
           return item&&<Tile key={id} item={item} tool={tool} active={id===armed?.id} favorite={favorites.has(id)} showMore={showMore}/>;
         })}
         {!ids.length&&<div className="st-empty">{empty}
-          {!search&&tab==="mine"&&<button className="st-flat" type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传贴画")}</button>}
+          {!webGuest&&!search&&tab==="mine"&&<button className="st-flat" type="button" onClick={()=>open("upload")}><Icon name="upload"/>{tr("上传贴画")}</button>}
         </div>}
       </div>
       <footer>

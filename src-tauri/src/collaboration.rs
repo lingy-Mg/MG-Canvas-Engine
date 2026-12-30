@@ -121,6 +121,7 @@ enum Event {
     Connected {
         peer: u32,
         realtime: bool,
+        web: bool,
         ip: Option<String>,
         #[serde(rename = "localIp")]
         local_ip: Option<String>,
@@ -277,7 +278,7 @@ impl Sharing {
                         timeout(Duration::from_secs(15), connect(invite)).await
                     {
                         let ips = addresses(&connection.socket);
-                        run_peer(0, connection, ips, outgoing, events).await;
+                        run_peer(0, connection, false, ips, outgoing, events).await;
                     }
                 });
                 (task, Value::Null, None)
@@ -539,12 +540,12 @@ async fn serve(
                     wire::web_handshake(stream, &web_key).await
                 };
                 if let Ok(Ok(connection)) = timeout(HANDSHAKE, handshake).await {
-                    run_peer(next(), connection, ips, peers, events).await;
+                    run_peer(next(), connection, true, ips, peers, events).await;
                 }
             } else if let Ok(Ok(connection)) =
                 timeout(HANDSHAKE, wire::handshake(socket, &key, true)).await
             {
-                run_peer(next(), connection, ips, peers, events).await;
+                run_peer(next(), connection, false, ips, peers, events).await;
             }
         });
     }
@@ -602,6 +603,7 @@ fn addresses(socket: &TcpStream) -> (Option<String>, Option<String>) {
 async fn run_peer<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(
     peer: u32,
     connection: Connection<S>,
+    web: bool,
     (ip, local_ip): (Option<String>, Option<String>),
     peers: Peers,
     events: mpsc::Sender<Event>,
@@ -630,6 +632,7 @@ async fn run_peer<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send
         .send(Event::Connected {
             peer,
             realtime,
+            web,
             ip,
             local_ip,
         })

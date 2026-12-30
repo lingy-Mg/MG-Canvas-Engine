@@ -69,7 +69,7 @@ async function decodeTile(file:Blob):Promise<ImageTile>{
 
 // Persist only the flattened, bounded tile, separately from the small settings
 // record. Dragging a slider never re-encodes the image or broadcasts its bytes.
-export function bindSurface(signal:AbortSignal,publish:(state:SurfaceState)=>void){
+export function bindSurface(signal:AbortSignal,publish:(state:SurfaceState)=>void,guest=false){
   const read=(key:string)=>{try{return window.localStorage.getItem(key);}catch{return null;}};
   const write=(key:string,value:string|null)=>{
     try{
@@ -78,7 +78,7 @@ export function bindSurface(signal:AbortSignal,publish:(state:SurfaceState)=>voi
       return true;
     }catch{return false;}
   };
-  let settings=parseSurface(read(settingsKey)),image:ImageTile|undefined;
+  let settings=parseSurface(guest?null:read(settingsKey)),image:ImageTile|undefined;
   let revision=0,loading:"import"|"restore"|undefined,invalid=false,localSettings=true,localImage=true;
   function refresh(){
     if(!signal.aborted)publish({settings,image,loading:!!loading,invalid,temporary:!localSettings||!localImage,change,choose,remove});
@@ -87,7 +87,7 @@ export function bindSurface(signal:AbortSignal,publish:(state:SurfaceState)=>voi
     if(loading==="import"){revision++;loading=undefined;}
   }
   function change(values:Partial<SurfaceSettings>){
-    if(signal.aborted)return;
+    if(signal.aborted||guest)return;
     if(values.texture){cancelImport();invalid=false;}
     settings={...settings,...values};
     const saved=!localImage&&settings.texture==="image"?{...settings,texture:"none"}:settings;
@@ -121,12 +121,19 @@ export function bindSurface(signal:AbortSignal,publish:(state:SurfaceState)=>voi
     }
     refresh();
   }
-  function choose(file:File){void load(file);}
+  function choose(file:File){if(!guest)void load(file);}
   function remove(){
-    if(signal.aborted)return;
+    if(signal.aborted||guest)return;
     revision++;image=undefined;loading=undefined;invalid=false;
     localImage=write(imageKey,null);
     change({texture:settings.texture==="image"?"none":settings.texture});
+  }
+  if(guest){
+    refresh();
+    return {
+      settings(raw:string){settings=parseSurface(raw);refresh();},
+      texture(raw:string){void load(raw||null);},
+    };
   }
   window.addEventListener("storage",event=>{
     if(event.storageArea!==window.localStorage)return;

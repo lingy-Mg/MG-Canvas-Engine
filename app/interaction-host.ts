@@ -1,3 +1,4 @@
+import {webGuestBlocked} from "./web-guest.ts";
 import {tr} from "./i18n.ts";
 import {finishTimelineDraft,finishTopicDraft,topicDraft} from "../features/mindmap.ts";
 import type {BoardObject} from "../core/document.ts";
@@ -71,7 +72,7 @@ export function workbenchHost(source:WorkbenchSource):Host{
     return true;
   }
   return {editor,canvas,signal,notify,hit,mask,native,showGantt:source.showGantt,ready:source.ready,nativeFaces:source.nativeFaces,covered:source.covered,
-    workspaceMode:source.workspaceMode,reserveDrawer:source.reserveDrawer,componentDock:source.componentDock,prepareComponentDrag:source.prepareComponentDrag,drawPrototype:source.drawPrototype,
+    webGuest:source.webGuest,workspaceMode:source.workspaceMode,reserveDrawer:source.reserveDrawer,componentDock:source.componentDock,prepareComponentDrag:source.prepareComponentDrag,drawPrototype:source.drawPrototype,
     componentGeometry:source.componentGeometry,componentInspector:source.componentInspector,componentBitmap:source.componentBitmap,componentVault:source.componentVault,
     animation:source.animation,copyPackage:source.copyPackage,sampleFrames:source.sampleFrames,placeWeb:source.placeWeb,web:source.web,
     componentMenu:source.componentMenu,guard:action=>selectionGuard(source,action),
@@ -93,6 +94,7 @@ export function workbenchHost(source:WorkbenchSource):Host{
       return !!draft&&(date?finishTimelineDraft(editor,draft,date,name,end||undefined):!end&&finishTopicDraft(editor,draft,name));
     },
     request(action,attachment){
+      if(source.webGuest&&(action==="attachment"||webGuestBlocked(action)))return false;
       if(source.blocked()||!Object.values(hostActions).some(([id])=>id===action))return false;
       if(action==="attachment"){
         if(!attachment)return false;

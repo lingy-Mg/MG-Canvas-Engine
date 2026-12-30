@@ -1,11 +1,13 @@
 import {tr} from "../i18n.ts";
-import {loadShortcuts} from "../shortcuts.ts";
+import {SharedPreferences} from "../shared-preferences.ts";
+import {webGuestBlocked} from "../web-guest.ts";
+import {appleShortcuts,loadShortcuts,Shortcuts} from "../shortcuts.ts";
 import type {DockStyle} from "../dock-style.ts";
 import type {SettingsPage} from "../settings-catalog.ts";
 import type {CanvasBackground} from "../../platform/theme.ts";
 import type {SurfaceState,resolveSurface} from "../canvas-surface.ts";
-import {loadPressureSettings} from "../ink-pressure.ts";
-import {loadLatexSettings} from "../latex.ts";
+import {defaultPressure,loadPressureSettings} from "../ink-pressure.ts";
+import {defaultLatex,loadLatexSettings} from "../latex.ts";
 import {defaultDockLayout,loadDockPreferences,type DockSettings} from "../dock-preferences.ts";
 import {liteCommand,readMode} from "../workspace-mode.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
@@ -66,8 +68,9 @@ function controlEvents(ui:WorkspaceUI){
 declare const __DESKTOP_LAYOUT__:boolean;
 
 export class WorkspaceUI {
+  readonly preferences=new SharedPreferences();
   readonly stickers=new ViewState<import("../sticker-tool.ts").StickerView|undefined>(undefined);
-  readonly mode=new ViewState(readMode());
+  readonly mode:ViewState<ReturnType<typeof readMode>>;
   readonly compactSettings=new ViewState<HTMLElement|undefined>(undefined);
   lite=()=>this.mode.read()==="lite";
   readonly controlEvents=controlEvents(this);
@@ -84,25 +87,29 @@ export class WorkspaceUI {
   readonly desktop:boolean;
   readonly offline:boolean;
   readonly windows:boolean;
-  webGuest=false;
+  readonly webGuest:boolean;
   readonly mac:boolean;
   readonly projectFiles:boolean;
   readonly android:boolean;
   readonly phoneView?:MediaQueryList;
   readonly phone:ViewState<boolean>;
   customizeInterface(){
-    if(this.lite())return;
+    if(this.webGuest||this.lite())return;
     if(this.desktop)this.dispatch("customize-interface","click",new Event("click"));
     else this.dockDialog.set(true);
   }
   readonly dockDialog=new ViewState(false);
-  readonly inkPressure=new ViewState(loadPressureSettings());
+  readonly inkPressure:ViewState<ReturnType<typeof loadPressureSettings>>;
   readonly pressureDialog=new ViewState(false);
-  readonly latex=new ViewState(loadLatexSettings());
+  readonly latex:ViewState<ReturnType<typeof loadLatexSettings>>;
   readonly latexDialog=new ViewState(false);
   readonly latexStatus=new ViewState<"off"|"loading"|"ready"|"failed">("off");
-  constructor(platform:ShortcutPlatform="web"){
-    this.shortcuts=new ViewState(loadShortcuts(platform));
+  constructor(platform:ShortcutPlatform="web",webGuest=false){
+    this.webGuest=webGuest;
+    this.mode=new ViewState(webGuest?"lite":readMode());
+    this.inkPressure=new ViewState(webGuest?defaultPressure:loadPressureSettings());
+    this.latex=new ViewState(webGuest?defaultLatex:loadLatexSettings());
+    this.shortcuts=new ViewState(webGuest?new Shortcuts(platform,typeof navigator!=="undefined"&&appleShortcuts(navigator)):loadShortcuts(platform));
     this.offline=platform==="offline";
     this.windows=platform==="desktop";
     this.mac=platform==="mac";
@@ -110,7 +117,7 @@ export class WorkspaceUI {
     this.android=platform==="android";
     if(this.android)this.phoneView=window.matchMedia("(max-width: 720px), (max-height: 500px)");
     this.phone=new ViewState(!!this.phoneView?.matches);
-    this.desktop=(this.projectFiles||this.offline)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
+    this.desktop=(this.projectFiles||this.offline||webGuest)&&typeof __DESKTOP_LAYOUT__!=="undefined"&&__DESKTOP_LAYOUT__;
     // Windows loads the active workspace snapshot separately from the preset library.
     this.dockPreferences=new ViewState<DockSettings>(this.desktop?{...defaultDockLayout(false),layouts:[]}:loadDockPreferences(this.android));
   }
@@ -160,6 +167,7 @@ export class WorkspaceUI {
   }
   hasAction(id:string,event:string){return this.actions.get(id)?.has(event)??false;}
   dispatch(id:string,event:string,native:Event){
+    if(this.webGuest&&webGuestBlocked(id))return;
     if(this.lite()&&event==="click"&&!liteCommand(id))return;
     this.actions.get(id)?.get(event)?.(native);
   }

@@ -1,5 +1,6 @@
+import {webGuestBlocked} from "./web-guest.ts";
 import {language,subscribeLanguage,tr} from "./i18n.ts";
-import {defaultLayout,desktopItems,layoutKey,readLayout,readLayoutPresets,saveLayout,saveLayoutPresets} from "./desktop-layout.ts";
+import {defaultLayout,desktopItems,layoutKey,migrate,readLayout,repair,readLayoutPresets,saveLayout,saveLayoutPresets} from "./desktop-layout.ts";
 import type {DesktopLayout,LayoutSnapshot} from "./desktop-layout.ts";
 import {createLayoutSlots} from "./layout-slots.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
@@ -71,6 +72,7 @@ export function desktopLayoutController(host:Host){
     }
   }
   function applyView(layout:DesktopLayout,custom=true,initial=false){
+    if(!editing)ui.preferences.changed();
     stop();
     commands={edit:new Set(),arrange:new Set()};
     if(ui.lite()){
@@ -147,6 +149,7 @@ export function desktopLayoutController(host:Host){
   // Storage events are hints, not the source of truth. Read the latest revision
   // after the gesture, not intermediate versions or the other window's draft.
   function receive(){
+    if(ui.webGuest)return;
     clearTimeout(timer);
     if(editing||signal.aborted)return;
     if(host.busy()){
@@ -158,6 +161,18 @@ export function desktopLayoutController(host:Host){
     snapshot=next;
     applyView(snapshot.layout,snapshot.custom);
   }
+  function applySharedLayout(layout:DesktopLayout,custom=true){
+    for(const {id} of desktopItems()){
+      if(webGuestBlocked(id)||["home","file","export","theme","customize","status"].includes(id))layout.hidden.push(id);
+    }
+    layout.hidden=layout.hidden.filter(id=>id!=="share");
+    snapshot={layout,custom,revision:snapshot.revision+1};
+    applyView(layout,custom);
+  }
+  if(ui.webGuest){
+    ui.preferences.bind("layout",()=>"",raw=>applySharedLayout(raw?repair(JSON.parse(raw)):defaultLayout(),!!raw));
+    ui.preferences.bind("dock",()=>"",raw=>applySharedLayout(migrate(JSON.parse(raw)).layout));
+  }else ui.preferences.bind("layout",()=>snapshot.custom?JSON.stringify(snapshot.layout):"",()=>{});
   ui.on("customize-interface","click",()=>void open());
   window.addEventListener("storage",e=>{if(e.key===layoutKey||e.key===null)receive();},{signal});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)receive();},{signal});

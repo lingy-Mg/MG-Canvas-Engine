@@ -39,7 +39,7 @@ export type ShareView={
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
 };
-type NativeEvent={kind:"connected";peer:number;realtime:boolean;ip?:string;localIp?:string}|{kind:"left";peer:number}|{kind:"data"|"preview"|"view";peer:number;data:string}
+type NativeEvent={kind:"connected";peer:number;realtime:boolean;web?:boolean;ip?:string;localIp?:string}|{kind:"left";peer:number}|{kind:"data"|"preview"|"view";peer:number;data:string}
   |{kind:"mapping";report:Report};
 type Hooks=SharedEditor&{
   webJoin?:WebJoin;
@@ -53,6 +53,7 @@ type Hooks=SharedEditor&{
 };
 type Message=Record<string,unknown>;
 type Room={
+  preferences:Map<number,()=>void>;
   web?:WebPeer;
   files:ShareFileScroll;
   events:AbortController;
@@ -106,6 +107,7 @@ export function attachSharing(hooks:Hooks){
     room=undefined;clearTimeout(joinTimer);clearTimeout(copyTimer);clearTimeout(noticeTimer);followNotice=false;
     cancelAnimationFrame(pointerFrame);cancelAnimationFrame(paintFrame);pointerFrame=paintFrame=lastSample=0;
     old?.inbox.close();old?.outgoing.clear();
+    old?.preferences.forEach(unsubscribe=>unsubscribe());
     old?.events.abort();mouse=undefined;pressed=false;
     if(old?.guest)hooks.setReadOnly(false);
     for(const stream of old?.streams.values()??[])stream.close();
@@ -186,16 +188,20 @@ export function attachSharing(hooks:Hooks){
     if(!r.host){fail(r);return;}
     r.streams.get(peer)?.close();
     if(r.streams.delete(peer)){
+      r.preferences.get(peer)?.();r.preferences.delete(peer);
       r.files.leave(peer);
       r.host.leave(peer);r.inbox.remove(peer);r.outgoing.delete(peer);
       roster(r,view.read().people.filter(p=>p.id!==peer).map(p=>p.following===peer?{...p,following:undefined}:p));
       void command("disconnect",{id:r.id,peer}).catch(()=>{});
     }
   }
-  function connect(r:Room,{peer,realtime,ip,localIp}:Extract<NativeEvent,{kind:"connected"}>){
+  function connect(r:Room,{peer,realtime,web,ip,localIp}:Extract<NativeEvent,{kind:"connected"}>){
     const stream=new ShareStream(data=>r.web?r.web.send(data):command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
     r.streams.set(peer,stream);
     if(r.host){
+      // The transport identifies browser peers. A native client cannot opt in
+      // through a ready message. Send settings before rendering the first board.
+      if(web)r.preferences.set(peer,ui.preferences.follow(values=>stream.send({kind:"preferences",values})));
       stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,access:r.host.access,
         views:realtime?1:undefined,names:realtime?1:undefined,fileScroll:realtime?1:undefined,
         filePositions:realtime?hooks.files.snapshot(r.host.document):undefined,snapshot:r.host.snapshot()});
@@ -325,6 +331,10 @@ export function attachSharing(hooks:Hooks){
       prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
   }
   async function receive(r:Room,peer:number,message:Message,stream:ShareStream,size=stream.receivedLength){
+    if(r.web&&peer===0&&message.kind==="preferences"){
+      ui.preferences.receive(message.values);
+      return;
+    }
     if(!r.host&&!r.guest)return welcome(r,peer,message,stream);
     if(message.kind==="ready"&&r.host&&stream.realtime){
       // The initial snapshot may have taken seconds. Seed the latest positions,
@@ -483,7 +493,7 @@ export function attachSharing(hooks:Hooks){
     const {name,draft,localOnly,manual}=ready;
     const id=allocateId("share");
     const events=new AbortController();
-    const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
+    const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),preferences:new Map(),
       files:new ShareFileScroll(hooks.files,events.signal),
       views:watchViews({editor,canvas,signal:events.signal,boardCamera:hooks.boardCamera,
         blocked:()=>!!ui.boardSearch.read()||hooks.blocked(),leave:id=>control("stop",id),

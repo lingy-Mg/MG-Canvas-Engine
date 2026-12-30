@@ -8,6 +8,7 @@ import {droppedWebData,webFiles,type WebDrop} from "./web-files.ts";
 import type {HtmlSource} from "./web-source.ts";
 
 export type WebActions={
+  allowFiles?:boolean;
   vault:()=>AssetVault;
   editSource:(source:HtmlSource)=>void;
   save:(draft:WebDraft)=>void;
@@ -77,6 +78,7 @@ export function webProperties(item:WebObject,actions:WebActions){
     const b=button(labels[key],()=>choose(key));b.dataset.mode=key;tabs.append(b);
   }
   function picker(title:string,kind:"folder"|"files"|"html"){
+    if(actions.allowFiles===false){const placeholder=element("button");placeholder.hidden=true;return placeholder;}
     const input=element("input");input.type="file";input.hidden=true;
     if(kind==="html")input.accept=".htm,.html";
     else input.multiple=true;
@@ -150,7 +152,8 @@ export function webProperties(item:WebObject,actions:WebActions){
   entry.value=current;entry.disabled=entry.length===1;
   entry.onchange=()=>save({kind:"project",entry:entry.value,files});
   const zone=element("div");zone.className="web-drop";zone.setAttribute("aria-label",tr("项目文件"));
-  zone.append(element("span",tr("拖入文件或文件夹以添加")+" · "+files.length),list);
+  if(actions.allowFiles!==false)zone.append(element("span",tr("拖入文件或文件夹以添加")+" · "+files.length));
+  zone.append(list);
   zone.ondragover=zone.ondragenter=e=>{
     e.preventDefault();e.stopPropagation();
     if(e.dataTransfer){e.dataTransfer.dropEffect="copy";zone.classList.add("over");}
@@ -170,7 +173,7 @@ export function webProperties(item:WebObject,actions:WebActions){
       if(current===f.path&&!root.isConnected)actions.notify(tr("已删除入口页，请另选入口或撤销。"));
     });
     remove.title=tr("删除文件")+" · "+f.path;remove.setAttribute("aria-label",remove.title);
-    row.append(path,remove);list.append(row);
+    row.append(path);if(actions.allowFiles!==false)row.append(remove);list.append(row);
   }
   views.project.append(filesBar,element("label",tr("入口页")),entry,zone);
   if(source.kind!=="empty"&&(source.kind!=="project"||source.entry)){

@@ -1,3 +1,4 @@
+import {webGuestBlocked} from "../web-guest.ts";
 import {Children,cloneElement,createContext,createElement,isValidElement,useContext,useState,useSyncExternalStore} from "react";
 import type {ElementType,ReactElement,ReactNode,HTMLAttributes} from "react";
 import type {WorkspaceUI,ViewState} from "./workspace-ui.ts";
@@ -34,6 +35,7 @@ export function Control({as:Tag="div",id,children,className,deferChildren,dock,.
   const ui=useWorkspace(),{caption,selected,shortcut,...state}=useView(ui.control(id));
   const binding=useShortcut(id,Tag==="button"&&shortcut!==false);
   const props:Record<string,unknown>={...initial,...state,id,className,...ui.controlEvents};
+  if(ui.webGuest&&webGuestBlocked(id)){props.hidden=true;props.disabled=true;}
   if(selected!==undefined){
     props.className=[className?.split(" ").filter(c=>c!=="selected").join(" "),selected?"selected":""].filter(Boolean).join(" ");
     props["aria-pressed"]=selected;

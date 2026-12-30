@@ -375,21 +375,21 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
   const dragRegion=ui.windows&&!fullscreen?"":undefined;
   return <>
     <header className="desktop-toolbar" aria-label={tr("工作台菜单")} data-tauri-drag-region={dragRegion}>
-      <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title={tr("查看最近画板")}
+      {!ui.webGuest&&<Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title={tr("查看最近画板")}
         aria-label={tr("图个明白，查看最近画板")} aria-haspopup="dialog" aria-controls="desktop-file-center">
         <BrandMark/><BrandWordmark/>
-      </Control>
+      </Control>}
       <nav className="desktop-toolbar-nav" aria-label={tr("主菜单")}>
-        <Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">{tr("文件")}</Control>
+        {!ui.webGuest&&<Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">{tr("文件")}</Control>}
         <DesktopCanvasMenu kind="edit" label={tr("编辑")}/>
         <DesktopCanvasMenu kind="arrange" label={tr("排列")}/>
       </nav>
-      <div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
+      {!ui.webGuest&&<div className="desktop-toolbar-tools" role="group" aria-label={tr("快捷操作")}>
         {onPreview&&<button className="workspace-command" type="button" onClick={onPreview}>{tr("预览")}</button>}
         {(onPreview||cli)&&<DesktopAction command="save" label={onPreview?tr("另存为"):tr("保存到工程文件")} glyph="save" icon/>}
         <Control as="button" id="desktop-export" className="workspace-command desktop-icon" type="button"
           title={lite?tr("导出图片"):tr("导出")} aria-label={lite?tr("导出图片"):tr("导出")} aria-haspopup="dialog" aria-controls={lite?"png-export-dialog":"desktop-file-center"}><HeaderGlyph name="upload"/></Control>
-      </div>
+      </div>}
       <div className="desktop-toolbar-project" data-tauri-drag-region={dragRegion} title={status.caption}>
         <span className="desktop-name-anchor" style={{display:"contents"}}>
           {ui.projectFiles||ui.offline?<DesktopFileName/>:<ProjectName/>}
@@ -402,10 +402,10 @@ export function DesktopWorkspaceChrome({cli,onPreview}:{cli:boolean;onPreview?:(
           title={tr("图层")} aria-controls="layers-panel" aria-expanded="false"><HeaderGlyph name="layers"/></Control>}
         {(ui.projectFiles||ui.android||ui.webGuest)&&<ShareButton/>}
         {!ui.windows&&!ui.android&&<><ZenButton/><FullscreenButton/></>}
-        {!ui.windows&&<SettingsButton lite={lite}/>}
+        {!ui.windows&&!ui.webGuest&&<SettingsButton lite={lite}/>}
       </div>
       {ui.windows&&<DesktopMore lite={lite} fullscreen={fullscreen}/>}
-      <OutlineSettings/>
+      {!ui.webGuest&&<OutlineSettings/>}
       {ui.windows&&!fullscreen&&<DesktopWindowControls/>}
     </header>
     <DesktopFileCenter/>

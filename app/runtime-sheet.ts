@@ -46,7 +46,8 @@ export function openSheet(host:Host,item:Component){
   const cancel=btn(tr("取消生成"),()=>abort());
   stage.append(image);
   d.body.append(settings,info,stage);
-  d.foot.append(status,cancel,zoom,save);
+  d.foot.append(status,cancel,zoom);
+  if(!host.webGuest)d.foot.append(save);
   let active:AbortController|undefined,file:Awaited<ReturnType<typeof sample>>|undefined,url:string|undefined;
   let saving=false;
   function scale(ev?:MouseEvent){
@@ -108,7 +109,7 @@ export function openSheet(host:Host,item:Component){
     }
   }
   async function download(){
-    if(!file||saving)return;
+    if(host.webGuest||!file||saving)return;
     d.message.textContent="";saving=true;buttons();
     try{
       const name=await file.save();
