@@ -6237,7 +6237,12 @@ def verify_temporary_notes(browser):
         page.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.fileId==='named'")
         expect(page.locator("#desktop-confirm-clear")).to_be_visible(timeout=8000)
         assert page.evaluate("desktopTestFiles.saves.length") == 2
+        # The dialog hides before its queued close event releases the save guard.
+        page.locator("#desktop-confirm-clear").evaluate("""dialog => {
+            dialog.addEventListener("close", () => { dialog.dataset.cancelled = dialog.returnValue }, {once:true})
+        }""")
         page.get_by_role("button",name="取消",exact=True).click()
+        expect(page.locator("#desktop-confirm-clear")).to_have_attribute("data-cancelled", "cancel")
         page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
         page.get_by_role("button",name="恢复上次内容").click()
         expect(page.locator("#workspace")).not_to_have_attribute("inert","")
